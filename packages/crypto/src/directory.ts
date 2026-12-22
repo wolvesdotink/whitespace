@@ -4,7 +4,7 @@
 
 import type { ApiClient, ApiError } from "@whitespace/api-client";
 import { fromBase64, fromHex } from "./bytes.ts";
-import type { ViewerState } from "./core.ts";
+import type { UnixSeconds, ViewerState } from "./core.ts";
 
 /**
  * Adds the hub key certificates `certificates` to `viewer`. One that does
@@ -24,7 +24,8 @@ export function addCertificates(viewer: ViewerState, certificates: readonly stri
 /**
  * Pins the root key of `account` in `viewer` from the hub's answer to
  * `GET /directory/accounts/{account}/root-key`: the statement and the root
- * key changes served with it. Throws what `ViewerState.pinRootKey` throws.
+ * key changes served with it. Returns and throws what
+ * `ViewerState.pinRootKey` does.
  *
  * `changes` can be missing: a browser keeps an answer for up to 12 hours,
  * also one from before the hub served them.
@@ -33,9 +34,9 @@ export function pinServedRootKey(
   viewer: ViewerState,
   account: Uint8Array,
   answer: { readonly statement: string; readonly changes?: readonly string[] },
-): void {
+): UnixSeconds {
   const changes = (answer.changes ?? []).map(fromBase64);
-  viewer.pinRootKey(account, fromBase64(answer.statement), changes);
+  return viewer.pinRootKey(account, fromBase64(answer.statement), changes);
 }
 
 /**

@@ -918,12 +918,10 @@ impl ViewerState {
         envelope: &[u8],
         changes: Vec<Uint8Array>,
         system_time: f64,
-    ) -> JsResult<()> {
+    ) -> JsResult<f64> {
         let changes = changes.iter().map(Uint8Array::to_vec).collect();
-        wrap(
-            self.0
-                .pin_root_key(account, envelope, changes, time(system_time)?),
-        )
+        let now = time(system_time)?;
+        number(wrap(self.0.pin_root_key(account, envelope, changes, now))?)
     }
 
     /// Pins the account's own root key.
@@ -938,10 +936,21 @@ impl ViewerState {
         wrap(self.0.pinned_root_key(account))
     }
 
-    /// Verifies a key standing answer.
+    /// When the hub recorded the device key, if the key standing answer says
+    /// that it acts for the account.
     #[wasm_bindgen(js_name = verifyStanding)]
-    pub fn verify_standing(&self, envelope: &[u8], system_time: f64) -> JsResult<()> {
-        wrap(self.0.verify_standing(envelope, time(system_time)?))
+    pub fn verify_standing(
+        &self,
+        account: &[u8],
+        device_key_id: &[u8],
+        envelope: &[u8],
+        system_time: f64,
+    ) -> JsResult<Option<f64>> {
+        let now = time(system_time)?;
+        let at = self
+            .0
+            .verify_standing(account, device_key_id, envelope, now);
+        wrap(at)?.map(number).transpose()
     }
 
     /// Whether the state knows a revocation of the device key.

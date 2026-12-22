@@ -1226,10 +1226,15 @@ export class ViewerState {
    * `changes`, the root key changes the hub served with it, from the pin
    * (directory protocol section 8.6). Without them, a statement that names
    * another root key than the pinned one fails with `root_key_changed`.
+   * Returns when the hub signed the statement.
    */
-  pinRootKey(account: Uint8Array, envelope: Uint8Array, changes: readonly Uint8Array[]): void {
+  pinRootKey(
+    account: Uint8Array,
+    envelope: Uint8Array,
+    changes: readonly Uint8Array[],
+  ): UnixSeconds {
     const now = this.#now();
-    call(() => this.#state.pinRootKey(account, envelope, [...changes], now));
+    return unixSeconds(call(() => this.#state.pinRootKey(account, envelope, [...changes], now)));
   }
 
   /** Pins the viewer's own root key, which it knows first hand. */
@@ -1241,10 +1246,19 @@ export class ViewerState {
     return call(() => this.#state.pinnedRootKey(account)) ?? null;
   }
 
-  /** Checks a key standing answer and keeps any revocation it carries. */
-  verifyStanding(envelope: Uint8Array): void {
+  /**
+   * Checks a key standing answer and keeps any revocation it carries.
+   * Returns when the hub recorded the key's certificate, or `null` if the
+   * answer does not say that `deviceKeyId` acts for `account`.
+   */
+  verifyStanding(
+    account: Uint8Array,
+    deviceKeyId: Uint8Array,
+    envelope: Uint8Array,
+  ): UnixSeconds | null {
     const now = this.#now();
-    call(() => this.#state.verifyStanding(envelope, now));
+    const at = call(() => this.#state.verifyStanding(account, deviceKeyId, envelope, now));
+    return at === undefined ? null : unixSeconds(at);
   }
 
   knowsRevocation(account: Uint8Array, deviceKeyId: Uint8Array): boolean {

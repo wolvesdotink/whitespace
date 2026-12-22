@@ -2370,6 +2370,7 @@ export class ViewerState {
      * @param {Uint8Array | number[]} envelope
      * @param {Uint8Array[]} changes
      * @param {number} system_time
+     * @returns {number}
      */
     pinRootKey(account, envelope, changes, system_time) {
         const val4 = +system_time;
@@ -2388,9 +2389,10 @@ export class ViewerState {
             throw e;
         }
         const ret = wasm.viewerstate_pinRootKey(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val4);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
         }
+        return ret[0];
     }
     /**
      * The pinned root key of `account`, if any.
@@ -2545,18 +2547,35 @@ export class ViewerState {
         return v4;
     }
     /**
-     * Verifies a key standing answer.
+     * When the hub recorded the device key, if the key standing answer says
+     * that it acts for the account.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} device_key_id
      * @param {Uint8Array | number[]} envelope
      * @param {number} system_time
+     * @returns {number | undefined}
      */
-    verifyStanding(envelope, system_time) {
-        const val2 = +system_time;
-        const ptr0 = passArray8ToWasm0(envelope, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.viewerstate_verifyStanding(this.__wbg_ptr, ptr0, len0, val2);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
+    verifyStanding(account, device_key_id, envelope, system_time) {
+        const val4 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(device_key_id, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(envelope, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
         }
+        const ret = wasm.viewerstate_verifyStanding(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val4);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        return ret[0] === 0 ? undefined : ret[1];
     }
     /**
      * Verifies the story a moderation case names, also after its end.

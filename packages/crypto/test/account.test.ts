@@ -941,7 +941,7 @@ function resealed(bytes: Uint8Array): Uint8Array {
   return copy;
 }
 
-/** The three parts of a record: views into `bytes`. */
+/** The parts of a record up to the enrolment body: views into `bytes`. */
 function partsOf(bytes: Uint8Array): Uint8Array[] {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const parts: Uint8Array[] = [];
@@ -954,8 +954,9 @@ function partsOf(bytes: Uint8Array): Uint8Array[] {
   return parts;
 }
 
-/** A sealed record with the header of `bytes` and the given parts. */
-function withParts(bytes: Uint8Array, parts: readonly Uint8Array[]): Uint8Array {
+/** A sealed record with the header of `bytes`, the given parts and no root key change. */
+function withParts(bytes: Uint8Array, given: readonly Uint8Array[]): Uint8Array {
+  const parts = [...given, new Uint8Array()];
   const total = headerLength + parts.reduce((sum, part) => sum + 4 + part.length, 0) + 4;
   const out = new Uint8Array(total);
   const view = new DataView(out.buffer);

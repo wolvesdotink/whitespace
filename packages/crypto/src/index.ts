@@ -110,6 +110,15 @@ export {
 } from "./download.ts";
 export { CryptoError, type ErrorCode, errorCodes, isErrorCode } from "./errors.ts";
 export { loadCrypto } from "./load.ts";
+export {
+  type BlockDeviceOptions,
+  type BlockDeviceResult,
+  blockDevice,
+  type ListedDevice,
+  type NotReady,
+  type PreparationResult,
+  prepareReplacement,
+} from "./phrase.ts";
 export { type PostRead, readPost } from "./post.ts";
 export {
   type Abandoned,
