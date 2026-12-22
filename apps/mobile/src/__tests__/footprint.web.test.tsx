@@ -95,7 +95,7 @@ it("moves focus to the first new day after Show more", async () => {
   for (let settle = 0; settle < 10; settle += 1) await act(async () => {});
   const dayRows = () =>
     [...document.querySelectorAll<HTMLElement>('[data-testid^="footprint-day-"]')].map(
-      (el) => el.dataset.testid,
+      (el) => el.dataset["testid"],
     );
   expect(dayRows()).toEqual(["footprint-day-2026-12-15"]);
   await press(en["footprint.more"]);

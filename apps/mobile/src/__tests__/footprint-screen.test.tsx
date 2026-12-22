@@ -147,7 +147,7 @@ describe("the footprint screen", () => {
     await screen.findByTestId("footprint-day-2026-12-15");
     const list = screen.getByTestId("footprint-days");
     expect(list).toBeTruthy();
-    expect(list.props.role).toBe("list");
+    expect(list.props["role"]).toBe("list");
   });
 
   it("shows in German", async () => {
