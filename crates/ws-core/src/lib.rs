@@ -213,8 +213,9 @@ pub use money::{
     WebhookEventId,
 };
 pub use payment::{
-    AccountStatus, Charge, Checkout, ConnectedAccount, CreateCheckout, CreateTransfer, Dispute,
-    DisputeStatus, PaymentProvider, Payout, PayoutStatus, ProviderFuture, Refund, SettledCharge,
+    AccountStatus, BalanceOwner, BalanceTransaction, BalanceTransactionKind, Charge, Checkout,
+    CheckoutState, ConnectedAccount, CreateCheckout, CreateTransfer, Dispute, DisputeStatus,
+    PaymentProvider, Payout, PayoutStatus, ProviderFuture, Refund, RefundStatus, SettledCharge,
     Transfer, TransferReversal, VerifiedWebhook, WebhookEvent,
 };
 

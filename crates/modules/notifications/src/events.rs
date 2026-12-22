@@ -23,7 +23,8 @@ fn handler_error(failure: &Failure) -> HandlerError {
 }
 
 /// An event that makes one notification: the account it is for and what
-/// it points to, or `None` if the payload does not hold them.
+/// it points to, or `None` if the payload does not hold them, as the
+/// removal of a post whose author's account was deleted does not.
 pub(crate) trait Notice: Event {
     fn notice(&self) -> Option<(AccountId, Subject)>;
 }
@@ -86,11 +87,12 @@ impl<E: Notice> Event for Raw<E> {
 
 /// The handler `name` of `E`: the notification for the account the event
 /// names, pointing to what it names. A redelivery finds the row and adds
-/// nothing, an account that is deleted or unknown gets nothing, and a
-/// payload that does not parse is logged and dropped.
+/// nothing, an account that is deleted or unknown gets nothing, and so does
+/// an event whose account is null, since the account was deleted before the
+/// decision. A payload that does not parse is logged and dropped.
 ///
-/// `moderation.post_removed` and `moderation.comment_removed` exist if and
-/// only if a decision withheld a post or a comment, so a removal of
+/// `moderation.post_removed` and `moderation.comment_removed` exist only if
+/// a decision withheld a post or a comment, so a removal of
 /// content its author had deleted makes none.
 /// `moderation.report_decided` comes once for each report of a decided
 /// case that still names its reporter.
@@ -101,7 +103,10 @@ pub(crate) fn notify<E: Notice>(name: &'static str) -> Subscription {
         name,
         |state: AppState, delivery: Delivery<Raw<E>>| async move {
             let Some((account, subject)) = delivery.event.parse() else {
-                warn!(event = %delivery.event_id, topic = E::TOPIC, "notifications: an event does not parse");
+                let named = delivery.event.payload.get("account");
+                if !named.is_some_and(Value::is_null) {
+                    warn!(event = %delivery.event_id, topic = E::TOPIC, "notifications: an event does not parse");
+                }
                 return Ok(());
             };
             let standing = state

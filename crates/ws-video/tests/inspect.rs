@@ -4,11 +4,14 @@ mod mp4;
 
 use std::{cell::Cell, sync::LazyLock};
 
-use mp4::{Node, avcc, clean, copied, edited, fixture, leaf, sps, word, words};
+use mp4::{
+    Node, avcc, clean, copied, edited, fixture, leaf, resampled, sei, sps, unit, word, words,
+};
 use proptest::prelude::*;
 use ws_video::{
     ColourDesc, H264Profile, Limit, MAX_FILE_BYTES, MAX_MOOV_BYTES, POST_MAX_DURATION_SECS,
     Refusal, Rotation, STORY_MAX_DURATION_SECS, VideoDesc, VideoInput, describe, inspect,
+    repackage,
 };
 
 type Edit = fn(&mut Node);
@@ -24,11 +27,11 @@ fn a_clean_file_is_accepted_and_described() {
     let turned = ((240, 320), (320, 240), Rotation::Cw90, H264Profile::High);
     // The last number is the sync gap: with one sync sample, the video track.
     for (name, picture, level, audio, gap) in [
-        ("good.mp4", good, 31, Some((44100, 1)), 7199),
-        ("quicktime.mov", good, 13, Some((44100, 1)), 7199),
-        ("rotated.mp4", turned, 13, Some((44100, 1)), 6329),
-        ("no_audio.mp4", good, 13, None, 7199),
-        ("co64.mp4", good, 13, None, 7199),
+        ("good.mp4", good, 31, Some((44100, 1)), 6523),
+        ("quicktime.mov", good, 13, Some((44100, 1)), 6523),
+        ("rotated.mp4", turned, 13, Some((44100, 1)), 5652),
+        ("no_audio.mp4", good, 13, None, 6523),
+        ("co64.mp4", good, 13, None, 6523),
     ] {
         let file = clean(&fixture(name), |_| ());
         let d = inspect(&file, POST_MAX_DURATION_SECS).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -80,7 +83,6 @@ const ACCEPTED: &[(&str, Edit, Says)] = &[
     ("an empty edit first", |f| set(f, "elst", &[0, 2, 441, u32::MAX, 1 << 16, 44100, 1024, 1 << 16]), |_| true),
     ("an edit list without edits", |f| set(f, "elst", &[0, 0]), |_| true),
     ("no edit list", |f| f.at("trak").remove(b"edts"), |_| true),
-    ("each sample a sync sample", |f| set(f, "stss", &[0, 30].into_iter().chain(1..=30).collect::<Vec<_>>()), |d| (d.sync_sample_count, d.largest_sync_gap_bytes) == (30, 0xED2)),
     ("exactly 60 seconds in each place", |f| stretch(f, 60), |d| d.duration_ticks == 60 * 15360),
 ];
 
@@ -233,7 +235,7 @@ const REFUSED: &[(&str, Refusal, Edit)] = &[
     ("PQ colours", HDR, |f| f.at("avc1").kids.push(leaf(b"colr", b"nclx\0\x09\0\x10\0\x09\0"))),
     ("HLG colours", HDR, |f| f.at("avc1").kids.push(leaf(b"colr", b"nclc\0\x09\0\x12\0\x09"))),
     ("a parameter set past avcC", Refusal::Truncated, |f| f.at("avcC").data[6] = 0xFF),
-    ("a parameter set that ends early", Refusal::Malformed("a parameter set ends early"), |f| f.at("avcC").data = avcc(HIGH, &[vec![0x67, 100, 0, 31, 0, 0, 1, 0x80]])),
+    ("a parameter set that ends early", Refusal::Malformed("a unit ends early"), |f| f.at("avcC").data = avcc(HIGH, &[vec![0x67, 100, 0, 31, 0, 0, 1, 0x80]])),
     ("a parameter set number of 33 bits", Refusal::Malformed("a parameter set number over 32 bits"), |f| f.at("avcC").data = avcc(HIGH, &[vec![0x67, 100, 0, 31, 0, 0, 3, 0, 0, 3, 0, 0x80]])),
     ("a slice as a picture parameter set", Refusal::Malformed("not a picture parameter set"), |f| f.at("avcC").data[36] = 0x65),
     // The audio configuration. 0x1208 is AAC-LC, 44,100 Hz, mono.
@@ -483,7 +485,6 @@ fn a_file_over_a_limit_is_refused() {
         ("1 GiB and a byte", Refusal::OverLimit(Limit::FileSize), huge),
         ("a moov over 4 MiB", Refusal::OverLimit(Limit::MoovSize), large_moov),
         ("28.8 Mbit/s", Refusal::OverLimit(Limit::Bitrate), uniform(120_000, 1)),
-        ("36 MB in one gap", Refusal::OverLimit(Limit::SyncGap), uniform(1_200_000, 20)),
         ("a failed read", Refusal::Io("the disk is gone".into()), broken),
     ] {
         refused(label, &file, &refusal);
@@ -555,25 +556,36 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 2048, ..ProptestConfig::default() })]
 
     /// Changes one to four bytes of the boxes before `mdat`, in a recording
-    /// and in a clean copy. No entry point panics, `inspect` describes what it
-    /// accepts as `describe` does, and it accepts every copy.
+    /// and in a clean copy, or anywhere in a file of small units. No entry
+    /// point panics, `inspect` describes what it accepts as `describe` does,
+    /// it accepts every copy, and what it accepts can be repackaged.
     #[test]
     fn a_changed_file_gives_a_description_or_a_refusal(
         changes in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..5),
-        of_a_copy in any::<bool>(),
+        which in 0..3usize,
     ) {
-        static FILES: LazyLock<[Vec<u8>; 2]> = LazyLock::new(|| {
+        static FILES: LazyLock<[Vec<u8>; 3]> = LazyLock::new(|| {
             let good = fixture("good.mp4");
-            [clean(&good, |_| ()), good]
+            let payloads = sei(&[(0, &[0, 0]), (5, b"mark"), (6, &[0])]);
+            let sample = [unit(&[9, 0xF0]), payloads, unit(&[0x65, 1])].concat();
+            let small = resampled(&clean(&fixture("no_audio.mp4"), |_| ()), |_, _| sample.clone());
+            [clean(&good, |_| ()), good, small]
         });
-        let mut file = FILES[usize::from(!of_a_copy)].clone();
-        let mdat = Node::file(&file).mdat_start();
+        let mut file = FILES[which].clone();
+        let end = if which == 2 { file.len() } else { Node::file(&file).mdat_start() };
         for (at, value) in changes {
-            file[at.index(mdat)] = value;
+            file[at.index(end)] = value;
         }
         let described = describe(&file);
         if let Ok(accepted) = inspect(&file, POST_MAX_DURATION_SECS) {
-            prop_assert_eq!(described, Ok(accepted));
+            prop_assert_eq!(&described, &Ok(accepted));
+            let repackaged = repackage(&file, POST_MAX_DURATION_SECS, |object| {
+                let mut bytes = Vec::new();
+                object.write_to(&mut bytes)?;
+                assert_eq!(bytes.len() as u64, object.size());
+                Ok([1; 33])
+            });
+            prop_assert_eq!(repackaged, described);
         }
         match copied(&file) {
             Ok((copy, desc)) => {

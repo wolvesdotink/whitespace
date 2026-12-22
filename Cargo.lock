@@ -4602,6 +4602,7 @@ dependencies = [
  "thiserror",
  "ws-crypto",
  "ws-protocol",
+ "zeroize",
 ]
 
 [[package]]
@@ -4630,11 +4631,13 @@ dependencies = [
  "base64",
  "sqlx",
  "thiserror",
+ "time",
  "tokio",
  "tokio-util",
  "tracing",
  "ws-core",
  "ws-crypto",
+ "ws-fetch",
  "ws-process",
  "ws-protocol",
  "ws-storage",

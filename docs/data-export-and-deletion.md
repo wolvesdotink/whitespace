@@ -52,7 +52,7 @@ Then each other module removes its data in the background:
 - **Posts**: every post, its publication record and request, and the ids of deleted posts.
 - **Stories**: every story and every deleted story id of the account. Apart from a deletion, a story and its record go at its end, 24 hours after the hub published it, and the row of a deleted story at the same time: from its end on, no route but the owner's own export serves a story, and the worker removes its row at its next round, every five minutes.
 - **Comments**: every comment the account wrote, in every state, the rows that keep deleted comment ids included, and every comment under the account's posts, those of other writers included. Deleting a single post removes the comments under it in the same way. Those other writers lose their comments without being asked; an export they took before still lists them.
-- **Moderation**: the account id comes off its reports and its complaints. Their text, and the name and email address of a report of illegal content, stay with the case, so that a moderator can still decide it.
+- **Moderation**: the account id comes off the cases about its posts and comments, its appeals included, off its reports and off its complaints. The case stays with its decision, the id of the post or comment and what people wrote in it, a report's text and the name and email address of a report of illegal content included, so that a moderator can still decide it and the platform can show what it decided. A decision after the deletion tells the account nothing. For accounts deleted before the hub did this, see "Cases of accounts deleted earlier".
 - **Costs**: the account's usage per day. Usage measured before the deletion and delivered after it is dropped, so no row comes back. The platform's daily totals stay unchanged: they name no account.
 - **Directory**: the key standing answers and root key statements it stored about the account. From the moment the hub accepts the deletion, the directory serves no answer about the account's root key or device keys, as section 9.5 of the identity protocol requires.
 - **Media**: the account's registered manifests with their signed envelopes, the lists of their objects, their leases, and the account's upload grants. The record that the hub verified a content id and size names no account and stays, because other manifests may name the same bytes. The hub's own storage provider ends the account: it refuses every upload under the account's grants, also one already running, and every lease of the account, also one the hub signed before the deletion that arrives late; it drops the account's holds and its name from its records, so the account is charged nothing, and stops serving at once each object of the account that no other account keeps. An object another account also holds stays, served and charged to that account. This works with hosted storage off and while the API process is down. With hosted storage off and no provider state in the database there is nothing to end. Otherwise the provider's rows are ended at once. The bytes of the objects that no other account keeps go at the provider's next sweep, within the hour the storage protocol allows, or, while the API process is down or hosted storage is off, at the first sweep after the API process starts again with hosted storage on. The provider's list entries go when the table below says.
@@ -71,7 +71,8 @@ The hub accepts a correctly signed deletion when its clock is within 300 seconds
 | The account id, on the hub's storage provider's list of ended accounts | So that a lease or an upload grant the hub signed for the account before the deletion, and that reaches the provider after it, is refused and leaves no hold that names the account | Until the provider's sweep reads a time 4200 seconds after the reading of the first sweep that finds the entry: the longest a lease signed before the deletion can still be accepted, its delivery window of 3600 seconds plus twice the clock skew of 300 seconds. With the default sweep interval of 300 seconds, 70 to 80 minutes after the erasure. While the API process is down, or while hosted storage is off on a database that holds provider state, the provider does not sweep, and the entry stays until its sweeps run again |
 | The record that the hub fetched and verified a content id and size | It names no account, and other manifests may name the same bytes | For good |
 | Its reports and complaints in moderation, without the account: their text, and the name and email address of a report of illegal content | The decisions rest on them, and a moderator can still decide an open one | No limit is decided yet |
-| The account id, as the author on moderation cases about its posts and comments, its appeals included | A known fault: section 9.5 of the identity protocol allows no other record that names the account | Until a later change takes it off |
+| The ids of the account's posts and comments that a moderation case names, in the case and in the event of a post's removal decided after the deletion | So the platform can show what it decided about. An id is a digest that holds no account id; who kept a copy of the post or comment can match it | No limit is decided yet |
+| What other people and moderators wrote in reports, complaints and decisions | A decision rests on it. It can name the account in words, which the hub does not search for | No limit is decided yet |
 | The platform's usage per day, the deleted account's share included | It names no account, and it records what the platform used on that day | For good |
 | The account's handle, linked to no account | So nobody can take the handle right away and pretend to be the person | A current handle becomes an unassigned hold for 30 days from profile cleanup; a previously held handle keeps its existing deadline, and expired rows can remain until a later profile write sweeps them. |
 
@@ -108,6 +109,18 @@ WHERE event_id = $1 AND handler = $2 AND status = 'dead';
 
 The statement changes exactly one row, or none if the delivery is not dead. A running dispatcher picks up the delivery when it is due and reaches it in a claim batch. The deletion becomes `complete` after all deliveries for events naming the account are done and the dispatcher removes those events. The test `an_operator_restarts_a_dead_delivery` in `crates/ws-core/tests/outbox.rs` runs both statements from this page.
 
+## Cases of accounts deleted earlier
+
+A hub that ran a version before the migration `0011_deleted_author` of the moderation module still names the accounts deleted then as the authors of their cases. Their deletion events are gone, and only the identity module knows these accounts, so no handler and no migration takes them off. After every process runs the new version, run this once:
+
+```sql
+-- Take accounts deleted earlier off their cases.
+UPDATE moderation.cases SET author = NULL
+WHERE author IN (SELECT account FROM identity.deleted_accounts);
+```
+
+A second run changes nothing. A hub that starts on this version or a later one needs none.
+
 ## Where it is implemented
 
 | Part | Where |
@@ -122,7 +135,7 @@ The statement changes exactly one row, or none if the delivery is not dead. A ru
 | Posts: removal and export | [`crates/modules/posts`](../crates/modules/posts/README.md) |
 | Stories: removal and export, and removal at a story's end | [`crates/modules/stories`](../crates/modules/stories/README.md) |
 | Comments: removal and export, and removal of the comments of a deleted post | [`crates/modules/comments`](../crates/modules/comments/README.md) |
-| Moderation: export, and taking the account off its reports and complaints | [`crates/modules/moderation`](../crates/modules/moderation/README.md) |
+| Moderation: export, and taking the account off its cases, reports and complaints | [`crates/modules/moderation`](../crates/modules/moderation/README.md) |
 | Costs: removal and export | [`crates/modules/costs`](../crates/modules/costs/README.md) |
 | Waiting until every module is done | `crates/ws-core/src/erasure.rs` |
 | The interfaces each module implements | `crates/ws-core/src/export.rs` and `crates/ws-core/src/records.rs` |

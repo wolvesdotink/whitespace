@@ -29,10 +29,10 @@ crates/       Rust library crates
   ws-process  Process setup the binaries share: settings, logging, the database pool, shutdown signals
   ws-ffi      Client core behind one interface for bindings: account keys, signed requests, posts, post verification
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
-  ws-mls      Spike: MLS with the pure post-quantum suite through OpenMLS
+  ws-mls      MLS with the pure post-quantum suite through OpenMLS: signer, leaf and commit checks
   ws-protocol Storage, identity, posts, comments and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, comments, directory answers
   ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints and previews
-  ws-video    Reads untrusted MP4 and QuickTime files for the hub and writes their clean copy: box structure, codec checks and limits
+  ws-video    Reads untrusted MP4 and QuickTime files for the hub, writes their clean copy and repackages it for streaming: box structure, codec checks and limits
   ws-fetch    Guarded HTTPS fetcher for a storage node's address: address validation, DNS range checks, TLS, size and time limits
   ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
   modules/    Feature modules, one crate each. No module depends on another

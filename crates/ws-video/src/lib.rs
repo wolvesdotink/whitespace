@@ -1,10 +1,10 @@
-//! Reads untrusted MP4 and QuickTime files for the Whitespace hub, and writes
-//! the clean copy a device uploads.
+//! Reads untrusted MP4 and QuickTime files for the Whitespace hub, writes the
+//! clean copy a device uploads, and repackages it for streaming.
 //!
 //! The crate answers either a description of the file or a refusal with a
 //! code. It decodes no frame and nothing calls it yet.
 //!
-//! # Three entry points
+//! # Four entry points
 //!
 //! [`describe`] reads the box tree and returns a [`VideoDesc`] that includes
 //! the box types outside the allowlist. The client core uses it to understand
@@ -14,16 +14,21 @@
 //! knows. The client core uploads that file and no other.
 //!
 //! [`inspect`] is [`describe`] and then the rules for a file that is stored
-//! and served as it is: it is a clean copy, byte by byte up to its samples,
-//! its durations agree, and it is within the limits. The hub uses it.
+//! and served as it is: it is a clean copy, byte by byte up to its samples
+//! and unit by unit in those of the video, its durations agree, and it is
+//! within the limits. The hub uses it.
+//!
+//! [`repackage`] is [`inspect`] and then the segments and playlists that a
+//! player streams. The hub stores and signs them.
 //!
 //! # Bound on bytes read
 //!
 //! The parser reads through [`VideoInput`]: the header of each box of the
 //! file, at most 256 of them, and one `moov` of at most [`MAX_MOOV_BYTES`].
-//! `inspect` reads up to the samples a second time. Only `clean_copy` reads
-//! `mdat`, through a buffer of fixed size. The README says why 4 MiB is
-//! enough.
+//! `inspect` reads up to the samples a second time, and then in the video
+//! samples what lies between the slices. Only `clean_copy` and `repackage`
+//! read all of `mdat`, through a buffer of fixed size. The README gives the
+//! bounds.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -52,8 +57,12 @@ mod copy;
 mod error;
 mod moov;
 mod parse;
+mod playlist;
+mod segments;
+mod units;
 
 pub use error::{Limit, Refusal};
+pub use segments::{Object, ObjectKind};
 
 /// The moov box is read into memory whole; a larger one is refused.
 pub const MAX_MOOV_BYTES: usize = 4 * 1024 * 1024;
@@ -70,9 +79,13 @@ pub const STORY_MAX_DURATION_SECS: u32 = 60;
 /// The highest average bitrate the hub accepts, in bits per second.
 pub const MAX_BITRATE_BPS: u64 = 25_000_000;
 
-/// The largest gap between sync samples, in bytes (the 32 MiB segment
-/// limit of storage section 7.2).
-pub const MAX_SYNC_GAP_BYTES: u64 = 32 * 1024 * 1024;
+/// The largest segment in bytes (storage section 7.2). A segment starts at a
+/// sync sample, so the bytes up to the next one must fit.
+pub const MAX_SEGMENT_BYTES: u64 = 32 * 1024 * 1024;
+
+/// The most objects a video becomes (storage section 9.2): the initialisation
+/// segment, two playlists and the media segments.
+pub const MAX_OBJECTS: usize = 2048;
 
 /// The largest longer side the hub accepts.
 pub const MAX_DIMENSION: u32 = 1920;
@@ -84,7 +97,9 @@ pub const MAX_SHORT_SIDE: u32 = 1080;
 ///
 /// The hub implements this over a stream from storage. The client core
 /// implements it over a file on the device. Tests implement it on a byte
-/// slice.
+/// slice. The bytes must not change while a call of this crate reads them:
+/// `clean_copy` reads the samples twice, and `repackage` again with each
+/// [`Object::write_to`].
 pub trait VideoInput {
     /// Read exactly `buf.len()` bytes starting at `offset`.
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), std::io::Error>;
@@ -228,6 +243,9 @@ pub struct VideoDesc {
 /// outside the allowlist. The client core uses this to understand a phone's
 /// recording before it writes the clean copy.
 ///
+/// It reads no samples: which are sync samples is what `stss` says, and the
+/// sizes are those before the filter.
+///
 /// Returns `Err` for structurally invalid files, missing video tracks, or
 /// codecs the parser cannot read (not H.264, not AAC-LC).
 pub fn describe(input: &(impl VideoInput + ?Sized)) -> Result<VideoDesc, Refusal> {
@@ -250,10 +268,12 @@ pub fn clean_copy(
     max_duration_secs: u32,
     out: &mut (impl std::io::Write + ?Sized),
 ) -> Result<VideoDesc, Refusal> {
-    let parsed = parse::parse_file(input)?;
+    let mut parsed = parse::parse_file(input)?;
     one_of_each(&parsed.desc)?;
-    let plan = copy::plan(parsed.movie)?;
-    let desc = inspect(&plan, max_duration_secs)?;
+    // Before the cut, which starts at a sync sample.
+    units::filter(input, &mut parsed.movie.video)?;
+    let plan = copy::plan(&mut parsed.movie)?;
+    let desc = check(&plan, max_duration_secs)?.desc;
     plan.write(input, out)?;
     Ok(desc)
 }
@@ -279,6 +299,51 @@ pub fn inspect(
     input: &(impl VideoInput + ?Sized),
     max_duration_secs: u32,
 ) -> Result<VideoDesc, Refusal> {
+    Ok(judge(input, max_duration_secs)?.desc)
+}
+
+/// Write the objects a player streams the video from, without decoding or
+/// encoding any of it: an initialisation segment, media segments of about six
+/// seconds that start at a sync sample, a media playlist, and last the
+/// multivariant playlist that names it.
+///
+/// It accepts what [`inspect`] accepts with the same limit and gives the same
+/// description. A file it refuses is refused before the first object. The same
+/// input gives the same objects.
+///
+/// `store` takes each object in turn and answers its content id in the binary
+/// form of storage section 5.1; the playlists name the objects by its text
+/// form. An error of `store` ends the call as [`Refusal::Io`], and the caller
+/// gives up the objects it stored.
+pub fn repackage<I: VideoInput + ?Sized>(
+    input: &I,
+    max_duration_secs: u32,
+    store: impl FnMut(&Object<'_, I>) -> std::io::Result<[u8; 33]>,
+) -> Result<VideoDesc, Refusal> {
+    let judged = judge(input, max_duration_secs)?;
+    segments::write(input, &judged.movie, &judged.cut, store)?;
+    Ok(judged.desc)
+}
+
+/// A file within every rule.
+struct Judged {
+    desc: VideoDesc,
+    movie: parse::Movie,
+    cut: segments::Cut,
+}
+
+/// Every rule of [`inspect`].
+fn judge(input: &(impl VideoInput + ?Sized), max_duration_secs: u32) -> Result<Judged, Refusal> {
+    let mut judged = check(input, max_duration_secs)?;
+    if units::filter(input, &mut judged.movie.video)? {
+        return Err(Refusal::NotACleanCopy);
+    }
+    Ok(judged)
+}
+
+/// Every rule of [`inspect`] but the one for what the samples hold, of which
+/// it reads nothing.
+fn check(input: &(impl VideoInput + ?Sized), max_duration_secs: u32) -> Result<Judged, Refusal> {
     let file_len = input.len();
     if file_len > MAX_FILE_BYTES {
         return Err(Refusal::OverLimit(Limit::FileSize));
@@ -316,11 +381,10 @@ pub fn inspect(
     if desc.average_bitrate_bps > MAX_BITRATE_BPS {
         return Err(Refusal::OverLimit(Limit::Bitrate));
     }
-    if desc.largest_sync_gap_bytes > MAX_SYNC_GAP_BYTES {
-        return Err(Refusal::OverLimit(Limit::SyncGap));
-    }
-    if !copy::plan(parsed.movie)?.is(input, parsed.payload_start)? {
+    let mut movie = parsed.movie;
+    let cut = segments::plan(&movie)?;
+    if !copy::plan(&mut movie)?.is(input, parsed.payload_start)? {
         return Err(Refusal::NotACleanCopy);
     }
-    Ok(desc)
+    Ok(Judged { desc, movie, cut })
 }

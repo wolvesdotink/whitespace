@@ -4,11 +4,13 @@
 //! copy is that copy again. So the copy is written from the plan, and the hub
 //! compares a file with its own plan instead of holding a list of rules.
 
+use core::mem::{replace, take};
 use core::ops::Range;
 use std::io::Write;
 
 use crate::error::Refusal;
-use crate::parse::{Movie, Sample, Track, read_at};
+use crate::parse::{Format, Movie, Sample, Track, read_at};
+use crate::units::{Kept, Walk};
 use crate::{VideoInput, moov};
 
 /// How many bytes of `mdat` are in memory at once.
@@ -33,40 +35,33 @@ pub(crate) struct Chunk<'a> {
 ///
 /// As a [`VideoInput`] it reads up to the header of `mdat`, which is all the
 /// parser looks at.
-pub(crate) struct Plan {
+pub(crate) struct Plan<'a> {
     /// Every byte before the samples.
     head: Vec<u8>,
-    /// Where the samples lie in the source, in the order of the copy.
-    parts: Vec<Range<u64>>,
+    /// The samples in the order of the copy.
+    chunks: Vec<Chunk<'a>>,
+    /// What the units of the video samples are read with.
+    format: &'a Format,
     len: u64,
 }
 
-/// Plans the copy of a parsed file.
-///
-/// The tables follow from the samples [`cut`] returns. A step that changes a
-/// sample's bytes, as the SEI filter will, belongs between the two.
-pub(crate) fn plan(mut movie: Movie) -> Result<Plan, Refusal> {
+/// Cuts the tracks of a parsed file and plans the copy of what is left, with
+/// the sizes and the sync samples the tracks state.
+pub(crate) fn plan(movie: &mut Movie) -> Result<Plan<'_>, Refusal> {
     cut(&mut movie.video.0, movie.timescale, 0)?;
     if let Some((track, _)) = &mut movie.audio {
         // The decoder of AAC needs the frame before the first one heard.
         cut(track, movie.timescale, 1)?;
     }
-    let (chunks, payload) = lay_out(&movie);
+    let (chunks, payload) = lay_out(movie);
     // The size of the head does not depend on the offsets in it.
-    let start = moov::head(&movie, &chunks, 0, payload)?.len() as u64;
-    let head = moov::head(&movie, &chunks, start, payload)?;
+    let start = moov::head(movie, &chunks, 0, payload)?.len() as u64;
+    let head = moov::head(movie, &chunks, start, payload)?;
 
-    let mut parts: Vec<Range<u64>> = Vec::new();
-    for sample in chunks.iter().flat_map(|chunk| chunk.samples) {
-        let end = sample.at.saturating_add(sample.size.into());
-        match parts.last_mut() {
-            Some(part) if part.end == sample.at => part.end = end,
-            _ => parts.push(sample.at..end),
-        }
-    }
     Ok(Plan {
         head,
-        parts,
+        chunks,
+        format: &movie.video.1.format,
         len: start.saturating_add(payload),
     })
 }
@@ -123,7 +118,7 @@ fn cut(track: &mut Track, movie_timescale: u32, lead: usize) -> Result<(), Refus
 
 /// Ticks of one timescale in another, rounded down or up to a whole one.
 /// Neither timescale is 0: [`crate::parse::Duration`] refuses it.
-fn rescale(ticks: u64, from: u32, to: u32, up: bool) -> u64 {
+pub(crate) fn rescale(ticks: u64, from: u32, to: u32, up: bool) -> u64 {
     let more = if up { from.saturating_sub(1) } else { 0 };
     u128::from(ticks)
         .saturating_mul(to.into())
@@ -165,7 +160,7 @@ fn lay_out(movie: &Movie) -> (Vec<Chunk<'_>>, u64) {
     (chunks, payload)
 }
 
-impl Plan {
+impl Plan<'_> {
     /// Whether `input` is this copy, up to what the samples hold. Its samples
     /// start at `payload_start`, and nothing from there on is read.
     pub fn is(
@@ -182,27 +177,61 @@ impl Plan {
     }
 
     /// Writes the copy of `input`, the file this plan was made of.
-    pub fn write(
+    pub fn write<W: Write + ?Sized>(
         &self,
         input: &(impl VideoInput + ?Sized),
-        out: &mut (impl Write + ?Sized),
+        out: &mut W,
     ) -> Result<(), Refusal> {
         let failed = |error: std::io::Error| Refusal::Io(error.to_string());
         out.write_all(&self.head).map_err(failed)?;
-        let mut buffer = Vec::with_capacity(BUFFER_BYTES);
-        for part in &self.parts {
-            for at in part.clone().step_by(BUFFER_BYTES) {
-                let left = usize::try_from(part.end.saturating_sub(at)).unwrap_or(BUFFER_BYTES);
-                buffer.resize(left.min(BUFFER_BYTES), 0);
-                read_at(input, at, &mut buffer)?;
-                out.write_all(&buffer).map_err(failed)?;
+        let mut buffer = Vec::new();
+        let mut copy =
+            |part, out: &mut W| copy_bytes(input, part, &mut buffer, out).map_err(failed);
+        // Parts of the source that touch are copied as one.
+        let mut waiting = 0..0;
+        let mut keep = |kept: Kept<'_>| match kept {
+            Kept::Source(part) if part.start == waiting.end => {
+                waiting.end = part.end;
+                Ok(())
+            }
+            Kept::Source(part) => copy(replace(&mut waiting, part), out),
+            Kept::Written(bytes) => {
+                copy(take(&mut waiting), out)?;
+                out.write_all(bytes).map_err(failed)
+            }
+        };
+        let mut walk = Walk::new(input, self.format);
+        for sample in self.chunks.iter().flat_map(|chunk| chunk.samples) {
+            // Only the filter makes the two differ, and only in the video.
+            if sample.size == sample.source_size {
+                keep(Kept::Source(sample.source()))?;
+            } else {
+                walk.sample(sample, &mut keep)?;
             }
         }
+        copy(waiting, out)?;
         out.flush().map_err(failed)
     }
 }
 
-impl VideoInput for Plan {
+/// Copies these bytes of `input` to `out`, of which `buffer` holds at most
+/// [`BUFFER_BYTES`] at once.
+pub(crate) fn copy_bytes(
+    input: &(impl VideoInput + ?Sized),
+    part: Range<u64>,
+    buffer: &mut Vec<u8>,
+    out: &mut (impl Write + ?Sized),
+) -> std::io::Result<()> {
+    for at in part.clone().step_by(BUFFER_BYTES) {
+        let left = usize::try_from(part.end.saturating_sub(at)).unwrap_or(BUFFER_BYTES);
+        buffer.resize(left.min(BUFFER_BYTES), 0);
+        input.read_at(at, buffer)?;
+        out.write_all(buffer)?;
+    }
+    Ok(())
+}
+
+impl VideoInput for Plan<'_> {
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), std::io::Error> {
         self.head.read_at(offset, buf)
     }
