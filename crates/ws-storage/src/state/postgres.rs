@@ -291,6 +291,21 @@
 //!    the list refuses every reservation of the account, and the
 //!    revocations order step 2 against the ending.
 //!
+//! 7. The store of a provider that runs in the hub's process can ask which
+//!    objects the hub still renews a lease for
+//!    ([`PgStateStore::renewed_by`]). It never offers such an object for
+//!    deletion, however long ago its retain until passed, for example
+//!    because the hub was away. The object is not live, so nobody is
+//!    served it and rule 1 holds for its holds. It waits: a late lease
+//!    keeps it, and so does an upload of the same bytes, as if it had not
+//!    ended. To a conditional lease it is absent, so no registration
+//!    takes it up. The upload and the deletion decision ask for their
+//!    object again under its content id lock. In such a store the byte
+//!    limit refuses only conditional leases, which registrations and
+//!    derivations send. Any other lease is a renewal: its objects were
+//!    admitted at the registration, and a refusal would leave them stored
+//!    and served to nobody.
+//!
 //! The provider clock row is the last lock. Every step that acts on a
 //! clock reading locks it after its other locks, with `SELECT ... FOR
 //! UPDATE`, and samples the system time only once it holds it. The one
@@ -381,6 +396,7 @@
 mod meter;
 
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -395,9 +411,9 @@ use crate::hooks::Hooks;
 use crate::hooks::hook;
 use crate::rules;
 use crate::state::{
-    CompleteOutcome, Decision, DelistFeed, Fencer, LeaseOutcome, LeaseRequest, MissingCheck,
-    MissingOutcome, RemovalOutcome, Reservation, ReserveOutcome, ServableOutcome, Served,
-    StagedObject, StateStore, TryFencer,
+    CandidatePage, CompleteOutcome, Decision, DelistFeed, Fencer, LeaseOutcome, LeaseRequest,
+    MissingCheck, MissingOutcome, RemovalOutcome, Reservation, ReserveOutcome, ServableOutcome,
+    Served, StagedObject, StateStore, TryFencer,
 };
 use crate::{
     AccountLimits, AccountUsage, BackendId, GenerationId, StorageError, SystemClock, UploadId,
@@ -450,6 +466,16 @@ pub const MIGRATIONS: &[Migration] = &[
     ),
 ];
 
+/// Returns those of the content ids that the hub still renews a lease for
+/// at the provider, see [`PgStateStore::renewed_by`]. It reads the hub's
+/// records on the store's own connection, inside a step, and takes no lock.
+pub type RenewedObjects =
+    for<'c> fn(&'c mut PgConnection, ProviderId, &'c [ContentId]) -> RenewedFuture<'c>;
+
+/// The future of a [`RenewedObjects`].
+pub type RenewedFuture<'c> =
+    Pin<Box<dyn Future<Output = Result<Vec<ContentId>, sqlx::Error>> + Send + 'c>>;
+
 /// A [`StateStore`] in the `storage` schema of a Postgres database.
 ///
 /// A store runs in one of two ownership modes:
@@ -470,6 +496,7 @@ pub const MIGRATIONS: &[Migration] = &[
 pub struct PgStateStore {
     pool: PgPool,
     claim: Option<Arc<ClaimState>>,
+    renewed: Option<(ProviderId, RenewedObjects)>,
     #[cfg(test)]
     hooks: Hooks,
 }
@@ -481,8 +508,33 @@ impl PgStateStore {
         Self {
             pool,
             claim: None,
+            renewed: None,
             #[cfg(test)]
             hooks: Hooks::new(),
+        }
+    }
+
+    /// Keeps an object whose retain until has passed while `renewed` names
+    /// it for `provider`, the id of this store's provider, and lets a late
+    /// lease take it up again, see rule 7 of the module docs. Only for the
+    /// provider in the hub's own process: any other provider deletes by
+    /// section 10.4 alone.
+    #[must_use]
+    pub fn renewed_by(mut self, provider: ProviderId, renewed: RenewedObjects) -> Self {
+        self.renewed = Some((provider, renewed));
+        self
+    }
+
+    /// Those of `ids` that wait for a renewal once they ended, see rule 7
+    /// of the module docs.
+    async fn still_renewed(
+        &self,
+        tx: &mut Transaction<'static, Postgres>,
+        ids: &[ContentId],
+    ) -> Result<Vec<ContentId>, StorageError> {
+        match self.renewed {
+            Some((provider, renewed)) if !ids.is_empty() => Ok(renewed(tx, provider, ids).await?),
+            _ => Ok(Vec::new()),
         }
     }
 
@@ -1623,8 +1675,12 @@ impl StateStore for PgStateStore {
         // An attached generation that is this upload's own was attached by
         // an earlier run of this step, at a clock before the deadline, so
         // its upload hold still runs. Any other object that ended is
-        // deleted first and never brought back.
-        let (row, ended) = if ours {
+        // deleted first and never brought back, unless the hub still
+        // renews it (rule 7 of the module docs).
+        let id = [staged.content_id];
+        let kept =
+            ours || (row.attached.is_some() && !self.still_renewed(&mut tx, &id).await?.is_empty());
+        let (row, ended) = if kept {
             (row, None)
         } else {
             end_if_not_live(&mut tx, staged.content_id, row, clock).await?
@@ -1904,18 +1960,26 @@ impl StateStore for PgStateStore {
         // are counted against the same snapshot as the account's other
         // holds and pending uploads, so a pending upload of an object that
         // a new hold will charge is not counted twice.
+        //
+        // An object that ended and that this lease takes up again charges
+        // its size too, and a renewal needs no admission (rule 7). A
+        // conditional lease gets here only with objects that are live.
+        let takes_up = self.renewed.is_some();
+        let is_live = |row: &ObjectRow| {
+            row.retain_until
+                .is_some_and(|retain_until| rules::is_live(retain_until, clock))
+        };
         let sizes: Vec<Option<u64>> = rows
             .iter()
             .map(|(row, _)| {
-                let live = row
-                    .retain_until
-                    .is_some_and(|retain_until| rules::is_live(retain_until, clock));
-                row.attached.filter(|_| live).map(|attached| attached.size)
+                row.attached
+                    .filter(|_| takes_up || is_live(row))
+                    .map(|attached| attached.size)
             })
             .zip(&lost)
             .map(|(size, lost)| size.filter(|_| !*lost))
             .collect();
-        if lease.limits.max_bytes.is_some() {
+        if lease.limits.max_bytes.is_some() && (lease.require_present || !takes_up) {
             let charges: Vec<(ContentId, u64)> = objects
                 .iter()
                 .zip(&sizes)
@@ -1961,8 +2025,13 @@ impl StateStore for PgStateStore {
                 _ => *row,
             };
             // The state is decided after the raise. An object that ended
-            // before this step is deleted here and reported absent.
-            let (row, detached) = end_if_not_live(&mut tx, objects[i], row, clock).await?;
+            // before this step is deleted here and reported absent, unless
+            // the lease takes it up again.
+            let (row, detached) = if takes_up {
+                (row, None)
+            } else {
+                end_if_not_live(&mut tx, objects[i], row, clock).await?
+            };
             ended.extend(detached);
             let raised = rules::raise(row.retain_until, lease.retain_until);
             sqlx::query("UPDATE storage.objects SET retain_until = $2 WHERE content_id = $1")
@@ -2220,23 +2289,48 @@ impl StateStore for PgStateStore {
     async fn deletion_candidates(
         &self,
         clock: UnixTime,
+        after: Option<(UnixTime, ContentId)>,
         limit: u32,
-    ) -> Result<Vec<ContentId>, StorageError> {
+    ) -> Result<CandidatePage, StorageError> {
         let Some(bound) = rules::passed_bound(clock) else {
-            return Ok(Vec::new());
+            return Ok(CandidatePage::default());
         };
+        // Every content id has bytes, so the empty string sorts before it.
+        let (after, after_id) = after.map_or((i64::MIN, Vec::new()), |(at, id)| {
+            (encode_time(at), id.to_bytes().to_vec())
+        });
         let mut tx = self.begin().await?;
-        let rows: Vec<Vec<u8>> = sqlx::query_scalar(
-            "SELECT content_id FROM storage.objects \
-             WHERE retain_until <= $1 AND retain_until <> $2 ORDER BY retain_until LIMIT $3",
+        let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
+            "SELECT retain_until, content_id FROM storage.objects \
+             WHERE retain_until <= $1 AND retain_until <> $2 \
+               AND (retain_until, content_id) > ($3, $4) \
+             ORDER BY retain_until, content_id LIMIT $5",
         )
         .bind(encode_time(bound))
         .bind(encode_time(UnixTime::NEVER))
+        .bind(after)
+        .bind(after_id)
         .bind(i64::from(limit))
         .fetch_all(&mut *tx)
         .await?;
+        let mut ended = rows
+            .iter()
+            .map(|(_, id)| decode_content_id(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let next = match (rows.last(), ended.last()) {
+            (Some((at, _)), Some(id)) if rows.len() >= limit as usize => {
+                Some((decode_time(*at), *id))
+            }
+            _ => None,
+        };
+        let waiting = self.still_renewed(&mut tx, &ended).await?;
         tx.commit().await?;
-        rows.iter().map(|b| decode_content_id(b)).collect()
+        ended.retain(|id| !waiting.contains(id));
+        Ok(CandidatePage {
+            ended,
+            waiting: waiting.len(),
+            next,
+        })
     }
 
     async fn decide_deletion(
@@ -2254,7 +2348,7 @@ impl StateStore for PgStateStore {
         let live = row
             .retain_until
             .is_some_and(|retain_until| rules::is_live(retain_until, clock));
-        if live {
+        if live || !self.still_renewed(&mut tx, &[content_id]).await?.is_empty() {
             tx.commit().await?;
             return Ok(Decision::Live);
         }

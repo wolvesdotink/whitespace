@@ -1,5 +1,6 @@
 import { SurfaceProvider, Text, textPostLayout, useTheme } from "@whitespace/ui";
 import { useRef } from "react";
+import { useIntl } from "react-intl";
 import { type GestureResponderEvent, Pressable, ScrollView, View } from "react-native";
 import type { PostImage } from "../images/read";
 import { PostPhoto, useWanted } from "../page/PostImages";
@@ -10,7 +11,9 @@ import type { ImageStore } from "../state/images";
  * One story in the 9:16 frame. A text story shows its caption and its
  * text in the layout a text post of its length gets. An image story shows
  * its picture filling the frame, drawn as a post's picture is, with the
- * caption above the frame. With `onStep`, a tap on the end half goes on,
+ * caption above the frame. What marks a story as advertising stands above
+ * the frame of either, so no picture lies behind it and no long text scrolls
+ * it away, and begins the frame's name. With `onStep`, a tap on the end half goes on,
  * on the start half back; the viewer's buttons do the same for a keyboard
  * and a screen reader, so the frame is no control of its own. The picture
  * is fetched only while `wanted` holds.
@@ -19,6 +22,7 @@ export function StoryFrame({
   content,
   caption,
   label,
+  paidPartnership,
   onStep,
   store,
   testID = "story",
@@ -27,12 +31,15 @@ export function StoryFrame({
   content: StoryContent;
   caption: string;
   label: string;
+  paidPartnership: boolean;
   onStep?: (step: 1 | -1) => void;
   store: ImageStore;
   testID?: string;
   wanted?: boolean;
 }) {
+  const intl = useIntl();
   const theme = useTheme();
+  const advertising = paidPartnership ? intl.formatMessage({ id: "advertising.label" }) : null;
   const width = useRef(0);
   const step = (event: GestureResponderEvent) => {
     const start = event.nativeEvent.locationX < width.current / 2;
@@ -87,11 +94,16 @@ export function StoryFrame({
   }
   return (
     <>
+      {advertising !== null && (
+        <Text variant="label" testID={`${testID}-advertising`}>
+          {advertising}
+        </Text>
+      )}
       {content.kind === "image" && captionText}
       <View style={{ flex: 1, alignItems: "center", paddingBottom: theme.space.sm }}>
         <View
           role="region"
-          aria-label={label}
+          aria-label={advertising === null ? label : `${advertising}, ${label}`}
           testID={testID}
           style={{
             height: "100%",

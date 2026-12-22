@@ -67,7 +67,10 @@ export type Module = Calls<
       hubRootKey: Uint8Array,
     ) => wasm.ViewerState);
   readonly ObjectCheck: new (contentId: Uint8Array, size: number) => wasm.ObjectCheck;
-  readonly PostDraft: new (language?: string | null) => wasm.PostDraft;
+  readonly PostDraft: new (
+    language: string | null | undefined,
+    paidPartnership: boolean,
+  ) => wasm.PostDraft;
 };
 
 declare const unixSecondsBrand: unique symbol;
@@ -367,6 +370,8 @@ export interface PostDraft {
   readonly blocks: readonly DraftBlock[];
   /** A lowercase BCP 47 tag. */
   readonly language?: string;
+  /** Whether the post carries the paid-partnership label (posts protocol section 13). */
+  readonly paidPartnership?: boolean;
 }
 
 /** Why a draft cannot be published: the code and the block at fault, from 0. */
@@ -595,7 +600,7 @@ function pixels(value: number): number {
 /** Builds the module's draft. The caller frees it. */
 function moduleDraft(module: Module, draft: PostDraft): wasm.PostDraft {
   const language = draft.language === undefined ? undefined : wellFormed(draft.language);
-  const made = new module.PostDraft(language);
+  const made = new module.PostDraft(language, draft.paidPartnership ?? false);
   try {
     for (const block of draft.blocks) {
       if (block.kind === "text") {

@@ -46,6 +46,31 @@ test("an export request opens one answer, and says why it did not", async () => 
   expect(open()).toBe("invalid_input");
 });
 
+test("the advertising label reaches a signed story, of text and of a photo", async () => {
+  const crypto = await loadCrypto();
+  const session = crypto.generateSession(f.account, f.hubRootKey);
+  const image = {
+    contentId: crypto.contentId(f.account),
+    size: 16,
+    mediaType: "image/png",
+    width: 9,
+    height: 16,
+    aspectRatio: 4 as const,
+  };
+  const manifest = session.signStoryManifest(image, new Uint8Array(32), f.now).envelope;
+  const labels = [false, true].flatMap((paidPartnership) => {
+    const options = { paidPartnership, createdAt: f.now };
+    const stories = [
+      session.signStory("Hi.", options),
+      session.signImageStory(image, manifest, options),
+    ];
+    // After the envelope's header, the version, the account, the created at
+    // and the length of no language.
+    return stories.map(({ envelope }) => envelope[42 + 1 + 16 + 8 + 1]);
+  });
+  expect(labels).toEqual([0, 0, 1, 1]);
+});
+
 test("the device store keeps a value for the next start and replaces only the one expected", async () => {
   const vault = { unlock: () => {}, forgetRootKey: () => {} };
   const { secrets, values } = deviceStore(vault);

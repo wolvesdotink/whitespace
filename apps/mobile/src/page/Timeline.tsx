@@ -58,6 +58,8 @@ export type TimelineItem =
       readonly text: string;
       /** When the post was published, already formatted. */
       readonly date: string;
+      /** What marks the post as advertising, on one its author signed as that. */
+      readonly advertising?: string;
       readonly byline?: TimelineByline;
       /** The post's own controls, such as its menu, at the end of its header. */
       readonly menu?: ReactElement;
@@ -71,6 +73,7 @@ export type TimelineItem =
       readonly kind: "post";
       readonly blocks: readonly TimelineBlock[];
       readonly date: string;
+      readonly advertising?: string;
       readonly byline?: TimelineByline;
       readonly menu?: ReactElement;
     }
@@ -193,16 +196,17 @@ const NearContext = createContext<Nearness>(new Nearness());
 const NAME_LENGTH = 80;
 
 /**
- * An entry's name for screen readers: its author and the start of its text,
- * as far as it shows them, and that a part of it cannot be shown.
+ * An entry's name for screen readers: its author, that it is advertising and
+ * the start of its text, as far as it shows them, and that a part of it
+ * cannot be shown.
  */
 function nameOf(item: TimelineItem): string | undefined {
   switch (item.kind) {
     case "text":
-      return named(item.byline?.name, item.text);
+      return named(item, item.text);
     case "post":
       return named(
-        item.byline?.name,
+        item,
         item.blocks.find((block) => block.kind === "text")?.text,
         item.blocks.find((block) => block.kind === "unsupported")?.text,
       );
@@ -214,11 +218,12 @@ function nameOf(item: TimelineItem): string | undefined {
 }
 
 function named(
-  author: string | undefined,
+  { byline, advertising }: Pick<HeaderItem, "byline" | "advertising">,
   text: string | undefined,
   missing?: string,
 ): string | undefined {
-  const parts = [author, text === undefined ? undefined : excerptOf(text, NAME_LENGTH), missing];
+  const start = text === undefined ? undefined : excerptOf(text, NAME_LENGTH);
+  const parts = [byline?.name, advertising, start, missing];
   const name = parts.filter((part) => part !== undefined && part !== "").join(", ");
   return name === "" ? undefined : name;
 }
@@ -542,12 +547,16 @@ const TimelineEntry = memo(function TimelineEntry({
   );
 });
 
-/** The author, the date and the post's own controls, above its content. */
-function PostHeader({
-  item,
-}: {
-  item: Pick<Extract<TimelineItem, { kind: "text" }>, "byline" | "date" | "menu">;
-}) {
+type HeaderItem = Pick<
+  Extract<TimelineItem, { kind: "text" }>,
+  "byline" | "advertising" | "date" | "menu"
+>;
+
+/**
+ * The author, what marks the post as advertising, the date and the post's own
+ * controls, above its content.
+ */
+function PostHeader({ item }: { item: HeaderItem }) {
   const theme = useTheme();
   return (
     <View style={{ gap: theme.space.sm }}>
@@ -561,6 +570,11 @@ function PostHeader({
         }}
       >
         <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+          {item.advertising !== undefined && (
+            <Text variant="label" testID="advertising">
+              {item.advertising}
+            </Text>
+          )}
           <Text variant="caption" tone="muted" testID="post-date">
             {item.date}
           </Text>

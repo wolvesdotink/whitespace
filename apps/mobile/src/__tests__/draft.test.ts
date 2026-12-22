@@ -73,6 +73,22 @@ describe("publishing", () => {
     expect(draft.getSnapshot().publishing).toEqual({ kind: "open", problem: null });
   });
 
+  it("signs the label with each try of a post, and starts the next post without it", async () => {
+    const { memory, draft } = setup();
+    memory.publishSteps({ kind: "refused", code: "invalid_characters", block: 0 });
+    draft.setPaidPartnership(true);
+    draft.setText("Text");
+    expect(await draft.publish(null)).toBe(false);
+    draft.setText("Text, fixed");
+    expect(await draft.publish(null)).toBe(true);
+    draft.setText("Next");
+    expect(await draft.publish(null)).toBe(true);
+    expect(memory.world.posts.get(OWN)).toMatchObject([
+      { paidPartnership: false },
+      { paidPartnership: true },
+    ]);
+  });
+
   it("sends nothing for an empty draft", async () => {
     const { memory, draft } = setup();
     draft.setText("  \n ");
