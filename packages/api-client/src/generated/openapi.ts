@@ -1153,7 +1153,9 @@ export interface paths {
          * Create an organisation.
          * @description The caller creates an organisation with a name and a description, and
          *     becomes its owner. A retry with the same `creation_key` returns the
-         *     existing organisation. An account owns at most 10 organisations.
+         *     existing organisation and compares nothing of the body: the answer
+         *     shows the stored name, so it claims nothing false. An account creates
+         *     no organisation while it owns 10 or more.
          */
         post: operations["create"];
         delete?: never;
@@ -7389,6 +7391,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The request has a body. */
             413: {
                 headers: {
@@ -7460,8 +7471,17 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `organisation_limit_reached`: the caller already owns 10 organisations. */
+            /** @description `organisation_limit_reached`: the caller already owns 10 or more organisations. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7478,7 +7498,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -7510,7 +7530,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrganisationView"];
                 };
             };
-            /** @description `malformed`: the id is not 32 lowercase hex digits, or the request has a query or a body. */
+            /** @description `malformed`: the id is not 32 lowercase hex digits. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -7530,6 +7550,15 @@ export interface operations {
             };
             /** @description `not_found`: the organisation does not exist, or the caller is not a member. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };

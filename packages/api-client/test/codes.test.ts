@@ -11,6 +11,7 @@ import {
   opsActionProblemCodes,
   opsProblemCodes,
   opsReadProblemCodes,
+  organisationProblemCodes,
   postProblemCodes,
   staffProblemCodes,
   storyProblemCodes,
@@ -45,6 +46,7 @@ test.each([
   ["moderation", "crates/modules/moderation/src/error.rs", moderationProblemCodes],
   ["ops", "bins/ws-ops/src/lib.rs", opsProblemCodes],
   ["notifications", "crates/modules/notifications/src/error.rs", notificationProblemCodes],
+  ["organisations", "crates/modules/organisations/src/error.rs", organisationProblemCodes],
 ] as const)("the %s codes are those of its module", (_, path, codes) => {
   const rust = codesOf(path);
   expect(rust.length).toBeGreaterThan(1);

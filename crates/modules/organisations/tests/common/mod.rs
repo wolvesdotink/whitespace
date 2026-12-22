@@ -2,8 +2,6 @@
 //! from `sqlx::test`, a stand-in verifier of signed requests, and
 //! requests to the routes.
 
-#![allow(dead_code, reason = "each test target uses part of these helpers")]
-
 use std::sync::Arc;
 
 use axum::Router;
@@ -12,7 +10,6 @@ use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
-use utoipa::openapi::OpenApi;
 use ws_core::{
     AppState, Caller, ModuleRegistry, Problem, RequestVerifier, UnverifiedRequest, VerifyFuture,
 };
@@ -26,11 +23,6 @@ pub fn account(seed: u8) -> AccountId {
 
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// The account id as the routes write it.
-pub fn id(account: AccountId) -> String {
-    hex(account.as_bytes())
 }
 
 /// The stand-in signature header for `account`.
@@ -224,7 +216,6 @@ impl ws_core::AccountStanding for TestStanding {
 pub struct Site {
     pub router: Router,
     pub pool: PgPool,
-    pub openapi: OpenApi,
     pub registry: Arc<ModuleRegistry>,
 }
 
@@ -243,11 +234,10 @@ impl Site {
             .with_request_verifier(TestVerifier)
             .with_account_standing(TestStanding)
             .with_account_exports(registry.account_exports());
-        let (router, openapi) = registry.router().split_for_parts();
+        let (router, _openapi) = registry.router().split_for_parts();
         Self {
             router: router.with_state(state),
             pool,
-            openapi,
             registry: Arc::new(registry),
         }
     }

@@ -51,6 +51,28 @@
 //! The tests live in `tests/`. They share the helpers in `tests/common`,
 //! which use a stand-in verifier of signed requests.
 
+// Bytes from strangers reach this crate. In code outside tests, no index,
+// slice, arithmetic, cast or call in the lists of clippy.toml may panic or
+// wrap: use get, checked_*, try_from and iterators. See docs/engineering.md,
+// "Types that refuse wrong states".
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::string_slice,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros
+    )
+)]
+
 mod error;
 mod export;
 mod routes;
@@ -64,8 +86,8 @@ use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use error::Code;
 pub use routes::{
-    BODY_LIMIT_BYTES, CreateInput, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, NO_STORE, OrganisationEntry,
-    OrganisationPage, OrganisationView,
+    CREATE_BODY_LIMIT, CreateInput, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, NO_STORE,
+    OrganisationEntry, OrganisationPage, OrganisationView,
 };
 pub use store::OWNER_LIMIT;
 
@@ -86,11 +108,18 @@ impl Module for Organisations {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "organisations and members",
-            include_str!("../migrations/0001_organisations.sql"),
-        )]
+        vec![
+            Migration::new(
+                1,
+                "organisations and members",
+                include_str!("../migrations/0001_organisations.sql"),
+            ),
+            Migration::new(
+                2,
+                "review fixes: creation keys table, cursor index",
+                include_str!("../migrations/0002_review_fixes.sql"),
+            ),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {

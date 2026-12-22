@@ -34,11 +34,13 @@ pub enum Code {
     OrganisationLimitReached,
     /// `not_found`: the organisation does not exist for this caller.
     NotFound,
+    /// `account_deleted`: the hub deleted this account.
+    AccountDeleted,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Malformed,
         Self::InvalidCursor,
         Self::InvalidLimit,
@@ -50,6 +52,7 @@ impl Code {
         Self::TooManyLineBreaks,
         Self::OrganisationLimitReached,
         Self::NotFound,
+        Self::AccountDeleted,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -66,6 +69,7 @@ impl Code {
             Self::TooManyLineBreaks => "too_many_line_breaks",
             Self::OrganisationLimitReached => "organisation_limit_reached",
             Self::NotFound => "not_found",
+            Self::AccountDeleted => "account_deleted",
         }
     }
 
@@ -83,6 +87,7 @@ impl Code {
             | Self::TooManyLineBreaks => StatusCode::BAD_REQUEST,
             Self::OrganisationLimitReached => StatusCode::CONFLICT,
             Self::NotFound => StatusCode::NOT_FOUND,
+            Self::AccountDeleted => StatusCode::GONE,
         }
     }
 }

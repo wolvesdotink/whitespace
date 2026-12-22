@@ -25,17 +25,6 @@ fn export_error(failure: Failure) -> ExportError {
 /// role.
 pub(crate) struct OrganisationsExport;
 
-/// The role name as a string, for the export.
-fn role_name(role: i16) -> &'static str {
-    match role {
-        0 => "member",
-        1 => "editor",
-        2 => "admin",
-        3 => "owner",
-        _ => "unknown",
-    }
-}
-
 async fn write(
     conn: &mut PgConnection,
     account: &AccountId,
@@ -54,11 +43,12 @@ async fn write(
             let data = json!({
                 "organisation": text::hex(&row.org_id),
                 "name": row.name,
-                "role": role_name(row.role),
+                "role": store::role_name(row.role),
             });
             sink.record("membership", &data).await?;
         }
-        if rows.len() < store::EXPORT_PAGE as usize {
+        let page_size = usize::try_from(store::EXPORT_PAGE).unwrap_or(usize::MAX);
+        if rows.len() < page_size {
             return Ok(());
         }
         after = last;

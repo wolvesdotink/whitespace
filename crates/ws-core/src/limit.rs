@@ -144,6 +144,8 @@ classes! {
     Staff = "staff",
     /// Reporting content to moderation.
     Report = "report",
+    /// Creating and later writing organisations.
+    OrganisationWrite = "organisation_write",
 }
 
 impl LimitClass {
@@ -176,7 +178,8 @@ impl LimitClass {
             | LimitClass::MediaManifest
             | LimitClass::CommentWrite
             | LimitClass::CommentHide
-            | LimitClass::Report => true,
+            | LimitClass::Report
+            | LimitClass::OrganisationWrite => true,
             LimitClass::Health
             | LimitClass::Other
             | LimitClass::Preflight

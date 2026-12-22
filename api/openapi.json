@@ -4163,6 +4163,16 @@
               }
             }
           },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "413": {
             "description": "The request has a body.",
             "content": {
@@ -4196,7 +4206,7 @@
           "organisations"
         ],
         "summary": "Create an organisation.",
-        "description": "The caller creates an organisation with a name and a description, and\nbecomes its owner. A retry with the same `creation_key` returns the\nexisting organisation. An account owns at most 10 organisations.",
+        "description": "The caller creates an organisation with a name and a description, and\nbecomes its owner. A retry with the same `creation_key` returns the\nexisting organisation and compares nothing of the body: the answer\nshows the stored name, so it claims nothing false. An account creates\nno organisation while it owns 10 or more.",
         "operationId": "create",
         "requestBody": {
           "content": {
@@ -4258,7 +4268,17 @@
             }
           },
           "409": {
-            "description": "`organisation_limit_reached`: the caller already owns 10 organisations.",
+            "description": "`organisation_limit_reached`: the caller already owns 10 or more organisations.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4278,7 +4298,7 @@
             }
           },
           "429": {
-            "description": "`rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4293,7 +4313,7 @@
             "whitespace_signature": []
           }
         ],
-        "x-whitespace-limit-class": "profile_write"
+        "x-whitespace-limit-class": "organisation_write"
       }
     },
     "/organisations/{id}": {
@@ -4327,7 +4347,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: the id is not 32 lowercase hex digits, or the request has a query or a body.",
+            "description": "`malformed`: the id is not 32 lowercase hex digits.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4348,6 +4368,16 @@
           },
           "404": {
             "description": "`not_found`: the organisation does not exist, or the caller is not a member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
             "content": {
               "application/problem+json": {
                 "schema": {

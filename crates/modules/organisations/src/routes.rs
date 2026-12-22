@@ -4,12 +4,12 @@
 //! Every route is signed. A member reads an organisation it belongs to;
 //! anyone else gets 404, the same as for an id that does not exist.
 
+use axum::Json;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
-use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
@@ -24,7 +24,7 @@ use crate::text;
 /// (up to 60 * 16 * 4 bytes), a description (up to 300 * 16 * 4 bytes)
 /// and a creation key (32 hex digits). With the keys and punctuation,
 /// 24,000 bytes is well above any valid request.
-pub const BODY_LIMIT_BYTES: usize = 24_000;
+pub const CREATE_BODY_LIMIT: usize = 24_000;
 
 /// `Cache-Control` of every answer of the module.
 pub const NO_STORE: &str = "no-store";
@@ -35,19 +35,23 @@ pub const DEFAULT_PAGE_LIMIT: u32 = 50;
 /// How many entries a page holds at most.
 pub const MAX_PAGE_LIMIT: u32 = 100;
 
-/// What every handler needs besides the app state.
-#[derive(Clone)]
-struct Shared;
+/// The largest body the read routes accept: none. A body of one byte
+/// or more gets 413 before the signature is checked.
+pub const READ_BODY_LIMIT: usize = 0;
 
 /// The routes.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
-    OpenApiRouter::default()
-        .routes(limited(LimitClass::ProfileWrite, routes!(create)))
+    let writes = OpenApiRouter::default()
+        .routes(limited(LimitClass::OrganisationWrite, routes!(create)))
+        .layer(DefaultBodyLimit::max(CREATE_BODY_LIMIT));
+    let reads = OpenApiRouter::default()
         .routes(limited(LimitClass::AccountRead, routes!(get_one)))
-        .routes(limited(LimitClass::AccountRead, routes!(list_my_organisations)))
-        .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
-        .layer(map_response(no_store))
-        .layer(Extension(Shared))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(list_my_organisations),
+        ))
+        .layer(DefaultBodyLimit::max(READ_BODY_LIMIT));
+    writes.merge(reads).layer(map_response(no_store))
 }
 
 /// The account standing of the app.
@@ -120,16 +124,6 @@ pub struct OrganisationPage {
     pub next_cursor: Option<String>,
 }
 
-fn role_name(role: i16) -> &'static str {
-    match role {
-        0 => "member",
-        1 => "editor",
-        2 => "admin",
-        3 => "owner",
-        _ => "unknown",
-    }
-}
-
 // Parsing.
 
 fn malformed(detail: &'static str) -> Failure {
@@ -165,7 +159,11 @@ fn query<'a, const N: usize>(
             .iter()
             .position(|allowed| allowed == name)
             .ok_or_else(refused)?;
-        if values[index].replace(value.as_slice()).is_some() {
+        if values
+            .get_mut(index)
+            .and_then(|slot| slot.replace(value.as_slice()))
+            .is_some()
+        {
             return Err(refused());
         }
     }
@@ -181,9 +179,11 @@ fn page_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
     if value.is_empty() || value.len() > 3 || !value.iter().all(u8::is_ascii_digit) {
         return Err(refused());
     }
-    let limit = value
-        .iter()
-        .fold(0u32, |limit, digit| limit * 10 + u32::from(digit - b'0'));
+    let limit = value.iter().fold(0u32, |limit, digit| {
+        limit
+            .saturating_mul(10)
+            .saturating_add(u32::from(digit.saturating_sub(b'0')))
+    });
     if (1..=MAX_PAGE_LIMIT).contains(&limit) {
         Ok(limit)
     } else {
@@ -191,21 +191,14 @@ fn page_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
     }
 }
 
-/// A cursor: an integer as decimal digits.
-fn decode_cursor(value: Option<&[u8]>) -> Result<Option<i64>, Failure> {
+/// An opaque cursor from the previous page.
+fn decode_cursor(value: Option<&[u8]>) -> Result<Option<(i64, [u8; 16])>, Failure> {
     let Some(value) = value else {
         return Ok(None);
     };
-    let refused = || Failure::refuse(Code::InvalidCursor, "cursor is malformed.");
-    if value.is_empty() || value.len() > 20 || !value.iter().all(u8::is_ascii_digit) {
-        return Err(refused());
-    }
-    let text = std::str::from_utf8(value).map_err(|_| refused())?;
-    let n: i64 = text.parse().map_err(|_| refused())?;
-    if n <= 0 {
-        return Err(refused());
-    }
-    Ok(Some(n))
+    store::decode_cursor(value)
+        .map(Some)
+        .ok_or_else(|| Failure::refuse(Code::InvalidCursor, "cursor is malformed."))
 }
 
 /// A request that takes no query.
@@ -219,7 +212,9 @@ fn no_query(signed: &SignedRequest) -> Result<(), Failure> {
 ///
 /// The caller creates an organisation with a name and a description, and
 /// becomes its owner. A retry with the same `creation_key` returns the
-/// existing organisation. An account owns at most 10 organisations.
+/// existing organisation and compares nothing of the body: the answer
+/// shows the stored name, so it claims nothing false. An account creates
+/// no organisation while it owns 10 or more.
 #[utoipa::path(
     post,
     path = "",
@@ -257,8 +252,14 @@ fn no_query(signed: &SignedRequest) -> Result<(), Failure> {
         ),
         (
             status = 409,
-            description = "`organisation_limit_reached`: the caller already owns 10 \
-                           organisations.",
+            description = "`organisation_limit_reached`: the caller already owns 10 or \
+                           more organisations.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted this account.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -277,22 +278,17 @@ async fn create(State(state): State<AppState>, signed: SignedRequest) -> Result<
     })?;
     let name = text::ValidName::parse(&input.name)?;
     let description = text::ValidDescription::parse(&input.description)?;
-    let client_key = text::parse_hex::<16>(input.creation_key.as_bytes()).ok_or_else(|| {
-        malformed("creation_key is 32 lowercase hex digits the client drew at random.")
-    })?;
+    let client_key: [u8; 16] =
+        text::parse_hex::<16>(input.creation_key.as_bytes()).ok_or_else(|| {
+            malformed("creation_key is 32 lowercase hex digits the client drew at random.")
+        })?;
     let caller = signed.caller().account();
-
-    // The creation key is the caller's account concatenated with the
-    // client's random bytes, so two callers cannot collide.
-    let mut creation_key = Vec::with_capacity(32);
-    creation_key.extend_from_slice(caller.as_bytes());
-    creation_key.extend_from_slice(&client_key);
 
     let created = store::create(
         state.pool(),
         standing(&state)?,
         &caller,
-        &creation_key,
+        &client_key,
         &name.0,
         &description.0,
     )
@@ -303,14 +299,15 @@ async fn create(State(state): State<AppState>, signed: SignedRequest) -> Result<
             id,
             name,
             description,
+            created_at,
         } => {
             let view = OrganisationView {
                 id: text::hex(&id),
                 name,
                 description,
-                created_at: 0,
+                created_at,
                 verified: false,
-                role: "owner".to_owned(),
+                role: store::role_name(store::ROLE_OWNER).to_owned(),
             };
             let location = HeaderValue::from_str(&format!("/organisations/{}", view.id))
                 .map_err(|_| Failure::Internal("an org id is not a header value"))?;
@@ -325,14 +322,15 @@ async fn create(State(state): State<AppState>, signed: SignedRequest) -> Result<
             id,
             name,
             description,
+            created_at,
         } => {
             let view = OrganisationView {
                 id: text::hex(&id),
                 name,
                 description,
-                created_at: 0,
+                created_at,
                 verified: false,
-                role: "owner".to_owned(),
+                role: store::role_name(store::ROLE_OWNER).to_owned(),
             };
             Ok((StatusCode::OK, Json(view)).into_response())
         }
@@ -355,8 +353,7 @@ async fn create(State(state): State<AppState>, signed: SignedRequest) -> Result<
         (status = 200, description = "The organisation, as the caller's membership sees it.", body = OrganisationView),
         (
             status = 400,
-            description = "`malformed`: the id is not 32 lowercase hex digits, or the \
-                           request has a query or a body.",
+            description = "`malformed`: the id is not 32 lowercase hex digits.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -370,6 +367,12 @@ async fn create(State(state): State<AppState>, signed: SignedRequest) -> Result<
             status = 404,
             description = "`not_found`: the organisation does not exist, or the caller \
                            is not a member.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted this account.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -402,7 +405,7 @@ async fn get_one(
         description: view.description,
         created_at: view.created_at.unix_timestamp(),
         verified: view.verified,
-        role: role_name(view.role).to_owned(),
+        role: store::role_name(view.role).to_owned(),
     }))
 }
 
@@ -436,6 +439,12 @@ async fn get_one(
             content_type = "application/problem+json",
         ),
         (
+            status = 410,
+            description = "`account_deleted`: the hub deleted this account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 413,
             description = "The request has a body.",
             body = Problem,
@@ -459,9 +468,9 @@ async fn list_my_organisations(
             .map(|m| OrganisationEntry {
                 id: text::hex(&m.org_id),
                 name: m.name.clone(),
-                role: role_name(m.role).to_owned(),
+                role: store::role_name(m.role).to_owned(),
             })
             .collect(),
-        next_cursor: page.next.map(|n| n.to_string()),
+        next_cursor: page.next,
     }))
 }
