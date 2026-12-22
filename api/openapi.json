@@ -2067,7 +2067,7 @@
           "identity"
         ],
         "summary": "Create an account with its first device certificate.",
-        "description": "The second step after `POST /identity/reservations`. The hub verifies\nthe certificate with the reserved root key, as section 8 of the identity\nprotocol says, and refuses it if the device key is certified for another\naccount or revoked. Then it records the account, its root key and the\ncertificate in one transaction, and closes the reservation.\n\nSigned by the device key that the certificate certifies, with the\nreserved account id in the signature, as section 10.8 of the identity\nprotocol says. The certificate proves that the caller holds the root\nkey, and the request signature that it holds the device key. So no one\ncan certify a device key they saw in flight for their own account.\n\nA retry signs again with a new nonce and sends the same certificate. If\nthe account was created with exactly that certificate, the hub accepts\nthe request like any other request of the device key and answers 200.\nBoth answers acknowledge the creation and name nothing the request did\nnot carry. The account's keys come from\n`GET /identity/accounts/{account}/keys`.",
+        "description": "The second step after `POST /identity/reservations`. The hub verifies\nthe certificate with the reserved root key, as section 8 of the identity\nprotocol says, and refuses it if the device key is certified for another\naccount or revoked. Then it records the account, its root key and the\ncertificate in one transaction, and closes the reservation.\n\nA hub that publishes terms creates an account only for a person who\naccepted a text of them that it serves now, and records that text, the\nage and this signed request with the account. Its refusal is final: it\ncloses the reservation, so no copy of the request creates the account.\n\nSigned by the device key that the certificate certifies, with the\nreserved account id in the signature, as section 10.8 of the identity\nprotocol says. The certificate proves that the caller holds the root\nkey, and the request signature that it holds the device key. So no one\ncan certify a device key they saw in flight for their own account.\n\nA retry signs again with a new nonce and sends the same certificate. If\nthe account was created with exactly that certificate, the hub accepts\nthe request like any other request of the device key and answers 200,\nalso when the terms changed since. Both answers acknowledge the creation\nand name nothing the request did not carry. The account's keys come from\n`GET /identity/accounts/{account}/keys`.",
         "operationId": "create_account",
         "requestBody": {
           "content": {
@@ -2141,7 +2141,7 @@
             }
           },
           "409": {
-            "description": "`key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate, or the root key has another account.",
+            "description": "`key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate, or the root key has another account. `terms_not_current`: the request accepts no text of the terms that the hub serves now, and the reservation is closed.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3194,7 +3194,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The text. `Cache-Control: public, max-age=300`.",
+            "description": "The text. `Cache-Control: public, max-age=300`, and `no-cache` for the terms.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5465,13 +5465,13 @@
           "moderation"
         ],
         "summary": "The open cases. Requires `moderate`.",
-        "description": "Cases with a report that says `illegal` come first, because a notice\nof illegal content must be handled in a timely way, then the others;\nwithin each group, oldest first. Pass `cursor` from the last page for\nthe next.",
+        "description": "Cases with a report of child sexual abuse, of violence or a threat, or\nof self-harm come first, because a person's life or safety may depend on\nit. Within these and within the others, those with a report that says\n`illegal` come first, because a notice of illegal content must be handled\nin a timely way, then the rest, oldest first. Pass `next_cursor` as\n`cursor` for the next page, or `after_urgent` for the first page after\nthe urgent cases.",
         "operationId": "list_cases",
         "parameters": [
           {
             "name": "cursor",
             "in": "query",
-            "description": "The `next_cursor` of the page before.",
+            "description": "The `next_cursor` or the `after_urgent` of a page.",
             "required": false,
             "schema": {
               "type": "string"
@@ -5544,7 +5544,7 @@
           "moderation"
         ],
         "summary": "One case with its reports. Requires `moderate`.",
-        "description": "Each report shows its category, ground, explanation and the time the\nhub received it, and for an `illegal` report the name and email address\nthe reporter gave. No report names the reporter's account. The case\nnames the content; the routes below this one read it. Every read writes an entry `case_read` to the staff log.",
+        "description": "Each report shows its category, ground, explanation and the time the\nhub received it, and for an `illegal` report the name and email address\nthe reporter gave. No report names the reporter's account. The case\nnames the content; the routes below this one read it. Every read\nwrites an entry `case_read` to the staff log, and the answer says who\nelse read the case lately.",
         "operationId": "get_case",
         "parameters": [
           {
@@ -15613,15 +15613,24 @@
         "type": "object",
         "description": "A page of the queue.",
         "required": [
-          "cases"
+          "cases",
+          "open_count",
+          "urgent_count"
         ],
         "properties": {
+          "after_urgent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the first page after the urgent cases, or null while\nthere are none. Treat it as opaque."
+          },
           "cases": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CaseSummary"
             },
-            "description": "Open cases, those with an `illegal` report first, then oldest\nfirst. At most 50."
+            "description": "Open cases, those with a report in an urgent category first; within\nthese and within the others, those with an `illegal` report first,\nthen oldest first. At most 50."
           },
           "next_cursor": {
             "type": [
@@ -15629,6 +15638,16 @@
               "null"
             ],
             "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          },
+          "open_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many cases are open, on every page of the queue together."
+          },
+          "urgent_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them have a report in an urgent category."
           }
         }
       },
@@ -15861,12 +15880,20 @@
           "started_by",
           "opened_at",
           "report_count",
+          "categories",
           "illegal"
         ],
         "properties": {
           "case_id": {
             "type": "string",
             "description": "The case id, 32 lowercase hex digits."
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportCategory"
+            },
+            "description": "The categories the reports name, each once, the urgent ones first:\nwhat the reporters chose, not a finding. Empty for an appeal case."
           },
           "content": {
             "$ref": "#/components/schemas/ContentRef",
@@ -15935,6 +15962,17 @@
             "type": "integer",
             "format": "int64",
             "description": "When the case opened, in seconds since the Unix epoch."
+          },
+          "read_by_other": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OtherRead",
+                "description": "The other member of staff who read the case last, if in the last 30\nminutes and, for a closed case, since its decision, otherwise null.\nNothing is locked: both can decide it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reports": {
             "type": "array",
@@ -18274,6 +18312,17 @@
           "certificate": {
             "type": "string",
             "description": "The device certificate envelope, signed by the root key given in\nthe reservation, in base64url without padding."
+          },
+          "terms": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TermsAcceptance",
+                "description": "What the person agreed to. Required by a hub that publishes terms,\nand left out for one that publishes none."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -19213,6 +19262,25 @@
             ],
             "description": "The website, an https origin, or null. Proved only when `verified`.",
             "example": "https://example.org"
+          }
+        }
+      },
+      "OtherRead": {
+        "type": "object",
+        "description": "A read of a case by another member of staff, from the staff log.",
+        "required": [
+          "staff",
+          "read_at"
+        ],
+        "properties": {
+          "read_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When they read the case, in seconds since the Unix epoch."
+          },
+          "staff": {
+            "type": "string",
+            "description": "Their staff id, 32 lowercase hex digits."
           }
         }
       },
@@ -21432,6 +21500,27 @@
           },
           "state": {
             "$ref": "#/components/schemas/SupportState"
+          }
+        }
+      },
+      "TermsAcceptance": {
+        "type": "object",
+        "description": "What the person who creates an account agreed to.",
+        "required": [
+          "version",
+          "minimum_age"
+        ],
+        "properties": {
+          "minimum_age": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The age, in years, that the person confirmed to have reached.",
+            "example": 16,
+            "minimum": 0
+          },
+          "version": {
+            "type": "string",
+            "description": "The SHA-256 of the whole body of the hub's answer to\n`GET /legal/terms/{language}` that the person was shown, 64 lowercase\nhex digits. The app computes it from that answer."
           }
         }
       },

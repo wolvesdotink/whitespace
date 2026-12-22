@@ -37,7 +37,9 @@
 //! comment back with the reason `mockery`. Without it comments wait, as on
 //! a hub without a reviewer; another value refuses to start.
 //! `WS_API_LEGAL_TEXTS_DIR` names the operator's legal texts, as for
-//! `ws-api`. Without it the hub publishes none.
+//! `ws-api`. Without it, or with `none`, the hub publishes none.
+//! `WS_WEB_PUSH_KEY` and `WS_WEB_PUSH_CONTACT` turn web push on, as for
+//! `ws-api`. A push goes out only with `--handlers`.
 //! `WS_STAFF_FIRST_OWNER_KEY` is the staff key of the first owner, as for
 //! `ws-api`: the hub enrols it in its fresh database before it serves and
 //! prints the owner's staff id in `first_owner`, where `ws-api` logs it.
@@ -456,9 +458,10 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     };
     let vars = ws_app::config::Vars::from_process();
     let state = match ws_api::legal::LegalTexts::from_vars(&vars)? {
-        Some(texts) => state.with_extension(texts),
+        Some(texts) => texts.publish(state),
         None => state,
     };
+    let state = ws_app::config::PushSenders::from_vars(&vars)?.install(state);
     let review_state = state.clone();
     // Every client of the tests comes from 127.0.0.1, so the budgets are
     // off but for the `WS_API_RATE_LIMIT_<CLASS>` settings a test passes.

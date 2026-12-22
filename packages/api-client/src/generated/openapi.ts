@@ -556,6 +556,11 @@ export interface paths {
          *     account or revoked. Then it records the account, its root key and the
          *     certificate in one transaction, and closes the reservation.
          *
+         *     A hub that publishes terms creates an account only for a person who
+         *     accepted a text of them that it serves now, and records that text, the
+         *     age and this signed request with the account. Its refusal is final: it
+         *     closes the reservation, so no copy of the request creates the account.
+         *
          *     Signed by the device key that the certificate certifies, with the
          *     reserved account id in the signature, as section 10.8 of the identity
          *     protocol says. The certificate proves that the caller holds the root
@@ -564,9 +569,9 @@ export interface paths {
          *
          *     A retry signs again with a new nonce and sends the same certificate. If
          *     the account was created with exactly that certificate, the hub accepts
-         *     the request like any other request of the device key and answers 200.
-         *     Both answers acknowledge the creation and name nothing the request did
-         *     not carry. The account's keys come from
+         *     the request like any other request of the device key and answers 200,
+         *     also when the terms changed since. Both answers acknowledge the creation
+         *     and name nothing the request did not carry. The account's keys come from
          *     `GET /identity/accounts/{account}/keys`.
          */
         post: operations["create_account"];
@@ -1393,10 +1398,13 @@ export interface paths {
         };
         /**
          * The open cases. Requires `moderate`.
-         * @description Cases with a report that says `illegal` come first, because a notice
-         *     of illegal content must be handled in a timely way, then the others;
-         *     within each group, oldest first. Pass `cursor` from the last page for
-         *     the next.
+         * @description Cases with a report of child sexual abuse, of violence or a threat, or
+         *     of self-harm come first, because a person's life or safety may depend on
+         *     it. Within these and within the others, those with a report that says
+         *     `illegal` come first, because a notice of illegal content must be handled
+         *     in a timely way, then the rest, oldest first. Pass `next_cursor` as
+         *     `cursor` for the next page, or `after_urgent` for the first page after
+         *     the urgent cases.
          */
         get: operations["list_cases"];
         put?: never;
@@ -1419,7 +1427,9 @@ export interface paths {
          * @description Each report shows its category, ground, explanation and the time the
          *     hub received it, and for an `illegal` report the name and email address
          *     the reporter gave. No report names the reporter's account. The case
-         *     names the content; the routes below this one read it. Every read writes an entry `case_read` to the staff log.
+         *     names the content; the routes below this one read it. Every read
+         *     writes an entry `case_read` to the staff log, and the answer says who
+         *     else read the case lately.
          */
         get: operations["get_case"];
         put?: never;
@@ -3600,8 +3610,14 @@ export interface components {
         /** @description A page of the queue. */
         CaseList: {
             /**
-             * @description Open cases, those with an `illegal` report first, then oldest
-             *     first. At most 50.
+             * @description The cursor of the first page after the urgent cases, or null while
+             *     there are none. Treat it as opaque.
+             */
+            after_urgent?: string | null;
+            /**
+             * @description Open cases, those with a report in an urgent category first; within
+             *     these and within the others, those with an `illegal` report first,
+             *     then oldest first. At most 50.
              */
             cases: components["schemas"]["CaseSummary"][];
             /**
@@ -3609,6 +3625,16 @@ export interface components {
              *     opaque.
              */
             next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many cases are open, on every page of the queue together.
+             */
+            open_count: number;
+            /**
+             * Format: int64
+             * @description How many of them have a report in an urgent category.
+             */
+            urgent_count: number;
         };
         /**
          * @description The post a case is about, as the hub holds it now. The hub does not vouch
@@ -3723,6 +3749,11 @@ export interface components {
         CaseSummary: {
             /** @description The case id, 32 lowercase hex digits. */
             case_id: string;
+            /**
+             * @description The categories the reports name, each once, the urgent ones first:
+             *     what the reporters chose, not a finding. Empty for an appeal case.
+             */
+            categories: components["schemas"]["ReportCategory"][];
             /** @description What the case names. */
             content: components["schemas"]["ContentRef"];
             /** @description Whether a report of the case says `illegal`. */
@@ -3755,6 +3786,7 @@ export interface components {
              * @description When the case opened, in seconds since the Unix epoch.
              */
             opened_at: number;
+            read_by_other?: components["schemas"]["OtherRead"] | null;
             /** @description The reports, oldest first. Empty for an appeal case. */
             reports: components["schemas"]["ReportView"][];
             /** @description What started the case: `report` or `appeal`. */
@@ -5078,6 +5110,7 @@ export interface components {
              *     the reservation, in base64url without padding.
              */
             certificate: string;
+            terms?: components["schemas"]["TermsAcceptance"] | null;
         };
         /** @description An account deletion. */
         NewAccountDeletion: {
@@ -5628,6 +5661,16 @@ export interface components {
              * @example https://example.org
              */
             website?: string | null;
+        };
+        /** @description A read of a case by another member of staff, from the staff log. */
+        OtherRead: {
+            /**
+             * Format: int64
+             * @description When they read the case, in seconds since the Unix epoch.
+             */
+            read_at: number;
+            /** @description Their staff id, 32 lowercase hex digits. */
+            staff: string;
         };
         /**
          * @description What a moderator decided of the content. Suspending the author is a
@@ -6899,6 +6942,21 @@ export interface components {
              */
             paid_at?: number | null;
             state: components["schemas"]["SupportState"];
+        };
+        /** @description What the person who creates an account agreed to. */
+        TermsAcceptance: {
+            /**
+             * Format: int32
+             * @description The age, in years, that the person confirmed to have reached.
+             * @example 16
+             */
+            minimum_age: number;
+            /**
+             * @description The SHA-256 of the whole body of the hub's answer to
+             *     `GET /legal/terms/{language}` that the person was shown, 64 lowercase
+             *     hex digits. The app computes it from that answer.
+             */
+            version: string;
         };
         /**
          * @description The caller's usage on one UTC day. Amounts are whole numbers in
@@ -8647,7 +8705,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate, or the root key has another account. */
+            /** @description `key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate, or the root key has another account. `terms_not_current`: the request accepts no text of the terms that the hub serves now, and the reservation is closed. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9463,7 +9521,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The text. `Cache-Control: public, max-age=300`. */
+            /** @description The text. `Cache-Control: public, max-age=300`, and `no-cache` for the terms. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11248,7 +11306,7 @@ export interface operations {
     list_cases: {
         parameters: {
             query?: {
-                /** @description The `next_cursor` of the page before. */
+                /** @description The `next_cursor` or the `after_urgent` of a page. */
                 cursor?: string;
             };
             header?: never;

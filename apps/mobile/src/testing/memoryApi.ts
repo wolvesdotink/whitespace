@@ -17,8 +17,10 @@ import {
   type SignedStory,
   unixSecondsFromMillis,
 } from "@whitespace/crypto";
+import { type Device, storedDismissed } from "../devices/devices";
 import type { ImageRead, PostImage } from "../images/read";
 import { storedSeen } from "../notifications/seen";
+import { NO_PUSH, storedPushChoice } from "../push/push";
 import { subjectOf } from "../reports/reports";
 import { type ExportSummary, exportFileName } from "../session/accountExport";
 import {
@@ -186,6 +188,8 @@ export type World = {
   reports: OwnReport[];
   /** The own account's notifications, newest first. */
   notifications: Notification[];
+  /** The devices of the own account, as the app orders them. */
+  devices: Device[];
   /** Every organisation on the hub, by id; the own account sees those it is a member of. */
   organisations: Map<string, StoredOrganisation>;
   /** Every project, in the same way. */
@@ -279,6 +283,8 @@ export function memoryApi(
   const pageSize = options.pageSize ?? 20;
   const opened = storedOpened(options.storage ?? memoryStorage());
   const seen = storedSeen(options.storage ?? memoryStorage());
+  const dismissed = storedDismissed(options.storage ?? memoryStorage());
+  const pushChoice = storedPushChoice(options.storage ?? memoryStorage());
   const state: World = {
     profiles: world.profiles ?? new Map(),
     posts: world.posts ?? new Map(),
@@ -299,6 +305,7 @@ export function memoryApi(
     withheldComments: world.withheldComments ?? new Map(),
     reports: world.reports ?? [],
     notifications: world.notifications ?? [],
+    devices: world.devices ?? [],
     organisations: world.organisations ?? new Map(),
     projects: world.projects ?? new Map(),
   };
@@ -332,7 +339,7 @@ export function memoryApi(
   /** Every post the client core took, as it took it. */
   const prepared_: { blocks: PendingPost["blocks"]; language: string | null }[] = [];
   /** The bytes of every upload, retries included, in order. */
-  const uploaded: { contentId: string; bytes: Uint8Array | Blob }[] = [];
+  const uploaded: { contentId: string; bytes: Uint8Array | Pick<Blob, "arrayBuffer"> }[] = [];
   /** The originals whose manifests an abandon deleted. */
   const released_: string[] = [];
   let readers: Readers = "everybody";
@@ -1089,6 +1096,17 @@ export function memoryApi(
     pendingStore: () => new MemoryPendingStore(),
     openedStorage: () => opened.of(OWN),
     seenStorage: () => seen.of(OWN),
+    readDevices: async () => {
+      requests.push("GET /identity/accounts/{account}/keys");
+      return { ok: true, value: [...state.devices] };
+    },
+    dismissedStorage: () => dismissed.of(OWN),
+    // A hub that sends no push. The push tests bring their own.
+    readPush: async () => ({ ok: true, value: { kinds: [] } }),
+    registerPush: async () => ({ ok: true, value: false }),
+    removePush: async () => ({ ok: true, value: null }),
+    pushChoice: () => pushChoice.of(OWN),
+    push: NO_PUSH,
     ...(options.photos !== undefined && { photos: options.photos }),
     deletePost: async (postId) => {
       requests.push(`DELETE /posts/${postId}`);

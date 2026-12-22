@@ -392,7 +392,7 @@ export const test = base.extend<object, { admin: Admin }>({
             const sent = await reporter.client.post("/moderation/reports", {
               body: {
                 account: accountText,
-                category: "harassment",
+                category: "violence_or_threat",
                 ground: "guideline",
                 explanation: "The profile mocks my name.",
               },

@@ -29,9 +29,8 @@ export function memoryPhotos() {
   const failing = new Set<Blob>();
   let copies = 0;
 
-  const encode: PhotoEncoder = async (source, mediaType, crop) => {
-    const bytes = new Uint8Array(await source.arrayBuffer());
-    if ([...failing].some((blob) => blob.size === source.size)) return null;
+  const encode: PhotoEncoder = async (bytes, mediaType, crop) => {
+    if ([...failing].some((blob) => blob.size === bytes.length)) return null;
     const size = headerSize(bytes, mediaType);
     if (size === null) return null;
     const plan = crop(size.width, size.height);
