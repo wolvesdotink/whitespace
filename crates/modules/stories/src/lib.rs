@@ -1,25 +1,28 @@
-//! The stories module: publishing text stories, serving an account's live
-//! stories until each ends, and deleting them, in the Postgres schema
-//! `stories`.
+//! The stories module: publishing text and image stories, serving an
+//! account's live stories until each ends, and deleting them, in the
+//! Postgres schema `stories`.
 //!
 //! A story is the signed envelope of section 7 of
-//! `docs/protocol/stories.md`. The hub publishes a text story by section
-//! 10, with its own clock as now and as the publication time P, signs the
+//! `docs/protocol/stories.md`. The hub publishes a story by section 10,
+//! with its own clock as now and as the publication time P, signs the
 //! publication record of the posts protocol with P through the
 //! [`ws_core::HubRecordSigner`], and serves both exactly as stored until
-//! the story ends at P plus 86400 seconds. From then on no route but the
-//! owner's own export serves the story or its record, whatever the
-//! worker's task has done; the task removes ended rows. Image stories are refused: they need the media
-//! manifest and the media gate, a later change.
+//! the story ends at P plus 86400 seconds. For an image story the
+//! manifest must already be published through the media module, and the
+//! hub serves it with the manifest, display hints and delisted objects,
+//! as the posts module does for a post with images. From then on no route
+//! but the owner's own export serves the story or its record, whatever
+//! the worker's task has done; the task removes ended rows.
 //!
 //! The module reads key standings and the hub clock through
 //! [`ws_core::KeyDirectory`], account standings through
 //! [`ws_core::AccountStanding`], whom an account follows through
-//! [`ws_core::FollowGraph`], and the signed directory answers it serves
-//! through [`ws_core::HubDirectory`]. It depends on no other module
-//! crate, reads no other module's tables, publishes no events and keeps
-//! nothing about who read a story. The README holds the routes, the
-//! refusals and the decisions; `src/store.rs` the locks.
+//! [`ws_core::FollowGraph`], the signed directory answers it serves
+//! through [`ws_core::HubDirectory`], and the media manifests through
+//! [`ws_core::ManifestRecords`]. It depends on no other module crate,
+//! reads no other module's tables, publishes no events and keeps nothing
+//! about who read a story. The README holds the routes, the refusals and
+//! the decisions; `src/store.rs` the locks.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -58,8 +61,8 @@ use ws_core::{
 };
 
 pub use routes::{
-    BODY_LIMIT_BYTES, FollowedStories, FollowedStory, NewStory, StoryDirectory, StoryOrder,
-    StoryPage, StoryPublished, StoryView,
+    BODY_LIMIT_BYTES, DisplayHints, FollowedStories, FollowedStory, NewStory, StoryDirectory,
+    StoryOrder, StoryPage, StoryPublished, StoryView,
 };
 pub use store::{MAX_FOLLOWED_WITH_STORIES, MAX_LIVE_STORIES};
 
@@ -85,11 +88,14 @@ impl Module for Stories {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "stories",
-            include_str!("../migrations/0001_stories.sql"),
-        )]
+        vec![
+            Migration::new(1, "stories", include_str!("../migrations/0001_stories.sql")),
+            Migration::new(
+                2,
+                "stories",
+                include_str!("../migrations/0002_manifest.sql"),
+            ),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {

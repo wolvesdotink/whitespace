@@ -1,24 +1,26 @@
 //! The module's records: each story the hub published, until it ends.
 //! Every query of the schema `stories` lives here. Another module's
 //! records are read only through the [`KeyDirectory`], the
-//! [`HubDirectory`], the [`AccountStanding`] and the [`FollowGraph`] of
-//! `ws-core`, on the same connection.
+//! [`HubDirectory`], the [`AccountStanding`], the [`FollowGraph`] and
+//! the [`ManifestRecords`] of `ws-core`, on the same connection.
 //!
 //! # Locks
 //!
 //! A publication takes, in this order: the advisory lock of its story id,
 //! the directory module's configuration row shared
-//! ([`HubDirectory::check_configuration`]), the shared lock on the story's
-//! signing key ([`KeyDirectory::lock_device_key`]), then the hub clock row
+//! ([`HubDirectory::check_configuration`]), for an image story the
+//! manifest's lock shared ([`ManifestRecords::lock_manifest`]), the
+//! shared lock on the story's signing key
+//! ([`KeyDirectory::lock_device_key`]), then the hub clock row
 //! ([`KeyDirectory::hub_clock`]), and writes only its own new row after
 //! it. A deletion takes the story id lock, then the account's standing
 //! shared. The removal of ended stories takes the clock row, then the rows
 //! it deletes, and the erasure of an account only the rows it deletes.
 //! That is the one order of the posts module's transactions and of the
-//! identity module's (story id locks, configuration row, account rows,
-//! device key rows, clock row, then this module's rows), and no
-//! transaction that holds one of this module's rows waits for the clock
-//! row. So no two transactions wait for each other in a cycle.
+//! identity module's (story id locks, configuration row, manifest locks,
+//! account rows, device key rows, clock row, then this module's rows),
+//! and no transaction that holds one of this module's rows waits for the
+//! clock row. So no two transactions wait for each other in a cycle.
 //!
 //! The receipt time and the publication time of a story are one reading
 //! of the hub clock, taken while the signing key's shared lock is held. A
@@ -37,14 +39,16 @@ use std::collections::{HashMap, HashSet};
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, DeviceKeyRecord, FollowGraph, HubDirectory, HubRecordSigner, KeyDirectory,
-    Standing,
+    AccountStanding, DeviceKeyRecord, FollowGraph, HubDirectory, HubRecordSigner, ImageHints,
+    KeyDirectory, ManifestReceipt, ManifestRecords, Standing,
 };
 use ws_crypto::VerifyingKey;
-use ws_protocol::limits::STORY_LIFETIME_SECS;
-use ws_protocol::post::{DirectoryAnswers, KeyStatus, Publication, Receipts, SignedPublication};
+use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, STORY_LIFETIME_SECS};
+use ws_protocol::post::{
+    AspectRatio, DirectoryAnswers, KeyStatus, Publication, Receipts, SignedPublication,
+};
 use ws_protocol::story::SignedStory;
-use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
+use ws_protocol::{AccountId, ContentId, KeyId, ObjectRole, UnixTime, VerifiedManifest};
 
 use crate::error::{Code, Failure};
 
@@ -81,6 +85,11 @@ pub(crate) struct Served {
     pub(crate) published_at: UnixTime,
     pub(crate) signer_key_id: KeyId,
     pub(crate) media_key_id: KeyId,
+    /// For an image story: the manifest envelope, the display hints of its
+    /// original, and the content ids of its delisted objects.
+    pub(crate) manifest: Option<Vec<u8>>,
+    pub(crate) hints: Vec<(ContentId, ImageHints)>,
+    pub(crate) delisted: Vec<ContentId>,
 }
 
 fn time_to_db(at: UnixTime) -> Result<i64, Failure> {
@@ -123,21 +132,56 @@ async fn lock_story(conn: &mut PgConnection, story_id: &ContentId) -> Result<(),
     Ok(())
 }
 
-/// Step 1 and 3 of section 10 of the stories protocol for a text story,
-/// with the request's `account`, the hub's record `standing` of the
-/// signing key, the receipt and publication time `published_at` and the
-/// hub clock `now`.
+/// The manifest that an image story names, looked up through
+/// [`ManifestRecords`], or `None` for a text story. The manifest must
+/// be the caller's, published, not deleted, with an expiry time, and
+/// fresh enough for the story.
+#[derive(Debug)]
+pub(crate) enum StoryMedia {
+    /// A text story: no manifest.
+    None,
+    /// An image story with a published manifest.
+    Image {
+        receipt: Box<ManifestReceipt>,
+        envelope: Vec<u8>,
+        manifest_id: ContentId,
+        standing: Option<DeviceKeyRecord>,
+    },
+}
+
+/// What [`check`] found when the story verifies.
+struct Checked {
+    manifest: Option<VerifiedManifest>,
+    image: Option<ws_protocol::post::ImageBlock>,
+}
+
+/// Steps 1 and 3 of section 10 of the stories protocol, with the
+/// request's `account`, the hub's record `standing` of the signing key,
+/// the receipt and publication time `published_at` and the hub clock
+/// `now`. For an image story, `media` carries the manifest receipt and
+/// its signing key's standing.
 fn check(
     signed: &SignedStory,
     standing: Option<&DeviceKeyRecord>,
+    media: &StoryMedia,
     account: AccountId,
     published_at: UnixTime,
     now: UnixTime,
-) -> Result<(), Failure> {
+) -> Result<Checked, Failure> {
     let key = standing
         .map(|record| VerifyingKey::from_bytes(&record.key))
         .transpose()
         .map_err(|_| Failure::Internal("a recorded device key does not parse"))?;
+    let manifest_key = match media {
+        StoryMedia::Image {
+            standing: Some(record),
+            ..
+        } => Some(
+            VerifyingKey::from_bytes(&record.key)
+                .map_err(|_| Failure::Internal("a recorded device key does not parse"))?,
+        ),
+        _ => None,
+    };
     let mut directory = DirectoryAnswers::from_hub_records();
     if let (Some(record), Some(key)) = (standing, &key) {
         let status = record
@@ -145,28 +189,97 @@ fn check(
             .map_or(KeyStatus::Active, KeyStatus::RevokedAt);
         directory = directory.with_device_key(key, record.account, status);
     }
-    let (story, _) = signed
+    if let (
+        StoryMedia::Image {
+            standing: Some(record),
+            ..
+        },
+        Some(manifest_key),
+    ) = (media, &manifest_key)
+    {
+        let status = record
+            .revoked_at
+            .map_or(KeyStatus::Active, KeyStatus::RevokedAt);
+        directory = directory.with_device_key(manifest_key, record.account, status);
+    }
+    let (manifest_envelope, receipts) = match media {
+        StoryMedia::None => (None, Receipts::new(published_at, None)),
+        StoryMedia::Image {
+            receipt,
+            envelope,
+            manifest_id,
+            ..
+        } => (
+            Some(envelope.as_slice()),
+            Receipts::new(published_at, Some((*manifest_id, receipt.received_at))),
+        ),
+    };
+    let (story, manifest) = signed
         .verify_for_publication(
             &directory,
             account,
-            Receipts::new(published_at, None),
+            receipts,
             published_at,
-            None,
+            manifest_envelope,
             now,
         )
         .map_err(Failure::protocol)?;
     story
         .contents()
         .check_publishable()
-        .map_err(Failure::publish)
+        .map_err(Failure::publish)?;
+    let image = match story.contents().content() {
+        ws_protocol::story::StoryContent::Image { image, .. } => Some(image.clone()),
+        ws_protocol::story::StoryContent::Text(_) => None,
+    };
+    Ok(Checked { manifest, image })
 }
 
-/// Publishes the text story `signed` for `account`, the account of the
-/// signed request, or returns the record of an earlier publication of the
-/// same story id while the story is live. Section 10 of the stories
-/// protocol: the checks with the hub clock as now and P, the receipt and
-/// publication time, the same reading; then the record, signed with the
-/// hub media key, stored with the story in the same transaction.
+/// Section 10, step 4: the original's pixel size matches 9:16, and the
+/// manifest lists no other original.
+fn check_image(
+    image: &ws_protocol::post::ImageBlock,
+    manifest: &VerifiedManifest,
+    hints: &[(ContentId, ImageHints)],
+) -> Result<(), Failure> {
+    let size = hints
+        .iter()
+        .find(|(id, _)| *id == image.original())
+        .map(|(_, h)| h)
+        .ok_or(Failure::Internal("no hints for the image story's original"))?;
+    if !AspectRatio::Portrait9x16.matches(size.width, size.height) {
+        return Err(Failure::refuse(
+            Code::AspectMismatch,
+            "The image's pixel size does not match 9:16.",
+        ));
+    }
+    let originals: Vec<ContentId> = manifest
+        .contents()
+        .objects()
+        .iter()
+        .filter(|entry| entry.role() == ObjectRole::Original)
+        .map(|entry| entry.id())
+        .collect();
+    if originals.len() != 1 || originals.first() != Some(&image.original()) {
+        return Err(Failure::refuse(
+            Code::UnusedMedia,
+            "The manifest lists an original the story does not show.",
+        ));
+    }
+    Ok(())
+}
+
+/// Publishes a story for `account`, the account of the signed request,
+/// or returns the record of an earlier publication of the same story id
+/// while the story is live. Section 10 of the stories protocol: the
+/// checks with the hub clock as now and P, the receipt and publication
+/// time, the same reading; then the record, signed with the hub media
+/// key, stored with the story in the same transaction.
+///
+/// For an image story the manifest must already be published through the
+/// media module's publish gate. The hub looks it up through
+/// `manifest_records` and checks that it belongs to the caller, has an
+/// expiry time, and is fresh enough.
 ///
 /// A retry is checked with the P it was published at, and refused with
 /// `expired` once the story has ended. A deleted story id is refused with
@@ -178,13 +291,49 @@ pub(crate) async fn publish(
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     media_key: &dyn HubRecordSigner,
+    manifest_records: Option<&dyn ManifestRecords>,
     account: AccountId,
     signed: &SignedStory,
 ) -> Result<Outcome, Failure> {
     let story_id = signed.content_id();
+    let manifest_id = signed.unverified_manifest().ok().flatten();
     let mut tx = begin(pool).await?;
     lock_story(&mut tx, &story_id).await?;
     hub.check_configuration(&mut tx).await?;
+
+    // For an image story, lock and read the manifest before the keys.
+    let media = match manifest_id {
+        None => StoryMedia::None,
+        Some(manifest_id) => {
+            let records =
+                manifest_records.ok_or(Failure::Internal("the app has no manifest records"))?;
+            let receipt = records.lock_manifest(&mut tx, &manifest_id).await?;
+            match receipt {
+                Some(receipt) if !receipt.is_deleted() => {
+                    let envelope = receipt
+                        .envelope
+                        .clone()
+                        .ok_or(Failure::Internal("a live manifest without an envelope"))?;
+                    // The manifest's signing key standing, for the
+                    // verification that check_media in ws-protocol runs.
+                    let manifest_standing = directory
+                        .lock_device_key(&mut tx, &receipt.signer)
+                        .await?
+                        .filter(|_| hub.certified_hub_keys(&[receipt.signer]).is_empty());
+                    StoryMedia::Image {
+                        receipt: Box::new(receipt),
+                        envelope,
+                        manifest_id,
+                        standing: manifest_standing,
+                    }
+                }
+                _ => {
+                    return Err(Failure::protocol(ws_protocol::Error::ManifestMismatch));
+                }
+            }
+        }
+    };
+
     let earlier: Option<(bool, i64, Option<Vec<u8>>)> = sqlx::query_as(
         "SELECT deleted, published_at, record FROM stories.stories WHERE story_id = $1",
     )
@@ -192,36 +341,88 @@ pub(crate) async fn publish(
     .fetch_optional(&mut *tx)
     .await?;
     let signer = signed.signer_key_id();
-    // A device key that a retained hub key certificate also names is left
-    // out by a verifier (section 10.3 of docs/protocol/directory.md, step
-    // 5), so the hub treats it as a key it has no record of.
     let standing = directory
         .lock_device_key(&mut tx, &signer)
         .await?
         .filter(|_| hub.certified_hub_keys(&[signer]).is_empty());
     let now = directory.hub_clock(&mut tx).await?;
+
+    // For an image story, the manifest's created at must lie after P
+    // minus 300 seconds, so the manifest outlives the story.
+    if let StoryMedia::Image { ref receipt, .. } = media {
+        let p = match &earlier {
+            Some((_, at, _)) => time_from_db(*at)?,
+            None => now,
+        };
+        if receipt.expires_at.is_none() {
+            return Err(Failure::refuse(
+                Code::LastingManifest,
+                "An image story needs a manifest with an expiry time.",
+            ));
+        }
+        let earliest = p.as_secs().saturating_sub(MAX_CLOCK_SKEW_SECS);
+        if receipt.received_at < UnixTime::from_secs(earliest) {
+            return Err(Failure::refuse(
+                Code::Expired,
+                "The manifest is too old for this story.",
+            ));
+        }
+    }
+
     let published_at = match &earlier {
         Some((_, at, _)) => time_from_db(*at)?,
         None => now,
     };
     let outcome = match (
-        check(signed, standing.as_ref(), account, published_at, now),
-        earlier,
+        check(
+            signed,
+            standing.as_ref(),
+            &media,
+            account,
+            published_at,
+            now,
+        ),
+        &earlier,
     ) {
         (Err(failure), _) => Err(failure),
-        (Ok(()), Some((true, _, _))) => Err(Failure::refuse(
+        (Ok(_), Some((true, _, _))) => Err(Failure::refuse(
             Code::StoryDeleted,
             "This story was deleted, and its id is never published again.",
         )),
-        (Ok(()), Some((false, _, record))) => {
-            existing(hub, record, published_at, now).map(Outcome::Existing)
+        (Ok(_), Some((false, _, record))) => {
+            existing(hub, record.clone(), published_at, now).map(Outcome::Existing)
         }
-        (Ok(()), None) => {
-            let record = sign(media_key, story_id, account, now)?;
+        (Ok(checked), None) => {
+            // For an image story, check the frame and unused media.
+            if let (Some(verified_manifest), Some(image)) = (&checked.manifest, &checked.image) {
+                let records =
+                    manifest_records.ok_or(Failure::Internal("the app has no manifest records"))?;
+                let mid =
+                    manifest_id.ok_or(Failure::Internal("image story without manifest id"))?;
+                let object_hints = records
+                    .image_hints(&mut tx, std::slice::from_ref(&mid))
+                    .await?;
+                let hints: Vec<(ContentId, ImageHints)> = object_hints
+                    .into_iter()
+                    .map(|oh| (oh.content_id, oh.hints))
+                    .collect();
+                check_image(image, verified_manifest, &hints)?;
+            }
+
+            let manifest_receipt = match &media {
+                StoryMedia::Image {
+                    manifest_id,
+                    receipt,
+                    ..
+                } => Some((*manifest_id, receipt.received_at)),
+                StoryMedia::None => None,
+            };
+            let record = sign(media_key, story_id, account, manifest_receipt, now)?;
+            let manifest_id_bytes: Option<Vec<u8>> = manifest_id.map(|id| id.to_bytes().to_vec());
             sqlx::query(
                 "INSERT INTO stories.stories
-                     (story_id, account, published_at, envelope, signer_key_id, record)
-                 VALUES ($1, $2, $3, $4, $5, $6)",
+                     (story_id, account, published_at, envelope, signer_key_id, record, manifest_id)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)",
             )
             .bind(&story_id.to_bytes()[..])
             .bind(&account.as_bytes()[..])
@@ -229,6 +430,7 @@ pub(crate) async fn publish(
             .bind(signed.as_bytes())
             .bind(&signer.as_bytes()[..])
             .bind(&record)
+            .bind(manifest_id_bytes.as_deref())
             .execute(&mut *tx)
             .await?;
             Ok(Outcome::Published(record))
@@ -258,17 +460,19 @@ fn existing(
 
 /// The publication record of the story `story_id` of `account`, received
 /// and published at `now`, signed with `media_key`, which must be able to
-/// sign at `now`.
+/// sign at `now`. For an image story, the record names the manifest and
+/// its receipt time.
 fn sign(
     media_key: &dyn HubRecordSigner,
     story_id: ContentId,
     account: AccountId,
+    manifest: Option<(ContentId, UnixTime)>,
     now: UnixTime,
 ) -> Result<Vec<u8>, Failure> {
     media_key
         .check_signing(now)
         .map_err(Failure::HubKeyUnusable)?;
-    Publication::new(story_id, account, Receipts::new(now, None), now)
+    Publication::new(story_id, account, Receipts::new(now, manifest), now)
         .and_then(|record| media_key.sign_publication(&record))
         .map(|signed| signed.as_bytes().to_vec())
         .map_err(|_| Failure::Internal("signing a publication record failed"))
@@ -317,7 +521,7 @@ pub(crate) async fn delete(
     }
     sqlx::query(
         "UPDATE stories.stories
-         SET deleted = true, envelope = NULL, signer_key_id = NULL, record = NULL
+         SET deleted = true, envelope = NULL, signer_key_id = NULL, record = NULL, manifest_id = NULL
          WHERE story_id = $1",
     )
     .bind(&story_id.to_bytes()[..])
@@ -423,13 +627,20 @@ async fn servable(
     Ok(stories)
 }
 
+/// A body row: the story id, envelope, record and manifest id.
+type BodyRow = (Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>);
+
 /// The live stories of `account`, newest first, at most
 /// [`MAX_LIVE_STORIES`]: of the newest stories that are not deleted and
 /// not ended by the hub clock, those [`servable`] keeps. One snapshot.
+/// For an image story, the answer includes the manifest envelope, the
+/// display hints of its original and its delisted objects, read through
+/// `manifest_records`.
 pub(crate) async fn live(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
+    manifest_records: Option<&dyn ManifestRecords>,
     account: AccountId,
 ) -> Result<Vec<Served>, Failure> {
     let mut tx = begin_snapshot(pool).await?;
@@ -440,23 +651,72 @@ pub(crate) async fn live(
         .iter()
         .map(|s| s.story_id.to_bytes().to_vec())
         .collect();
-    let bodies: Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> = sqlx::query_as(
-        "SELECT story_id, envelope, record FROM stories.stories WHERE story_id = ANY($1)",
+    let bodies: Vec<BodyRow> = sqlx::query_as(
+        "SELECT story_id, envelope, record, manifest_id
+         FROM stories.stories WHERE story_id = ANY($1)",
     )
     .bind(&ids)
     .fetch_all(&mut *tx)
     .await?;
-    tx.commit().await?;
-    let mut bodies: HashMap<Vec<u8>, (Vec<u8>, Vec<u8>)> = bodies
-        .into_iter()
-        .map(|(id, envelope, record)| (id, (envelope, record)))
+
+    // Collect manifest ids for the media module lookup.
+    let manifest_ids: Vec<ContentId> = bodies
+        .iter()
+        .filter_map(|(_, _, _, mid)| mid.as_ref().and_then(|b| ContentId::from_bytes(b).ok()))
         .collect();
+
+    let (manifests, hints, delisted) = if manifest_ids.is_empty() || manifest_records.is_none() {
+        (HashMap::new(), Vec::new(), Vec::new())
+    } else {
+        let records =
+            manifest_records.ok_or(Failure::Internal("the app has no manifest records"))?;
+        let manifest_list = records.manifests(&mut tx, &manifest_ids).await?;
+        let manifest_map: HashMap<ContentId, ManifestReceipt> = manifest_list.into_iter().collect();
+        let all_hints = records.image_hints(&mut tx, &manifest_ids).await?;
+        let all_delisted = records.delisted(&mut tx, &manifest_ids).await?;
+        (manifest_map, all_hints, all_delisted)
+    };
+
+    tx.commit().await?;
+
+    type BodyMap = HashMap<Vec<u8>, (Vec<u8>, Vec<u8>, Option<Vec<u8>>)>;
+    let mut body_map: BodyMap = bodies
+        .into_iter()
+        .map(|(id, envelope, record, mid)| (id, (envelope, record, mid)))
+        .collect();
+
     stories
         .into_iter()
         .map(|story| {
-            let (envelope, record) = bodies
+            let (envelope, record, manifest_id_bytes) = body_map
                 .remove(&story.story_id.to_bytes()[..])
                 .ok_or(Failure::Internal("a live story without its envelope"))?;
+            let manifest_id = manifest_id_bytes
+                .as_ref()
+                .and_then(|b| ContentId::from_bytes(b).ok());
+            let manifest_envelope = manifest_id.and_then(|id| {
+                manifests
+                    .get(&id)
+                    .and_then(|receipt| receipt.envelope.clone())
+            });
+            let story_hints: Vec<(ContentId, ImageHints)> = manifest_id
+                .map(|mid| {
+                    hints
+                        .iter()
+                        .filter(|oh| oh.manifest_id == mid)
+                        .map(|oh| (oh.content_id, oh.hints.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let story_delisted: Vec<ContentId> = manifest_id
+                .map(|mid| {
+                    delisted
+                        .iter()
+                        .filter(|(m, _)| *m == mid)
+                        .map(|(_, o)| *o)
+                        .collect()
+                })
+                .unwrap_or_default();
             Ok(Served {
                 story_id: story.story_id,
                 media_key_id: media_key_of(&record)?,
@@ -465,6 +725,9 @@ pub(crate) async fn live(
                 account: story.account,
                 published_at: story.published_at,
                 signer_key_id: story.signer_key_id,
+                manifest: manifest_envelope,
+                hints: story_hints,
+                delisted: story_delisted,
             })
         })
         .collect()

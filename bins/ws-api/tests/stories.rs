@@ -306,11 +306,11 @@ async fn the_hub_refuses_what_section_10_refuses(pool: PgPool) {
         .to_vec();
     let cases: [(&str, &Device, Vec<u8>, StatusCode, &str); 8] = [
         (
-            "an image story",
+            "an image story without a published manifest",
             &quill,
             signed(&quill, at, image),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "image_story_not_supported",
+            StatusCode::BAD_REQUEST,
+            "manifest_mismatch",
         ),
         (
             "created 300 s before the hub clock",

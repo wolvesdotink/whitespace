@@ -22,7 +22,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
     AccountStanding, AnsweredStanding, AppState, FollowGraph, HubDirectory, HubRecordSigner,
-    KeyDirectory, LimitClass, Problem, SignedRequest, limited,
+    KeyDirectory, LimitClass, ManifestRecords, Problem, SignedRequest, limited,
 };
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::story::SignedStory;
@@ -89,6 +89,9 @@ pub struct StoryPublished {
 }
 
 /// One live story as a viewer verifies it, exactly as the hub stores it.
+/// For an image story the answer includes the manifest envelope, the
+/// display hints of the original and the delisted objects, as the reads
+/// of posts do for a post with images.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct StoryView {
     /// The story id, 66 lowercase hex digits.
@@ -97,6 +100,36 @@ pub struct StoryView {
     pub story: String,
     /// The publication record, in base64url without padding.
     pub publication: String,
+    /// The media manifest envelope the story names, in base64url without
+    /// padding, or null for a text story.
+    pub manifest: Option<String>,
+    /// The display hints of the original, as for posts (section 10.4 of
+    /// docs/protocol/posts.md). Empty for a text story.
+    pub display_hints: Vec<DisplayHints>,
+    /// The content ids, 66 lowercase hex digits each, of the manifest's
+    /// objects the hub delisted. Empty for a text story.
+    pub delisted: Vec<String>,
+}
+
+/// The hub's display hints for one image (section 10.4 of
+/// docs/protocol/posts.md). Hub data: the creator did not sign them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct DisplayHints {
+    /// The content id of the original, 66 lowercase hex digits.
+    pub original: String,
+    /// Width in pixels as the image is shown, after its EXIF orientation.
+    #[schema(minimum = 1)]
+    pub width: u32,
+    /// Height in pixels as the image is shown, after its EXIF orientation.
+    #[schema(minimum = 1)]
+    pub height: u32,
+    /// The blurhash of the image.
+    pub blurhash: String,
+    /// The dominant colour, `#rrggbb` in lowercase hex.
+    pub dominant_colour: String,
+    /// The mean relative luminance in thousandths: 0 is black, 1000 white.
+    #[schema(minimum = 0, maximum = 1000)]
+    pub luminance: u16,
 }
 
 /// The key directory's answers a viewer needs to verify the stories of an
@@ -235,19 +268,21 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
     wired(state.record_signer(), "the app has no signer of records")
 }
 
-/// Publish a text story.
+fn manifest_records(state: &AppState) -> Option<&dyn ManifestRecords> {
+    state.manifest_records()
+}
+
+/// Publish a story.
 ///
 /// The body carries the story envelope the creator's device key signed.
 /// The request must be signed by a device key of the story's account, and
-/// binds the story id in its path. The hub refuses an image story first,
-/// from the story's unverified payload: it does not publish image stories
-/// yet. Then it runs section 10 of docs/protocol/stories.md for a text
-/// story, with its own clock as now and as the publication time P: the
-/// story's signer, signature and account, `not_yet_valid` and `expired`
-/// for a created at outside 300 seconds of the hub clock, then the publish
-/// rule of the text. Then it signs the publication record with P and
-/// stores it with the story. The story is served until P plus 86400
-/// seconds.
+/// binds the story id in its path. For a text story, the hub checks the
+/// publish rule of the text. For an image story, the manifest must
+/// already be published (`PUT /media/manifests/{id}`), must have an
+/// expiry time, must be as fresh as the story, and its original must
+/// match 9:16 with no other original in the manifest. Then the hub signs
+/// the publication record with P and stores it with the story. The story
+/// is served until P plus 86400 seconds.
 ///
 /// A retry of a live story gets the record of its first publication, a
 /// retry of an ended one `expired`. A deleted story id is never published
@@ -303,14 +338,16 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
         ),
         (
             status = 422,
-            description = "`image_story_not_supported`: the story shows an image; this hub \
-                           publishes text stories only. `unsupported_block`: the story's block is \
-                           one this version cannot show. `not_yet_valid`: created at is more than \
-                           300 seconds after the hub clock. `expired`: created at is 300 seconds \
-                           or more before the hub clock, or the story of a retry has ended. \
-                           `invalid_characters`, `not_normalized`, `invalid_format`, \
-                           `cluster_too_long`: the text breaks the publish rule. `too_long`: the \
-                           text has more than 5000 grapheme clusters.",
+            description = "`unsupported_block`: the story's block is one this version cannot \
+                           show. `not_yet_valid`: created at is more than 300 seconds after the \
+                           hub clock. `expired`: created at is 300 seconds or more before the hub \
+                           clock, the manifest is too old, or the story of a retry has ended. \
+                           `lasting_manifest`: the manifest has no expiry time. \
+                           `aspect_mismatch`: the original's pixel size does not match 9:16. \
+                           `unused_media`: the manifest lists an original the story does not \
+                           show. `invalid_characters`, `not_normalized`, `invalid_format`, \
+                           `cluster_too_long`: the text or alt text breaks the publish rule. \
+                           `too_long`: the text or alt text exceeds its limit.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -344,17 +381,12 @@ async fn put_story(
         ));
     }
     let story = SignedStory::from_bytes(&envelope).map_err(Failure::protocol)?;
-    if let Ok(Some(_)) = story.unverified_manifest() {
-        return Err(Failure::refuse(
-            Code::ImageStoryNotSupported,
-            "This hub publishes text stories only.",
-        ));
-    }
     let outcome = store::publish(
         state.pool(),
         directory(&state)?,
         hub(&state)?,
         media_key(&state)?,
+        manifest_records(&state),
         signed.caller().account(),
         &story,
     )
@@ -534,23 +566,48 @@ async fn account_stories(
     let account = path_account(account)?;
     nothing_else(query.0.is_some_and(|q| !q.is_empty()), &[])?;
     for _ in 0..READ_ATTEMPTS {
-        let stories = store::live(state.pool(), directory(&state)?, hub(&state)?, account).await?;
+        let stories = store::live(
+            state.pool(),
+            directory(&state)?,
+            hub(&state)?,
+            manifest_records(&state),
+            account,
+        )
+        .await?;
         if let Some(directory) = directory_answers(&state, &stories).await? {
             return Ok(Json(StoryPage {
-                stories: stories
-                    .iter()
-                    .map(|story| StoryView {
-                        story_id: story.story_id.to_text(),
-                        story: b64(&story.envelope),
-                        publication: b64(&story.record),
-                    })
-                    .collect(),
+                stories: stories.iter().map(story_view).collect(),
                 directory,
                 rule: StoryOrder::NewestFirst,
             }));
         }
     }
     Err(Failure::Busy)
+}
+
+fn story_view(story: &Served) -> StoryView {
+    StoryView {
+        story_id: story.story_id.to_text(),
+        story: b64(&story.envelope),
+        publication: b64(&story.record),
+        manifest: story.manifest.as_ref().map(|m| b64(m)),
+        display_hints: story
+            .hints
+            .iter()
+            .map(|(content_id, hints)| DisplayHints {
+                original: content_id.to_text(),
+                width: hints.width,
+                height: hints.height,
+                blurhash: hints.blurhash.clone(),
+                dominant_colour: format!(
+                    "#{:02x}{:02x}{:02x}",
+                    hints.dominant_colour[0], hints.dominant_colour[1], hints.dominant_colour[2]
+                ),
+                luminance: hints.luminance,
+            })
+            .collect(),
+        delisted: story.delisted.iter().map(|id| id.to_text()).collect(),
+    }
 }
 
 /// The accounts you follow that have a live story.

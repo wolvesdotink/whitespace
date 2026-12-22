@@ -1,8 +1,8 @@
 # ws-stories
 
-The stories module: publishing text stories, serving an account's live stories until each ends, telling a person which accounts they follow have a live story, and deleting stories, in the Postgres schema `stories`. A story is the signed envelope of [the stories protocol](../../../docs/protocol/stories.md). The hub publishes a text story by section 10, signs the publication record of the posts protocol (section 12.4 of [posts.md](../../../docs/protocol/posts.md)) with the hub media key, and serves both exactly as stored until the story ends, 86400 seconds after the publication time in the record.
+The stories module: publishing text and image stories, serving an account's live stories until each ends, telling a person which accounts they follow have a live story, and deleting stories, in the Postgres schema `stories`. A story is the signed envelope of [the stories protocol](../../../docs/protocol/stories.md). The hub publishes a story by section 10, signs the publication record of the posts protocol (section 12.4 of [posts.md](../../../docs/protocol/posts.md)) with the hub media key, and serves both exactly as stored until the story ends, 86400 seconds after the publication time in the record. For an image story the manifest must already be published through the media module, and the hub serves it with the manifest envelope, display hints and delisted objects, as the posts module does for a post with images.
 
-The module depends on no other module crate and reads no other module's tables. It reads key standings and the hub clock through `KeyDirectory`, account standings through `AccountStanding`, whom an account follows through `FollowGraph`, and the signed directory answers it serves through `HubDirectory`, all of ws-core. It signs records through `HubRecordSigner`. It publishes no events and keeps nothing about who read a story. `src/store.rs` gives the locks.
+The module depends on no other module crate and reads no other module's tables. It reads key standings and the hub clock through `KeyDirectory`, account standings through `AccountStanding`, whom an account follows through `FollowGraph`, the signed directory answers it serves through `HubDirectory`, and the media manifests through `ManifestRecords`, all of ws-core. It signs records through `HubRecordSigner`. It publishes no events and keeps nothing about who read a story. `src/store.rs` gives the locks.
 
 ## Routes
 
@@ -10,7 +10,7 @@ Every answer carries `Cache-Control: no-store`, so no cache serves a story past 
 
 | Route | Signed | Does | Answers |
 |---|---|---|---|
-| `PUT /stories/{story_id}` | yes | Publishes a text story of the caller | 201 published, 200 published before, 400, 401, 403, 409, 413, 422, 503 |
+| `PUT /stories/{story_id}` | yes | Publishes a story of the caller | 201 published, 200 published before, 400, 401, 403, 409, 413, 422, 503 |
 | `DELETE /stories/{story_id}` | yes | Deletes a story of the caller | 204, 400, 401, 404, 410, 413 |
 | `GET /stories/by-account/{account}` | no | The account's live stories, newest first | 200, 400, 500, 503 |
 | `GET /stories/following` | yes | The accounts the caller follows that have a live story, by their newest story | 200, 400, 401, 410, 413, 500, 503 |
@@ -20,7 +20,7 @@ Rate limit classes of `ws-api`: `PUT` and `DELETE /stories/{story_id}` are `post
 Bodies. Envelopes are base64url without padding, story ids 66 lowercase hex digits, account ids 32:
 
 - `PUT /stories/{story_id}` takes `{"story": "<envelope>"}` and answers `{"story_id": "…", "publication": "<record>"}`.
-- `GET /stories/by-account/{account}` takes no query and answers `{"stories": [{"story_id", "story", "publication"}], "directory": {"key_standings": [...], "hub_key_certificates": [...]}, "rule": "newest_first"}`.
+- `GET /stories/by-account/{account}` takes no query and answers `{"stories": [{"story_id", "story", "publication", "manifest", "display_hints": [...], "delisted": [...]}], "directory": {"key_standings": [...], "hub_key_certificates": [...]}, "rule": "newest_first"}`. For a text story, `manifest` is null and `display_hints` and `delisted` are empty.
 - `GET /stories/following` takes no query and no body and answers `{"accounts": [{"account", "newest_story_id"}], "rule": "newest_first"}`.
 
 An example: a creator publishes a story, and a viewer reads the account's stories.
@@ -30,7 +30,8 @@ PUT /stories/01a4...9e   {"story": "d3NzcAFC..."}
 201 {"story_id": "01a4...9e", "publication": "d3NzcAFB..."}
 
 GET /stories/by-account/5f0c...21
-200 {"stories": [{"story_id": "01a4...9e", "story": "d3NzcAFC...", "publication": "d3NzcAFB..."}],
+200 {"stories": [{"story_id": "01a4...9e", "story": "d3NzcAFC...", "publication": "d3NzcAFB...",
+     "manifest": null, "display_hints": [], "delisted": []}],
      "directory": {"key_standings": ["..."], "hub_key_certificates": ["..."]},
      "rule": "newest_first"}
 ```
@@ -53,15 +54,20 @@ Every refusal is a problem detail with a `code`.
 | `malformed` | 400 | The path, the query or the body does not parse, or the envelope or the story breaks the format |
 | `story_id_mismatch` | 400 | The path names another story id than the content id of the envelope |
 | `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type` | 400 | The envelope or the story, as section 12 of the protocol says |
-| `wrong_signer` | 403 | The hub has no record of the story's key, the key acts for another account than the request, its revocation is recorded at or before the receipt time, or a hub key certificate names it |
+| `wrong_signer` | 403 | The hub has no record of the story's key, the key acts for another account than the request, its revocation is recorded at or before the receipt time, or a hub key certificate names it. For an image story, the same for the manifest's signing key |
 | `bad_signature` | 403 | The story's signature does not verify |
-| `wrong_account` | 403 | The story names another account than the request |
+| `wrong_account` | 403 | The story names another account than the request, or the manifest names another account than the story |
+| `manifest_mismatch` | 400 | An image story names a manifest the hub does not hold, or whose account deleted it |
 | `story_deleted` | 409 | The story id was deleted and is never published again |
-| `image_story_not_supported` | 422 | The story shows an image. The module's own code |
 | `unsupported_block` | 422 | The story's block is one this version cannot show |
 | `not_yet_valid` | 422 | The story's created at is more than 300 seconds after the hub clock |
-| `expired` | 422 | The story's created at is 300 seconds or more before the hub clock, or a retry's story has ended |
-| `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`, `too_long` | 422 | The text breaks the publish rule of posts section 9.1, or has more than 5000 grapheme clusters (section 9.5, as section 14 of the stories protocol says until stories get their own limit) |
+| `expired` | 422 | The story's created at is 300 seconds or more before the hub clock, the manifest is too old for the story, or a retry's story has ended |
+| `unknown_source` | 422 | The image block names no original of the manifest |
+| `media_mismatch` | 422 | The original has a known type that is not an image |
+| `lasting_manifest` | 422 | An image story names a manifest without an expiry time |
+| `aspect_mismatch` | 422 | The original's pixel size does not match 9:16 |
+| `unused_media` | 422 | The manifest lists an original the story does not show |
+| `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`, `too_long` | 422 | The text or alt text breaks the publish rule of posts section 9.1, or exceeds its limit (section 9.5, as section 14 of the stories protocol says until stories get their own limit) |
 | `story_not_found` | 404 | No story of the caller has this id, also a story of another account |
 | `account_deleted` | 410 | The hub deleted the caller's account |
 | `hub_key_unusable` | 503 | The hub media key cannot sign now, a verifier cannot use the key that signed a retry's record, or the hub key configuration of this process is not the active one |
@@ -70,13 +76,18 @@ Every refusal is a problem detail with a `code`.
 ## Publishing
 
 1. The path, the body, the story id against the content id of the envelope, the envelope layout.
-2. An image story is refused with `image_story_not_supported`, read from the payload before the signature is checked.
+2. For an image story, the manifest is locked through `ManifestRecords`, and the hub checks that it is published, not deleted, belongs to the caller, has an expiry time, and its created at lies after P minus 300 seconds.
 3. Under the story id's lock, the configuration row and the signing key's shared lock, one reading of the hub clock is now, the receipt time and the publication time P. For a retry, P is the time it was first published.
 4. Steps 5 to 12 of section 9 with the request's account, through `Signed<Story>::verify_for_publication` of ws-protocol, then the publish rule through `Story::check_publishable`.
-5. A deleted story id gets `story_deleted`. A published one gets 200 with its first record while it is live, and `expired` once it has ended.
-6. The hub checks that its media key may sign at P, signs the record with the receipt and publication time P and no manifest, and stores the story and the record in the same transaction.
+5. For an image story, the original's pixel size matches 9:16 (posts section 10.5), and the manifest lists no other original.
+6. A deleted story id gets `story_deleted`. A published one gets 200 with its first record while it is live, and `expired` once it has ended.
+7. The hub checks that its media key may sign at P, signs the record with the receipt and publication time P and, for an image story, the manifest receipt, and stores the story and the record in the same transaction.
 
 The hub clock never goes back, so P never decreases. A revocation of the signing key waits for its shared lock and then reads the same clock, so it is either recorded at or before P, and the story is refused, or at or after P.
+
+## Expiry of the media
+
+The story's expiry (E, P plus 86400 seconds) and the manifest's expiry are two times. The manifest outlives the story when its expiry time is its created at plus 86400 seconds, because the hub publishes the story only with a manifest whose created at lies after P minus 300 seconds (section 7.3 of the stories protocol). After the manifest's expiry time, the media module stops renewing its lease and the hosted provider deletes the objects once every lease and upload hold that keeps them ends, including clock skew and cleanup. A story deleted early does not shorten the manifest's lease: the media module owns the manifest, and the manifest lives until its own expiry. The stories protocol does not ask for more.
 
 ## The end of a story
 
@@ -117,12 +128,12 @@ These are the choices of the first version. The project owner may change any of 
 
 | Decision | Chosen | Rejected, and why |
 |---|---|---|
-| Image stories | Refused with `image_story_not_supported`, from the unverified payload, before verification | Publishing them without the manifest and the media gate, which section 10 steps 2 and 4 require. Refusing after verification: a creator learns no more from the order, and the check needs no key |
+| Image stories | Published when the manifest is already published through the media module, with an expiry time, as fresh as the story, and holding exactly one 9:16 original. The reads serve the manifest envelope, display hints and delisted objects with the story, as the posts module does for a post with images | Publishing the manifest and the story in one request: the app sends `PUT /media/manifests/{id}` first, then `PUT /stories/{story_id}`. One-request publishing is a later change |
 | Receipt and publication time | One reading of the hub clock, under the signing key's lock | Two readings and a publication counter, as posts: stories have no feed walk to keep in order, and one reading gives the same revocation argument |
 | Order | Newest first by P, then by story id, highest first | A sequence number as posts: the order within one second matters to no viewer of one account's stories |
 | Size of the read | The 50 newest live stories, no pages | Pages with cursors: an account that publishes more than 50 stories a day is rare, and the cap bounds an answer the rate limit would let reach megabytes |
-| What the hub keeps | The envelope, its signer, the record and P, until E plus at most five minutes | The publication request, which posts keep (posts section 12.2): section 10 of the stories protocol asks for a signed request, not for keeping it, and the plan asks to keep nothing of a story after its end |
-| A deleted story's row | Kept until E, without envelope and record | Removing it at once: the id could be published again until E. Keeping it for good: the freshness rule refuses the id from E on |
+| What the hub keeps | The envelope, its signer, the record, P and the manifest id, until E plus at most five minutes | The publication request, which posts keep (posts section 12.2): section 10 of the stories protocol asks for a signed request, not for keeping it, and the plan asks to keep nothing of a story after its end |
+| A deleted story's row | Kept until E, without envelope, record and manifest id | Removing it at once: the id could be published again until E. Keeping it for good: the freshness rule refuses the id from E on |
 | What the export holds | Every row the module still holds, live, ended before the worker's round, or deleted. This is the one route that serves a story after its end, to its owner alone, and section 10 of the stories protocol names it among its exceptions | Live stories only: the export has no hub clock, and the person should get every record the hub holds about them |
 | Signer and verification | `Signed<Story>::verify_for_publication` in ws-protocol, which shares steps 5 to 12 with the viewer's `verify_bytes` | Signing a record first and verifying it as a viewer: the hub would sign records it then throws away |
 | Events | None | A `stories.story_published` event: nothing subscribes, and a story's end needs no event |
@@ -143,6 +154,8 @@ These are the choices of the first version. The project owner may change any of 
 
 ## Not here yet
 
-- Image stories: the manifest, the media gate and the 9:16 check (section 10 steps 2 and 4), and serving the manifest with the story.
+- Publishing the manifest and the story in one request: the app sends `PUT /media/manifests/{id}` first. The hub verifies the manifest against the signed request and runs the publish gate, then accepts the story.
+- The app's camera, photo picker and viewer for image stories (`apps/mobile/README.md`).
+- Video stories: the video block (type 3) in a later version of the protocol.
 - The seen state on the phone and the ring of the app's story row (`apps/mobile/README.md`); likes of a story, the view count, the archive, highlights and collaboration records with the paid-partnership check (section 10 step 5).
 - Stories of organisations and projects. The client core signs and verifies text stories (`crates/ws-ffi`, `packages/crypto`), and the app writes, shows and deletes text stories (`apps/mobile/README.md`).
