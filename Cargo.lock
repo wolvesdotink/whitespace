@@ -4363,6 +4363,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ws-conformance"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "ws-crypto",
+ "ws-protocol",
+ "ws-storage",
+ "ws-storage-http",
+]
+
+[[package]]
 name = "ws-core"
 version = "0.1.0"
 dependencies = [
