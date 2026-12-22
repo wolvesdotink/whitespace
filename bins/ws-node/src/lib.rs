@@ -13,6 +13,7 @@
 //! `ws-api`.
 
 pub mod config;
+pub mod identity;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,6 +40,9 @@ pub enum NodeError {
     /// The database failed.
     #[error("database: {0}")]
     Database(#[from] sqlx::Error),
+    /// The identity key could not be loaded or created.
+    #[error("identity: {0}")]
+    Identity(String),
     /// The provider could not open, migrate, claim or recover.
     #[error("{0}")]
     Storage(String),
@@ -82,13 +86,20 @@ pub async fn run(
     shutdown: CancellationToken,
 ) -> Result<(), NodeError> {
     let storage = |e: &dyn std::fmt::Display| NodeError::Storage(e.to_string());
+    identity::migrate(&pool)
+        .await
+        .map_err(|e| NodeError::Identity(e.to_string()))?;
+    let provider_id = identity::identity_key(&pool)
+        .await
+        .map_err(|e| NodeError::Identity(e.to_string()))?
+        .provider_id();
     let state = PgStateStore::new(pool.clone());
     state.migrate().await.map_err(|e| storage(&e))?;
     let backend = FsBackend::open(&config.dir)
         .await
         .map_err(|e| storage(&e))?;
     let (state, claim) = state
-        .claim(config.provider_id, &backend, ClaimMode::Bind)
+        .claim(provider_id, &backend, ClaimMode::Bind)
         .await
         .map_err(|e| storage(&e))?;
     let options = ProviderOptions {
@@ -98,7 +109,7 @@ pub async fn run(
         ..ProviderOptions::default()
     };
     let provider = Provider::with_options(
-        config.provider_id,
+        provider_id,
         backend,
         state,
         config.hub_keys.clone(),
@@ -222,13 +233,20 @@ pub async fn start(config: Config, pool: PgPool) -> Result<RunHandle, NodeError>
 /// provider or directory, or the validation finds a mismatch.
 pub async fn adopt(config: &Config, pool: PgPool) -> Result<(), NodeError> {
     let storage = |e: &dyn std::fmt::Display| NodeError::Storage(e.to_string());
+    identity::migrate(&pool)
+        .await
+        .map_err(|e| NodeError::Identity(e.to_string()))?;
+    let provider_id = identity::identity_key(&pool)
+        .await
+        .map_err(|e| NodeError::Identity(e.to_string()))?
+        .provider_id();
     let state = PgStateStore::new(pool.clone());
     state.migrate().await.map_err(|e| storage(&e))?;
     let backend = FsBackend::open(&config.dir)
         .await
         .map_err(|e| storage(&e))?;
     let (_, claim) = state
-        .claim(config.provider_id, &backend, ClaimMode::Adopt)
+        .claim(provider_id, &backend, ClaimMode::Adopt)
         .await
         .map_err(|e| storage(&e))?;
     claim.release().await;
