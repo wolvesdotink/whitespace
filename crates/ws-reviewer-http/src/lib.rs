@@ -60,7 +60,10 @@ use hyper_util::rt::TokioIo;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
-use ws_core::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};
+use ws_core::{
+    CommentReviewer, MAX_REVIEWS_AT_ONCE, ReviewError, ReviewFuture, ReviewInput, ReviewReason,
+    Verdict,
+};
 
 /// The largest answer body the reviewer reads. A completion with a valid
 /// answer takes well under a kilobyte: the content is at most 52 bytes
@@ -100,6 +103,7 @@ pub struct HttpReviewer {
     path: String,
     model: String,
     token: Option<HeaderValue>,
+    at_once: u8,
 }
 
 impl HttpReviewer {
@@ -144,7 +148,14 @@ impl HttpReviewer {
             authority,
             model: model.to_owned(),
             token,
+            at_once: MAX_REVIEWS_AT_ONCE,
         })
+    }
+
+    /// The same reviewer, asked for at most `at_once` reviews at once.
+    #[must_use]
+    pub fn with_at_once(self, at_once: u8) -> Self {
+        Self { at_once, ..self }
     }
 
     async fn ask(&self, input: &ReviewInput) -> Result<Verdict, ReviewError> {
@@ -230,6 +241,10 @@ impl CommentReviewer for HttpReviewer {
     fn review<'a>(&'a self, input: &'a ReviewInput) -> ReviewFuture<'a> {
         Box::pin(self.ask(input))
     }
+
+    fn at_once(&self) -> u8 {
+        self.at_once
+    }
 }
 
 impl fmt::Debug for HttpReviewer {
@@ -239,6 +254,7 @@ impl fmt::Debug for HttpReviewer {
             .field("path", &self.path)
             .field("model", &self.model)
             .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .field("at_once", &self.at_once)
             .finish()
     }
 }

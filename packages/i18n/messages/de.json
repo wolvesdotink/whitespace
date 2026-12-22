@@ -852,6 +852,7 @@
   "report.over": "{over, plural, one {# Zeichen zu viel} other {# Zeichen zu viel}}. Kürze die Gründe.",
   "report.goodFaith": "Ich halte diese Meldung für richtig und vollständig und mache sie in gutem Glauben.",
   "report.identityWhy": "Nur die Moderation von Whitespace sieht deinen Namen und deine E-Mail-Adresse. Die Person, die das Gemeldete geschrieben hat, sieht sie nicht. Das Gesetz über digitale Dienste der EU verlangt sie bei einer Meldung rechtswidriger Inhalte.",
+  "report.identityHowLong": "Whitespace löscht beides frühestens 184 Tage nach der letzten Entscheidung über deine Meldung und erst, wenn keine in Whitespace eingelegte Beschwerde gegen diese Entscheidung offen ist. Wann genau, steht in der Datenschutzerklärung. Die Meldung selbst bleibt, ohne deinen Namen und deine E-Mail-Adresse.",
   "report.name": "Dein Name",
   "report.nameHint": "In einer Zeile, bis zu 200 Zeichen.",
   "report.email": "Deine E-Mail-Adresse",
