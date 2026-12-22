@@ -91,6 +91,17 @@ describe("the body of a report", () => {
       },
       { kind: "story", story: POST },
     ],
+    [
+      "a profile: its account alone",
+      { ground: "guideline" },
+      {
+        account: "a1".repeat(16),
+        category: "harassment",
+        ground: "guideline",
+        explanation: SENT.explanation,
+      },
+      { kind: "profile", account: "a1".repeat(16) },
+    ],
   ])("%s", (_, change, expected, subject = { kind: "post", post: POST }) => {
     expect(reportBody(subject, { ...FILLED, ...change })).toEqual(expected);
   });
