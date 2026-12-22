@@ -551,6 +551,11 @@ describe("a malformed answer", () => {
       ok: false,
       problem: { kind: "unexpected" },
     });
+    hub.queue("GET /comments/mine", { status: 200, body: { comments: [] } });
+    expect(await api.readOwnComments(IMAGE_POST_ID, new AbortController().signal)).toEqual({
+      ok: false,
+      problem: { kind: "unexpected" },
+    });
   });
 
   it("about the follow graph is a problem when it names no account or no answer", async () => {
