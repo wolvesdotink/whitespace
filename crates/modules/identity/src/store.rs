@@ -1519,6 +1519,123 @@ pub(crate) async fn deleted_among(
     rows.iter().map(|b| account_id(b)).collect()
 }
 
+// Who may read what an account publishes, and the reading passes.
+
+/// Whether only signed-in people may read what `account` publishes, or
+/// `None` if the hub has no such account.
+pub(crate) async fn signed_in_only(
+    pool: &PgPool,
+    account: &AccountId,
+) -> Result<Option<bool>, Failure> {
+    Ok(
+        sqlx::query_scalar("SELECT signed_in_only FROM identity.accounts WHERE account = $1")
+            .bind(&account.as_bytes()[..])
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
+/// Records whether only signed-in people may read what `account`
+/// publishes. False if the hub has no such account.
+pub(crate) async fn set_signed_in_only(
+    pool: &PgPool,
+    account: &AccountId,
+    only: bool,
+) -> Result<bool, Failure> {
+    let updated =
+        sqlx::query("UPDATE identity.accounts SET signed_in_only = $2 WHERE account = $1")
+            .bind(&account.as_bytes()[..])
+            .bind(only)
+            .execute(pool)
+            .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+/// The accounts of `accounts` whose content only signed-in people may
+/// read, without locking.
+pub(crate) async fn signed_in_only_among(
+    conn: &mut PgConnection,
+    accounts: &[AccountId],
+) -> Result<Vec<AccountId>, Failure> {
+    let ids: Vec<Vec<u8>> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
+    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT account FROM identity.accounts WHERE account = ANY($1) AND signed_in_only",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter().map(|b| account_id(b)).collect()
+}
+
+/// In how many seconds a client fetches its next reading pass. A pass
+/// opens reads until the hour after its own has ended, so for at least
+/// 3600 seconds: a client then has 5 minutes for the next one.
+const RENEW_PASS_SECS: u32 = 3300;
+
+/// The hour of the hub clock, stored nowhere: a pass dates nothing.
+async fn hour(conn: &mut PgConnection, env: &Env) -> Result<i64, Failure> {
+    to_db(peek_hub_clock(conn, env).await?.as_secs() / 3600)
+}
+
+/// The reading pass of this hour. The first request of an hour draws it and
+/// removes the passes that ended.
+pub(crate) async fn reading_pass(
+    conn: &mut PgConnection,
+    env: &Env,
+) -> Result<ws_core::ReadingPass, Failure> {
+    let hour = hour(conn, env).await?;
+    let drawn: [u8; 32] =
+        ws_crypto::random_bytes().map_err(|_| Failure::Internal("the random source failed"))?;
+    let new = sqlx::query(
+        "INSERT INTO identity.reading_passes (hour, pass)
+         SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM identity.reading_passes WHERE hour = $1)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(hour)
+    .bind(&drawn[..])
+    .execute(&mut *conn)
+    .await?;
+    if new.rows_affected() == 1 {
+        sqlx::query("DELETE FROM identity.reading_passes WHERE hour < $1 - 1")
+            .bind(hour)
+            .execute(&mut *conn)
+            .await?;
+    }
+    let pass: Vec<u8> =
+        sqlx::query_scalar("SELECT pass FROM identity.reading_passes WHERE hour = $1")
+            .bind(hour)
+            .fetch_one(&mut *conn)
+            .await?;
+    Ok(ws_core::ReadingPass {
+        pass: crate::text::base64(&pass),
+        renew_in: RENEW_PASS_SECS,
+    })
+}
+
+/// Whether `pass` is the reading pass of this hour or the one before. It
+/// compares hashes, so the time it takes says nothing about a pass.
+pub(crate) async fn admits(
+    conn: &mut PgConnection,
+    env: &Env,
+    pass: &[u8],
+) -> Result<bool, Failure> {
+    let Some(pass) = std::str::from_utf8(pass)
+        .ok()
+        .and_then(crate::text::parse_base64)
+    else {
+        return Ok(false);
+    };
+    let hour = hour(conn, env).await?;
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM identity.reading_passes
+                        WHERE hour >= $1 - 1 AND sha256(pass) = sha256($2))",
+    )
+    .bind(hour)
+    .bind(&pass)
+    .fetch_one(&mut *conn)
+    .await?)
+}
+
 // The account export.
 
 /// How many rows one export query reads at most.
@@ -1827,6 +1944,7 @@ pub(crate) struct ExportedAccount {
     pub(crate) root_key: Vec<u8>,
     pub(crate) recorded_at: u64,
     pub(crate) issued_at: Option<u64>,
+    pub(crate) signed_in_only: bool,
 }
 
 /// The account row and when its id was handed out.
@@ -1834,16 +1952,17 @@ pub(crate) async fn exported_account(
     conn: &mut PgConnection,
     account: &AccountId,
 ) -> Result<Option<ExportedAccount>, Failure> {
-    let row: Option<(Vec<u8>, i64, Option<i64>)> = sqlx::query_as(
-        "SELECT a.root_key, a.recorded_at, i.issued_at
+    let row: Option<(Vec<u8>, i64, Option<i64>, bool)> = sqlx::query_as(
+        "SELECT a.root_key, a.recorded_at, i.issued_at, a.signed_in_only
          FROM identity.accounts a JOIN identity.account_ids i ON i.account = a.account
          WHERE a.account = $1",
     )
     .bind(&account.as_bytes()[..])
     .fetch_optional(&mut *conn)
     .await?;
-    row.map(|(root_key, recorded_at, issued_at)| {
+    row.map(|(root_key, recorded_at, issued_at, signed_in_only)| {
         Ok(ExportedAccount {
+            signed_in_only,
             root_key,
             recorded_at: from_db(recorded_at)?,
             issued_at: issued_at.map(from_db).transpose()?,

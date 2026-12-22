@@ -23,6 +23,7 @@ use ws_protocol::{AccountId, KeyId, StructureType};
 
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
+use crate::readers;
 use crate::store::{
     self, AccountKeys, Creation, Deletion, Device, NewDevice, NewRevocationRecord, Revocation,
     RevocationKind,
@@ -57,6 +58,15 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
             LimitClass::AccountExport,
             routes!(crate::export_route::export),
         ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(readers::get_readers),
+        ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(readers::reading_pass),
+        ))
+        .routes(limited(LimitClass::Follow, routes!(readers::put_readers)))
         .layer(Extension(Shared { env }))
 }
 

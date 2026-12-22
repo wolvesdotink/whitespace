@@ -154,6 +154,7 @@ mod error;
 mod export;
 mod export_route;
 mod hooks;
+mod readers;
 mod routes;
 mod store;
 #[cfg(test)]
@@ -178,6 +179,7 @@ pub use directory::IdentityDirectory;
 pub use env::DELETION_LOCK_TIMEOUT;
 pub use error::{Code, Place, Refusal, status};
 pub use export_route::{NewExport, SealedExportBytes};
+pub use readers::{Readers, ReadersSetting};
 pub use routes::{
     AccountCreated, AccountKeysView, DeletionView, DeviceView, NewAccount, NewAccountDeletion,
     NewCertificate, NewRevocation, NewSignOut, Reservation, ReservationRequest, RevocationKindView,
@@ -253,6 +255,11 @@ impl Module for Identity {
                 2,
                 "deleted accounts and retired keys",
                 include_str!("../migrations/0002_deletion.sql"),
+            ),
+            Migration::new(
+                6,
+                "who may read what an account publishes, and the reading passes",
+                include_str!("../migrations/0006_readers.sql"),
             ),
         ]
     }
