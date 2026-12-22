@@ -135,6 +135,9 @@ mod module;
 pub mod money;
 mod name;
 mod payment;
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub mod payment_double;
 mod posts;
 mod problem;
 mod record_signer;

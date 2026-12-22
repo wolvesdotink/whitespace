@@ -4401,6 +4401,7 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "uuid",
+ "ws-core",
  "ws-crypto",
  "ws-protocol",
 ]
