@@ -19,6 +19,7 @@ import {
 } from "@whitespace/crypto";
 import type { ImageRead, PostImage } from "../images/read";
 import { storedSeen } from "../notifications/seen";
+import { subjectOf } from "../reports/reports";
 import { type ExportSummary, exportFileName } from "../session/accountExport";
 import {
   type AccountApi,
@@ -50,14 +51,22 @@ import {
 } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { type KeyValue, storedOpened } from "../stories/opened";
-import { memoryOrganisations, type StoredOrganisation } from "./memoryOrganisations";
+import {
+  memoryOrganisations,
+  memoryProjects,
+  type PagesMethod,
+  type StoredOrganisation,
+  type StoredProject,
+} from "./memoryPages";
 import { memoryStorage } from "./memoryStorage";
 
 export const OWN = "a".repeat(32);
 
 type Method = Exclude<
-  keyof AccountApi,
+  keyof AccountApi | PagesMethod,
   | "account"
+  | "organisations"
+  | "projects"
   | "photos"
   | "preparePost"
   | "publishPost"
@@ -165,18 +174,20 @@ export type World = {
   stories: Map<string, Story[]>;
   /** The time `storyTime` answers, in seconds; the test moves it. */
   time: number;
-  /** The statements of reasons about the own account's posts and comments, newest first. */
+  /** The statements of reasons about the own account's posts, comments and stories, newest first. */
   statements: Statement[];
   /** The own posts a decision withheld, by post id; one missing here reads as gone. */
   withheld: Map<string, WithheldPost>;
   /** The own comments a decision withheld, by comment id; one missing here reads as gone. */
   withheldComments: Map<string, WithheldComment>;
-  /** The own account's reports of posts and of comments with their decisions, newest first. */
+  /** The own account's reports of posts, comments and stories with their decisions, newest first. */
   reports: OwnReport[];
   /** The own account's notifications, newest first. */
   notifications: Notification[];
   /** Every organisation on the hub, by id; the own account sees those it is a member of. */
   organisations: Map<string, StoredOrganisation>;
+  /** Every project, in the same way. */
+  projects: Map<string, StoredProject>;
 };
 
 export function profileOf(
@@ -278,6 +289,7 @@ export function memoryApi(
     reports: world.reports ?? [],
     notifications: world.notifications ?? [],
     organisations: world.organisations ?? new Map(),
+    projects: world.projects ?? new Map(),
   };
   /** The id of every comment the hub received, retries included, in order. */
   const sentComments: string[] = [];
@@ -372,7 +384,8 @@ export function memoryApi(
   };
 
   const api: AccountApi = {
-    ...memoryOrganisations(OWN, state.organisations, { requests, queued, page }),
+    organisations: memoryOrganisations(state.organisations, { own: OWN, requests, queued, page }),
+    projects: memoryProjects(state.projects, { own: OWN, requests, queued, page }),
     account: OWN,
     readProfile: async () =>
       (await queued<OwnProfile | null>("readProfile")) ?? { ok: true, value: null },
@@ -414,14 +427,15 @@ export function memoryApi(
       requests.push("GET /moderation/reports");
       const answer = queued<ReportsPage>("readReports");
       if (answer !== undefined) return answer;
-      // As the hub: one page of both, then split by what was reported.
+      // As the hub: one page of all, then split by what was reported.
       const { items, nextCursor } = page(state.reports, cursor);
-      const ofComment = (report: OwnReport) => (report.comment_id ?? null) !== null;
+      const of = (kind: string) => items.filter((report) => subjectOf(report).kind === kind);
       return {
         ok: true,
         value: {
-          reports: items.filter((report) => !ofComment(report)),
-          commentReports: items.filter(ofComment),
+          reports: of("post"),
+          commentReports: of("comment"),
+          storyReports: of("story"),
           nextCursor,
         },
       };

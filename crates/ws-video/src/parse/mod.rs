@@ -1,7 +1,9 @@
 //! The boxes of the file itself, and the description put together from them.
 
+use core::iter::once;
 use core::ops::Range;
 
+use crate::audio::AudioDesc;
 use crate::error::{Limit, Refusal};
 use crate::{MAX_MOOV_BYTES, Rotation, VideoDesc, VideoInput};
 
@@ -12,13 +14,12 @@ mod tables;
 mod track;
 
 use boxes::{Cursor, Noted, walk_with};
-use track::Stream;
 
 pub(crate) use aac::Sound;
 pub(crate) use avc::Format;
 pub(crate) use boxes::Kind;
 pub(crate) use tables::Sample;
-pub(crate) use track::{Duration, Picture, Track};
+pub(crate) use track::{Codec, Duration, Picture, Track};
 
 /// The most boxes the file itself may hold.
 const MAX_TOP_BOXES: usize = 256;
@@ -26,22 +27,47 @@ const MAX_TOP_BOXES: usize = 256;
 /// The longest `ftyp` body: the brand, its version and 32 more brands.
 const MAX_FTYP_BYTES: u64 = 136;
 
+/// What a file is read as.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Medium {
+    /// Pictures, with or without sound.
+    Video,
+    /// Sound alone: a track of pictures is not read.
+    Audio,
+}
+
 /// The tracks the clean copy holds.
 pub(crate) struct Movie {
     /// The unit of the edits.
     pub timescale: u32,
-    pub video: (Track, Picture),
-    pub audio: Option<(Track, Sound)>,
+    /// The pictures of a video, or the sound of an audio file.
+    pub main: Track,
+    /// The sound of a video.
+    pub sound: Option<Track>,
 }
 
-/// The description, the tracks it is of, and what only the hub judges.
+impl Movie {
+    /// Every track, in the order of the copy.
+    pub fn tracks(&self) -> impl Iterator<Item = &Track> {
+        once(&self.main).chain(&self.sound)
+    }
+
+    pub fn tracks_mut(&mut self) -> impl Iterator<Item = &mut Track> {
+        once(&mut self.main).chain(&mut self.sound)
+    }
+}
+
+/// The tracks, what the file holds beside them, and what only the hub judges.
 pub(crate) struct Parsed {
-    pub desc: VideoDesc,
     pub movie: Movie,
+    /// Four-character types of boxes or tracks outside the allowlist.
+    pub noted: Vec<Kind>,
+    pub extra_video_tracks: u32,
+    pub extra_audio_tracks: u32,
+    pub disallowed_tracks: u32,
+    pub average_bitrate_bps: u64,
     /// Where the payload of `mdat` starts.
     pub payload_start: u64,
-    /// The sum of the video sample durations.
-    pub played: Duration,
     /// Every duration the file states.
     pub durations: Vec<Duration>,
     /// How long each track waits before its first sample.
@@ -49,7 +75,10 @@ pub(crate) struct Parsed {
 }
 
 /// Reads the headers of the file's boxes, and of their bodies only `moov`.
-pub(crate) fn parse_file(input: &(impl VideoInput + ?Sized)) -> Result<Parsed, Refusal> {
+pub(crate) fn parse_file(
+    input: &(impl VideoInput + ?Sized),
+    medium: Medium,
+) -> Result<Parsed, Refusal> {
     const DUPLICATE: Refusal = Refusal::Malformed("duplicate box");
     const MISSING: Refusal = Refusal::Malformed("missing required box");
     let file_len = input.len();
@@ -98,7 +127,7 @@ pub(crate) fn parse_file(input: &(impl VideoInput + ?Sized)) -> Result<Parsed, R
     }
     ftyp.ok_or(MISSING)?;
     let (moov, mdat) = moov.zip(mdat).ok_or(MISSING)?;
-    parse_moov(&moov, &mdat, file_len, noted)
+    parse_moov(&moov, &mdat, file_len, medium, noted)
 }
 
 /// The type of the box at `at` and where its body lies. Only here may a box
@@ -156,6 +185,7 @@ fn parse_moov(
     moov: &[u8],
     mdat: &Range<u64>,
     file_len: u64,
+    medium: Medium,
     mut noted: Noted,
 ) -> Result<Parsed, Refusal> {
     let mut traks = Vec::new();
@@ -174,92 +204,126 @@ fn parse_moov(
     let (mut extra_video_tracks, mut extra_audio_tracks, mut disallowed_tracks) =
         (0u32, 0u32, 0u32);
     for trak in traks {
-        let has = track::Has {
-            video: video.is_some(),
-            audio: audio.is_some(),
+        let wants = track::Wants {
+            video: medium == Medium::Video && video.is_none(),
+            audio: audio.is_none(),
         };
-        match track::read(trak, movie.timescale, mdat, has, &mut noted)? {
-            Stream::Video(track, picture) => video = Some((track, picture)),
-            Stream::Audio(track, sound) => audio = Some((track, sound)),
-            Stream::Unread(kind) if kind == *b"vide" => {
+        let (handler, track) = track::read(trak, movie.timescale, mdat, wants, &mut noted)?;
+        match (track, &handler) {
+            (Some(track), _) => match track.codec {
+                Codec::Picture(_) => video = Some(track),
+                Codec::Sound(_) => audio = Some(track),
+            },
+            (None, b"vide") if medium == Medium::Video => {
                 extra_video_tracks = extra_video_tracks.saturating_add(1);
             }
-            Stream::Unread(kind) if kind == *b"soun" => {
-                extra_audio_tracks = extra_audio_tracks.saturating_add(1);
-            }
-            Stream::Unread(handler) => {
+            (None, b"soun") => extra_audio_tracks = extra_audio_tracks.saturating_add(1),
+            (None, _) => {
                 disallowed_tracks = disallowed_tracks.saturating_add(1);
                 noted.add(handler);
             }
         }
     }
-    let (video, picture) = video.ok_or(Refusal::NoVideoTrack)?;
-    let (mut syncs, mut gap, mut largest_gap) = (0u32, 0u64, 0);
-    for sample in &video.samples {
-        if sample.sync {
-            syncs = syncs.saturating_add(1);
-            gap = 0;
-        }
-        gap = gap.saturating_add(sample.size.into());
-        largest_gap = largest_gap.max(gap);
-    }
-
-    let (coded_width, coded_height) = (picture.format.width, picture.format.height);
-    let (display_width, display_height) = match picture.rotation {
-        Rotation::None | Rotation::Cw180 => (coded_width, coded_height),
-        Rotation::Cw90 | Rotation::Cw270 => (coded_height, coded_width),
+    let (main, sound) = match medium {
+        Medium::Video => (video.ok_or(Refusal::NoVideoTrack)?, audio),
+        Medium::Audio => (audio.ok_or(Refusal::NoAudioTrack)?, None),
     };
-    let shortest = video.played.ticks.min(video.media.ticks);
+    let shortest = main.played.ticks.min(main.media.ticks);
     let average_bitrate_bps = u128::from(file_len)
         .saturating_mul(8)
-        .saturating_mul(video.played.timescale.into())
+        .saturating_mul(main.played.timescale.into())
         .checked_div(shortest.into())
         .and_then(|bits| u64::try_from(bits).ok())
         .unwrap_or(u64::MAX);
-    let desc = VideoDesc {
-        coded_width,
-        coded_height,
-        display_width,
-        display_height,
-        rotation: picture.rotation,
-        duration_ticks: video.played.ticks,
-        timescale: video.played.timescale,
-        profile: picture.format.profile,
-        level: picture.format.level,
-        audio: audio.as_ref().map(|(_, sound)| sound.info),
-        sample_count: u32::try_from(video.samples.len()).unwrap_or(u32::MAX),
-        sync_sample_count: syncs,
-        average_bitrate_bps,
-        largest_sync_gap_bytes: largest_gap,
-        colour: picture.format.colour,
-        non_allowlist_boxes: noted.0,
-        extra_video_tracks,
-        extra_audio_tracks,
-        disallowed_tracks,
-    };
 
-    let played = video.played;
     let mut durations = vec![movie];
     let mut waits = Vec::new();
-    let tracks = [Some(&video), audio.as_ref().map(|(track, _)| track)];
-    for track in tracks.into_iter().flatten() {
+    let movie = Movie {
+        timescale: movie.timescale,
+        main,
+        sound,
+    };
+    for track in movie.tracks() {
         durations.extend([track.played, track.media]);
         durations.extend(&track.others);
         waits.push(Duration {
             ticks: track.edit.wait,
-            ..movie
+            timescale: movie.timescale,
         });
     }
     Ok(Parsed {
-        desc,
-        movie: Movie {
-            timescale: movie.timescale,
-            video: (video, picture),
-            audio,
-        },
+        movie,
+        noted: noted.0,
+        extra_video_tracks,
+        extra_audio_tracks,
+        disallowed_tracks,
+        average_bitrate_bps,
         payload_start: mdat.start,
-        played,
         durations,
         waits,
     })
+}
+
+impl Parsed {
+    /// The description of a file read as [`Medium::Video`].
+    pub fn video(self) -> Result<VideoDesc, Refusal> {
+        let (track, sound) = (self.movie.main, self.movie.sound);
+        let Codec::Picture(picture) = track.codec else {
+            return Err(Refusal::NoVideoTrack);
+        };
+        let (mut syncs, mut gap, mut largest_gap) = (0u32, 0u64, 0);
+        for sample in &track.samples {
+            if sample.sync {
+                syncs = syncs.saturating_add(1);
+                gap = 0;
+            }
+            gap = gap.saturating_add(sample.size.into());
+            largest_gap = largest_gap.max(gap);
+        }
+        let (coded_width, coded_height) = (picture.format.width, picture.format.height);
+        let (display_width, display_height) = match picture.rotation {
+            Rotation::None | Rotation::Cw180 => (coded_width, coded_height),
+            Rotation::Cw90 | Rotation::Cw270 => (coded_height, coded_width),
+        };
+        Ok(VideoDesc {
+            coded_width,
+            coded_height,
+            display_width,
+            display_height,
+            rotation: picture.rotation,
+            duration_ticks: track.played.ticks,
+            timescale: track.played.timescale,
+            profile: picture.format.profile,
+            level: picture.format.level,
+            audio: sound.and_then(|track| match track.codec {
+                Codec::Sound(sound) => Some(sound.info),
+                Codec::Picture(_) => None,
+            }),
+            sample_count: u32::try_from(track.samples.len()).unwrap_or(u32::MAX),
+            sync_sample_count: syncs,
+            average_bitrate_bps: self.average_bitrate_bps,
+            largest_sync_gap_bytes: largest_gap,
+            colour: picture.format.colour,
+            non_allowlist_boxes: self.noted,
+            extra_video_tracks: self.extra_video_tracks,
+            extra_audio_tracks: self.extra_audio_tracks,
+            disallowed_tracks: self.disallowed_tracks,
+        })
+    }
+
+    /// The description of a file read as [`Medium::Audio`].
+    pub fn audio(self) -> Result<AudioDesc, Refusal> {
+        let track = self.movie.main;
+        let Codec::Sound(sound) = track.codec else {
+            return Err(Refusal::NoAudioTrack);
+        };
+        Ok(AudioDesc {
+            sound: sound.info,
+            duration_ticks: track.played.ticks,
+            timescale: track.played.timescale,
+            non_allowlist_boxes: self.noted,
+            extra_audio_tracks: self.extra_audio_tracks,
+            disallowed_tracks: self.disallowed_tracks,
+        })
+    }
 }

@@ -33,7 +33,7 @@ crates/       Rust library crates
   ws-protocol Storage, identity, posts, comments and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, comments, directory answers
   ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints and previews
   ws-video    Reads untrusted MP4 and QuickTime files for the hub, writes their clean copy and repackages it for streaming: box structure, codec checks and limits
-  ws-fetch    Guarded HTTPS fetcher for a storage node's address: address validation, DNS range checks, TLS, size and time limits
+  ws-fetch    HTTPS between a hub and its storage nodes: the guarded fetcher for a node's address, and a node's client for its hub
   ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests
@@ -686,11 +686,12 @@ A fetch answers the same when either side blocks the other and when the account 
 
 ## Key directory
 
-The directory module in `crates/modules/directory` serves the signed answers of [the key directory protocol](docs/protocol/directory.md), in the Postgres schema `directory`. None needs a signature, and every answer is signed, by the offline hub root key or by the hub directory key, so no answer depends on TLS. The same directory key, with its certificates, signs the headers of account exports, under the same configuration fence, and a deletion removes the answers the directory stored about the account.
+The directory module in `crates/modules/directory` serves the signed answers of [the key directory protocol](docs/protocol/directory.md), in the Postgres schema `directory`. None needs a signature. Every answer is signed, by the offline hub root key or by the hub directory key, except the hub root key itself, which a reader checks against the key id it knows. So no answer depends on TLS. The same directory key, with its certificates, signs the headers of account exports, under the same configuration fence, and a deletion removes the answers the directory stored about the account.
 
 | Route | Does |
 |---|---|
 | `GET /directory/hub-keys` | The hub key certificates the root key signed: retained ones in first-acceptance order, then newly configured ones in file order, each envelope once. Cached for an hour |
+| `GET /directory/hub-root-key` | The hub root key that signed them, for a storage node that knows only its key id. Cached for an hour |
 | `GET /directory/key-standings/{key_id}` | The key standing of a device key: its certificate and, if the hub recorded one, its revocation with R |
 | `GET /directory/accounts/{account}/key-standings` | The key standings of every device key of an account |
 | `GET /directory/accounts/{account}/root-key` | The root key statement of an account, which a verifier pins on first use |

@@ -127,14 +127,14 @@ impl ServedAccounts for Connected {
 
 /// Reads exactly `N` bytes of lowercase hex.
 fn parse_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
-    let digits = text.as_bytes();
-    if digits.len() != 2 * N || digits.iter().any(u8::is_ascii_uppercase) {
+    let (pairs, rest) = text.as_bytes().as_chunks();
+    if pairs.len() != N || !rest.is_empty() || text.contains(|c: char| c.is_ascii_uppercase()) {
         return None;
     }
-    let digit = |byte: u8| char::from(byte).to_digit(16);
+    let digit = |byte: u8| u8::try_from(char::from(byte).to_digit(16)?).ok();
     let mut bytes = [0; N];
-    for (byte, &[high, low]) in bytes.iter_mut().zip(digits.as_chunks().0) {
-        *byte = u8::try_from(digit(high)? * 16 + digit(low)?).ok()?;
+    for (byte, &[high, low]) in bytes.iter_mut().zip(pairs) {
+        *byte = (digit(high)? << 4) | digit(low)?;
     }
     Some(bytes)
 }

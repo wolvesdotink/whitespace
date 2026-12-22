@@ -11,6 +11,7 @@ Mounted under `/directory`. None takes a signature or a query. A query gets 400 
 | Route | Answer | `Cache-Control` |
 |---|---|---|
 | `GET /hub-keys` | Hub key certificates (structure type 48). Returns retained hub certificates in first-acceptance order, followed by newly configured certificates in file order, with duplicate envelopes omitted | `public, max-age=3600` |
+| `GET /hub-root-key` | The hub root key, unsigned: a reader that was not built with it takes it only if its key id is the one it knows | `public, max-age=3600` |
 | `GET /key-standings/{key_id}` | The key standing (type 49) of one device key. 404 `unknown_key` for a key the hub has no record of | `public, max-age=N` |
 | `GET /accounts/{account}/key-standings` | The key standings of every device key of the account, revoked ones included, in ascending order of key id. 404 `unknown_account` | `public, max-age=N`, or `no-store` for an empty list |
 | `GET /accounts/{account}/root-key` | The root key statement (type 50). 404 `unknown_account` | `public, max-age=N` |

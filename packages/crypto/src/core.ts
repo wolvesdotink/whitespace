@@ -1231,6 +1231,32 @@ export class ViewerState {
   }
 
   /**
+   * Verifies the story `requestedStory` that a moderation case names, for
+   * its moderator: as `verifyStory`, but also after the story's end, with
+   * the record's publication time in place of the clock for the end and the
+   * manifest's times (moderation protocol section 3.2). Never show a
+   * reader what this returns: it may have ended.
+   */
+  verifyStoryForCase(
+    input: StoryToVerify & { readonly requestedStory: Uint8Array },
+  ): VerifiedStory {
+    const now = this.#now();
+    const manifest = input.manifest === undefined ? undefined : plainCopy(input.manifest);
+    const made = call(() =>
+      this.#state.verifyStoryForCase(
+        input.record,
+        input.story,
+        manifest,
+        [...input.standings],
+        input.requestedStory,
+        input.requestedAccount,
+        now,
+      ),
+    );
+    return verifiedStory(this.#module, made);
+  }
+
+  /**
    * Verifies the provider entry `envelope` (from
    * `GET /directory/providers/{provider_id}`) for the provider `provider`,
    * 32 bytes, with the hub directory key this state learned (directory

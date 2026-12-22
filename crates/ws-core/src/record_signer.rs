@@ -1,10 +1,10 @@
-//! How the posts, comments and stories modules get records signed with the hub
-//! media key, without holding it.
+//! How the posts, comments, stories and media modules get records signed
+//! with the hub media key, without holding it.
 
 use ws_crypto::VerifyingKey;
 use ws_protocol::comment::{CommentRecord, SignedCommentRecord};
 use ws_protocol::post::{Publication, SignedPublication};
-use ws_protocol::{KeyId, UnixTime};
+use ws_protocol::{Derivation, KeyId, SignedDerivation, UnixTime};
 
 /// Signs the records a viewer takes as the hub's word, with the hub media
 /// key: publication records (section 12.5 of `docs/protocol/posts.md`) for
@@ -56,4 +56,31 @@ pub trait HubRecordSigner: Send + Sync + 'static {
         &self,
         record: &CommentRecord,
     ) -> Result<SignedCommentRecord, ws_protocol::Error>;
+}
+
+/// Signs derivation records (section 9.2 of `docs/protocol/storage.md`)
+/// with the hub media key, for the media module, and nothing else: that
+/// module cannot sign a publication or a comment record, and the modules
+/// that sign those cannot sign a derivation.
+///
+/// The binary that holds the key implements it and puts it into the app
+/// state with
+/// [`AppState::with_derivation_signer`](crate::AppState::with_derivation_signer).
+/// A caller checks [`check_signing`](Self::check_signing) at the time the
+/// record states before it signs.
+pub trait DerivationSigner: Send + Sync + 'static {
+    /// Checks that the key may sign at `at`, as
+    /// [`HubRecordSigner::check_signing`].
+    ///
+    /// # Errors
+    ///
+    /// The reason, for the log, if the key may not sign then.
+    fn check_signing(&self, at: UnixTime) -> Result<(), String>;
+
+    /// Signs a derivation record.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Derivation::sign`].
+    fn sign_derivation(&self, record: &Derivation) -> Result<SignedDerivation, ws_protocol::Error>;
 }

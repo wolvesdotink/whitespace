@@ -8,7 +8,8 @@
 // case decided, its author's complaint found, read and decided, the staff
 // log read, a reporter's complaint against no action reversed with a
 // removal, a reported comment removed and its writer's complaint
-// reversed, the servers and volumes read from the operations service,
+// reversed, a reported story's picture opened, the story removed and its
+// author's complaint reversed, the servers and volumes read from the operations service,
 // one server rebooted and its end read, a cost entered through the Costs section,
 // and a device forgotten again, leaving nothing of the case behind. Every step is walked with the keyboard and
 // checked by axe in light and dark, and at 360 wide.
@@ -23,11 +24,12 @@ import { walkScreen } from "../../mobile/e2e/support/keyboard";
 import { expectAnnounced } from "../../mobile/e2e/support/live";
 import { showScheme } from "../../mobile/e2e/support/scheme";
 import { stored } from "../../mobile/e2e/support/storage";
+import type { Kind } from "../src/moderation/words";
 import { expect, test } from "./fixtures";
 
 const intl = createIntl({ locale: "en", messages: en });
 /** An English message about content of `kind`, as the case screen says it. */
-const of = (kind: "post" | "comment", id: keyof typeof en) => intl.formatMessage({ id }, { kind });
+const of = (kind: Kind, id: keyof typeof en) => intl.formatMessage({ id }, { kind });
 
 declare global {
   interface Window {
@@ -520,7 +522,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await page.getByRole("button", { name: of("post", "decide.outcome_removed") }).click();
   await page.getByRole("button", { name: en["decide.ground_illegal"] }).click();
   await page.getByRole("textbox", { name: of("post", "decide.law") }).fill(law);
-  await page.getByRole("checkbox", { name: en["decide.delist"] }).click();
+  await page.getByRole("checkbox", { name: of("post", "decide.delist") }).click();
   await expect(page.getByText(en["decide.delist_facts"])).toBeVisible();
   await page.getByRole("textbox", { name: en["decide.explanation"] }).fill(explanation);
   const stops = await checkStep(page, "decision form", shoot);
@@ -532,16 +534,16 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     `button "${en["decide.ground_illegal"]}"`,
     `button "${en["decide.ground_guideline"]}"`,
     `textbox "${of("post", "decide.law")}"`,
-    `checkbox "${en["decide.delist"]}"`,
+    `checkbox "${of("post", "decide.delist")}"`,
     `textbox "${en["decide.explanation"]}"`,
     `button "${en["decide.submit"]}"`,
     `button "${en["forget.ask"]}"`,
   ]);
   const decide = page.getByRole("button", { name: en["decide.submit"] });
   await decide.click();
-  const question = page.getByText(en["decide.question_delist"], { exact: false });
+  const question = page.getByText(of("post", "decide.question_delist"), { exact: false });
   await expect(question).toHaveText(
-    `${en["decide.question_delist"]} ${en["decide.question_once"]}`,
+    `${of("post", "decide.question_delist")} ${en["decide.question_once"]}`,
   );
   await expect(question.locator("..")).toBeFocused();
   await page.getByRole("button", { name: en["decide.cancel"] }).click();
@@ -565,7 +567,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     page.getByRole("heading", { name: en["case.decision"], level: 2 }).locator(".."),
   ).toBeFocused();
   await expect(page.getByText(of("post", "case.withheld"))).toBeVisible();
-  await expect(page.getByText(en["case.delist_media"])).toBeVisible();
+  await expect(page.getByText(of("post", "case.delist_media"))).toBeVisible();
   await expect(page.getByText(law, { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: en["decide.title"] })).toHaveCount(0);
   await page.getByRole("link", { name: en["case.back"] }).click();
@@ -730,7 +732,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(page.getByTestId("post-text")).toHaveText("A second post to report.");
   await ofComplaint(en["complaint.reversed"]).click();
   await ofComplaint(en["decide.ground_illegal"]).click();
-  await page.getByRole("checkbox", { name: en["decide.delist"] }).click();
+  await page.getByRole("checkbox", { name: of("post", "decide.delist") }).click();
   await expect(page.getByTestId("unseen")).toContainText("You have not seen 1 image");
   await ofComplaint(en["decide.ground_guideline"]).click();
   await ofComplaint(en["category.spam"]).click();
@@ -787,7 +789,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   ]);
   await page.getByRole("button", { name: of("comment", "decide.outcome_removed") }).click();
   await page.getByRole("button", { name: en["decide.ground_illegal"] }).click();
-  await expect(page.getByRole("checkbox", { name: en["decide.delist"] })).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { name: of("post", "decide.delist") })).toHaveCount(0);
   await page.getByRole("button", { name: en["decide.ground_guideline"] }).click();
   await page.getByRole("button", { name: en["category.harassment"] }).click();
   await page
@@ -830,6 +832,72 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   // The screen reads the comment again, which the hub serves again.
   await expect(page.getByText(commentState("published"))).toBeVisible();
   expect(await listed()).toHaveLength(1);
+
+  // A story reported against the guideline: the queue names it as a story,
+  // and its case shows its times, its state and its picture, covered until
+  // the press. The member removes the story.
+  const storyAlt = "A valley in fog.";
+  const storied = await admin.reportStory({
+    bytes: scene(720, 1280, 2),
+    width: 720,
+    height: 1280,
+    altText: storyAlt,
+  });
+  await page.getByRole("link", { name: en["case.back"] }).click();
+  await page.getByRole("button", { name: en["moderation.reload"] }).click();
+  const storyRow = page.getByTestId(`case-${storied.caseId}`);
+  await expect(storyRow).toHaveAccessibleName(/^Story\. Opened .+\. 1 report\.$/);
+  const beforeStory = sent.length;
+  await storyRow.click();
+  await expect(heading(page, en["case.title"])).toBeVisible();
+  await expect(page.getByText(`Author's account: ${storied.author}`)).toBeVisible();
+  const storyState = (state: string) => intl.formatMessage({ id: "case.story_state" }, { state });
+  await expect(page.getByText(storyState("live"))).toBeVisible();
+  await expect(page.getByText(/^Published .+\. Ends .+\.$/)).toBeVisible();
+  await expect(page.getByText(storyAlt, { exact: true })).toBeVisible();
+  await expect(page.getByTestId("unseen")).toBeVisible();
+  await checkStep(page, "story case", shoot);
+  const objectReads = () =>
+    sent.slice(beforeStory).filter(({ line }) => line.includes("/v1/objects/")).length;
+  expect(objectReads()).toBe(0);
+  await page.getByRole("button", { name: words("case.image_show") }).click();
+  await expect(
+    page.getByRole("img", { name: words("case.image_label_alt").replace(alt, storyAlt) }),
+  ).toBeVisible();
+  expect(objectReads()).toBe(1);
+  await expect(page.getByTestId("unseen")).toHaveCount(0);
+  await page.getByRole("button", { name: of("story", "decide.outcome_removed") }).click();
+  await page.getByRole("button", { name: en["decide.ground_guideline"] }).click();
+  await page.getByRole("button", { name: en["category.harassment"] }).click();
+  await page.getByRole("textbox", { name: en["decide.explanation"] }).fill("It mocks a person.");
+  await checkStep(page, "story case, picture shown", shoot);
+  await page.getByRole("button", { name: en["decide.submit"] }).click();
+  await page.getByRole("button", { name: en["decide.confirm"] }).click();
+  await expectAnnounced(page, "announcement", en["decide.done"]);
+  await expect(page.getByText(of("story", "case.withheld"))).toBeVisible();
+  const liveStories = async () => {
+    const answer = await fetch(`${admin.stack.hubUrl}/stories/by-account/${storied.author}`);
+    const body: unknown = await answer.json();
+    return body !== null && typeof body === "object" && "stories" in body ? body.stories : null;
+  };
+  expect(await liveStories()).toEqual([]);
+
+  // The author complains, and the member, who still reads the withheld
+  // story, reverses the removal, which serves the story again.
+  const storyComplaint = await storied.complain("It shows no person.");
+  await page.getByRole("link", { name: en["case.back"] }).click();
+  await page.getByTestId(`complaint-${storyComplaint}`).click();
+  await expect(heading(page, en["case.title"])).toBeVisible();
+  // The story loads above the complaint's form and moves it: a press before that can miss.
+  await expect(page.getByText(storyState("withheld"))).toBeVisible();
+  await ofComplaint(en["complaint.reversed"]).click();
+  await page.getByRole("textbox", { name: en["complaint.reasons"] }).fill("You were right.");
+  await checkStep(page, "story complaint", shoot);
+  await ofComplaint(en["decide.submit"]).click();
+  await ofComplaint(en["complaint.confirm"]).click();
+  await expectAnnounced(page, "announcement", en["complaint.done"]);
+  await expect(page.getByText(storyState("live"))).toBeVisible();
+  expect(await liveStories()).toHaveLength(1);
 
   // The member, an owner, reads the servers from the operations service,
   // whose stand-in for the provider lists one server that the declared
@@ -1028,7 +1096,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   // under and of the writer's key, with which the page verifies the comment
   // it reads, signed, at once, so their order varies: when its case opens,
   // when it opens again with the comment withheld, and after the reversal
-  // that serves the comment again. Each read of the comment is signed.
+  // that serves the comment again; then of the key of the story's author,
+  // each time the page reads the story, and of the picture opened once. Each
+  // read of the comment and of the story is signed.
   const postReads = [`GET /posts/${postId}`, `GET /directory/accounts/${author}/root-key`];
   const unsigned = sent.filter((request) => !request.signed).map(({ line }) => line);
   const postUnder = [
@@ -1037,12 +1107,25 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     `GET /directory/accounts/${commented.writer}/root-key`,
   ];
   const commentReads = [...postUnder, ...postUnder, ...postUnder];
+  const storyRootKey = `GET /directory/accounts/${storied.author}/root-key`;
+  const storyReads = [
+    storyRootKey,
+    expect.stringMatching(/^GET \/directory\/providers\/[0-9a-f]{64}$/),
+    expect.stringMatching(/^GET \/hosted-storage\/v1\/objects\/[0-9a-f]{66}$/),
+    storyRootKey,
+    storyRootKey,
+  ];
+  const storyRead = `GET /moderation/cases/${storied.caseId}/story`;
   const commentRead = `GET /moderation/cases/${commented.caseId}/comment`;
   expect(sent.filter(({ line }) => line === commentRead)).toEqual(
     Array(3).fill({ line: commentRead, signed: true }),
   );
-  expect(unsigned.slice(-commentReads.length).sort()).toEqual(commentReads.sort());
-  expect(unsigned.slice(0, -commentReads.length)).toEqual([
+  expect(sent.filter(({ line }) => line === storyRead)).toEqual(
+    Array(3).fill({ line: storyRead, signed: true }),
+  );
+  expect(unsigned.splice(-storyReads.length)).toEqual(storyReads);
+  expect(unsigned.splice(-commentReads.length).sort()).toEqual(commentReads.sort());
+  expect(unsigned).toEqual([
     ...postReads,
     expect.stringMatching(/^GET \/directory\/providers\/[0-9a-f]{64}$/),
     expect.stringMatching(/^GET \/hosted-storage\/v1\/objects\/[0-9a-f]{66}$/),

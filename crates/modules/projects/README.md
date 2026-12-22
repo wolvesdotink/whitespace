@@ -30,7 +30,7 @@ Bodies:
 
 - `POST /projects`: `{"name": "...", "description": "...", "creation_key": "<32 hex digits>"}`. A 201 also has `Location: /projects/{id}`.
 - `GET /projects/{id}`: `{"id": "<32 hex digits>", "name": "...", "description": "...", "created_at": <epoch>, "is_private": true, "archived_at": <epoch>|null, "role": "owner"}`.
-- `GET /projects`: `{"projects": [{"id": "...", "name": "...", "role": "..."}], "next_cursor": "..."|null}`.
+- `GET /projects`: `{"projects": [{"id": "...", "name": "...", "archived_at": <epoch>|null, "role": "..."}], "next_cursor": "..."|null}`.
 - `POST /projects/{id}/invitations`: `{"account": "<32 hex digits>", "role": "contributor"|"admin"}`. Answers an invitation: `{"id", "project", "name", "account", "role", "invited_by"|null, "invited_at"}`. A 201 also has its path in `Location`.
 - `GET /projects/{id}/invitations` and `GET /projects/invitations`: `{"invitations": [<an invitation>], "next_cursor": "..."|null}`.
 - `POST /projects/{id}/invitations/{invitation_id}/accept`: no body. Answers `{"project", "name", "role", "joined_at"}`.

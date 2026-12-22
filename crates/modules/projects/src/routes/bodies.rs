@@ -47,6 +47,9 @@ pub struct ProjectEntry {
     pub id: String,
     /// The name.
     pub name: String,
+    /// When the project was archived, in seconds since the Unix epoch, or
+    /// null.
+    pub archived_at: Option<i64>,
     /// The caller's role.
     pub role: String,
 }

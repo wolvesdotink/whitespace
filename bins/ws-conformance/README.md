@@ -17,13 +17,29 @@ cargo run -p ws-conformance -- --print-key
 cargo run -p ws-conformance -- http://127.0.0.1:3010
 ```
 
-Every grant and lease names the account `01010101010101010101010101010101`, which belongs to nobody. A provider that serves only chosen accounts must serve it for the run. On a `ws-node`, run this first, with its hub's root key id; a node you throw away after the run takes any 64 lowercase hex digits:
-
-```sh
-ws-node --connect <hub root key id> 01010101010101010101010101010101 https://node.example.org
-```
+Every grant and lease names the account `01010101010101010101010101010101`, which belongs to nobody. A provider that serves only chosen accounts must serve it for the run.
 
 Never run it against a provider that serves real accounts: whoever holds the suite's key can upload and lease there. Remove the key from the provider's configuration after the run.
+
+### Against a ws-node
+
+A `ws-node` takes grant keys only from the hub it is connected to, for good. So the suite plays that hub, for a node with an empty database and an empty directory that you throw away after the run. A node that is connected to a real hub cannot be tested this way, and cannot be made to trust the suite's key.
+
+```sh
+# 1. The suite's hub, on 127.0.0.1. It needs the seed and prints its root key id.
+cargo run -p ws-conformance -- --hub 8081
+
+# 2. The node, with its own DATABASE_URL and WS_NODE_DIR.
+WS_NODE_HUB_BASE=http://127.0.0.1:8081 cargo run -p ws-node
+
+# 3. Beside it, with the same DATABASE_URL. The node logs "learned hub key certificates".
+cargo run -p ws-node -- --connect <hub root key id> 01010101010101010101010101010101 https://node.example.org
+
+# 4. The run, with the same seed.
+cargo run -p ws-conformance -- http://127.0.0.1:8070
+```
+
+The suite's hub has no delist list, so the node also logs failed delist polls. Its certificate holds for one day.
 
 ## What a run leaves behind
 
@@ -82,5 +98,6 @@ Lease and story expiry, the sweep and delisting need control over the provider's
 ## Decisions
 
 - **The seed comes from an environment variable.** Whoever reads the seed can upload while the provider trusts the key. Rejected: an argument, which stands in the shell history and the process list, and a key file, which needs a format and a step that makes it.
+- **The suite plays the hub of a `ws-node`.** The node learns the suite's key the way it learns a real hub's. Rejected: a setting of the node for a second trusted key, which a real node could be left with.
 - **One fixed account, which the operator connects.** Rejected: an argument, with which the suite could upload and lease in the name of a real account.
 - **The suite reads the provider id from the description.** Rejected: an argument, which the operator would have to look up and could get wrong.
