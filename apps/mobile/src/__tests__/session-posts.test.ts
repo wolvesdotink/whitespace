@@ -444,6 +444,7 @@ describe("profiles", () => {
     bio: null,
     created_at: SIGNED_AT,
     updated_at: SIGNED_AT,
+    removed_fields: [],
     held_handles: [],
     next_handle_change_at: null,
   });
@@ -503,6 +504,7 @@ describe("searchProfiles", () => {
       bio: null,
       created_at: SIGNED_AT,
       updated_at: SIGNED_AT,
+      removed_fields: [],
       held_handles: [],
       next_handle_change_at: null,
     });

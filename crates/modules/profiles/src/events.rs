@@ -14,7 +14,8 @@
 //! | `profiles.profile_deleted` | `account` |
 //!
 //! `account` is 32 lowercase hex digits. `handle` is the profile's handle
-//! after the change, which the public routes show. `changed` names the
+//! after the change, which the public routes show, or null while a decision
+//! withholds the profile. `changed` names the
 //! fields that changed, in the order `handle`, `display_name`, `bio`: for
 //! a created profile, every field it has. The topic says the kind of
 //! change. No payload names a handle the account gave up, and the deletion
@@ -26,22 +27,10 @@
 //! event happened.
 
 use serde::{Deserialize, Serialize};
-use ws_core::Event;
+use ws_core::{Event, ProfileField};
 use ws_protocol::AccountId;
 
 use crate::text::parse_account;
-
-/// A field of a profile, as named in events.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProfileField {
-    /// The handle.
-    Handle,
-    /// The display name.
-    DisplayName,
-    /// The bio.
-    Bio,
-}
 
 /// `profiles.profile_created`: an account created its profile.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,8 +56,9 @@ impl Event for ProfileCreated {
 pub struct ProfileUpdated {
     /// The account.
     pub account: String,
-    /// The profile's handle after the change. Never the handle before it.
-    pub handle: String,
+    /// The profile's handle after the change, never the handle before it.
+    /// `None` while a decision withholds the profile.
+    pub handle: Option<String>,
     /// The fields that changed, in the order handle, display name, bio.
     pub changed: Vec<ProfileField>,
 }
@@ -119,7 +109,7 @@ mod tests {
         };
         let updated = ProfileUpdated {
             account: account.clone(),
-            handle: "new.fern".to_owned(),
+            handle: Some("new.fern".to_owned()),
             changed: vec![ProfileField::Handle, ProfileField::Bio],
         };
         let deleted = ProfileDeleted {

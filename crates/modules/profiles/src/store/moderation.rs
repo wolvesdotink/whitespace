@@ -3,10 +3,12 @@
 use std::sync::Arc;
 
 use sqlx::PgConnection;
-use ws_core::{HeldProfile, LookupError, LookupFuture, ProfileWords, PublishedProfiles};
+use ws_core::{
+    HeldProfile, LookupError, LookupFuture, ProfileField, ProfileWords, PublishedProfiles,
+};
 use ws_protocol::AccountId;
 
-use super::{HOLD_SECS, Profile, load_profile, load_shown, lock_account, read_clock, to_db};
+use super::{hold, load_profile, load_shown, lock_account, read_clock, removed_fields};
 use crate::clock::SystemClock;
 use crate::env::Env;
 use crate::error::Failure;
@@ -41,14 +43,6 @@ fn lookup_error(failure: Failure) -> LookupError {
     }
 }
 
-fn words(profile: Profile) -> ProfileWords {
-    ProfileWords {
-        handle: profile.handle,
-        display_name: profile.display_name,
-        bio: profile.bio,
-    }
-}
-
 impl PublishedProfiles for ProfileRecords {
     fn lock_shown<'a>(
         &'a self,
@@ -62,7 +56,7 @@ impl PublishedProfiles for ProfileRecords {
                 .execute(&mut *conn)
                 .await?;
             let shown = load_shown(conn, account).await.map_err(lookup_error)?;
-            Ok(shown.map(words))
+            Ok(shown.map(|profile| profile.words()))
         })
     }
 
@@ -75,16 +69,14 @@ impl PublishedProfiles for ProfileRecords {
             let Some(profile) = load_profile(conn, account).await.map_err(lookup_error)? else {
                 return Ok(None);
             };
-            let withheld = sqlx::query_scalar(
-                "SELECT removed_by IS NOT NULL FROM profiles.handles WHERE handle = $1",
-            )
-            .bind(&profile.handle)
-            .fetch_optional(&mut *conn)
-            .await?;
-            Ok(Some(HeldProfile {
-                words: words(profile),
-                withheld: withheld.unwrap_or(false),
-            }))
+            let words = profile.words();
+            let withheld = removed_fields(conn, account, &words)
+                .await
+                .map_err(lookup_error)?
+                .into_iter()
+                .map(|(field, _)| field)
+                .collect();
+            Ok(Some(HeldProfile { words, withheld }))
         })
     }
 
@@ -93,26 +85,38 @@ impl PublishedProfiles for ProfileRecords {
         conn: &'a mut PgConnection,
         account: &'a AccountId,
         words: &'a ProfileWords,
+        fields: &'a [ProfileField],
         case_id: [u8; 16],
-    ) -> LookupFuture<'a, bool> {
+    ) -> LookupFuture<'a, Vec<ProfileField>> {
         Box::pin(async move {
             lock_account(conn, account, false)
                 .await
                 .map_err(lookup_error)?;
-            let withheld = sqlx::query(
-                "UPDATE profiles.handles h SET removed_by = coalesce(h.removed_by, $5)
-                 FROM profiles.profiles p
-                 WHERE p.account = $1 AND h.handle = p.handle AND p.handle = $2
-                   AND p.display_name = $3 AND p.bio IS NOT DISTINCT FROM $4",
-            )
-            .bind(&account.as_bytes()[..])
-            .bind(&words.handle)
-            .bind(&words.display_name)
-            .bind(&words.bio)
-            .bind(&case_id[..])
-            .execute(&mut *conn)
-            .await?;
-            Ok(withheld.rows_affected() > 0)
+            let Some(profile) = load_profile(conn, account).await.map_err(lookup_error)? else {
+                return Ok(Vec::new());
+            };
+            let now = profile.words();
+            let mut withheld = Vec::new();
+            for &field in fields {
+                let Some(value) = words
+                    .of(field)
+                    .filter(|&value| now.of(field) == Some(value))
+                else {
+                    continue;
+                };
+                sqlx::query(
+                    "INSERT INTO profiles.removed_values (account, field, value, removed_by)
+                     VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+                )
+                .bind(&account.as_bytes()[..])
+                .bind(field.as_str())
+                .bind(value)
+                .bind(&case_id[..])
+                .execute(&mut *conn)
+                .await?;
+                withheld.push(field);
+            }
+            Ok(withheld)
         })
     }
 
@@ -126,21 +130,22 @@ impl PublishedProfiles for ProfileRecords {
             lock_account(conn, account, false)
                 .await
                 .map_err(lookup_error)?;
-            let now = read_clock(conn, &self.env).await.map_err(lookup_error)?;
-            let hold_until = to_db(now.saturating_add(HOLD_SECS)).map_err(lookup_error)?;
-            sqlx::query(
-                "UPDATE profiles.handles h
-                 SET removed_by = NULL,
-                     held_until = CASE WHEN EXISTS (
-                         SELECT 1 FROM profiles.profiles p WHERE p.handle = h.handle
-                     ) THEN NULL ELSE $3 END
-                 WHERE h.account = $1 AND h.removed_by = $2",
+            let lifted: Vec<(String, String)> = sqlx::query_as(
+                "DELETE FROM profiles.removed_values WHERE account = $1 AND removed_by = $2
+                 RETURNING field, value",
             )
             .bind(&account.as_bytes()[..])
             .bind(&case_id[..])
-            .bind(hold_until)
-            .execute(&mut *conn)
+            .fetch_all(&mut *conn)
             .await?;
+            let profile = load_profile(conn, account).await.map_err(lookup_error)?;
+            let used = profile.map(|profile| profile.handle);
+            for (field, value) in lifted {
+                if field == ProfileField::Handle.as_str() && used.as_ref() != Some(&value) {
+                    let now = read_clock(conn, &self.env).await.map_err(lookup_error)?;
+                    hold(conn, &value, now).await.map_err(lookup_error)?;
+                }
+            }
             Ok(())
         })
     }
