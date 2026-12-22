@@ -7,6 +7,7 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
+import { ORGANISATIONS_PATH } from "../organisations/routes";
 import type { SessionState } from "../session/controller";
 import { needsOnboarding, useSession } from "../session/SessionProvider";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -136,6 +137,19 @@ function SignedInDevice({
           disabled={busy}
         />
       </Panel>
+      {!needsOnboarding(state) && (
+        <Panel gap="lg">
+          <Text variant="title" level={2}>
+            {intl.formatMessage({ id: "organisations.title" })}
+          </Text>
+          <Text>{intl.formatMessage({ id: "organisations.what" })}</Text>
+          <PillButton
+            label={intl.formatMessage({ id: "organisations.link" })}
+            {...linkTo(ORGANISATIONS_PATH)}
+            disabled={busy}
+          />
+        </Panel>
+      )}
       <Panel gap="lg">
         <Text variant="title" level={2}>
           {intl.formatMessage({ id: "statements.accountTitle" })}
