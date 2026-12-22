@@ -89,9 +89,10 @@ pub enum FetchError {
     /// The answer carries a compressed encoding.
     #[error("the answer is compressed")]
     Encoded,
-    /// The body exceeds the caller's size cap.
-    #[error("the answer body is too large")]
-    TooLarge,
+    /// The body exceeds the caller's size cap. Holds the HTTP status of the
+    /// answer, because an error page is often larger than what was asked for.
+    #[error("the answer body is too large (status {0})")]
+    TooLarge(u16),
     /// No fetch slot was available within the wait time.
     #[error("no fetch slot is available")]
     NoSlot,
@@ -125,7 +126,7 @@ impl FetchError {
             Self::IdleTimeout => "idle_timeout",
             Self::Deadline => "deadline",
             Self::Encoded => "encoded",
-            Self::TooLarge => "too_large",
+            Self::TooLarge(_) => "too_large",
             Self::NoSlot => "no_slot",
             Self::NoRoots => "no_roots",
             Self::TlsSetup => "tls_setup",
@@ -436,9 +437,10 @@ pub(crate) async fn send_over(
     // The declared length refuses a body over the cap before it is read. It
     // never sizes the buffer (binding section 8.6), which grows with the
     // bytes that arrived. Without one the least length is 0.
+    let too_large = FetchError::TooLarge(head.status.as_u16());
     let declared = usize::try_from(body.size_hint().lower()).unwrap_or(usize::MAX);
     if declared > max_body {
-        return Err(FetchError::TooLarge);
+        return Err(too_large);
     }
     let mut collected = Vec::new();
     let mut limited = Limited::new(body, max_body);
@@ -452,7 +454,7 @@ pub(crate) async fn send_over(
     {
         let frame = frame.map_err(|e| {
             if e.is::<LengthLimitError>() {
-                FetchError::TooLarge
+                too_large.clone()
             } else {
                 FetchError::Unavailable
             }
