@@ -17,13 +17,10 @@
 //! upgrades the schema under a running hub of an older version. The format
 //! is in `crates/modules/costs/README.md`.
 //!
-//! `ws-api --export-account ACCOUNT --by OWNER --reason TEXT --to FILE` and
-//! `ws-api --delete-account ACCOUNT --by OWNER --reason TEXT` do for a
-//! person who lost their keys what the person's own export and deletion do
-//! (see [`ws_api::operator`] and `docs/deploy.md`). Both need the
-//! shared settings and a database at the version of this binary, the export
-//! also `WS_HUB_ROOT_KEY_FILE`. The deletion asks at the terminal for the
-//! handle, unless `--confirm HANDLE` gives it.
+//! `ws-api --export-account` and `ws-api --delete-account` do for a person
+//! who lost their keys what the person's own export and deletion do (see
+//! [`ws_api::operator`]). Both need the shared settings and a database at
+//! the version of this binary, the export also `WS_HUB_ROOT_KEY_FILE`.
 //!
 //! `ws-api --adopt-storage` adopts existing unbound hosted storage: it
 //! checks the backend directory's files against the provider state and
