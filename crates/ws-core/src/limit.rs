@@ -120,7 +120,8 @@ classes! {
     PushTarget = "push_target",
     /// Following, unfollowing and removing followers.
     Follow = "follow",
-    /// Blocking an account and taking the block back.
+    /// Blocking an account and taking the block back, and setting who may
+    /// read what the account publishes.
     Block = "block",
     /// Liking a post and taking a like back.
     Like = "like",

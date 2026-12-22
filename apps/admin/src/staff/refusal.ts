@@ -17,6 +17,7 @@ export type Refusal = AdminMessageId &
     | "refusal.clock"
     | "refusal.replayed"
     | "refusal.missing_permission"
+    | "refusal.sign_in_required"
     | "refusal.rate_limited"
     | "refusal.unreachable"
     | "refusal.other"
@@ -39,6 +40,7 @@ export function refusalOf(error: ApiError): Refusal {
 
 function problemRefusal(problem: ApiProblem): Refusal {
   if (problem.is("rate_limited")) return "refusal.rate_limited";
+  if (problem.is("sign_in_required")) return "refusal.sign_in_required";
   switch (knownCode(problem, staffProblemCodes)) {
     case "not_staff":
       return "refusal.not_staff";

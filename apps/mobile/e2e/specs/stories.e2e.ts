@@ -205,6 +205,7 @@ test("a follower opens an account's new story from the row above the feed, and t
     ),
   ).toEqual(
     new Set([
+      "GET /identity/reading-pass",
       "GET /posts/feed",
       "GET /stories/following",
       "GET /profiles/by-account/{account}",

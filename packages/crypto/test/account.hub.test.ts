@@ -329,7 +329,6 @@ test("the hub verifies signatures over percent-encoded queries, empty and JSON b
   expect(!f.ok && f.error.kind === "problem" && f.error.is("bad_signature")).toBe(true);
 });
 
-/** An account with a profile, and what a person needs to sign in to it. */
 /** An account without a profile: the phrase alone has to find it. */
 async function accountWithPhrase() {
   const store = new MemorySecretStore();

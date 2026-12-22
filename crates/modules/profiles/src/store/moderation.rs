@@ -35,7 +35,9 @@ fn lookup_error(failure: Failure) -> LookupError {
     match failure {
         Failure::Database(err) => LookupError::Database(err),
         Failure::Internal(what) => LookupError::Internal(what),
-        Failure::Refused(_) => LookupError::Internal("a profile lookup was refused"),
+        Failure::SignInRequired | Failure::Refused(_) => {
+            LookupError::Internal("a profile lookup was refused")
+        }
     }
 }
 
