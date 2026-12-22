@@ -9,3 +9,10 @@ ALTER TABLE decisions
     ADD CHECK (outcome = 'removed' OR fields = '{}'),
     ADD CHECK (withheld_fields <@ fields),
     ADD CHECK (withheld OR withheld_fields = '{}');
+-- A removal of a profile stored before took its handle, whatever the report
+-- named, and with it hid the whole profile.
+UPDATE decisions SET fields = '{handle}',
+    withheld_fields = CASE WHEN withheld THEN '{handle}'::text[] ELSE '{}' END
+    FROM cases
+    WHERE cases.case_id = decisions.case_id
+      AND cases.kind = 'profile' AND decisions.outcome = 'removed';
