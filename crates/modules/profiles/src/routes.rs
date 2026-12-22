@@ -2,16 +2,19 @@
 
 use axum::extract::path::ErrorKind;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
-use axum::middleware::map_response;
+use axum::middleware::{Next, from_fn, map_response};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
-use ws_core::{AccountStanding, AppState, LimitClass, Problem, SignedRequest, limited};
+use ws_core::{
+    AccountStanding, AppState, LimitClass, Problem, ProfileField, READING_PASS_HEADER, Reader,
+    SignedRequest, limited,
+};
 
 use crate::env::Env;
 use crate::error::{Code, Failure, Refused};
@@ -42,7 +45,7 @@ pub const PUBLIC_CACHE: &str = "public, max-age=60";
 
 /// `Cache-Control` of every answer to a signed route, and of public reads
 /// that failed for a reason that may pass, such as an unreachable
-/// database.
+/// database, or that carried a reading pass.
 pub const NO_STORE: &str = "no-store";
 
 /// What every handler needs besides the app state.
@@ -69,7 +72,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
             LimitClass::ProfileSearch,
             routes!(search::search_profiles),
         ))
-        .layer(map_response(public_cache));
+        .layer(from_fn(public_cache));
     own.merge(public).layer(Extension(Shared { env }))
 }
 
@@ -92,49 +95,72 @@ async fn private_cache(mut response: Response) -> Response {
 /// when the module built it as a refusal, so an error that axum or another
 /// layer builds inside the module, such as an extractor rejection, is
 /// never kept by a shared cache.
-async fn public_cache(mut response: Response) -> Response {
+///
+/// What a reading pass opened is never kept, and `Vary` keeps a cache from
+/// answering a request with a pass from what it kept for one without.
+async fn public_cache(request: Request, next: Next) -> Response {
+    let with_pass = request.headers().contains_key(READING_PASS_HEADER);
+    let mut response = next.run(request).await;
+    let value = if with_pass {
+        NO_STORE
+    } else {
+        cache_control(&response)
+    };
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
+    headers.append(header::VARY, HeaderValue::from_static(READING_PASS_HEADER));
+    response
+}
+
+fn cache_control(response: &Response) -> &'static str {
     let refused = response.extensions().get::<Refused>().is_some();
-    let value = match response.status() {
+    match response.status() {
         StatusCode::OK => PROFILE_CACHE,
         StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND if refused => PUBLIC_CACHE,
         _ => NO_STORE,
-    };
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
-    response
+    }
 }
 
 // Request and response bodies.
 
 /// A profile, as the caller wants it to be.
 ///
-/// `PUT /profiles/me` replaces the whole profile, so a missing or null
-/// `bio` removes the bio. Members other than these three are refused.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+/// `PUT /profiles/me` changes the members it holds and keeps the others as
+/// they are. A first profile needs a handle and a display name. Members
+/// other than these three are refused.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileInput {
     /// The handle, in any case. ASCII letters, digits, `_` and `.`, 3 to 30
     /// characters, starting and ending with a letter or digit, and no two
     /// full stops in a row. Stored in lowercase.
-    #[schema(example = "quill.fern")]
-    pub handle: String,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(example = "quill.fern", nullable = false)]
+    pub handle: Option<String>,
     /// The display name: 1 to 60 characters as a reader counts them
     /// (grapheme clusters), after trimming spaces, and at most 960 code
     /// points as sent. At least one letter, number or emoji. No control
     /// characters, no white space other than spaces, no bidirectional
     /// controls, and no invisible characters outside emoji sequences,
     /// variation sequences and the joiners some scripts need.
-    #[schema(example = "Quill Fern")]
-    pub display_name: String,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(example = "Quill Fern", nullable = false)]
+    pub display_name: Option<String>,
     /// The bio: at most 300 characters as a reader counts them, after
     /// trimming spaces and line breaks, with at most 5 line breaks, and at
     /// most 4,800 code points as sent, where a CR LF pair counts as one.
     /// CR LF and CR become LF. The characters follow the rules of
     /// the display name, except that line breaks are allowed and no letter
-    /// is needed. Empty, or spaces and line breaks alone, means no bio.
-    #[serde(default)]
-    pub bio: Option<String>,
+    /// is needed. Null, empty, or spaces and line breaks alone, means no
+    /// bio.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>)]
+    pub bio: Option<Option<String>>,
+}
+
+/// Reads a member that is there, so that only a missing one is `None`.
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(from: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(from).map(Some)
 }
 
 /// A profile as anyone sees it.
@@ -151,7 +177,8 @@ pub struct ProfileView {
     /// The handle, in lowercase.
     #[schema(example = "quill.fern")]
     pub handle: String,
-    /// The display name, in NFC. It may be in a right-to-left script and
+    /// The display name, in NFC, or the handle once a moderation decision
+    /// removed the display name. It may be in a right-to-left script and
     /// holds no bidirectional control characters. Isolate it when you
     /// show it inside other text, for example with `<bdi>` in HTML or
     /// with U+2068 before it and U+2069 after it in plain text.
@@ -173,6 +200,15 @@ pub struct HeldHandleView {
     /// When the hold ends, in seconds since the Unix epoch. Until then
     /// only this account can take the handle.
     pub held_until: u64,
+}
+
+/// A field of the caller's profile that a moderation decision removed.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RemovedFieldView {
+    /// The field.
+    pub field: ProfileField,
+    /// The case of the decision, 32 lowercase hex digits.
+    pub case_id: String,
 }
 
 /// A profile as its own account sees it: the public profile and what only
@@ -200,10 +236,11 @@ pub struct OwnProfileView {
     /// The handles held for this account, which it can take back, by the
     /// end of their hold.
     pub held_handles: Vec<HeldHandleView>,
-    /// The case whose decision removed this profile, 32 lowercase hex
-    /// digits, or null. While it is set, only this account reads the
-    /// profile. A profile saved with another handle is shown at once.
-    pub removed_by_case: Option<String>,
+    /// The fields whose value a moderation decision removed, in the order
+    /// `handle`, `display_name`, `bio`. Only this account reads such a value,
+    /// and with a removed handle the whole profile. Another value saved in
+    /// its place is shown at once.
+    pub removed_fields: Vec<RemovedFieldView>,
 }
 
 fn profile_view(profile: Profile) -> ProfileView {
@@ -221,7 +258,7 @@ fn own_view(own: OwnProfile) -> OwnProfileView {
         profile,
         next_handle_change_at,
         held,
-        removed_by,
+        removed,
     } = own;
     OwnProfileView {
         account: text::hex(profile.account.as_bytes()),
@@ -238,7 +275,13 @@ fn own_view(own: OwnProfile) -> OwnProfileView {
                 held_until: held.held_until,
             })
             .collect(),
-        removed_by_case: removed_by.as_deref().map(text::hex),
+        removed_fields: removed
+            .into_iter()
+            .map(|(field, case_id)| RemovedFieldView {
+                field,
+                case_id: text::hex(&case_id),
+            })
+            .collect(),
     }
 }
 
@@ -251,13 +294,15 @@ fn field_refusal(error: FieldError) -> Failure {
 fn new_profile(body: &[u8]) -> Result<NewProfile, Failure> {
     let input: ProfileInput =
         serde_json::from_slice(body).map_err(|_| Failure::malformed_body())?;
+    let handle = input.handle.as_deref().map(Handle::parse);
+    let display_name = input.display_name.as_deref().map(DisplayName::parse);
+    let bio = input
+        .bio
+        .map(|bio| bio.as_deref().map_or(Ok(None), Bio::parse));
     Ok(NewProfile {
-        handle: Handle::parse(&input.handle).map_err(field_refusal)?,
-        display_name: DisplayName::parse(&input.display_name).map_err(field_refusal)?,
-        bio: match input.bio.as_deref() {
-            Some(bio) => Bio::parse(bio).map_err(field_refusal)?,
-            None => None,
-        },
+        handle: handle.transpose().map_err(field_refusal)?,
+        display_name: display_name.transpose().map_err(field_refusal)?,
+        bio: bio.transpose().map_err(field_refusal)?,
     })
 }
 
@@ -272,21 +317,22 @@ type PathParam = Result<Path<String>, PathRejection>;
 
 // Handlers.
 
-/// Create or replace your profile.
+/// Create or change your profile.
 ///
 /// The account is the one that signed the request, never one named in the
 /// body or the path. The first call creates the profile and answers 201,
-/// later calls replace it and answer 200. A call that changes nothing
-/// answers 200 and records nothing.
+/// later calls change the members they hold and answer 200. A call that
+/// changes nothing answers 200 and records nothing.
 ///
 /// A handle other than the current one is a handle change. The old handle
 /// is then held for this account for 30 days: nobody else can take it, and
 /// this account can take it back. After a change, the next one is possible
 /// after 14 days. The first handle of an account is not a change.
 ///
-/// While a moderation decision removes the profile, only a profile with
-/// another handle is accepted, however recent the last change is, and it is
-/// shown at once.
+/// A value that a moderation decision removed is refused when a call holds
+/// it, also while the profile still has it, and any other is shown at once.
+/// Leave the member out to change another one. A removed handle can change
+/// however recent the last change is.
 #[utoipa::path(
     put,
     path = "/me",
@@ -300,11 +346,12 @@ type PathParam = Result<Path<String>, PathRejection>;
             body = OwnProfileView,
             headers(("Location" = String, description = "The public path of the profile.")),
         ),
-        (status = 200, description = "The profile was replaced.", body = OwnProfileView),
+        (status = 200, description = "The profile was changed.", body = OwnProfileView),
         (
             status = 400,
-            description = "`malformed`: the body is not JSON with exactly the members of \
-                           ProfileInput. Or the signature header does not parse.",
+            description = "`malformed`: the body is not JSON with the members of \
+                           ProfileInput alone, or a first profile lacks its handle or \
+                           display name. Or the signature header does not parse.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -321,8 +368,10 @@ type PathParam = Result<Path<String>, PathRejection>;
                            `handle_change_too_soon`: the handle changed less than 14 days \
                            ago, and `Retry-After` says when it can change again. \
                            `handle_removed`: a moderation decision removed the caller's \
-                           profile with this handle. The \
-                           `pointer` member is `/handle`.",
+                           profile with this handle. `value_removed`: a moderation \
+                           decision removed this display name or bio from the caller's \
+                           profile. The `pointer` member names the field: `/handle`, \
+                           `/display_name` or `/bio`.",
             body = Problem,
             content_type = "application/problem+json",
             headers(("Retry-After" = String, description = "With `handle_change_too_soon` \
@@ -380,7 +429,7 @@ async fn put_own(
 ///
 /// The profile with what only its account sees: when it last changed,
 /// when the handle can change again, the handles held for the account, and
-/// the case whose decision removed the profile, if one did.
+/// the fields a moderation decision removed, each with its case.
 #[utoipa::path(
     get,
     path = "/me",
@@ -484,31 +533,40 @@ async fn delete_own(
     path = "/{handle}",
     tag = "profiles",
     params(("handle" = String, Path, description = "The handle, in any case.")),
+    security((), ("whitespace_reading_pass" = [])),
     responses(
         (
             status = 200,
             description = "The profile.",
             body = ProfileView,
-            headers(("Cache-Control" = String, description = "`public, no-cache`")),
+            headers(
+                ("Cache-Control" = String, description = "`public, no-cache`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
         ),
+        (status = 401, description = ws_core::SIGN_IN_REQUIRED, body = Problem, content_type = "application/problem+json"),
         (
             status = 404,
             description = "`profile_not_found`: no profile has this handle.",
             body = Problem,
             content_type = "application/problem+json",
-            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
+            headers(
+                ("Cache-Control" = String, description = "`public, max-age=60`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
         ),
     ),
 )]
 async fn by_handle(
     State(state): State<AppState>,
+    reader: Reader,
     handle: PathParam,
 ) -> Result<Json<ProfileView>, Failure> {
     let handle = path_text(handle, Failure::not_found)?;
     let Ok(handle) = Handle::parse(&handle) else {
         return Err(Failure::not_found());
     };
-    store::by_handle(state.pool(), standing(&state)?, &handle)
+    store::by_handle(state.pool(), standing(&state)?, &reader, &handle)
         .await?
         .map(|profile| Json(profile_view(profile)))
         .ok_or_else(Failure::not_found)
@@ -522,37 +580,49 @@ async fn by_handle(
     path = "/by-account/{account}",
     tag = "profiles",
     params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
+    security((), ("whitespace_reading_pass" = [])),
     responses(
         (
             status = 200,
             description = "The profile.",
             body = ProfileView,
-            headers(("Cache-Control" = String, description = "`public, no-cache`")),
+            headers(
+                ("Cache-Control" = String, description = "`public, no-cache`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
         ),
         (
             status = 400,
             description = "`malformed`: the account id is not 32 lowercase hex digits.",
             body = Problem,
             content_type = "application/problem+json",
-            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
+            headers(
+                ("Cache-Control" = String, description = "`public, max-age=60`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
         ),
+        (status = 401, description = ws_core::SIGN_IN_REQUIRED, body = Problem, content_type = "application/problem+json"),
         (
             status = 404,
             description = "`profile_not_found`: the account has no profile.",
             body = Problem,
             content_type = "application/problem+json",
-            headers(("Cache-Control" = String, description = "`public, max-age=60`")),
+            headers(
+                ("Cache-Control" = String, description = "`public, max-age=60`, or `no-store` with a reading pass"),
+                ("Vary" = String, description = "`whitespace-reading-pass`"),
+            ),
         ),
     ),
 )]
 async fn by_account(
     State(state): State<AppState>,
+    reader: Reader,
     account: PathParam,
 ) -> Result<Json<ProfileView>, Failure> {
     let refused = || Failure::refuse(Code::Malformed, "An account id is 32 lowercase hex digits.");
     let account = path_text(account, refused)?;
     let account = text::parse_account(&account).ok_or_else(refused)?;
-    store::by_account(state.pool(), standing(&state)?, &account)
+    store::by_account(state.pool(), standing(&state)?, &reader, &account)
         .await?
         .map(|profile| Json(profile_view(profile)))
         .ok_or_else(Failure::not_found)
@@ -591,34 +661,26 @@ mod tests {
         assert!(matches!(failure, Some(Failure::Internal(_))), "{failure:?}");
     }
 
-    async fn cache_of(response: Response) -> String {
-        let response = public_cache(response).await;
-        response.headers()[header::CACHE_CONTROL]
-            .to_str()
-            .unwrap_or_default()
-            .to_owned()
-    }
-
-    #[tokio::test]
-    async fn only_the_modules_own_refusals_are_public() {
+    #[test]
+    fn only_the_modules_own_refusals_are_public() {
         assert_eq!(
-            cache_of(StatusCode::OK.into_response()).await,
+            cache_control(&StatusCode::OK.into_response()),
             PROFILE_CACHE
         );
         assert_eq!(
-            cache_of(Failure::not_found().into_response()).await,
+            cache_control(&Failure::not_found().into_response()),
             PUBLIC_CACHE
         );
         assert_eq!(
-            cache_of(Failure::malformed_body().into_response()).await,
+            cache_control(&Failure::malformed_body().into_response()),
             PUBLIC_CACHE
         );
         // Errors that something other than the module built.
         for status in [StatusCode::BAD_REQUEST, StatusCode::NOT_FOUND] {
-            assert_eq!(cache_of(status.into_response()).await, NO_STORE);
+            assert_eq!(cache_control(&status.into_response()), NO_STORE);
         }
         assert_eq!(
-            cache_of(StatusCode::SERVICE_UNAVAILABLE.into_response()).await,
+            cache_control(&StatusCode::SERVICE_UNAVAILABLE.into_response()),
             NO_STORE
         );
     }

@@ -3,7 +3,7 @@
 use sqlx::{Postgres, Transaction};
 use ws_core::StaffCaller;
 
-use super::decisions::{Decision, Restrictions, Withheld, record_decision};
+use super::decisions::{Decision, Made, Restrictions, Withheld, field_names, record_decision};
 use super::{Content, Named, id16, lock_author, open_case, random_id};
 use crate::error::{Code, Failure};
 
@@ -16,18 +16,11 @@ pub(super) struct Reversal<'a> {
     pub(super) removal: Option<&'a Decision>,
 }
 
-/// A removal a reversal made, for its staff log entries.
-pub(super) struct Removal {
-    pub(super) case_id: [u8; 16],
-    /// Whether it withheld the content and delists its media.
-    pub(super) delisted: bool,
-}
-
 /// What [`remove_on_reversal`] did.
 pub(super) enum Removed {
     /// It recorded the removal on this transaction, or found the one this
     /// complaint made before.
-    Now(Removal),
+    Now(Made),
     /// Another complaint reversed the decision and removed the post
     /// before, and that removal stands, so this reversal removes nothing.
     Before,
@@ -78,12 +71,13 @@ pub(super) async fn remove_on_reversal(
     // and before the row of the comment, the profile or the organisation, for the case a
     // removal may insert below.
     let (withheld, author) = match (reversal.removal, &content.named) {
-        (Some(_), Named::Comment { .. } | Named::Profile(_) | Named::Organisation { .. }) => {
+        (Some(removal), Named::Comment { .. } | Named::Profile(_) | Named::Organisation { .. }) => {
             let author = lock_author(tx, with.standing, content.author).await?;
-            (with.withhold(tx, content, case_id).await?, author)
+            let withheld = with.withhold(tx, content, &removal.fields, case_id).await?;
+            (withheld, author)
         }
         (Some(_), Named::Post(_) | Named::Story(_)) => {
-            let withheld = with.withhold(tx, content, case_id).await?;
+            let withheld = with.withhold(tx, content, &[], case_id).await?;
             let author = lock_author(tx, with.standing, content.author).await?;
             (withheld, author)
         }
@@ -121,9 +115,11 @@ pub(super) async fn remove_on_reversal(
     let removal = match (earlier, reversal.removal) {
         (Some((made, by, _)), _) if by == reversal.complaint_id => {
             // A repeat: the complaint row shows what it decided.
-            return Ok(Removed::Now(Removal {
+            return Ok(Removed::Now(Made {
                 case_id: id16(made)?,
                 delisted: false,
+                suspended: false,
+                fields: Vec::new(),
             }));
         }
         (Some((_, _, true)), _) => {
@@ -152,16 +148,18 @@ pub(super) async fn remove_on_reversal(
     // A removal that stands withholds the content already, and the modules
     // that own it keep one withholding case each, so this removal would
     // withhold nothing and could stand while that one is reversed and the
-    // content served.
+    // content served. One of other fields of a profile withholds others.
     let stands: bool = sqlx::query_scalar(
         "SELECT EXISTS (
              SELECT FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
              WHERE c.kind = $1 AND c.content_id = $2 AND d.withheld
+               AND (c.kind <> 'profile' OR d.withheld_fields && $3)
                AND NOT EXISTS (SELECT FROM moderation.complaints k
                                WHERE k.case_id = d.case_id AND k.outcome = 'reversed'))",
     )
     .bind(kind)
     .bind(content_id)
+    .bind(field_names(&removal.fields))
     .fetch_one(&mut **tx)
     .await?;
     if stands {
@@ -203,5 +201,10 @@ pub(super) async fn remove_on_reversal(
         return Ok(Removed::Changed);
     }
     record_decision(tx, caller, case_id, content, removal, &withheld).await?;
-    Ok(Removed::Now(Removal { case_id, delisted }))
+    Ok(Removed::Now(Made {
+        case_id,
+        delisted,
+        suspended: false,
+        fields: withheld.fields,
+    }))
 }

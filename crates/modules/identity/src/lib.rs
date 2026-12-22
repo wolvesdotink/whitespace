@@ -12,6 +12,7 @@
 //! | Route | Signed by | Why |
 //! |---|---|---|
 //! | `POST /identity/reservations` | nobody | There is no account yet, and a reservation binds nothing to anyone. |
+//! | `POST /identity/account-lookups` | nobody | A person who signs in holds only the recovery phrase, and a root key is public. |
 //! | `POST /identity/accounts` | the device key that the certificate in the body certifies, for the reserved account | The certificate proves the caller holds the root key, the signature that it holds the device key (section 10.8). |
 //! | `POST /identity/accounts/{account}/certificates` | the device key that the certificate in the body certifies, for this account | As above. The root key never signs requests. |
 //! | `POST /identity/accounts/{account}/revocations` | nobody, the revocation in the body is signed by the root key | A user who lost every device still holds the root key. |
@@ -43,7 +44,8 @@
 //! verification does not exist yet. It will be part of the reservation.
 //!
 //! The answers to the unsigned routes and to a retried creation name only
-//! what the request carried, plus the hub's time. The keys of an account
+//! what the request carried, plus the hub's time and, for a lookup, the
+//! account of the root key. The keys of an account
 //! come only from the signed `GET /identity/accounts/{account}/keys`.
 //!
 //! # Error codes and statuses
@@ -154,6 +156,7 @@ mod error;
 mod export;
 mod export_route;
 mod hooks;
+mod readers;
 mod routes;
 mod store;
 #[cfg(test)]
@@ -178,10 +181,11 @@ pub use directory::IdentityDirectory;
 pub use env::DELETION_LOCK_TIMEOUT;
 pub use error::{Code, Place, Refusal, status};
 pub use export_route::{NewExport, SealedExportBytes};
+pub use readers::{Readers, ReadersSetting};
 pub use routes::{
-    AccountCreated, AccountKeysView, DeletionView, DeviceView, NewAccount, NewAccountDeletion,
-    NewCertificate, NewRevocation, NewSignOut, Reservation, ReservationRequest, RevocationKindView,
-    RevocationReceipt, RevocationView,
+    AccountCreated, AccountKeysView, AccountLookup, DeletionView, DeviceView, FoundAccount,
+    NewAccount, NewAccountDeletion, NewCertificate, NewRevocation, NewSignOut, Reservation,
+    ReservationRequest, RevocationKindView, RevocationReceipt, RevocationView,
 };
 pub use store::RESERVATION_LIFETIME_SECS;
 pub use text::parse_key_id;
@@ -258,6 +262,16 @@ impl Module for Identity {
                 3,
                 "suspensions of accounts",
                 include_str!("../migrations/0003_suspensions.sql"),
+            ),
+            Migration::new(
+                4,
+                "one account per root key",
+                include_str!("../migrations/0004_one_account_per_root_key.sql"),
+            ),
+            Migration::new(
+                6,
+                "who may read what an account publishes, and the reading passes",
+                include_str!("../migrations/0006_readers.sql"),
             ),
         ]
     }

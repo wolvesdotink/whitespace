@@ -109,7 +109,7 @@ The device that created the account is the exception until the account holder ha
 
 ### A stolen recovery phrase
 
-Whoever holds the phrase holds the account: they can sign in on a device of their own, revoke every device of the holder and delete the account. They need the account's handle or id as well, which is public. A revocation ends one device key, and the phrase certifies the next one. The holder takes the account back by replacing the phrase, if they do it in time: section 6.4 says who wins when. Until that is built, all the holder can do is delete the account. The holder sees the thief's device in the hub's list of the account's keys, unless the hub hides it.
+Whoever holds the phrase holds the account: they can sign in on a device of their own, revoke every device of the holder and delete the account. The phrase alone says which account it is (section 6.3). A revocation ends one device key, and the phrase certifies the next one. The holder takes the account back by replacing the phrase, if they do it in time: section 6.4 says who wins when. Until that is built, all the holder can do is delete the account. The holder sees the thief's device in the hub's list of the account's keys, unless the hub hides it.
 
 ### A malicious hub
 
@@ -168,6 +168,7 @@ None to the formats. `AccountId` stays 16 bytes. Storage section 12 now refers t
 Rules:
 
 - An account has exactly one root key at a time. The hub records it when it creates the account, and a new one with a root key change (section 9.6).
+- A root key belongs to at most one account of a hub at a time. The hub MUST refuse to create an account with the root key of another one. Only the holder of the root key can try, because the first certificate is signed by it. So a recovery phrase never leaves a choice between accounts (section 6.3), and nobody can take a root key away from its holder. Rejected alternative: several accounts for one root key, which the app would have to list for a person who only meant to sign in.
 - A root key MUST NOT sign anything but the identity structures in its row. It never signs a storage structure, a post or a request. The envelope enforces this: each structure type allows one parameter set (section 7.3).
 - A device MUST generate its own device key and MUST NOT export it. A device MUST use a separate device key for each account it is signed in to.
 - The hub MUST refuse a certificate for a device key whose key id it has already certified for another account, and a certificate for any key id whose revocation it has recorded (section 9.4). The same holds for every device key of an account the hub deleted (section 9.5). So a key id names at most one account, and a revoked key never acts again.
@@ -199,7 +200,7 @@ The word list is `bip-0039/english.txt` of https://github.com/bitcoin/bips: 2048
 
 Version. The count of words is the version: 24 words of this list are version 1, for good, so a phrase written down today reads the same later. A later format MUST use another count, and a reader that knows both decides by the count.
 
-A phrase made for a wallet. Phrases of 12, 15, 18 or 21 words have a wrong count here. A wallet's English phrase of 24 words is well formed here, because the format is the same, and gives a root key that no account has. Signing in with it ends at the check of section 6.3, before anything about it leaves the device. The other way round, a wallet accepts a Whitespace phrase and shows an empty wallet. Because the same words would then open both, an app MUST generate the seed of a root key itself, from a secure random source, and MUST NOT create an account from a phrase a person brings.
+A phrase made for a wallet. Phrases of 12, 15, 18 or 21 words have a wrong count here. A wallet's English phrase of 24 words is well formed here, because the format is the same, and gives a root key that no account has. Signing in with it ends at step 2 of section 6.3: the hub sees a public key that no wallet uses and that no account has. The other way round, a wallet accepts a Whitespace phrase and shows an empty wallet. Because the same words would then open both, an app MUST generate the seed of a root key itself, from a secure random source, and MUST NOT create an account from a phrase a person brings.
 
 A checksum of 8 bits lets one in 256 texts of 24 wrong list words through. Section 6.3 catches those.
 
@@ -228,19 +229,28 @@ Rejected alternative: every device that signs in keeps the root key, and could t
 
 ### 6.3 Signing in with the phrase
 
-The new device has the phrase and the account's handle, from the account holder, and the hub root key, from the app. It MUST do this in order:
+The new device has the phrase, from the account holder, and the hub root key, from the app. It MUST do this in order:
 
 1. Read the phrase (section 6.1). On an error it sends nothing.
-2. Ask the hub for the account id of the handle, and for the account's root key statement with the hub key certificates.
-3. Verify the statement for that account id with the hub root key, as directory section 11.4 says, and compare the root key it names with the phrase's root key. If the statement does not verify, or names another key, the device stops. Until here it has sent nothing that depends on the phrase.
+2. Send the hub the phrase's root key, the public half alone, and ask which account it belongs to. If none, the device stops. Then ask for that account's root key statement with the hub key certificates.
+3. Verify the statement for that account id with the hub root key, as directory section 11.4 says, and compare the root key it names with the phrase's root key. If the statement does not verify, or names another key, the device stops. Until here it has sent nothing that depends on the phrase but that public key.
 4. Make a device key, certify it with the root key (section 8), store the device key with the certificate, and wipe the root key (section 6.2).
 5. Send the enrolment request (section 10.8). If no answer comes, it sends the same certificate again under a new signature, so that one sign-in never leaves two device keys at the hub.
 
-Step 3 is what tells a person that the phrase is not this account's: a phrase with a typo that passes the checksum, the phrase of another account, of an account at another hub, or of a wallet.
+Step 2 is what tells a person that the phrase opens nothing here: a phrase with a typo that passes the checksum, the phrase of an account at another hub, or of a wallet. The hub answers for every account it has, also one without a profile, one whose profile a moderator removed and a suspended one, so each of these people gets in and can read and contest a decision. For the root key of a deleted account it MUST give the answer it gives for one that nobody ever had, and it answers nothing for a reservation, which proves nothing about who holds the key.
 
-An account without a public handle cannot be found this way. A handle of a deleted account is answered like one that nobody ever had.
+What the answer tells. A root key is public: whoever knows the id of any of these accounts reads its root key from the directory, without a signature, and the statement there names both. So who holds a root key and asks for its account learns what the statement already says, and nothing about a profile, a suspension or a deletion. Nobody can go through root keys: finding one means guessing 256 bits. The public key of a wallet's phrase, or of one with a typo, tells the hub nothing it could use: no wallet uses this key, and the phrase does not follow from it.
 
-Rejected alternative: ask the hub for the account of a root key. It would need a route that tells anyone which account a root key belongs to, and an app that sends the public key of whatever phrase a person typed, a wallet's included.
+What a hub that lies about the account can do:
+
+- It names no account, or refuses. The person cannot sign in, which a hub can always bring about.
+- It names an account with another root key. That account's true statement names the other key, and the device stops in step 3.
+- It names an account of its choice and signs a false statement, that this account has the phrase's root key. The device then enrols for that account id, with a certificate that the phrase's root key signed. The hub gains no key: the device key stays on the device, and the certificate holds for no verifier that knows that account's real root key (section 4). The person does not get into anybody's account. They see what the hub shows them, as after any false statement at first contact (directory section 8.4).
+
+Rejected alternatives:
+
+- Asking for the account's handle beside the phrase. A person whose account has no profile, or whose profile was removed, would be locked out for good, and one who mistypes or forgot the handle until they find it.
+- Asking with the root key's key id instead of the key. The hub would have to keep the id beside the key only for this, and learns as much from it.
 
 ### 6.4 Decision: the phrase and an older device together outrank either alone
 

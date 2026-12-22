@@ -19,6 +19,7 @@ const LONGEST_WORD: usize = 8;
 /// Why a text is not a recovery phrase. It says where a wrong word stands
 /// and never what it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum PhraseFault {
     /// A word is not in the word list.
     WrongWord {

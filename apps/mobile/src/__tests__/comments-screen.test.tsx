@@ -77,6 +77,14 @@ it("shows each comment with its writer and its text, oldest first, and pages on 
   expect(screen).toHavePathname("/u/noa");
 });
 
+it("leaves out the comments of blocked accounts, and reads no name for them", async () => {
+  const memory = memoryApi({ ...world(), blocked: [C] });
+  await renderComments(memory);
+  expect(await screen.findByText("No profile here.")).toBeOnTheScreen();
+  expect(screen.queryByText("The light is lovely.")).toBeNull();
+  expect(memory.count(`GET /profiles/by-account/${C}`)).toBe(0);
+});
+
 it("says that some comments could not be checked, without a number, and pages on past them", async () => {
   const memory = memoryApi(world());
   memory.queue("readComments", {
@@ -206,7 +214,7 @@ it.each<[string, Outcome<"done" | "gone"> | null, boolean]>([
 });
 
 it("lists the hidden comments, shows one again, and says when none is hidden", async () => {
-  const memory = memoryApi({ ...authorWorld(), hiddenComments: new Set(["k1"]) });
+  const memory = memoryApi({ ...authorWorld(), hiddenComments: new Set(["k1"]), blocked: [C] });
   await renderComments(memory, OWN_POST, OWN);
   await screen.findByText("Mine.");
   expect(screen.queryByText("Not nice.")).toBeNull();

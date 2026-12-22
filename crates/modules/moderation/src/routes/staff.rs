@@ -8,8 +8,8 @@ use axum::response::Response;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ws_core::{
-    AppState, CommentStanding, LookupError, OrganisationStanding, Problem, StaffRequest,
-    StoryStanding, require,
+    AppState, CommentStanding, LookupError, OrganisationStanding, Problem, ProfileField,
+    StaffRequest, StoryStanding, require,
 };
 use ws_protocol::{KeyId, UnixTime};
 
@@ -40,7 +40,9 @@ fn decision_view(decided: Decided) -> DecisionView {
         law: law.map(str::to_owned),
         rule,
         delist_media: decided.decision.ruling.delists_media(),
-        withheld: decided.withheld,
+        withheld: decided.withheld.any,
+        fields: decided.decision.fields,
+        withheld_fields: decided.withheld.fields,
         explanation: decided.decision.explanation,
         started_by: decided.started_by,
         automated: decided.automated,
@@ -371,11 +373,18 @@ pub(super) async fn get_case_profile(
     Ok(Json(CaseProfile {
         account: profile.account.map(|account| hex(account.as_bytes())),
         state: match &profile.now {
-            Some(held) if held.withheld => CaseProfileState::Withheld,
+            Some(held) if held.withheld.contains(&ProfileField::Handle) => {
+                CaseProfileState::Withheld
+            }
             Some(_) => CaseProfileState::Shown,
             None => CaseProfileState::Gone,
         },
         reported: profile.reported.map(words_view),
+        withheld_fields: profile
+            .now
+            .as_ref()
+            .map(|held| held.withheld.clone())
+            .unwrap_or_default(),
         now: profile.now.map(|held| words_view(held.words)),
     }))
 }
@@ -444,11 +453,13 @@ pub(super) async fn get_case_organisation(
 /// it serves their manifest, and its provider stops serving them shortly
 /// after, also when the author's account is deleted in between. A comment and a
 /// profile have no media, and `delist_media` on their cases is refused. A
-/// removed profile is shown to its owner alone, who shows another by saving
-/// one with another handle. A removal of content its author or the account
-/// deletion removed before, of a story that ended, or of a profile that says
-/// other words than the case is about still decides the case, and answers
-/// `withheld` false: nothing is withheld or delisted.
+/// removal of a profile names in `fields` what is at fault. A removed display
+/// name or bio is shown to its owner alone, with the handle in place of the
+/// name, and with a removed handle the whole profile is, until its owner saves
+/// another value. A removal of content its author or the account deletion
+/// removed before, of a story that ended, or of fields that say other words
+/// than the case is about still decides the case, and answers `withheld`
+/// false: nothing is withheld or delisted.
 ///
 /// A removal of illegal content with `suspend_until` also suspends the
 /// content's author until then: the hub refuses what would publish, follow or
@@ -456,7 +467,9 @@ pub(super) async fn get_case_organisation(
 /// What the author published stays. The suspension ends by itself, or at once
 /// when their complaint reverses the decision. Each decision writes an entry
 /// `case_decide` to the staff log, one that delists the media of content it
-/// withheld also `media_delist`, and one that suspends `account_suspend`. The same moderator sending the same decision again
+/// withheld also `media_delist`, one that suspends `account_suspend`, and one
+/// of a profile `handle_remove`, `display_name_remove` or `bio_remove` for each
+/// field it withheld. The same moderator sending the same decision again
 /// gets the first, unchanged; any other decision of a closed case is refused.
 #[utoipa::path(
     post,
@@ -472,7 +485,7 @@ pub(super) async fn get_case_organisation(
         (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the decision's log entry.", body = Problem, content_type = PROBLEM),
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`case_not_found`: no case has this id.", body = Problem, content_type = PROBLEM),
-        (status = 409, description = "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open.", body = Problem, content_type = PROBLEM),
+        (status = 409, description = "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open.", body = Problem, content_type = PROBLEM),
         (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
     ),
 )]

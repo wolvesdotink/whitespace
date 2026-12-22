@@ -231,14 +231,20 @@ async fn a_removed_page_is_its_members_alone_until_every_removal_is_reversed(poo
     assert!(site.shown(&org).await);
 
     // The first case is about words the page no longer has.
-    assert_eq!(site.decide(&first_case, removed()).await, json!(true));
+    assert_eq!(
+        site.decide(&first_case, removed()).await["withheld"],
+        json!(true)
+    );
     assert!(!site.shown(&org).await);
     let read = site.read(&first_case).await;
     assert_eq!(read["state"], "withheld");
     let refused = site.report(&org).await;
     let refused = refused.assert_problem(StatusCode::NOT_FOUND);
     assert_eq!(refused["code"], "organisation_not_found");
-    assert_eq!(site.decide(&second_case, removed()).await, json!(true));
+    assert_eq!(
+        site.decide(&second_case, removed()).await["withheld"],
+        json!(true)
+    );
 
     // Neither other words nor a new proof show it again.
     let other = json!({"website": "https://moss.example"});
@@ -296,7 +302,10 @@ async fn a_reporters_complaint_removes_the_page_and_tells_its_owner(pool: PgPool
     site.verify(&org).await;
     let kept = site.case(&org).await;
     let no_action = json!({"outcome": "no_action", "explanation": "A joke."});
-    assert_eq!(site.decide(&kept, no_action).await, json!(false));
+    assert_eq!(
+        site.decide(&kept, no_action).await["withheld"],
+        json!(false)
+    );
     let reports = site.own(&site.reporter, "/moderation/reports").await;
     let of = json!({"report_id": reports["organisation_reports"][0]["report_id"]});
     let reversed = site.reverse(&site.reporter, of, Some(removal())).await;
@@ -315,5 +324,8 @@ async fn a_reporters_complaint_removes_the_page_and_tells_its_owner(pool: PgPool
     let case_id = site.case(&org).await;
     site.delete_account(&site.owner).await;
     site.run_outbox().await;
-    assert_eq!(site.decide(&case_id, removed()).await, json!(false));
+    assert_eq!(
+        site.decide(&case_id, removed()).await["withheld"],
+        json!(false)
+    );
 }

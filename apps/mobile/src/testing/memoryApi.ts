@@ -40,6 +40,7 @@ import {
   type Post,
   type PostComment,
   type PublicProfile,
+  type Readers,
   type ReportsPage,
   type SearchPage,
   type Statement,
@@ -334,6 +335,7 @@ export function memoryApi(
   const uploaded: { contentId: string; bytes: Uint8Array | Blob }[] = [];
   /** The originals whose manifests an abandon deleted. */
   const released_: string[] = [];
+  let readers: Readers = "everybody";
   let signed = 0;
   let runs = 0;
   let abandons = 0;
@@ -1108,6 +1110,17 @@ export function memoryApi(
         ok: true,
         value: { name: exportFileName(OWN, exportedAt), records: 7, exportedAt },
       };
+    },
+    readReaders: async () => {
+      requests.push("GET /identity/readers");
+      return (await queued<Readers>("readReaders")) ?? { ok: true, value: readers };
+    },
+    setReaders: async (wanted) => {
+      requests.push(`PUT /identity/readers ${wanted}`);
+      const answer = queued<Readers>("setReaders");
+      if (answer !== undefined) return answer;
+      readers = wanted;
+      return { ok: true, value: readers };
     },
     readUsage: async (before) => {
       requests.push(`GET /costs/usage${before === null ? "" : `?before=${before}`}`);

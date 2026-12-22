@@ -120,7 +120,8 @@ classes! {
     PushTarget = "push_target",
     /// Following, unfollowing and removing followers.
     Follow = "follow",
-    /// Blocking an account and taking the block back.
+    /// Blocking an account and taking the block back, and setting who may
+    /// read what the account publishes.
     Block = "block",
     /// Liking a post and taking a like back.
     Like = "like",
@@ -130,8 +131,8 @@ classes! {
     PostRead = "post_read",
     /// The following feed.
     Feed = "feed",
-    /// Key directory reads, and a storage provider's reads of its delist
-    /// list.
+    /// Key directory reads, the lookup of an account by its root key, and a
+    /// storage provider's reads of its delist list.
     KeyDirectory = "key_directory",
     /// Upload grants of hosted storage.
     MediaGrant = "media_grant",

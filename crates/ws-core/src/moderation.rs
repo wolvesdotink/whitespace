@@ -143,12 +143,12 @@ impl Event for StoryRemoved {
 }
 
 /// `moderation.profile_removed`: a moderator decided in the case `case_id`
-/// that the profile of `account` is no longer shown.
+/// that the profile of `account`, or a part of it, is no longer shown.
 ///
 /// The moderation module publishes it in the transaction that records the
-/// decision and withholds the profile through
+/// decision and withholds the fields through
 /// [`PublishedProfiles::withhold`](crate::PublishedProfiles::withhold), so
-/// the event exists if and only if a decision withheld a profile. It holds
+/// the event exists if and only if a decision withheld a field. It holds
 /// none of the profile's words: the owner reads the statement with this
 /// case id at `GET /moderation/statements`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

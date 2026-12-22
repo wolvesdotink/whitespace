@@ -81,6 +81,9 @@ pub enum Code {
     /// `comments_closed`: the post's author turned comments off for the
     /// post. No new comment is accepted.
     CommentsClosed,
+    /// `comment_not_allowed`: a block between the writer and the post's
+    /// author prevents the comment. The answer names no reason.
+    CommentNotAllowed,
     /// `account_deleted`: the hub deleted the account the request acts
     /// for.
     AccountDeleted,
@@ -88,7 +91,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -110,6 +113,7 @@ impl Code {
         Self::NotReplaceable,
         Self::TooManyWaiting,
         Self::CommentsClosed,
+        Self::CommentNotAllowed,
         Self::CommentNotFound,
         Self::PostNotFound,
         Self::InvalidCursor,
@@ -141,6 +145,7 @@ impl Code {
             Self::NotReplaceable => "not_replaceable",
             Self::TooManyWaiting => "too_many_waiting",
             Self::CommentsClosed => "comments_closed",
+            Self::CommentNotAllowed => "comment_not_allowed",
             Self::CommentNotFound => "comment_not_found",
             Self::PostNotFound => "post_not_found",
             Self::InvalidCursor => "invalid_cursor",
@@ -156,9 +161,9 @@ impl Code {
     /// comment that verifies but breaks the publish rule is 422, and so is
     /// a created at ahead of the hub clock, and a comment with an extension.
     /// A comment id the writer deleted, a replacement the hub's records
-    /// rule out, a writer with too many waiting comments and a post whose
-    /// comments are off are 409. An unknown
-    /// post or comment is 404. A request for a deleted account is 410.
+    /// rule out, a writer with too many waiting comments, a post whose
+    /// comments are off and a writer who may not comment there are 409. An
+    /// unknown post or comment is 404. A request for a deleted account is 410.
     pub const fn status(self) -> StatusCode {
         match self {
             Self::Malformed
@@ -181,7 +186,8 @@ impl Code {
             Self::CommentDeleted
             | Self::NotReplaceable
             | Self::TooManyWaiting
-            | Self::CommentsClosed => StatusCode::CONFLICT,
+            | Self::CommentsClosed
+            | Self::CommentNotAllowed => StatusCode::CONFLICT,
             Self::CommentNotFound | Self::PostNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
         }
@@ -225,6 +231,9 @@ impl Code {
 pub(crate) enum Failure {
     /// The request breaks a rule. The client gets the code and the detail.
     Refused { code: Code, detail: &'static str },
+    /// The account shows its content only to people who are signed in, and
+    /// the request carries no reading pass.
+    SignInRequired,
     /// The database failed.
     Database(sqlx::Error),
     /// The hub media key cannot sign at the receipt time, or this
@@ -289,6 +298,7 @@ impl IntoResponse for Failure {
                 .with_code(code.as_str())
                 .with_detail(detail)
                 .into_response(),
+            Self::SignInRequired => ws_core::sign_in_required(),
             Self::Database(err) => {
                 error!(error = %ws_core::loggable_database_error(&err), "comments: database error");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-use ws_core::OrganisationWords;
+use ws_core::{OrganisationWords, ProfileField};
 
 use crate::{
     CaseState, Category, Complaint, ComplaintOutcome, ContentKind, Ground, Outcome, Party, Reach,
@@ -302,8 +302,7 @@ pub struct CaseProfileWords {
 pub enum CaseProfileState {
     /// To everyone, with the words in `now`.
     Shown,
-    /// To its owner alone: a moderator's removal withholds the words in
-    /// `now`.
+    /// To its owner alone: a moderator's removal withholds the handle.
     Withheld,
     /// To nobody: the owner deleted it, or the hub deleted the account.
     Gone,
@@ -319,11 +318,14 @@ pub struct CaseProfile {
     /// Whether the hub shows the profile now.
     pub state: CaseProfileState,
     /// The words the profile had when the case opened. The case is about
-    /// these, and a removal withholds the profile only while `now` holds the
-    /// same. Null once the hub deleted the account.
+    /// these, and a removal withholds a field only while `now` says the same
+    /// in it. Null once the hub deleted the account.
     pub reported: Option<CaseProfileWords>,
-    /// What the profile says now, null when gone.
+    /// What the profile says now, withheld fields included, null when gone.
     pub now: Option<CaseProfileWords>,
+    /// The fields of `now` that a removal withholds, so that only the owner
+    /// reads them.
+    pub withheld_fields: Vec<ProfileField>,
 }
 
 /// Who reads the page of the organisation a case names now.
@@ -460,6 +462,10 @@ pub struct NewRemoval {
     /// media, as a case's removal does. Absent means false.
     #[serde(default)]
     pub delist_media: bool,
+    /// For a profile only, and then required: the fields at fault, as a
+    /// case's removal names them.
+    #[serde(default)]
+    pub fields: Vec<ProfileField>,
 }
 
 /// A complaint's decision as the hub holds it.
@@ -550,6 +556,12 @@ pub struct NewDecision {
     /// Absent or null means no suspension.
     #[serde(default)]
     pub suspend_until: Option<i64>,
+    /// For the removal of a profile only, and then required: the fields at
+    /// fault. The hub withholds each that still says what the case is about,
+    /// and with the handle the whole profile. A profile without a bio has
+    /// none to name.
+    #[serde(default)]
+    pub fields: Vec<ProfileField>,
 }
 
 /// A decision as the hub holds it: what the moderator gave, and what the
@@ -569,10 +581,18 @@ pub struct DecisionView {
     /// Whether the decision withheld the content: true for a removal of
     /// content the hub still held, false for no action, for a removal of
     /// content its author or the account deletion had removed before, for
-    /// one of a story that had ended, and for one of a profile that said
-    /// other words by then. A removal that withheld nothing delisted
-    /// nothing either.
+    /// one of a story that had ended, and for one of a profile whose named
+    /// fields all said other words by then. A removal that withheld nothing
+    /// delisted nothing either.
     pub withheld: bool,
+    /// For the removal of a profile only: the fields it names, in the order
+    /// `handle`, `display_name`, `bio`. Absent for every other decision.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<ProfileField>,
+    /// Those of `fields` it withheld: the ones the profile still had the
+    /// words of. Absent when it withheld none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub withheld_fields: Vec<ProfileField>,
     /// The moderator's explanation.
     pub explanation: String,
     /// What started the case.
@@ -604,16 +624,21 @@ pub struct Statement {
     /// The case id, 32 lowercase hex digits: the decision's name, which a
     /// complaint will give.
     pub case_id: String,
-    /// The content the decision restricts.
+    /// The content the decision is about.
     pub content: ContentRef,
-    /// For a profile only: the words the decision removed, which the
-    /// profile may no longer have.
+    /// For a profile only: the words the case is about, which the profile
+    /// may no longer have.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<CaseProfileWords>,
     /// For an organisation only: the words its page had when the case opened,
     /// which it may no longer have.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub organisation: Option<StatementOrganisation>,
+    /// For a profile only: the fields whose words the decision removed.
+    /// Absent when it removed none, because the profile said other words in
+    /// each of them by then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub withheld_fields: Vec<ProfileField>,
     /// What was decided.
     pub outcome: Outcome,
     /// How far the decision reaches.

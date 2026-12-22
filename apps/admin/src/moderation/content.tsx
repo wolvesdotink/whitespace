@@ -3,7 +3,12 @@
 // signs, and the panels that show them. Their strings are other people's
 // words, shown as plain text and kept in state only.
 
-import { type ApiClient, createApiClient, type FetchFunction } from "@whitespace/api-client";
+import {
+  type ApiClient,
+  createApiClient,
+  type FetchFunction,
+  type ReadingPasses,
+} from "@whitespace/api-client";
 import {
   directoryAddresses,
   downloadImage,
@@ -29,9 +34,11 @@ import {
   authorOf,
   type CaseView,
   type CommentShown,
+  changedOf,
   closed,
   commentSentence,
   commentShown,
+  fieldValues,
   type ProfileShown,
   type ProfileWords,
   plain,
@@ -90,13 +97,18 @@ function readContent<T>(
   hub: Hub,
   read: (tools: Tools) => Promise<T>,
   land: (answer: T, open: Open) => void,
+  readingPasses?: ReadingPasses,
 ): () => void {
   const abort = new AbortController();
   let viewer: ViewerState | null = null;
   const run = async () => {
     const crypto = await loadCrypto();
     viewer = crypto.createViewerState(hub.rootKey);
-    const client = createApiClient({ baseUrl: hub.baseUrl, fetch: noStore });
+    const client = createApiClient({
+      baseUrl: hub.baseUrl,
+      fetch: noStore,
+      ...(readingPasses !== undefined && { readingPasses }),
+    });
     const deps = {
       download: (image, addresses, signal) =>
         downloadImage({ crypto, image, addresses, signal, fetch: noStore }),
@@ -118,7 +130,7 @@ function readContent<T>(
 
 /**
  * The post `postId` the case names, or the post its comment stands under,
- * read through the public route, unsigned, and verified as the post of
+ * read through the public route, unsigned with the staff's reading pass, and verified as the post of
  * `author`, or with `author` null as the post of the account it names
  * itself; nothing is read for a `postId` of `null`. The viewer state that verified it also checks
  * the provider entries its images are fetched by, so it lives as long as
@@ -127,6 +139,7 @@ function readContent<T>(
  * author, and an image's bytes are the moderator's to see and drop.
  */
 export function usePost(
+  staff: StaffClient,
   hub: Hub,
   postId: string | null,
   author: string | null,
@@ -141,8 +154,9 @@ export function usePost(
       hub,
       ({ client, viewer, signal }) => readPost({ client, viewer, postId, author, signal }),
       (read, open) => setState({ read, open }),
+      staff.readingPasses,
     );
-  }, [hub, postId, author, reversed]);
+  }, [staff, hub, postId, author, reversed]);
   return state;
 }
 
@@ -433,6 +447,7 @@ export function ReportedProfile({
 }) {
   const t = useText();
   const { shown } = profile;
+  const changed = shown?.kind === "profile" ? changedOf(shown) : null;
   return (
     <>
       <Text variant="title" level={2}>
@@ -445,13 +460,16 @@ export function ReportedProfile({
           <>
             <Words words={shown.reported} />
             <Text>{t(...profileSentence(shown))}</Text>
-            {shown.changed !== null && (
+            {shown.withheld.length > 0 && (
+              <Text>{t("case.profile_withheld", fieldValues(t, shown.withheld))}</Text>
+            )}
+            {changed !== null && (
               <>
                 <Notice text={t("case.profile_changed")} />
                 <Text variant="title" level={3}>
                   {t("case.profile_now")}
                 </Text>
-                <Words words={shown.changed} />
+                <Words words={changed} />
               </>
             )}
           </>

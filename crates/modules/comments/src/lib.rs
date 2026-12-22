@@ -15,7 +15,8 @@
 //! module's tables. It asks the identity module for device keys, the hub
 //! clock and account standing through [`ws_core::KeyDirectory`] and
 //! [`ws_core::AccountStanding`], the posts module whether a post is
-//! published and whose it is through [`ws_core::PublishedPosts`], and the
+//! published and whose it is through [`ws_core::PublishedPosts`], the social
+//! module about blocks through [`ws_core::BlockCheck`], and the
 //! directory module for signed answers through [`ws_core::HubDirectory`].
 //! It has records signed with the hub media key through the
 //! [`ws_core::HubRecordSigner`] of the app state, which holds the key.
@@ -107,6 +108,7 @@ impl Module for Comments {
         vec![
             export::erase_on_deletion(),
             export::remove_on_post_deletion(),
+            export::hide_on_block(),
         ]
     }
 
@@ -222,7 +224,8 @@ fn lookup_error(failure: error::Failure) -> LookupError {
     match failure {
         error::Failure::Database(err) => LookupError::Database(err),
         error::Failure::Internal(what) => LookupError::Internal(what),
-        error::Failure::Refused { .. }
+        error::Failure::SignInRequired
+        | error::Failure::Refused { .. }
         | error::Failure::HubKeyUnusable(_)
         | error::Failure::Busy => {
             LookupError::Internal("a call into the comments failed otherwise")

@@ -63,15 +63,15 @@ it("follows the device locale into and out of right to left", async () => {
     { ...ROUTES, "(tabs)/index": HomeWithNavigationDirection },
     { initialUrl: "/" },
   );
-  expect(screen.getByText("Accounts are not in this build yet")).toBeOnTheScreen();
+  expect(screen.getByText("This build is not connected to Whitespace")).toBeOnTheScreen();
   expectDirection("ltr");
 
   await changeDeviceLocale("ar-XB");
-  expect(screen.getByText("‏Accounts are not in this build yet‏")).toBeOnTheScreen();
+  expect(screen.getByText("‏This build is not connected to Whitespace‏")).toBeOnTheScreen();
   expectDirection("rtl");
 
   await changeDeviceLocale("en-US");
-  expect(screen.getByText("Accounts are not in this build yet")).toBeOnTheScreen();
+  expect(screen.getByText("This build is not connected to Whitespace")).toBeOnTheScreen();
   expectDirection("ltr");
 });
 

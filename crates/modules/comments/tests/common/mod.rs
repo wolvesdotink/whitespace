@@ -17,6 +17,7 @@
 //! - The account standing is two tables of `test_identity`. A deletion
 //!   locks the account row, deletes its device keys and publishes
 //!   `identity.account_deleted`.
+//! - The blocks are a table of `test_social`.
 //! - The signing directory signs nothing: it answers each key with bytes
 //!   that name it, and records every call.
 //! - The reviewer answers by the text: a text that starts with
@@ -31,6 +32,11 @@
 //! The tests in `bins/ws-api` run the routes with the real collaborators.
 
 #![allow(dead_code, reason = "each test target uses part of these helpers")]
+
+#[path = "../../../../ws-core/tests/support/site.rs"]
+pub mod site;
+
+pub use site::TestBlockCheck;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -928,12 +934,15 @@ impl Site {
                 .await
                 .unwrap_or_else(|err| panic!("{err}"));
         }
+        TestBlockCheck::install(&pool).await;
         let hub = TestHubDirectory::default();
         let reviewer = TestReviewer::default();
         let mut state = AppState::new(pool.clone())
             .with_request_verifier(TestVerifier)
             .with_key_directory(TestDirectory)
             .with_account_standing(TestStanding)
+            .with_block_check(TestBlockCheck)
+            .with_reading_access(ws_core::ReadableByAll)
             .with_published_posts(TestPosts)
             .with_hub_directory(hub.clone())
             .with_account_exports(registry.account_exports())
