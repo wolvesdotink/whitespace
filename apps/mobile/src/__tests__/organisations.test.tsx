@@ -93,9 +93,14 @@ it("makes one organisation when the answer is lost and the person tries again", 
   // The hub would keep the first name, so another one cannot be typed.
   expect(screen.getByTestId("organisation-name")).toBeDisabled();
   expect(memory.count("POST /organisations")).toBe(1);
+  // Too many requests says nothing about the first one.
+  memory.queue("createOrganisation", refused({ kind: "rate_limited" }));
+  await press(en["common.tryAgain"]);
+  await waitFor(() => expect(screen.queryByText(en["problem.unreachable"])).toBeNull());
+  expect(screen.getByTestId("organisation-name")).toBeDisabled();
   await press(en["common.tryAgain"]);
   expect(await screen.findByText("Studio North")).toBeOnTheScreen();
-  expect(memory.count("POST /organisations")).toBe(2);
+  expect(memory.count("POST /organisations")).toBe(3);
   expect(memory.world.organisations.size).toBe(1);
 });
 
@@ -173,6 +178,19 @@ describe("a refusal", () => {
     expect(await screen.findByText(en["organisations.error.role"])).toBeOnTheScreen();
     await waitFor(() => expect(screen.queryByRole("button", { name: menuOf("Mira") })).toBeNull());
     expect(screen.queryByRole("button", { name: en["organisation.invite"] })).toBeNull();
+  });
+
+  it("closes an open question about a member when the person's own role goes down", async () => {
+    const memory = hubWith("owner", "owner");
+    await openOrganisation(memory);
+    await press(menuOf("Mira"));
+    await press(en["organisation.remove"]);
+    await press(menuOf("Quill"));
+    const roles = within(screen.getByTestId("member-roles"));
+    await fireEvent.press(roles.getByRole("button", { name: en["organisations.role.member"] }));
+    await press(en["organisation.changeRole"]);
+    await waitFor(() => expect(screen.queryByTestId("confirm")).toBeNull());
+    expect(stored(memory).members).toContainEqual({ account: MIRA, role: "owner" });
   });
 
   it("says that an invitation is gone, and takes it off the page", async () => {

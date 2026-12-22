@@ -27,9 +27,8 @@ export function manages(role: Role): boolean {
  * themselves.
  */
 export function offers(own: Role, member: Role, self: boolean) {
-  const allowed = self || (manages(own) && upTo(own).includes(member));
-  return {
-    roles: allowed ? upTo(own).filter((role) => role !== member) : [],
-    remove: allowed && !self,
-  };
+  if (self)
+    return { roles: upTo(own).filter((role) => !upTo(role).includes(member)), remove: false };
+  const allowed = manages(own) && upTo(own).includes(member);
+  return { roles: allowed ? upTo(own).filter((role) => role !== member) : [], remove: allowed };
 }

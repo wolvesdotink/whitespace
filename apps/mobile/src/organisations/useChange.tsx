@@ -13,7 +13,11 @@ import {
 
 type Failed = {
   readonly problem: Problem;
-  /** Sends the same again, after an answer that was lost. */
+  /**
+   * Sends the same again, after an answer that was lost. A later failure
+   * keeps it, such as too many requests, until the hub refuses the change
+   * itself: before that the first one may have gone through.
+   */
   readonly again: (() => void) | null;
 };
 
@@ -54,7 +58,11 @@ export function useChange(read: () => void) {
   // A second press can arrive before the button shows as disabled.
   const running = useRef(false);
   const run = useCallback(
-    async <T,>(send: () => Promise<Outcome<T>>, done: (value: T) => void): Promise<boolean> => {
+    async <T,>(
+      send: () => Promise<Outcome<T>>,
+      done: (value: T) => void,
+      unsure = false,
+    ): Promise<boolean> => {
       if (running.current) return false;
       running.current = true;
       setBusy(true);
@@ -67,7 +75,8 @@ export function useChange(read: () => void) {
         return true;
       }
       const { problem } = answer;
-      setFailed({ problem, again: mayHaveArrived(problem) ? () => void run(send, done) : null });
+      const lost = mayHaveArrived(problem) || (unsure && problem.kind !== "organisation");
+      setFailed({ problem, again: lost ? () => void run(send, done, true) : null });
       read();
       return false;
     },

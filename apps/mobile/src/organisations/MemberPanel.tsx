@@ -1,5 +1,5 @@
 import { IconButton, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { Choices } from "../components/Choices";
@@ -13,7 +13,9 @@ import type { Change } from "./useChange";
 /**
  * One member, with a menu of what the person's own role may do to them:
  * give another role, or remove them. Each asks first, in the menu's place;
- * focus goes to the question, and back to the menu's button with it.
+ * focus goes to the question, and back to the menu's button with it. A
+ * question closes when a change fails or one of the two roles changes under
+ * it: it may ask for something the person can no longer do or no longer means.
  */
 export function MemberPanel({
   byline,
@@ -41,8 +43,11 @@ export function MemberPanel({
   const theme = useTheme();
   const [open, setOpen] = useState(false);
   const [asked, setAsked] = useState<Role | "remove">("remove");
-  const { confirming, ask, cancel, trigger } = useConfirmation(failed);
+  const { confirming, ask, cancel, trigger } = useConfirmation(
+    useMemo(() => ({ failed, own, role }), [failed, own, role]),
+  );
   const offered = offers(own, role, self);
+  const manageable = offered.remove || offered.roles.length > 0;
   const name = isolate(byline.name);
   const question =
     asked === "remove"
@@ -73,7 +78,7 @@ export function MemberPanel({
         <View style={{ flex: 1, minWidth: 0 }}>
           <BylineView byline={byline} />
         </View>
-        {(offered.remove || offered.roles.length > 0) && (
+        {manageable && (
           <IconButton
             ref={trigger}
             icon="more"
@@ -94,6 +99,7 @@ export function MemberPanel({
         )}
       </Text>
       {open &&
+        manageable &&
         (confirming ? (
           <Confirm
             question={question}
