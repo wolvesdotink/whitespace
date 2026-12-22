@@ -594,6 +594,15 @@ async fn a_manifest_with_more_objects_than_one_lease_lists_is_renewed_whole(pool
     for n in 0..MAX_DERIVED_OBJECTS {
         site.storage.put(format!("segment {n}").as_bytes());
     }
+    // What `store_derived` records: the stand-in for the provider takes no
+    // upload.
+    let ids: Vec<Vec<u8>> = segments.iter().map(|s| s.id.to_bytes().to_vec()).collect();
+    sqlx::query("INSERT INTO media.derived_objects SELECT $1, unnest($2::bytea[])")
+        .bind(&ContentId::of(&bytes).to_bytes()[..])
+        .bind(ids)
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
     ws_media::attach_derivation(
         &site.state,
         &ContentId::of(&envelope),
