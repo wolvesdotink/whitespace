@@ -36,13 +36,17 @@ async fn a_fetch_hands_out_each_regular_package_once(pool: PgPool) {
     let used = "SELECT sum(length(key_package)) FROM messaging.key_packages";
     assert_eq!(site.number(used).await, 0);
 
-    // Two fetches at once share no package.
-    let (d, e) = (phone.package(), phone.package());
-    site.publish(&phone, &[(&d, false), (&e, false)]).await;
+    // Fetches at once share no package.
+    let packages: Vec<String> = (0..8).map(|_| phone.package()).collect();
+    let batch: Vec<(&str, bool)> = packages.iter().map(|data| (&**data, false)).collect();
+    site.publish(&phone, &batch).await;
     let fetch = || site.fetch(&friend, account(1));
-    let (x, y) = tokio::join!(fetch(), fetch());
-    let handed_out: BTreeSet<&str> = [x.packages(), y.packages()].concat().into_iter().collect();
-    assert_eq!(handed_out, BTreeSet::from([&*d, &*e]));
+    let two = || async { tokio::join!(fetch(), fetch()) };
+    let four = || async { tokio::join!(two(), two()) };
+    let (((s, t), (u, v)), ((w, x), (y, z))) = tokio::join!(four(), four());
+    let replies = [s, t, u, v, w, x, y, z];
+    let handed_out: BTreeSet<&str> = replies.iter().flat_map(|reply| reply.packages()).collect();
+    assert_eq!(handed_out, batch.iter().map(|(data, _)| *data).collect());
 }
 
 #[sqlx::test(migrations = false)]
