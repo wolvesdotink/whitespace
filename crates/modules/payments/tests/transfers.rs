@@ -167,12 +167,15 @@ async fn an_unknown_outcome_waits_before_each_new_call(pool: PgPool) {
         (95, "confirmed", 2),
     ];
     let soon = [(0, "sent", 1), (4, "sent", 1), (5, "confirmed", 1)];
+    // Too late for the key to hold back a second transfer.
+    let found = [(0, "sent", 1), (90, "confirmed", 1)];
     for (fault, looks) in [
         (Fault::ErrorWithoutEffect, &kept[..]),
         // Too late to call again under the same key.
         (Fault::NotBegun, &late[..]),
         (Fault::NotBegun, &soon[..]),
         (Fault::AnswerLost, &soon[..]),
+        (Fault::AnswerLost, &found[..]),
     ] {
         let payment = charged(&site).await;
         site.provider.fail_next(fault);
@@ -303,11 +306,12 @@ async fn a_refused_reversal_is_tried_each_day_for_90_days(pool: PgPool) {
                 let failed = PayoutStatus::Failed;
                 let id = &payout.as_ref().unwrap().id;
                 site.provider.move_payout(id, failed).unwrap();
-                // What is lost is only the answer.
+                // What is lost is only the answer. The next day's key is
+                // another, so the worker has to look first.
                 site.provider.fail_next(Fault::AnswerLost);
             }
             work(&site, DUE + 5 * MINUTE + day * DAY).await;
-            work(&site, DUE + 10 * MINUTE + day * DAY).await;
+            work(&site, DUE + (day + 1) * DAY).await;
             let reversed = is_reversed(&site, &payment).await;
             assert_eq!(reversed, day == returned && goes_back, "day {day}");
         }

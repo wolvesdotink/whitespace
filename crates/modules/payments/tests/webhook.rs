@@ -7,10 +7,12 @@ use axum::http::{Request, StatusCode};
 use common::{Paid, Site, eur};
 use sqlx::PgPool;
 use tower::ServiceExt;
+use uuid::Uuid;
 use ws_core::{
-    AppState, BalanceOwner, Module, PaymentProvider, PayoutStatus, Problem, WebhookEvent,
+    AppState, BalanceOwner, CreateTransfer, Module, PaymentProvider, PayoutStatus, Problem,
+    WebhookEvent,
 };
-use ws_payments::Payments;
+use ws_payments::{INTENT_METADATA, Payments, needs_staff};
 
 const DONE: (u16, &str) = (204, "");
 const AGAIN: (u16, &str) = (503, "send_again");
@@ -83,6 +85,40 @@ async fn an_event_brings_the_ledger_to_what_the_provider_says_of_its_object(pool
     is(&tell(&site, dispute).await, DONE, "a dispute");
     let kinds = site.kinds(payment.id).await;
     assert!(kinds.contains(&"dispute".to_owned()), "{kinds:?}");
+}
+
+/// The hub may hear of a transfer whose answer its worker never got. What it
+/// cannot place stays with staff, whatever it hears later.
+#[sqlx::test(migrations = false)]
+async fn an_event_about_transfers_brings_each_of_them(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let payment = site.pay().await;
+    let settled = site.provider.settle_charge(&payment.charge, eur(55));
+    settled.unwrap();
+    let transfers = WebhookEvent::TransferChanged(payment.id.to_string());
+    is(&tell(&site, paid(&payment)).await, DONE, "the charge");
+    let id = "SELECT id FROM payments.transfer_intents WHERE payment_id = $1";
+    let id = sqlx::query_scalar(id).bind(payment.id);
+    let id: Uuid = id.fetch_one(&site.pool).await.unwrap();
+    // The first is not one the hub asked for.
+    for (amount, intent) in [(10, "none".to_owned()), (845, id.to_string())] {
+        let transfer = CreateTransfer {
+            amount: eur(amount),
+            destination: site.connected.clone(),
+            source_transaction: payment.charge.clone(),
+            transfer_group: payment.id.to_string(),
+            idempotency_key: intent.clone(),
+            metadata: vec![(INTENT_METADATA.to_owned(), intent)],
+        };
+        site.provider.create_transfer(&transfer).await.unwrap();
+    }
+    for event in [transfers, paid(&payment)] {
+        is(&tell(&site, event).await, DONE, "transfers");
+        assert_eq!(site.intents(payment.id).await, ["confirmed"]);
+        let mut conn = site.pool.acquire().await.unwrap();
+        let cases = needs_staff(&mut conn, site.at(0)).await.unwrap();
+        assert!(matches!(&cases[..], [(id, _)] if *id == payment.id));
+    }
 }
 
 #[sqlx::test(migrations = false)]
