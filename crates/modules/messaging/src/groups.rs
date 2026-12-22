@@ -170,7 +170,7 @@ async fn check(
 
 /// Begins the transaction of a request of `caller` that adds devices, with
 /// the accounts locked against a deletion and the device keys against a
-/// revocation.
+/// revocation. Refuses a device of an account that is deleted or closed.
 pub async fn begin(
     state: &AppState,
     caller: Caller,
@@ -179,8 +179,9 @@ pub async fn begin(
     let mut accounts = vec![caller.account()];
     accounts.extend(added.iter().map(|device| device.account));
     let (mut tx, standings) = store::begin(state, &accounts).await?;
+    let hidden = store::standing(state)?.hidden(&mut tx, &accounts).await?;
     for (account, standing) in accounts.iter().zip(standings) {
-        if standing != Standing::Active {
+        if standing != Standing::Active || hidden.contains(account) {
             return Err(not_reachable(account));
         }
     }

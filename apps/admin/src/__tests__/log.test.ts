@@ -84,6 +84,18 @@ test.each([
     `Eine Entscheidung von Mitglied ${A} hat das Konto hinter dem Inhalt des Falls ${R} gesperrt.`,
   ],
   [
+    "account_close",
+    A,
+    `A decision of member ${A} closed the account behind the content of case ${R}, after an earlier suspension.`,
+    `Eine Entscheidung von Mitglied ${A} hat das Konto hinter dem Inhalt des Falls ${R} nach einer früheren Sperre geschlossen.`,
+  ],
+  [
+    "account_close_grave",
+    A,
+    `A decision of member ${A} closed the account behind the content of case ${R}, since the content was too grave for a warning.`,
+    `Eine Entscheidung von Mitglied ${A} hat das Konto hinter dem Inhalt des Falls ${R} geschlossen, weil der Inhalt für eine Verwarnung zu schwerwiegend war.`,
+  ],
+  [
     "handle_remove",
     A,
     `A decision of member ${A} removed the handle in case ${R}, which hides the whole profile.`,

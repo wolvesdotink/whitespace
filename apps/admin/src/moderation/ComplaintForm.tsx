@@ -21,6 +21,7 @@ import {
   outcomesFor,
   type Reversal,
   reversalOf,
+  type Sanction,
 } from "./complaint";
 import { RemovalFields } from "./DecisionForm";
 import { type Draft, EMPTY_DRAFT, FIELD_ERRORS, type Field } from "./decision";
@@ -34,7 +35,7 @@ export function ComplaintForm({
   reversal,
   who,
   firstModerator,
-  suspended,
+  sanction,
   onDecided,
   onFirst,
   readAgain,
@@ -49,8 +50,8 @@ export function ComplaintForm({
   who: string;
   /** Whether the signed-in member made the case's decision. */
   firstModerator: boolean;
-  /** Whether the case's decision suspended the author. */
-  suspended: boolean;
+  /** What the case's decision did to the author's account. */
+  sanction: Sanction;
   onDecided: (decision: ComplaintDecision) => void;
   /** Someone decided the complaint first (`complaint_decided`). */
   onFirst: () => void;
@@ -156,7 +157,7 @@ export function ComplaintForm({
             asked.reversal,
             firstModerator,
             kind,
-            suspended,
+            sanction,
           )
         }
         words={{

@@ -1286,7 +1286,7 @@ export interface paths {
          * @description Returns one key package per device of the target account that is not
          *     revoked. A regular package is handed out once; the last-resort package
          *     only when no regular one is left. A block in either direction, a
-         *     missing or deleted account, and an account with no packages all answer
+         *     missing, deleted or closed account, and an account with no packages all answer
          *     the same empty list with 200.
          */
         get: operations["fetch_key_packages"];
@@ -1503,9 +1503,14 @@ export interface paths {
          *     content's author until then: the hub refuses what would publish, follow or
          *     upload, while the account reads, exports, contests and deletes as before.
          *     What the author published stays. The suspension ends by itself, or at once
-         *     when their complaint reverses the decision. Each decision writes an entry
+         *     when their complaint reverses the decision. A removal with `close_account`
+         *     closes the author's account instead: nobody is shown its profile, posts,
+         *     comments and stories, and the account only signs in, reads and contests its
+         *     decisions, exports its data and is deleted, until a complaint reverses the
+         *     decision, which shows everything again. Each decision writes an entry
          *     `case_decide` to the staff log, one that delists the media of content it
-         *     withheld also `media_delist`, one that suspends `account_suspend`, and one
+         *     withheld also `media_delist`, one that suspends `account_suspend`, one that closes an account
+         *     `account_close` or, as grave, `account_close_grave`, and one
          *     of a profile `handle_remove`, `display_name_remove` or `bio_remove` for each
          *     field it withheld. The same moderator sending the same decision again
          *     gets the first, unchanged; any other decision of a closed case is refused.
@@ -1639,7 +1644,8 @@ export interface paths {
          *     stands (`upheld`) or is reversed (`reversed`), and gives the reasons
          *     the complainant reads. Reversing the author's complaint against a
          *     removal serves the post again from the answer on, where it was served
-         *     before; media the removal delisted stays delisted, and a post its
+         *     before, and ends a suspension or closure of their account that the
+         *     decision made; media the removal delisted stays delisted, and a post its
          *     author deleted while it was withheld is deleted instead. On a
          *     comment's case it serves the comment again in its place, hidden if the
          *     post's author had hidden it, unless its writer deleted it meanwhile. A
@@ -1769,7 +1775,7 @@ export interface paths {
          * @description Each decision of a moderator that restricts content the caller wrote,
          *     newest first: today a removal that withheld a post, a comment or a story,
          *     one from the caller's profile, or one that suspended the caller until
-         *     `suspended_until`, the statements about each kind but posts in a list of
+         *     `suspended_until` or closed their account, the statements about each kind but posts in a list of
          *     their own. A statement about a profile gives the words the case is about,
          *     and which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches
          *     and until when, when, what started the case and that a person decided, the
@@ -3004,7 +3010,7 @@ export interface paths {
          *     an id that no account has does nothing until an account has it.
          *     An account the hub deleted cannot be followed and gets 410
          *     `account_deleted`, which tells nothing that the hub's public deletion
-         *     status does not.
+         *     status does not. One a moderator's decision closed gets the same.
          *
          *     An account follows at most 5,000 accounts. Following an account the
          *     caller already follows succeeds at the limit too.
@@ -3424,6 +3430,11 @@ export interface components {
             case_id: string;
             /** @enum {string} */
             kind: "account_suspended";
+        } | {
+            /** @description The case id, 32 lowercase hex digits. */
+            case_id: string;
+            /** @enum {string} */
+            kind: "account_closed";
         };
         /** @description The result of accepting an invitation. */
         AcceptView: {
@@ -3812,6 +3823,11 @@ export interface components {
             /** @description The category. */
             category: components["schemas"]["Category"];
         };
+        /**
+         * @description What closing an author's account rests on.
+         * @enum {string}
+         */
+        Closing: "after_suspension" | "grave";
         /**
          * @description The key directory's answers a viewer needs to verify the comments of a
          *     page (section 9 of docs/protocol/comments.md), each once.
@@ -4311,6 +4327,7 @@ export interface components {
          *     hub adds.
          */
         DecisionView: {
+            account_closed?: components["schemas"]["Closing"] | null;
             /** @description Whether automated means decided. Always false: a person decides. */
             automated: boolean;
             /**
@@ -5199,6 +5216,7 @@ export interface components {
          *     (article 17(3) of the Digital Services Act) that the moderator gives.
          */
         NewDecision: {
+            close_account?: components["schemas"]["Closing"] | null;
             /**
              * @description For the ground `illegal` only: delist every object of the removed
              *     post's media, at once and for good. The hosted provider stops
@@ -5674,8 +5692,8 @@ export interface components {
             staff: string;
         };
         /**
-         * @description What a moderator decided of the content. Suspending the author is a
-         *     part of a removal. Closing accounts is a later change.
+         * @description What a moderator decided of the content. Suspending the author, or
+         *     closing their account, is a part of a removal.
          * @enum {string}
          */
         Outcome: "no_action" | "removed" | "appeal_upheld" | "appeal_rejected";
@@ -6673,7 +6691,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "handle_remove" | "display_name_remove" | "bio_remove" | "complaint_decide" | "server_reboot" | "costs_enter";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "complaint_decide" | "server_reboot" | "costs_enter";
         /**
          * @description What started a case.
          * @enum {string}
@@ -6685,6 +6703,7 @@ export interface components {
          *     anything about the reports or the moderator.
          */
         Statement: {
+            account_closed?: components["schemas"]["Closing"] | null;
             /**
              * @description Whether automated means decided, or found the content. Always
              *     false: a person reported it and a person decided.
@@ -11578,7 +11597,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open. */
+            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and was decided at or before the opening of this case; the case stays open. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11587,7 +11606,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone; `close_account` is sent on anything but a removal of illegal content, beside `suspend_until`, or the author's account is gone. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -12320,7 +12339,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. */
+            /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. Content of an account a moderator's decision closed answers as content that is not there. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -17516,7 +17535,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: the hub never published the post, deleted it, or deleted its account. */
+            /** @description `post_not_found`: the hub never published the post, deleted it, or deleted or closed its account. */
             404: {
                 headers: {
                     [name: string]: unknown;

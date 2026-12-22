@@ -549,7 +549,7 @@ impl ws_core::AccountSuspension for NoSuspensions {
         _: &'a mut PgConnection,
         _: &'a AccountId,
         _: [u8; 16],
-        _: ws_protocol::UnixTime,
+        _: Option<ws_protocol::UnixTime>,
     ) -> LookupFuture<'a, bool> {
         unimplemented!()
     }
