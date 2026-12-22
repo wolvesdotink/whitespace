@@ -26,6 +26,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | Every route has a rate limit class, or the hub does not start | `route_classes` in `bins/ws-api/src/rate_limit.rs`, test `a_route_without_a_class_stops_the_start` in `bins/ws-api/tests/rate_limit.rs` |
 | No `unsafe` | `unsafe_code = "forbid"` in `Cargo.toml` |
 | Licences, advisories, sources of dependencies | `deny.toml`, CI job `deny` |
+| Every npm package and crate that ships has a licence text, and the notices the apps show are the ones of what ships | `node scripts/notices.mjs --check`, CI job `js` |
 | No secrets in the history | CI job `secrets` (trufflehog) |
 | No URL with a user and password, no token literal of the services listed in `SECRET_PATTERNS`; trufflehog in CI is the gate | `scripts/rules.mjs`: `credential-url`, `secret-literal` |
 | The committed WebAssembly module is what the sources build | CI job `crypto-wasm-build` |

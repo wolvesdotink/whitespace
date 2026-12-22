@@ -414,8 +414,13 @@ jobs:
       # Biome runs once, in the `checks` job.
       - run: pnpm typecheck
       - run: pnpm test
-      - name: Export the web bundle
-        run: pnpm --filter @whitespace/mobile export:web
+      # The check reads the crates' licence texts from cargo's registry.
+      - name: Install toolchain from rust-toolchain.toml and fetch the crates
+        run: |
+          rustup toolchain install
+          cargo fetch --locked
+      - name: Export the apps and check the licence notices of what ships
+        run: node scripts/notices.mjs --check
 
   # The servers declared in infra/: formatted, valid, and the validations
   # of the pools' limits and the locations refuse what they should. No
