@@ -1,0 +1,182 @@
+//! An MP4 as a tree of boxes, so a test can edit one box and write the file
+//! again with the sizes and the chunk offsets corrected.
+
+pub fn fixture(name: &str) -> Vec<u8> {
+    let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+/// A box: the fields before its children (all of a leaf), then the children.
+#[derive(Clone)]
+pub struct Node {
+    pub kind: [u8; 4],
+    pub data: Vec<u8>,
+    pub kids: Vec<Node>,
+}
+
+pub fn leaf(kind: &[u8; 4], data: &[u8]) -> Node {
+    Node {
+        kind: *kind,
+        data: data.to_vec(),
+        kids: Vec::new(),
+    }
+}
+
+pub fn words(values: &[u32]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_be_bytes()).collect()
+}
+
+pub fn word(data: &[u8], at: usize) -> u32 {
+    u32::from_be_bytes(data[at..at + 4].try_into().unwrap())
+}
+
+fn parse(mut data: &[u8]) -> Vec<Node> {
+    let mut nodes = Vec::new();
+    while !data.is_empty() {
+        let (this, rest) = data.split_at(word(data, 0) as usize);
+        let (kind, body) = (this[4..8].try_into().unwrap(), &this[8..]);
+        let fields = match &kind {
+            b"moov" | b"trak" | b"edts" | b"mdia" | b"minf" | b"dinf" | b"stbl" | b"wave" => 0,
+            b"stsd" | b"dref" => 8,
+            b"avc1" => 78,
+            b"mp4a" => 28 + 16 * usize::from(body[9]),
+            _ => body.len(),
+        };
+        nodes.push(Node {
+            kind,
+            data: body[..fields].to_vec(),
+            kids: parse(&body[fields..]),
+        });
+        data = rest;
+    }
+    nodes
+}
+
+impl Node {
+    /// The whole file, as a box whose own header is not written.
+    pub fn file(data: &[u8]) -> Self {
+        Node {
+            kids: parse(data),
+            ..leaf(b"file", &[])
+        }
+    }
+
+    /// The box at `path`, or this one if it is empty: at each step the first box of that type anywhere
+    /// below, or the one with the index after `:`, as in `trak:1/stsd/esds`.
+    pub fn at(&mut self, path: &str) -> &mut Node {
+        path.split_terminator('/').fold(self, |node, step| {
+            let (kind, index) = step.split_once(':').unwrap_or((step, "0"));
+            let mut skip = index.parse().unwrap();
+            node.find(kind.as_bytes(), &mut skip)
+                .unwrap_or_else(|| panic!("no box {step} of {path}"))
+        })
+    }
+
+    fn find(&mut self, kind: &[u8], skip: &mut usize) -> Option<&mut Node> {
+        for kid in &mut self.kids {
+            if kid.kind == kind {
+                if *skip == 0 {
+                    return Some(kid);
+                }
+                *skip -= 1;
+            } else if let Some(found) = kid.find(kind, skip) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    pub fn put(&mut self, at: usize, value: u32) {
+        self.data[at..at + 4].copy_from_slice(&value.to_be_bytes());
+    }
+
+    pub fn remove(&mut self, kind: &[u8; 4]) {
+        let at = self.kids.iter().position(|kid| kid.kind == *kind);
+        self.kids.remove(at.unwrap());
+    }
+
+    /// Puts a second copy of the child `kind` after the last child.
+    pub fn repeat(&mut self, kind: &[u8; 4]) {
+        let copy = self.at(std::str::from_utf8(kind).unwrap()).clone();
+        self.kids.push(copy);
+    }
+
+    fn len(&self) -> usize {
+        8 + self.data.len() + self.kids.iter().map(Node::len).sum::<usize>()
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        out.extend((self.len() as u32).to_be_bytes());
+        out.extend(self.kind);
+        out.extend(&self.data);
+        self.kids.iter().for_each(|kid| kid.write(out));
+    }
+
+    /// Where the payload of `mdat` starts in the written file.
+    pub fn mdat_start(&self) -> usize {
+        let before = self.kids.iter().take_while(|kid| kid.kind != *b"mdat");
+        8 + before.map(Node::len).sum::<usize>()
+    }
+
+    fn shift_chunks(&mut self, by: u32) {
+        let width = match &self.kind {
+            b"stco" => 4,
+            b"co64" => 8,
+            _ => return self.kids.iter_mut().for_each(|kid| kid.shift_chunks(by)),
+        };
+        for at in (8..self.data.len() / width * width).step_by(width) {
+            let low = at + width - 4;
+            self.put(low, word(&self.data, low).wrapping_add(by));
+        }
+    }
+}
+
+/// The file `data` after `edit`, its chunk offsets moved with `mdat`.
+pub fn edited(data: &[u8], edit: impl FnOnce(&mut Node)) -> Vec<u8> {
+    let mut file = Node::file(data);
+    let old = file.mdat_start();
+    edit(&mut file);
+    file.shift_chunks(file.mdat_start().wrapping_sub(old) as u32);
+    let mut out = Vec::new();
+    file.kids.iter().for_each(|kid| kid.write(&mut out));
+    out
+}
+
+/// The fields of the sequence parameter set of a 320x240 picture in High
+/// profile, up to its last bit: `u` marks an Exp-Golomb number, the rest are
+/// bits. Set id; chroma format, two bit depths, bypass, scaling lists; frame
+/// number, picture order type and length, references, gaps; width and height
+/// in blocks less 1, progressive, direct inference, cropping; the end.
+const SPS: &str = "u0 u1 u0 u0 0 0 u0 u0 u2 u4 0 u19 u14 1 1 0 01";
+
+/// That parameter set as a NAL unit, with the fields `from` written as `to`.
+pub fn sps(profile: [u8; 3], from: &str, to: &str) -> Vec<u8> {
+    assert!(SPS.contains(from), "no {from} in {SPS}");
+    let mut bits = String::new();
+    for field in SPS.replacen(from, to, 1).split(' ') {
+        bits += &field.strip_prefix('u').map_or(field.into(), |number| {
+            let code = format!("{:b}", number.parse::<u32>().unwrap() + 1);
+            "0".repeat(code.len() - 1) + &code
+        });
+    }
+    let mut nal = [&[0x67], &profile[..]].concat();
+    for byte in bits.as_bytes().chunks(8) {
+        let byte = byte.iter().fold(0, |byte, bit| byte << 1 | (bit & 1)) << (8 - byte.len());
+        if byte <= 3 && nal.ends_with(&[0, 0]) {
+            nal.push(3);
+        }
+        nal.push(byte);
+    }
+    nal
+}
+
+/// An `avcC` body with these parameter sets, for `profile`.
+pub fn avcc(profile: [u8; 3], sets: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = [&[1], &profile[..], &[0xFF, 0xE0 | sets.len() as u8]].concat();
+    for set in sets {
+        out.extend((set.len() as u16).to_be_bytes());
+        out.extend(set);
+    }
+    out.extend([1, 0, 4, 0x68, 0xEB, 0xE3, 0xCB]);
+    out
+}
