@@ -371,9 +371,10 @@ pub trait StaffLog: Send + Sync + 'static {
         entry: StaffLogEntry,
     ) -> StaffLogFuture<'a>;
 
-    /// The member other than `reader` who wrote `entry` last, and how many
-    /// seconds ago by the staff clock, or `None` if nobody did in the last
-    /// `within_secs` seconds. Asked after [`append`](Self::append) in the
+    /// The member other than `reader` who wrote `entry` last and is not
+    /// revoked, and when by the staff clock, or `None` if nobody did in the
+    /// last `within_secs` seconds and after the newest entry `since` on the
+    /// same resource. Asked after [`append`](Self::append) in the
     /// same transaction, it misses no entry: of two members who append at
     /// the same moment, the later one finds the earlier.
     fn last_by_other<'a>(
@@ -381,6 +382,7 @@ pub trait StaffLog: Send + Sync + 'static {
         conn: &'a mut PgConnection,
         reader: StaffId,
         entry: StaffLogEntry,
+        since: StaffAction,
         within_secs: i64,
     ) -> LookupFuture<'a, Option<(StaffId, i64)>>;
 }

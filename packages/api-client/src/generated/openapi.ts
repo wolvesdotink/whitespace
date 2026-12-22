@@ -5434,9 +5434,9 @@ export interface components {
         OtherRead: {
             /**
              * Format: int64
-             * @description How many seconds before this answer they read the case.
+             * @description When they read the case, in seconds since the Unix epoch.
              */
-            seconds_ago: number;
+            read_at: number;
             /** @description Their staff id, 32 lowercase hex digits. */
             staff: string;
         };

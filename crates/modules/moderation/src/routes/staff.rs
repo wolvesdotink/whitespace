@@ -165,9 +165,9 @@ pub(super) async fn get_case(
                 decision: complaint.decided.map(complaint_decision_view),
             })
             .collect(),
-        read_by_other: case.read_by_other.map(|(staff, seconds_ago)| OtherRead {
+        read_by_other: case.read_by_other.map(|(staff, read_at)| OtherRead {
             staff: hex(staff.as_bytes()),
-            seconds_ago,
+            read_at,
         }),
     }))
 }

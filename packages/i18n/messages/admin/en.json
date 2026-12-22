@@ -167,7 +167,7 @@
   "case.appeal_reason": "The reviewer {verdict, select, held {held this comment} rephrase {sent this comment back} other {flagged this comment}}: {reason}",
   "case.appeal_comment_notice": "{state, select, published {The comment is already published. Reject the appeal to close the case.} hidden {The post's author hid the comment after it was published: the appeal can no longer publish it. Reject the appeal to close the case.} withheld {A removal withheld the comment: the appeal can no longer publish it. Reject the appeal to close the case.} gone {The comment was deleted, replaced, or its post or account went: the appeal can no longer publish it. Reject the appeal to close the case.} other {The appeal can no longer publish the comment. Reject the appeal to close the case.}}",
   "case.about_unknown": "This version of the admin app cannot show what this case is about, so it offers no decision. Open the case in a later version.",
-  "case.read_by_other": "Another moderator, staff id {staff}, opened this case {minutes, plural, =0 {less than a minute} one {# minute} other {# minutes}} ago and may be deciding it. You can go on: nothing is locked, and the first decision counts.",
+  "case.read_by_other": "Another moderator, staff id {staff}, last opened this case on {read} and may be deciding it. You can go on: nothing is locked, and the first decision counts.",
   "case.closed": "Closed. Opened {opened}.",
   "case.reports": "Reports",
   "case.report": "Received {received}. Category: {category}. Ground: {ground}.",

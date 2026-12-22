@@ -465,7 +465,7 @@ async fn a_case_read_shows_the_notice_never_the_reporter_and_writes_the_log(pool
         (status, &case["read_by_other"]),
         (
             StatusCode::OK,
-            &json!({"staff": hex(&MODERATOR), "seconds_ago": 240})
+            &json!({"staff": hex(&MODERATOR), "read_at": 240})
         )
     );
 }

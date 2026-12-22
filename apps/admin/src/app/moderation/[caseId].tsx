@@ -286,7 +286,11 @@ function CaseBody({
       <Text>
         {t(closed(view) ? "case.closed" : "case.open", { opened: when(intl, view.opened_at) })}
       </Text>
-      {other !== null && <Notice text={t("case.read_by_other", other)} />}
+      {other !== null && (
+        <Notice
+          text={t("case.read_by_other", { staff: other.staff, read: when(intl, other.read_at) })}
+        />
+      )}
       {view.reports.length > 0 && (
         <Text variant="title" level={2}>
           {t("case.reports")}

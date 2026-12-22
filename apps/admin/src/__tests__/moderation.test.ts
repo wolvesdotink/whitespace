@@ -101,11 +101,11 @@ test.each([
 });
 
 test("a case with something left to decide says who else opened it lately", () => {
-  const read_by_other = { staff: "5f0c", seconds_ago: 299 };
+  const read_by_other = { staff: "5f0c", read_at: 1767225600 };
   const view = (state: string, decision: object | null, other: object | null = read_by_other) =>
     ({ state, complaints: [{ decision }], read_by_other: other }) as unknown as CaseView;
   const other = otherReader(view("open", {}));
-  expect(other).toEqual({ staff: "5f0c", minutes: 4 });
+  expect(other).toEqual(read_by_other);
   expect(otherReader(view("closed", null))).toEqual(other);
   expect(otherReader(view("closed", {}))).toBeNull();
   expect(otherReader(view("open", null, null))).toBeNull();

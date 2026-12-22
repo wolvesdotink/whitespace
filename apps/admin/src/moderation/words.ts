@@ -96,16 +96,10 @@ export function caseRow(intl: IntlShape, summary: CaseSummary): string {
   return `${row} ${intl.formatMessage({ id: "moderation.row_categories" }, { categories })}`;
 }
 
-/**
- * Who else opened the case lately and how many minutes ago, or `null` when
- * nobody did or the case holds nothing left to decide.
- */
-export function otherReader(view: CaseView): { staff: string; minutes: number } | null {
-  const other = view.read_by_other ?? null;
+/** Who else opened the case lately, or `null` when nobody did or the case holds nothing left to decide. */
+export function otherReader(view: CaseView): components["schemas"]["OtherRead"] | null {
   const open = !closed(view) || view.complaints.some(({ decision }) => decision == null);
-  return other !== null && open
-    ? { staff: other.staff, minutes: Math.floor(other.seconds_ago / 60) }
-    : null;
+  return open ? (view.read_by_other ?? null) : null;
 }
 
 /**

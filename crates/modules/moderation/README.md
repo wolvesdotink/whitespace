@@ -49,7 +49,7 @@ Every page says how many cases are open and how many of them are urgent, and giv
 
 A case read shows the reports in the order received and the complaints against the decision, never an account id of a reporter or a complainant: a moderator does not need it to decide. Every case read writes one entry `case_read` to the staff log on the route's transaction: who and the case id, never content, a name or an address. The read is answered only once the entry committed, and a moderator revoked or stripped of `moderate` since the request was accepted gets `not_staff`.
 
-The answer says in `read_by_other` which other member of staff read the case or its content last and how many seconds ago, for 30 minutes. The hub takes it from the entries `case_read` of the staff log. Nothing is locked: a case is decided once, by whoever decides first.
+The answer says in `read_by_other` which other member of staff read the case or its content last and when, if in the last 30 minutes and, for a closed case, since its decision: a read before that was not for the complaint. A member revoked since is left out. The hub takes it from the entries `case_read` of the staff log. Nothing is locked: a case is decided once, by whoever decides first.
 
 ### Reports of comments
 

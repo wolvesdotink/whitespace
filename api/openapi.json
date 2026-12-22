@@ -15301,7 +15301,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/OtherRead",
-                "description": "The other member of staff who read the case last, if in the last 30\nminutes, otherwise null. Nothing is locked: both can decide it."
+                "description": "The other member of staff who read the case last, if in the last 30\nminutes and, for a closed case, since its decision, otherwise null.\nNothing is locked: both can decide it."
               },
               {
                 "type": "null"
@@ -18512,13 +18512,13 @@
         "description": "A read of a case by another member of staff, from the staff log.",
         "required": [
           "staff",
-          "seconds_ago"
+          "read_at"
         ],
         "properties": {
-          "seconds_ago": {
+          "read_at": {
             "type": "integer",
             "format": "int64",
-            "description": "How many seconds before this answer they read the case."
+            "description": "When they read the case, in seconds since the Unix epoch."
           },
           "staff": {
             "type": "string",

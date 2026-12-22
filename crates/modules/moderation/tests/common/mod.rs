@@ -38,9 +38,9 @@ use tower::ServiceExt;
 use ws_core::{
     AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldProfile, HeldStory,
     LookupFuture, MediaDelisting, ModuleRegistry, Problem, ProfileWords, PublishedComments,
-    PublishedPosts, PublishedProfiles, PublishedStories, RequestVerifier, StaffCaller, StaffId,
-    StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture, Standing,
-    UnverifiedRequest, VerifyFuture,
+    PublishedPosts, PublishedProfiles, PublishedStories, RequestVerifier, StaffAction, StaffCaller,
+    StaffId, StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture,
+    Standing, UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
@@ -164,21 +164,27 @@ impl StaffLog for Log {
         })
     }
 
-    /// Every entry of this log is 4 minutes old.
+    /// Every entry of this log was written at second 240.
     fn last_by_other<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         reader: StaffId,
         entry: StaffLogEntry,
+        since: StaffAction,
         _: i64,
     ) -> LookupFuture<'a, Option<(StaffId, i64)>> {
         Box::pin(async move {
             let actor: Option<[u8; 16]> = sqlx::query_scalar(
                 "SELECT actor FROM test_staff.log
-                 WHERE resource = $1 AND actor <> $2 ORDER BY seq DESC LIMIT 1",
+                 WHERE resource = $1 AND actor <> $2 AND action = $3
+                   AND seq > (SELECT coalesce(max(seq), 0) FROM test_staff.log
+                              WHERE resource = $1 AND action = $4)
+                 ORDER BY seq DESC LIMIT 1",
             )
             .bind(entry.resource.as_bytes())
             .bind(&reader.as_bytes()[..])
+            .bind(entry.action.as_str())
+            .bind(since.as_str())
             .fetch_optional(conn)
             .await?;
             Ok(actor.map(|actor| (StaffId::from_bytes(actor), 240)))

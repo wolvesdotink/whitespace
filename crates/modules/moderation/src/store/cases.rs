@@ -128,8 +128,8 @@ pub(crate) struct Case {
     /// The complaints against the decision, without the complainant's
     /// account.
     pub(crate) complaints: Vec<CaseComplaint>,
-    /// The other moderator who read the case last, and how many seconds
-    /// ago, if within [`RECENT_SECS`].
+    /// The other moderator who read the case last, and when, if within
+    /// [`RECENT_SECS`] and since the decision of a closed case.
     pub(crate) read_by_other: Option<(StaffId, i64)>,
 }
 
@@ -222,7 +222,7 @@ pub(crate) async fn read_case(
     log.append(&mut tx, caller, entry).await?;
     let reader = caller.staff();
     case.read_by_other = log
-        .last_by_other(&mut tx, reader, entry, RECENT_SECS)
+        .last_by_other(&mut tx, reader, entry, StaffAction::CaseDecide, RECENT_SECS)
         .await?;
     tx.commit().await?;
     Ok(Some(case))

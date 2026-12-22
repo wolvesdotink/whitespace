@@ -118,10 +118,10 @@ A case of a comment names the comment's writer as `author`, the post it stands u
               "contact": {"name": "A. Reporter", "email": "reporter@example.org"},
               "without_account": false}],
  "decision": null, "complaints": [],
- "read_by_other": {"staff": "77b0...4d", "seconds_ago": 240}}
+ "read_by_other": {"staff": "77b0...4d", "read_at": 1767225900}}
 ```
 
-`read_by_other` names the other member of staff who read the case or its content last, if in the last 30 minutes, otherwise null. It locks nothing.
+`read_by_other` names the other member of staff who read the case or its content last and when, if in the last 30 minutes and, for a closed case, since its decision; otherwise null. A member revoked since is left out. It locks nothing.
 
 `state` is `open` or `closed`. A closed case holds its `decision`, as section 4 answers it; an open one null. `complaints` lists the complaints against the decision (section 8), in the order received, each as `{"complaint_id": "c41e...07", "party": "author", "received_at": 1767312000, "explanation": "...", "decision": null}`: `party` is `author` or `reporter`, `explanation` the complainant's plain text, which a client shows as text, and `decision` null while the complaint is open, then its decision as section 8.4 answers it, whose `removal_case_id` names the case of a removal the reversal made. The queue (section 2) does not list a closed case, also with a complaint: a moderator finds an open complaint in the list of section 8.3.
 

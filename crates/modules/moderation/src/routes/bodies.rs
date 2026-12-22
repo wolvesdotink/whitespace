@@ -346,7 +346,8 @@ pub struct CaseView {
     /// The complaints against the decision, oldest first.
     pub complaints: Vec<ComplaintView>,
     /// The other member of staff who read the case last, if in the last 30
-    /// minutes, otherwise null. Nothing is locked: both can decide it.
+    /// minutes and, for a closed case, since its decision, otherwise null.
+    /// Nothing is locked: both can decide it.
     pub read_by_other: Option<OtherRead>,
 }
 
@@ -355,8 +356,8 @@ pub struct CaseView {
 pub struct OtherRead {
     /// Their staff id, 32 lowercase hex digits.
     pub staff: String,
-    /// How many seconds before this answer they read the case.
-    pub seconds_ago: i64,
+    /// When they read the case, in seconds since the Unix epoch.
+    pub read_at: i64,
 }
 
 /// A complaint against a case's decision, as a moderator reads it. It
