@@ -9,17 +9,19 @@ use std::collections::BTreeSet;
 use axum::http::StatusCode;
 use common::comments::{comment, publish, review, send};
 use common::devices::{Device, Setup, hex, request};
+use common::scan::base64_forms;
 use common::staff::{enrolled_owner, staff_call};
 use common::{Reply, stories};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use utoipa::openapi::security::SecurityRequirement;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::post::TextBlock;
 use ws_protocol::story::StoryContent;
 
 /// The unsigned operations that return nothing an account published. A new
 /// unsigned operation belongs here only if that holds for it. Otherwise it
-/// takes a `ws_core::Reader`, and [`Site::reads`] names it.
+/// takes a `ws_core::Reader`, and [`Site::direct`] or [`Site::lists`] names it.
 const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
     "GET /costs/months",
     // Keys, and whether the account was deleted: what a verifier needs.
@@ -95,38 +97,57 @@ impl Site {
         text(&answer.json()["pass"])
     }
 
+    /// Reads `target`. A cache keeps nothing that a pass opened or that was
+    /// refused, and does not answer a read with a pass from one without.
     async fn read(&self, target: &str, pass: Option<&str>) -> Reply {
         let mut request = request("GET", target, String::new(), None);
         if let Some(pass) = pass.and_then(|pass| pass.parse().ok()) {
             let headers = request.headers_mut();
             headers.insert(ws_core::READING_PASS_HEADER, pass);
         }
-        self.setup.send(request).await
+        let answer = self.setup.send(request).await;
+        if pass.is_some() || answer.status == StatusCode::UNAUTHORIZED {
+            assert_eq!(answer.header("cache-control"), "no-store", "{target}");
+        } else if target.starts_with("/profiles/") {
+            assert_eq!(answer.header("vary"), ws_core::READING_PASS_HEADER);
+        }
+        answer
     }
 
-    /// Each unsigned read of content as its route, what its parameter
-    /// names, and for a list that leaves the closed account out, the member
-    /// with the items.
-    fn reads(&self) -> Vec<(&'static str, String, &'static str)> {
-        let account = hex(self.people[1].account.as_bytes());
-        let comments = "GET /comments/by-post/{post_id}";
+    /// Each unsigned read of what one account published, as its route and
+    /// what its parameter names, here for the account of `person`.
+    fn direct(&self, person: usize) -> [(&'static str, String); 6] {
+        let account = hex(self.people[person].account.as_bytes());
+        let post = &self.posts[person];
+        let handle = ["fern.a", "fern.b", "fern.c"][person];
         [
-            ("GET /posts/{post_id}", self.posts[1].as_str(), ""),
-            ("GET /posts/by-account/{account}", &account, ""),
-            (comments, &self.posts[1], ""),
-            ("GET /stories/by-account/{account}", &account, ""),
-            ("GET /profiles/{handle}", "fern.b", ""),
-            ("GET /profiles/by-account/{account}", &account, ""),
-            (comments, &self.posts[0], "comments"),
-            ("GET /posts/explore", "", "posts"),
-            ("GET /profiles/search", "", "profiles"),
+            ("GET /posts/{post_id}", post.clone()),
+            ("GET /posts/by-account/{account}", account.clone()),
+            ("GET /comments/by-post/{post_id}", post.clone()),
+            ("GET /stories/by-account/{account}", account.clone()),
+            ("GET /profiles/{handle}", handle.to_owned()),
+            ("GET /profiles/by-account/{account}", account),
         ]
-        .map(|(route, names, member)| (route, names.to_owned(), member))
-        .to_vec()
     }
 
-    /// How many items the list at `target` has, read one by one.
-    async fn walk(&self, target: &str, member: &str, pass: Option<&str>) -> usize {
+    /// Each unsigned list of what several accounts published, as its route,
+    /// what its parameter names and the member with the items.
+    fn lists(&self) -> [(&'static str, String, &'static str); 3] {
+        let post = self.posts[0].clone();
+        [
+            ("GET /comments/by-post/{post_id}", post, "comments"),
+            ("GET /posts/explore", String::new(), "posts"),
+            ("GET /profiles/search", String::new(), "profiles"),
+        ]
+    }
+
+    /// The items of the list at `target`, read one by one: how many there
+    /// are, and how many of them are the second account's.
+    async fn walk(&self, target: &str, member: &str, pass: Option<&str>) -> (usize, usize) {
+        let account = self.people[1].account.as_bytes();
+        // An item names its account in hex or in a signed envelope.
+        let mut forms = base64_forms(account);
+        forms.push(hex(account));
         let query = if member == "profiles" { "q=fern&" } else { "" };
         let mut items = BTreeSet::new();
         let mut cursor = String::new();
@@ -136,11 +157,18 @@ impl Site {
             assert_eq!(page[member].as_array().map(Vec::len), Some(1), "{page:#}");
             assert!(items.insert(page[member][0].to_string()), "{page:#}");
             if page["next_cursor"].is_null() {
-                return items.len();
+                let names = |item: &&String| forms.iter().any(|form| item.contains(form));
+                return (items.len(), items.iter().filter(names).count());
             }
             cursor = format!("&cursor={}", text(&page["next_cursor"]));
         }
     }
+}
+
+/// The path of `route` with what its parameter names.
+fn target(route: &str, names: &str) -> String {
+    let path = route.trim_start_matches("GET ");
+    path.split('{').next().unwrap_or_default().to_owned() + names
 }
 
 fn text(value: &Value) -> String {
@@ -162,42 +190,40 @@ async fn every_unsigned_read_of_content_asks_who_may_read_it(pool: PgPool) {
     let mut unsigned = BTreeSet::new();
     for (path, item) in &doc.paths.paths {
         for (method, operation) in ws_core::operations(item) {
-            let security = serde_json::to_value(&operation.security).unwrap_or_default();
-            if security[0][ws_core::SIGNATURE_SECURITY_SCHEME].is_null() {
+            // A route that also answers without its signature is unsigned.
+            let security = operation.security.as_ref();
+            if security.is_none_or(|all| all.contains(&SecurityRequirement::default())) {
                 unsigned.insert(format!("{method} {path}"));
             }
         }
     }
     let mut known: BTreeSet<String> = NO_CONTENT_OF_AN_ACCOUNT.iter().map(|&r| r.into()).collect();
-    known.extend(site.reads().iter().map(|read| read.0.to_owned()));
+    known.extend(site.direct(1).map(|read| read.0.to_owned()));
+    known.extend(site.lists().map(|read| read.0.to_owned()));
     assert_eq!(unsigned, known);
 
     let pass = site.pass(&site.setup, 0).await;
     for readers in ["signed_in", "everybody"] {
         site.set(readers).await;
-        for (route, names, member) in site.reads() {
-            let path = route.trim_start_matches("GET ");
-            let target = path.split('{').next().unwrap_or_default().to_owned() + &names;
-            for pass in [None, Some(pass.as_str())] {
-                let open = readers == "everybody" || pass.is_some();
-                let what = format!("{target} {readers} {pass:?}");
-                if !member.is_empty() {
-                    let items = site.walk(&target, member, pass).await;
-                    assert_eq!(items, if open { 3 } else { 2 }, "{what}");
-                    continue;
-                }
-                let answer = site.read(&target, pass).await;
-                if open {
-                    assert_eq!(answer.status, StatusCode::OK, "{what}");
-                } else {
-                    let problem = answer.assert_problem(StatusCode::UNAUTHORIZED);
-                    assert_eq!(problem["code"], "sign_in_required", "{what}");
-                }
-                // A cache keeps nothing that a pass opened or that was refused.
-                if pass.is_some() || !open {
-                    assert_eq!(answer.header("cache-control"), "no-store", "{what}");
-                } else if route.contains("/profiles/") {
-                    assert_eq!(answer.header("vary"), ws_core::READING_PASS_HEADER);
+        for pass in [None, Some(pass.as_str())] {
+            let open = readers == "everybody" || pass.is_some();
+            for (route, names, member) in site.lists() {
+                let target = target(route, &names);
+                let items = site.walk(&target, member, pass).await;
+                let expected = if open { (3, 1) } else { (2, 0) };
+                assert_eq!(items, expected, "{target} {readers} {pass:?}");
+            }
+            // The first account shows what it publishes to everybody.
+            for (person, open) in [(0, true), (1, open)] {
+                for (route, names) in site.direct(person) {
+                    let what = format!("{route} {person} {readers} {pass:?}");
+                    let answer = site.read(&target(route, &names), pass).await;
+                    if open {
+                        assert_eq!(answer.status, StatusCode::OK, "{what}");
+                    } else {
+                        assert_eq!(answer.status, StatusCode::UNAUTHORIZED, "{what}");
+                        assert_eq!(answer.json()["code"], "sign_in_required", "{what}");
+                    }
                 }
             }
         }
