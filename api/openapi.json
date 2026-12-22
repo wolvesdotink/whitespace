@@ -7228,6 +7228,308 @@
         "x-whitespace-limit-class": "invitation_write"
       }
     },
+    "/payments/onboarding": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Read whether the caller can receive money.",
+        "description": "Only the account itself learns it. It is what the provider last said.",
+        "operationId": "read",
+        "responses": {
+          "200": {
+            "description": "The state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Set up to receive money.",
+        "description": "Stores the statement, creates the caller's account at the payment provider\nand answers a link to its pages. A repeat keeps the first of both.",
+        "operationId": "start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatementInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The statement is stored.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingLink"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`words_outdated`: the hub asks for other words. `country_fixed`: the account is for another country. Nothing was stored.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`country_not_supported`. Nothing was stored.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `payment_setup`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider. `provider_unavailable`:\nit answered no link. A statement is stored: ask for a link later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "payment_setup"
+      }
+    },
+    "/payments/onboarding/link": {
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Ask for a new link to the provider's pages.",
+        "description": "To go on after a link ran out, or because the provider asks for more.",
+        "operationId": "renew_link",
+        "responses": {
+          "200": {
+            "description": "The link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingLink"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_started`: the caller has made no statement.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `payment_setup`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider. `provider_unavailable`:\nit answered no link. A statement is stored: ask for a link later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "payment_setup"
+      }
+    },
     "/payments/webhook": {
       "post": {
         "tags": [
@@ -13001,6 +13303,16 @@
           }
         }
       },
+      "AccountStatus": {
+        "type": "string",
+        "description": "Whether an account at the provider can receive money, or what is missing.",
+        "enum": [
+          "pending",
+          "in_review",
+          "enabled",
+          "disabled"
+        ]
+      },
       "Appeal": {
         "type": "string",
         "description": "Where a comment's appeal stands.",
@@ -15962,6 +16274,34 @@
           }
         }
       },
+      "OnboardingLink": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "The address of the provider's pages for the caller, to open in a\nbrowser. It works once and for a few minutes: store it nowhere."
+          }
+        }
+      },
+      "OnboardingView": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccountStatus",
+                "description": "Whether money can arrive, or what is missing. `null`: no statement yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "OrgInvitationEntry": {
         "type": "object",
         "description": "One invitation from the organisation's side.",
@@ -17715,6 +18055,36 @@
             "description": "What started the case: `report`, a person's report, not the\nplatform's own check."
           }
         }
+      },
+      "StatementInput": {
+        "type": "object",
+        "description": "What a person states before they can receive money.",
+        "required": [
+          "adult",
+          "legal_notice_read",
+          "words",
+          "country"
+        ],
+        "properties": {
+          "adult": {
+            "type": "boolean",
+            "description": "The person is 18 or older. Only `true` is taken."
+          },
+          "country": {
+            "type": "string",
+            "description": "Where the person lives, ISO 3166-1 alpha-2, such as `DE`."
+          },
+          "legal_notice_read": {
+            "type": "boolean",
+            "description": "They know that the law can ask for a legal notice. Only `true` is taken."
+          },
+          "words": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version of the words the person read for both: 1."
+          }
+        },
+        "additionalProperties": false
       },
       "StatementList": {
         "type": "object",

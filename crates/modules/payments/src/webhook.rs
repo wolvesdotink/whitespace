@@ -12,12 +12,12 @@ use tracing::{error, warn};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AppState, BalanceOwner, CheckoutState, LimitClass, Problem, ProviderError, VerifiedWebhook,
-    WebhookEvent, limited,
+    AccountStatus, AppState, BalanceOwner, CheckoutState, LimitClass, Problem, ProviderError,
+    VerifiedWebhook, WebhookEvent, limited,
 };
 
 use crate::store::{self, Error, Outcome, Seen, apply, apply_platform_payout};
-use crate::{PaymentService, log_word};
+use crate::{PaymentService, log_word, payees};
 
 /// The largest event the hub reads. An event names one object and takes a
 /// few kilobytes.
@@ -199,6 +199,17 @@ async fn hear(
             if *owner == BalanceOwner::Platform {
                 let payout = provider.read_payout(owner, payout_id).await?;
                 apply_platform_payout(pool, event, &payout, now).await?;
+            }
+            return Ok(());
+        }
+        WebhookEvent::AccountChanged(id) => {
+            if let Some(number) = payees::begin_read(pool, id).await? {
+                let state = match provider.read_connected_account(id).await {
+                    // It left the platform.
+                    Err(ProviderError::NotFound) => AccountStatus::Disabled,
+                    read => read?.status,
+                };
+                payees::end_read(pool, id, number, state).await?;
             }
             return Ok(());
         }

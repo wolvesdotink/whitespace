@@ -61,7 +61,7 @@ async fn charge(p: &InMemoryProvider) -> ChargeId {
 
 /// An account that can receive.
 async fn account(p: &InMemoryProvider, key: &str) -> ConnectedAccountId {
-    let id = p.create_connected_account("DE", key).await.unwrap();
+    let id = p.create_connected_account("DE", "", key).await.unwrap();
     p.set_account_status(&id, AccountStatus::Enabled).unwrap();
     id
 }
@@ -85,7 +85,10 @@ fn refused(why: &str) -> Option<ProviderError> {
 async fn the_double_refuses_what_a_provider_refuses() {
     let p = funded();
     let to = account(&p, "to").await;
-    let pending = p.create_connected_account("DE", "pending").await.unwrap();
+    let pending = p
+        .create_connected_account("DE", "", "pending")
+        .await
+        .unwrap();
     let disabled = account(&p, "disabled").await;
     p.set_account_status(&disabled, AccountStatus::Disabled)
         .unwrap();
@@ -478,7 +481,10 @@ enum Call {
 /// Makes the call under `key` and answers the id of its object.
 async fn make(p: &InMemoryProvider, call: &Call, key: &str) -> Result<String, ProviderError> {
     let id = match call {
-        Call::Account(country) => p.create_connected_account(country, key).await?.to_string(),
+        Call::Account(country) => p
+            .create_connected_account(country, "", key)
+            .await?
+            .to_string(),
         Call::Transfer(params) => {
             let mut params = params.clone();
             params.idempotency_key = key.into();
