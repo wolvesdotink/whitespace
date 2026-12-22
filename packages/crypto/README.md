@@ -197,7 +197,7 @@ The account helpers:
 
 | Function | What it does |
 |---|---|
-| `createAccount(crypto, options)` | Creates an account and its record, see "Creating an account safely". `terms`, the hub's parsed answer to `GET /legal/terms/{language}` as the person saw it and the age they confirmed, goes into the signed request as its SHA-256. A hub that publishes terms refuses the request without it. |
+| `createAccount(crypto, options)` | Creates an account and its record, see "Creating an account safely". `terms`, the hub's parsed answer to `GET /legal/terms/{language}` as the person saw it and the age they confirmed, goes into the signed request as its SHA-256. A hub that publishes terms refuses the request without it. `invitation` is the code as the person typed it, for a hub that asks for one; it goes into the reservation. |
 | `resumeAccount(crypto, options)` | Sends the enrolment of a `pending` or `acknowledged` record again. `null` without such a record. |
 | `signInWithPhrase(crypto, options)` | Signs in to an existing account, see "Signing in with the recovery phrase". |
 | `finalizeAccount(crypto, store, hubRootKey, record)` | Checks the keys, marks a `pending` or `acknowledged` record `finalized` and drops the enrolment body. Returns the finalized record, including an already finalized record with the same ID, or `null` if the requested version is unavailable. |
