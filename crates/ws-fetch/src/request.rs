@@ -46,7 +46,7 @@ const MAX_RESOLVED: usize = 32;
 
 /// The longest response head. Above the 16 headers and few hundred bytes a
 /// provider sends (binding section 8.3), below what hurts the hub.
-const MAX_RESPONSE_HEAD: usize = 16 * 1024;
+pub(crate) const MAX_RESPONSE_HEAD: usize = 16 * 1024;
 
 /// The most response headers.
 const MAX_RESPONSE_HEADERS: usize = 64;
@@ -487,6 +487,10 @@ pub(crate) async fn read_answer(
         .map_err(|_| FetchError::Unavailable)?;
 
     let (head, body) = response.into_parts();
+    // Only the HTTP/1.1 connection counts them itself.
+    if head.headers.len() > MAX_RESPONSE_HEADERS {
+        return Err(FetchError::Unavailable);
+    }
     let only = |name, allowed: &[u8]| {
         head.headers
             .get_all(name)

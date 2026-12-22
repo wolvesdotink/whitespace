@@ -2,6 +2,7 @@
 //! code names, such as Apple's push service.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use bytes::Bytes;
 use http_body_util::Full;
@@ -15,7 +16,13 @@ use tokio::time::Instant;
 use tokio_rustls::TlsConnector;
 
 use crate::HubClient;
-use crate::request::{Answer, FetchError, read_answer, system_roots, tls_config, within};
+use crate::request::{
+    Answer, FetchError, MAX_RESPONSE_HEAD, read_answer, system_roots, tls_config, within,
+};
+
+/// A connection, and whether a request on it failed. A connection that died
+/// silently looks open until the system gives it up.
+type Opened = (SendRequest<Full<Bytes>>, Arc<AtomicBool>);
 
 /// A client that sends every request on one connection, which it opens for
 /// the first and again after it broke. Apple asks for that.
@@ -26,7 +33,7 @@ use crate::request::{Answer, FetchError, read_answer, system_roots, tls_config, 
 pub struct Http2Client {
     base: String,
     roots: Arc<dyn Fn() -> Result<RootCertStore, FetchError> + Send + Sync>,
-    connection: Mutex<Option<SendRequest<Full<Bytes>>>>,
+    connection: Mutex<Option<Opened>>,
 }
 
 impl Http2Client {
@@ -63,33 +70,35 @@ impl Http2Client {
             let mut value = HeaderValue::from_str(value).map_err(|_| FetchError::InvalidRequest)?;
             // Sent as a literal that no table keeps, as Apple asks, and left
             // out of what the HTTP stack may log.
-            value.set_sensitive(*name == "authorization");
+            value.set_sensitive(name.eq_ignore_ascii_case("authorization"));
             request = request.header(*name, value);
         }
         let request = request
             .body(Full::new(body))
             .map_err(|_| FetchError::InvalidRequest)?;
-        let sent = self.sender(deadline).await?.send_request(request);
+        let (mut sender, failed) = self.opened(deadline).await?;
+        let sent = sender.send_request(request);
         let answer = read_answer(sent, size, max_body, deadline).await;
-        // A connection that died silently looks open until the system gives
-        // it up, so the next request opens another.
         let answered = matches!(
             answer,
             Ok(_) | Err(FetchError::Encoded(_) | FetchError::TooLarge(_))
         );
         if !answered {
-            *self.connection.lock().await = None;
+            // The next request opens another, unless one did already.
+            failed.store(true, Ordering::Relaxed);
         }
         answer
     }
 
     /// The open connection, or a new one, which one caller opens while the
     /// others wait.
-    async fn sender(&self, deadline: Instant) -> Result<SendRequest<Full<Bytes>>, FetchError> {
+    async fn opened(&self, deadline: Instant) -> Result<Opened, FetchError> {
         let lock = self.connection.lock();
         let mut kept = within(lock, deadline, deadline, FetchError::Deadline).await?;
-        if let Some(sender) = kept.as_ref().filter(|sender| !sender.is_closed()) {
-            return Ok(sender.clone());
+        if let Some((sender, failed)) = &*kept
+            && !(sender.is_closed() || failed.load(Ordering::Relaxed))
+        {
+            return Ok((sender.clone(), Arc::clone(failed)));
         }
         let (base, roots) = (self.base.clone(), Arc::clone(&self.roots));
         // It reads the system's certificate roots from disk.
@@ -108,14 +117,16 @@ impl Http2Client {
             // Until a service states its limit. Apple's is one request at a
             // time before it accepted the first.
             .initial_max_send_streams(1)
+            .max_header_list_size(u32::try_from(MAX_RESPONSE_HEAD).unwrap_or(u32::MAX))
             .handshake(TokioIo::new(stream));
         let (sender, connection) = within(opened, deadline, deadline, FetchError::Deadline)
             .await?
             .map_err(|_| FetchError::Unavailable)?;
         // It ends with its last sender, or when the service closes it.
         tokio::spawn(connection);
-        *kept = Some(sender.clone());
-        Ok(sender)
+        let opened = (sender, Arc::default());
+        *kept = Some(opened.clone());
+        Ok(opened)
     }
 }
 
@@ -176,7 +187,12 @@ mod tests {
         };
         let both = tokio::join!(post("/a", 30), post("/b", 30));
         assert_eq!(both, (Ok(vec![1]), Ok(vec![1])));
-        assert_eq!(post("/silent", 1).await, Err(FetchError::Deadline));
+        // The second failure comes when the new connection is in use.
+        let (late, ()) = tokio::join!(post("/silent", 2), async {
+            assert_eq!(post("/silent", 1).await, Err(FetchError::Deadline));
+            assert_eq!(post("/a", 30).await, Ok(vec![2]));
+        });
+        assert_eq!(late, Err(FetchError::Deadline));
         assert_eq!(post("/a", 30).await, Ok(vec![2]));
     }
 }

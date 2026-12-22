@@ -15,7 +15,6 @@ base64.workspace = true
 # Reads the key files. Already in the tree through rustls.
 rustls-pki-types = { version = "1.16.0", default-features = false, features = ["alloc"] }
 serde_json.workspace = true
-thiserror.workspace = true
 tokio = { workspace = true, features = ["time"] }
 tracing.workspace = true
 ws-core.workspace = true

@@ -26,11 +26,12 @@ Put the same values into `ws-api` and `ws-worker`.
 | 410 | goes | The app registers again when it opens |
 | 403, or 400 with `BadTopic` or `TopicDisallowed` | stays | The settings are wrong, the key was revoked, or the hub's clock is off by an hour. The worker logs an error with Apple's word for it |
 | 400 with `BadDeviceToken` or `DeviceTokenNotForTopic` | stays | One such error can be a bad token. If every push gives it, the environment or the topic is not the app's |
-| 429, 5xx, no answer | stays | Nothing: the notifications module tries again on its schedule |
+| 429 with `TooManyProviderTokenUpdates` | stays | New tokens come too often, see "The key". The worker logs an error |
+| Another 429, 5xx, no answer | stays | Nothing: the notifications module tries again on its schedule |
 
 ## The key
 
-The key signs a token (ES256) that the sender uses for 40 minutes: Apple refuses one older than an hour, and a new one within 20 minutes. Apple fixes the algorithm, which [the plan](../../docs/PLAN.md#cryptography) allows for push services. No key, token or address of a phone stands in a log line or an error.
+The key signs a token (ES256) that the sender uses for 40 minutes: Apple refuses one older than an hour, and a new one within 20 minutes "on the same connection". `ws-worker` alone sends, and each worker process makes its own token and holds its own connection. So a restart or a second worker does not break the rule as Apple states it there; its table of errors names no connection. If the worker logs `TooManyProviderTokenUpdates`, run one worker, stop what restarts it, and use the key in no other program; Apple takes a new token after 20 minutes. Apple fixes the algorithm, which [the plan](../../docs/PLAN.md#cryptography) allows for push services. No key, token or address of a phone stands in a log line or an error.
 
 ## Decisions
 

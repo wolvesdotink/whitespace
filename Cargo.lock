@@ -4794,7 +4794,6 @@ dependencies = [
  "hyper-util",
  "rustls-pki-types",
  "serde_json",
- "thiserror",
  "tokio",
  "tracing",
  "ws-core",
