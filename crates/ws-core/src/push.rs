@@ -15,17 +15,21 @@ pub enum PushKind {
     /// Apple's push service, for the app on an iPhone. The address is the
     /// device token in lowercase hex.
     Apple,
+    /// Firebase Cloud Messaging, for the app on an Android phone. The
+    /// address is the Firebase installation id.
+    Google,
 }
 
 impl PushKind {
     /// Every kind.
-    pub const ALL: [Self; 2] = [Self::Web, Self::Apple];
+    pub const ALL: [Self; 3] = [Self::Web, Self::Apple, Self::Google];
 
     /// The stable name the hub stores.
     pub const fn code(self) -> &'static str {
         match self {
             Self::Web => "web",
             Self::Apple => "apple",
+            Self::Google => "google",
         }
     }
 

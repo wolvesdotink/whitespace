@@ -10,6 +10,7 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Body, Incoming};
 use hyper::header::{self, HeaderValue};
+use hyper::http::request::Builder;
 use hyper::{Method, Request, Response};
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
@@ -245,6 +246,20 @@ impl FetchRequest<'_> {
             .body(Full::new(self.body.clone()))
             .map_err(|_| FetchError::InvalidRequest)
     }
+}
+
+/// The start of a `POST` to `uri` at a service that the hub's own code
+/// names.
+pub(crate) fn service_post(uri: String, headers: &[(&str, &str)]) -> Result<Builder, FetchError> {
+    let mut request = Request::post(uri).header(header::ACCEPT_ENCODING, "identity");
+    for (name, value) in headers {
+        let mut value = HeaderValue::from_str(value).map_err(|_| FetchError::InvalidRequest)?;
+        // Left out of what the HTTP stack may log. Over HTTP/2 it goes as a
+        // literal that no table keeps, as Apple asks.
+        value.set_sensitive(name.eq_ignore_ascii_case("authorization"));
+        request = request.header(*name, value);
+    }
+    Ok(request)
 }
 
 /// The request of [`Fetcher::push`].

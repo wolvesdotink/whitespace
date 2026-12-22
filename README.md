@@ -33,9 +33,9 @@ crates/       Rust library crates
   ws-protocol Storage, identity, posts, comments and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, comments, directory answers
   ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints and previews
   ws-video    Reads untrusted MP4 and QuickTime files for the hub and the client core, writes their clean copy and repackages it for streaming: box structure, codec checks and limits
-  ws-fetch    HTTPS to addresses that strangers name: the guarded fetcher, the hub's check of a storage node, a node's client for its hub, the push to a browser's push service, and the HTTP/2 client for Apple's
+  ws-fetch    HTTPS to addresses that strangers name: the guarded fetcher, the hub's check of a storage node, a node's client for its hub, the push to a browser's push service, and the clients for Apple's and Google's
   ws-web-push Wakes a browser through its maker's push service
-  ws-phone-push Wakes the app on an iPhone through Apple's push service
+  ws-phone-push Wakes the phone app through the push services of Apple and Google
   ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests
@@ -305,6 +305,7 @@ Both processes read their settings from environment variables:
 | `WS_APPLE_PUSH_TEAM_ID` | required with `WS_APPLE_PUSH_KEY` | both | The id of the Apple developer team, 10 characters |
 | `WS_APPLE_PUSH_TOPIC` | required with `WS_APPLE_PUSH_KEY` | both | The bundle id of the app, such as `org.example.app` |
 | `WS_APPLE_PUSH_ENVIRONMENT` | `production` | both | `production` for an app from the App Store or TestFlight, `sandbox` for one that Xcode installed |
+| `WS_GOOGLE_PUSH_SERVICE_ACCOUNT` | unset: no push to Android phones | both | Secret: the JSON key file of a Google service account in base64 on one line, as `base64 -w0` prints it. The same value in both processes. One that does not parse stops the start with a message that names the setting. Without it, the hub refuses an Android phone that registers. Never shown in messages or logs. [`ws-phone-push`](crates/ws-phone-push/README.md) says step by step where to get it |
 | `WS_REVIEWER_URL` | unset: comments wait | ws-worker | Base URL of the comment reviewer's model server, such as `http://127.0.0.1:8000`, without `/v1`. The worker asks it at `/v1/chat/completions`, the chat completions API that vLLM, llama.cpp's server and Ollama serve (see `crates/ws-reviewer-http`). Plain `http` only. The worker sends the comment text and the token unencrypted: keep the model server on the same host or a private network, or end TLS in a proxy on the worker's host. Without it, the worker hands no reviewer in and comments wait |
 | `WS_REVIEWER_MODEL` | required with `WS_REVIEWER_URL` | ws-worker | The model's name, as the server knows it |
 | `WS_REVIEWER_TOKEN` | unset | ws-worker | Optional bearer token the model server asks for. Never shown in messages or logs |
