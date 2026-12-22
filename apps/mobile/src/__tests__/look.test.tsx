@@ -68,7 +68,6 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
   it.each([
     ["/explore", "This build is not connected to Whitespace"],
     ["/create", "This build is not connected to Whitespace"],
-    ["/messages", "Messages are not built yet"],
     ["/profile", "This build is not connected to Whitespace"],
   ])("shows %s as a panel on the frame", async (url, title) => {
     await renderRouter(routes, { initialUrl: url });
@@ -84,8 +83,8 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
     const bar = screen.getByTestId("tab-bar");
     expect(bar).toHaveStyle({ position: "absolute", bottom: 0 });
     // The tests run as iOS, where tabs are buttons named with their position.
-    const create = screen.getByRole("button", { name: "Create, tab, 3 of 5" });
-    const tabs = screen.getAllByRole("button", { name: /, tab, \d of 5$/ });
+    const create = screen.getByRole("button", { name: "Create, tab, 3 of 4" });
+    const tabs = screen.getAllByRole("button", { name: /, tab, \d of 4$/ });
     expect(tabs.indexOf(create)).toBe(2);
     // No tab draws a shape of its own: the capsule is the only surface.
     for (const tab of tabs) {
