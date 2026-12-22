@@ -224,9 +224,10 @@ impl Book {
         if stage == Stage::Failed
             && let Some(taken) = self.find(Kind::Refund, id)
         {
-            // While a dispute has the money, the supporter has it from there.
-            let disputed = self.disputes_out().next().is_some();
-            let accounts = (ProviderBalance, if disputed { Losses } else { RefundsOwed });
+            // A dispute or another refund may have given the supporter the
+            // money.
+            let has_it = self.disputes_out().next().is_some() || self.refund_out(id);
+            let accounts = (ProviderBalance, if has_it { Losses } else { RefundsOwed });
             self.enter(Entry::new(Kind::RefundFailed, id, accounts, taken.amount).under(&taken));
         }
         self.advance(id, stage);
@@ -287,19 +288,15 @@ impl Book {
     /// now.
     fn win(&mut self, taken: &Entry) {
         let (id, bearer) = (taken.object_id.as_str(), taken.debit_account);
-        let credits = |kind, to| self.any(|e| e.kind == kind && e.credit_account == to);
-        // The refund failed while a dispute had the money, and no win has
-        // turned that into a debt to the supporter yet.
-        let owed_since =
-            credits(Kind::RefundFailed, Losses) && !credits(Kind::DisputeWon, RefundsOwed);
-        let to = if !self.any(|e| e.kind == Kind::Refund) {
-            // While another dispute is out, the payee bears that one.
-            let another = self.disputes_out().any(|e| e.object_id != id);
-            if another { Losses } else { self.main() }
-        } else if owed_since || bearer == RefundsOwed {
+        // While another dispute is out, that one has the money.
+        let another = self.disputes_out().any(|e| e.object_id != id);
+        let to = if another || self.refund_out("") || self.any(|e| e.kind == Kind::RefundSettled) {
+            Losses
+        } else if self.any(|e| e.kind == Kind::Refund) {
+            // The refund failed, so the supporter has nothing any more.
             RefundsOwed
         } else {
-            Losses
+            self.main()
         };
         // What the dispute took above the charge goes back to the account
         // that bore it, unless that became a loss.
@@ -503,6 +500,12 @@ impl Book {
     fn disputes_out(&self) -> impl Iterator<Item = &Entry> {
         let taken = self.entries.iter().filter(|e| e.kind == Kind::Dispute);
         taken.filter(|e| self.find(Kind::DisputeWon, &e.object_id).is_none())
+    }
+
+    /// Whether a refund other than `id` took its money and has not failed.
+    fn refund_out(&self, id: &str) -> bool {
+        let mut taken = self.entries.iter().filter(|e| e.kind == Kind::Refund);
+        taken.any(|e| e.object_id != id && self.find(Kind::RefundFailed, &e.object_id).is_none())
     }
 
     /// What the payment owes its supporter after a failed refund.

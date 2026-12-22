@@ -312,15 +312,17 @@ impl<'a> Story<'a> {
         }
         let story = format!("{:?}", self.log);
         self.site.check_balance(&story).await;
-        // While a claim is open no transfer leaves, and while a dispute has
-        // the money nobody owes the supporter a refund as well.
-        let refund = self.last_refund().await;
-        let waits = refund.is_some_and(|refund| refund.status == RefundStatus::Pending);
+        // While a claim is open no transfer leaves, and while a dispute or a
+        // refund has the money nobody owes it to the supporter as well.
+        let refund = self.last_refund().await.map(|refund| refund.status);
+        let waits = refund == Some(RefundStatus::Pending);
         let dispute = self.dispute_status().await;
         if waits || matches!(dispute, Some(DisputeStatus::Inquiry | DisputeStatus::Open)) {
             assert_eq!(self.intent("scheduled").await, None, "{story}");
         }
-        if let Some(DisputeStatus::Open | DisputeStatus::Lost) = dispute {
+        if refund == Some(RefundStatus::Succeeded)
+            || matches!(dispute, Some(DisputeStatus::Open | DisputeStatus::Lost))
+        {
             let owed = self.site.sum("refunds_owed", Some(self.id)).await;
             assert!(owed <= 0, "{owed} owed after {story}");
         }
@@ -605,23 +607,30 @@ impl<'a> Story<'a> {
 
 #[sqlx::test(migrations = false)]
 async fn every_order_of_events_leads_to_a_ledger_that_agrees_with_the_provider(pool: PgPool) {
+    use Op::{Deliver, Dispute, Lose, PayOut, Reverse, Transfer, Win};
     let mut site = Site::start(pool).await;
-    for seed in 0..120 {
+    for seed in 0..150 {
         site.platform_payout_fails().await;
         let mut story = Story::begin(&mut site, seed, seed % 5 != 0).await;
-        // Some hear of a transfer after its charge was lost and won again.
-        let late = [
-            Op::Deliver,
-            Op::Transfer,
-            Op::Dispute(1000),
-            Op::Lose,
-            Op::Win,
-        ];
-        for op in late.into_iter().filter(|_| seed % 4 == 1) {
-            story.run(op).await;
-        }
-        for _ in 0..14 {
-            let op = OPS[story.dice.below(OPS.len())];
+        let ops: Vec<Op> = match seed % 6 {
+            // The hub may hear of the transfer only after the late win.
+            1 => vec![Deliver, Transfer, Dispute(1000), Lose, Win],
+            // The payee has the money when the late win comes.
+            2 => vec![
+                Deliver,
+                Transfer,
+                Deliver,
+                PayOut,
+                Dispute(1000),
+                Lose,
+                Deliver,
+                Reverse,
+                Deliver,
+                Win,
+            ],
+            _ => (0..14).map(|_| OPS[story.dice.below(OPS.len())]).collect(),
+        };
+        for op in ops {
             story.run(op).await;
             if story.dice.below(2) == 0 {
                 story.run(Op::Deliver).await;

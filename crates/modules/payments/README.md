@@ -44,6 +44,7 @@ A dispute counts as won once its money is back, not when its status says so.
 | Rules and tables | The rules work on a payment loaded whole, without a database or a clock | Rules in SQL, one statement per case, where no single place shows what a payment adds up to |
 | An object before its charge | Refused with `Waits`, and its event is not stored | A table of objects that wait, a second queue beside the provider's repeats |
 | Two disputes on one charge | The payee bears one, whichever is still out: the win of one goes to the losses while another is out | The payee bears the first the hub saw: when the win of the first arrives after the second dispute, a loss of the second would never reach the payee |
+| A refund that fails after staff refunded again | The supporter is owed nothing while the other refund has their money: the failure goes to the losses | Owing each failed refund, which counts the debt twice when the hub hears of the two out of order |
 | A refund beside an open dispute | It debits the losses and still gives the charge back, so a later win goes to the losses too | Waiting for the dispute's end, while the balance has moved already |
 | A reversal refused again after a late win undid the first refusal | The undo is undone | A second `reversal_failed`, which the unique index keeps out |
 | A transfer of a cancelled intent, seen after a late win | The payee keeps it, and the new intent is cancelled unless the worker has sent it | Reversing it and paying again, while the provider refuses a second transfer above the charge |
