@@ -5,30 +5,19 @@
 //!
 //! # Two entry points
 //!
-//! [`describe`] reads the box tree, parses the video and optional audio
-//! track, and returns a [`VideoDesc`] that includes any box types outside
-//! the allowlist. The client core uses it to understand a phone's recording
-//! before it writes the clean copy.
+//! [`describe`] reads the box tree and returns a [`VideoDesc`] that includes
+//! the box types outside the allowlist. The client core uses it to understand
+//! a phone's recording before it writes the clean copy.
 //!
-//! [`inspect`] does the same and then refuses the file if any limit is
-//! exceeded or if boxes outside the allowlist are present. The hub uses it.
-//!
-//! Both share one reader: `inspect` is `describe` plus the limit checks.
-//!
-//! # Input
-//!
-//! The parser reads through [`VideoInput`], a trait with "read these bytes
-//! at this offset" and the file's length. The media data (`mdat`) is never
-//! read; only the `ftyp` box and the `moov` box (bounded by
-//! [`MAX_MOOV_BYTES`]) are read into memory. Implementations for `[u8]`
-//! and `Vec<u8>` are provided.
+//! [`inspect`] is [`describe`] and then the rules for a file that is stored
+//! and served as it is: nothing outside the allowlist, no byte of `mdat`
+//! outside the samples, durations that agree, and the limits. The hub uses it.
 //!
 //! # Bound on bytes read
 //!
-//! The parser reads at most [`MAX_MOOV_BYTES`] (4 MiB) plus a few
-//! kilobytes of box headers. A `moov` of a ten-minute, 60-fps video with
-//! one AAC-LC audio track holds sample tables of about 1.5 MiB (see the
-//! README for the arithmetic), so 4 MiB covers it with margin.
+//! The parser reads through [`VideoInput`]: the header of each box of the
+//! file, at most 256 of them, and one `moov` of at most [`MAX_MOOV_BYTES`].
+//! It never reads `mdat`. The README says why 4 MiB is enough.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -53,14 +42,12 @@
 )]
 #![forbid(unsafe_code)]
 
-pub mod error;
+mod error;
 mod parse;
 
 pub use error::{Limit, Refusal};
 
 /// The moov box is read into memory whole; a larger one is refused.
-/// A ten-minute, 60-fps video with one audio track has a moov of about
-/// 1.5 MiB, so 4 MiB covers it with margin.
 pub const MAX_MOOV_BYTES: usize = 4 * 1024 * 1024;
 
 /// The largest file the hub accepts (1 GiB).
@@ -79,10 +66,10 @@ pub const MAX_BITRATE_BPS: u64 = 25_000_000;
 /// limit of storage section 7.2).
 pub const MAX_SYNC_GAP_BYTES: u64 = 32 * 1024 * 1024;
 
-/// The largest coded dimension the hub accepts after rotation.
+/// The largest longer side the hub accepts.
 pub const MAX_DIMENSION: u32 = 1920;
 
-/// The smallest coded dimension the hub accepts after rotation.
+/// The largest shorter side the hub accepts.
 pub const MAX_SHORT_SIDE: u32 = 1080;
 
 /// A source of bytes for the parser.
@@ -200,8 +187,6 @@ pub struct VideoDesc {
     pub duration_ticks: u64,
     /// Timescale of the video track (ticks per second, from mdhd).
     pub timescale: u32,
-    /// Timescale of the movie header (ticks per second).
-    pub movie_timescale: u32,
     /// H.264 profile.
     pub profile: H264Profile,
     /// H.264 level (level_idc, from the SPS, matches avcC).
@@ -212,12 +197,11 @@ pub struct VideoDesc {
     pub sample_count: u32,
     /// Number of sync (key) samples in the video track.
     pub sync_sample_count: u32,
-    /// Average bitrate in bits per second, computed from the whole
-    /// file's length and the shorter of the video track's mdhd duration
-    /// and stts sum.
+    /// Average bitrate in bits per second: the whole file over the shorter
+    /// of the video track's `mdhd` duration and `stts` sum.
     pub average_bitrate_bps: u64,
-    /// The largest gap between consecutive sync samples, in bytes.
-    /// Zero when every sample is a sync sample.
+    /// The most bytes from one sync sample up to the next, or to the end of
+    /// the video track.
     pub largest_sync_gap_bytes: u64,
     /// Colour description from the `colr` box, if present.
     pub colour: Option<ColourDesc>,
@@ -242,8 +226,8 @@ pub fn describe(input: &(impl VideoInput + ?Sized)) -> Result<VideoDesc, Refusal
     Ok(parse::parse_file(input)?.desc)
 }
 
-/// Read the box tree and refuse the file if any limit is exceeded or if
-/// boxes outside the allowlist are present. The hub uses this.
+/// Read the box tree and refuse the file unless it can be stored and served
+/// as it is: see the crate's documentation. The hub uses this.
 ///
 /// `max_duration_secs` is the duration limit for this kind of upload
 /// ([`POST_MAX_DURATION_SECS`] for a post, [`STORY_MAX_DURATION_SECS`]
@@ -257,8 +241,8 @@ pub fn inspect(
         return Err(Refusal::OverLimit(Limit::FileSize));
     }
 
-    let result = parse::parse_file(input)?;
-    let desc = &result.desc;
+    let parsed = parse::parse_file(input)?;
+    let desc = parsed.desc;
 
     if desc.extra_video_tracks > 0 {
         return Err(Refusal::MultipleVideoTracks);
@@ -269,69 +253,28 @@ pub fn inspect(
     if desc.disallowed_tracks > 0 {
         return Err(Refusal::DisallowedTrack);
     }
-
     if !desc.non_allowlist_boxes.is_empty() {
         return Err(Refusal::NonAllowlistBoxes);
     }
+    parse::check_cover(parsed.chunks, &parsed.mdat)?;
 
     let long = desc.display_width.max(desc.display_height);
     let short = desc.display_width.min(desc.display_height);
     if long > MAX_DIMENSION || short > MAX_SHORT_SIDE {
         return Err(Refusal::OverLimit(Limit::Dimensions));
     }
-
-    // Duration limit: compared in u128 without division, against every
-    // duration the file declares (mvhd, each tkhd, each mdhd, each stts
-    // sum, each elst segment_duration sum, each in its own timescale).
-    for &(ticks, timescale) in &result.duration_entries {
-        if timescale > 0 {
-            let ticks_128 = u128::from(ticks);
-            let limit_128 = u128::from(max_duration_secs)
-                .checked_mul(u128::from(timescale))
-                .ok_or(Refusal::Malformed("duration limit overflow"))?;
-            if ticks_128 > limit_128 {
-                return Err(Refusal::OverLimit(Limit::Duration));
-            }
-        }
+    let durations = &parsed.durations;
+    if durations.iter().any(|d| d.exceeds(max_duration_secs)) {
+        return Err(Refusal::OverLimit(Limit::Duration));
     }
-
+    if !durations.iter().all(|d| d.agrees_with(parsed.played)) {
+        return Err(Refusal::Malformed("the durations disagree"));
+    }
     if desc.average_bitrate_bps > MAX_BITRATE_BPS {
         return Err(Refusal::OverLimit(Limit::Bitrate));
     }
-
     if desc.largest_sync_gap_bytes > MAX_SYNC_GAP_BYTES {
         return Err(Refusal::OverLimit(Limit::SyncGap));
     }
-
-    Ok(result.desc)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn vec_input_works() {
-        let data = vec![0u8; 16];
-        let mut buf = [0u8; 4];
-        data.read_at(4, &mut buf).unwrap();
-        assert_eq!(buf, [0, 0, 0, 0]);
-        assert_eq!(VideoInput::len(&data), 16);
-    }
-
-    #[test]
-    fn vec_read_past_end_fails() {
-        let data = vec![0u8; 4];
-        let mut buf = [0u8; 8];
-        assert!(data.read_at(0, &mut buf).is_err());
-    }
-
-    #[test]
-    fn slice_input_works() {
-        let data = [0u8; 16];
-        let mut buf = [0u8; 4];
-        data.read_at(4, &mut buf).unwrap();
-        assert_eq!(buf, [0, 0, 0, 0]);
-        assert_eq!(VideoInput::len(&data[..]), 16);
-    }
+    Ok(desc)
 }

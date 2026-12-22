@@ -17,23 +17,16 @@ pub enum Limit {
     MoovSize,
 }
 
-impl Limit {
-    /// A stable name for logs and error messages.
-    pub const fn name(self) -> &'static str {
-        match self {
+impl core::fmt::Display for Limit {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
             Self::FileSize => "file_size",
             Self::Duration => "duration",
             Self::Bitrate => "bitrate",
             Self::SyncGap => "sync_gap",
             Self::Dimensions => "dimensions",
             Self::MoovSize => "moov_size",
-        }
-    }
-}
-
-impl core::fmt::Display for Limit {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(self.name())
+        })
     }
 }
 
