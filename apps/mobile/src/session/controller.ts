@@ -187,7 +187,6 @@ export type WithheldComment =
 export type SearchPage = {
   readonly profiles: readonly PublicProfile[];
   readonly nextCursor: string | null;
-  readonly rule: string;
 };
 
 /** The two lists of the follow graph, which only their own account may read. */
@@ -416,8 +415,9 @@ export interface AccountApi {
    */
   searchProfiles(
     query: string,
-    sort: string,
+    sort: "newest" | "handle",
     cursor: string | null,
+    signal?: AbortSignal,
   ): Promise<Outcome<SearchPage>>;
   /** The profile with this handle, or `null` if the hub serves none. */
   readProfileByHandle(handle: string): Promise<Outcome<PublicProfile | null>>;
@@ -1860,19 +1860,13 @@ export class SessionController {
           lookupOf,
         );
       },
-      searchProfiles: async (query, sort, cursor) => {
+      searchProfiles: async (query, sort, cursor, signal) => {
         const answer = await hub.get("/profiles/search", {
           query: { q: query, sort, ...(cursor !== null && { cursor }) },
+          ...(signal !== undefined && { signal }),
         });
         if (!answer.ok) return { ok: false, problem: searchProblemOf(answer.error) };
-        return {
-          ok: true,
-          value: {
-            profiles: answer.data.profiles,
-            nextCursor: answer.data.next_cursor ?? null,
-            rule: answer.data.rule,
-          },
-        };
+        return checkedSearchPage(answer.data);
       },
       readProfileByHandle: async (handle) => {
         const answer = await hub.get("/profiles/{handle}", { path: { handle } });
@@ -2962,6 +2956,50 @@ function isKnown<K extends string>(known: Record<K, true>, value: string): value
 
 /** The most post ids one `GET /social/post-likes` may name (social README). */
 export const MAX_LIKES_READ = 50;
+
+/**
+ * A search page the hub served, checked for a valid shape: an array of
+ * profiles with valid account ids, string handles and string display
+ * names, and a cursor that is a string or absent.
+ */
+function checkedSearchPage(page: {
+  profiles: PublicProfile[];
+  next_cursor?: string | null;
+}): Outcome<SearchPage> {
+  const profiles: unknown = page.profiles;
+  if (!Array.isArray(profiles)) {
+    return { ok: false, problem: { kind: "unexpected" } };
+  }
+  for (const entry of profiles) {
+    if (!isCheckedSearchProfile(entry)) {
+      return { ok: false, problem: { kind: "unexpected" } };
+    }
+  }
+  const cursor: unknown = page.next_cursor;
+  if (cursor !== undefined && cursor !== null && typeof cursor !== "string") {
+    return { ok: false, problem: { kind: "unexpected" } };
+  }
+  return {
+    ok: true,
+    value: {
+      profiles: page.profiles,
+      nextCursor: typeof cursor === "string" ? cursor : null,
+    },
+  };
+}
+
+function isCheckedSearchProfile(value: unknown): value is PublicProfile {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "account" in value &&
+    isAccountIdValue(value.account) &&
+    "handle" in value &&
+    typeof value.handle === "string" &&
+    "display_name" in value &&
+    typeof value.display_name === "string"
+  );
+}
 
 /**
  * A profile the hub served for `asked`, if it is the one asked for. A

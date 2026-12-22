@@ -424,28 +424,34 @@ export function memoryApi(
       return { ok: true, value: { posts: items, nextCursor } };
     },
     searchProfiles: async (query, sort, cursor) => {
-      requests.push(`GET /profiles/search?q=${query}&sort=${sort}${cursor !== null ? `&cursor=${cursor}` : ""}`);
+      requests.push(
+        `GET /profiles/search?q=${query}&sort=${sort}${cursor !== null ? `&cursor=${cursor}` : ""}`,
+      );
       const answer = queued<SearchPage>("searchProfiles");
       if (answer !== undefined) return answer;
       const q = query.toLowerCase();
-      const matches = [...state.profiles.values()].filter(
-        (p) =>
-          p.handle.startsWith(q) ||
-          q
-            .split(/\s+/)
-            .filter(Boolean)
-            .every((word) =>
-              p.display_name
-                .toLowerCase()
-                .split(/\s+/)
-                .some((w) => w.startsWith(word)),
-            ),
-      );
-      if (sort === "handle") matches.sort((a, b) => a.handle.localeCompare(b.handle));
-      else matches.sort((a, b) => b.created_at - a.created_at);
+      const matches = [...state.profiles.values()]
+        .filter((p) => !state.deleted.has(p.account))
+        .filter(
+          (p) =>
+            p.handle.startsWith(q) ||
+            q
+              .split(/\s+/)
+              .filter(Boolean)
+              .every((word) =>
+                p.display_name
+                  .toLowerCase()
+                  .split(/\s+/)
+                  .some((w) => w.startsWith(word)),
+              ),
+        );
+      if (sort === "handle") {
+        matches.sort((a, b) => (a.handle < b.handle ? -1 : a.handle > b.handle ? 1 : 0));
+      } else {
+        matches.sort((a, b) => b.created_at - a.created_at);
+      }
       const { items, nextCursor } = page(matches, cursor);
-      const rule = sort === "handle" ? "By handle, A to Z" : "Newest profiles first";
-      return { ok: true, value: { profiles: items, nextCursor, rule } };
+      return { ok: true, value: { profiles: items, nextCursor } };
     },
     readProfileByHandle: async (handle) => {
       requests.push(`GET /profiles/${handle}`);

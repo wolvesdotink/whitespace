@@ -103,7 +103,7 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
   await fireEvent.changeText(screen.getByLabelText(en["search.label"]), "@poster.one");
   await fireEvent.press(screen.getByRole("button", { name: en["search.go"] }));
   expect(await screen.findByTestId("search-results")).toBeOnTheScreen();
-  await fireEvent.press(within(screen.getByTestId("search-results")).getAllByRole("link")[0] as never);
+  await fireEvent.press(within(screen.getByTestId("search-results")).getByText("@poster.one"));
   expect(await heading("Poster One")).toBeOnTheScreen();
   await fireEvent.press(await button(en["follow.follow"]));
   expect(await text(`You follow ${inSentence("Poster One")}.`)).toBeOnTheScreen();

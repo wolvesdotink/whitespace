@@ -216,6 +216,22 @@ export function fakeHub(
           : answer(200, publicView(profile));
       }
     }
+    if (method === "GET" && pathname === "/profiles/search") {
+      const q = searchParams.get("q") ?? "";
+      if (q.length < 2) return answer(400, problem(400, "query_too_short").body);
+      const matches = [...profiles.values()]
+        .filter((p) => !deleted.has(p.account))
+        .filter(
+          (p) =>
+            p.handle.startsWith(q.toLowerCase()) ||
+            p.display_name.toLowerCase().includes(q.toLowerCase()),
+        )
+        .map(publicView);
+      const sort = searchParams.get("sort") ?? "newest";
+      if (sort === "handle")
+        matches.sort((a, b) => (a.handle < b.handle ? -1 : a.handle > b.handle ? 1 : 0));
+      return answer(200, { profiles: matches, next_cursor: null });
+    }
     if (method === "GET" && pathname.startsWith("/directory/providers/")) {
       const entry = providers.get(pathname.slice("/directory/providers/".length));
       return entry === undefined

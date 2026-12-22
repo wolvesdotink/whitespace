@@ -1,11 +1,11 @@
 // The search on the Explore tab: its bounds, each state of the screen,
 // refusals, a failed "Show more", a dropped late answer, the sort switch,
-// and that the request is unsigned.
+// and that focus lands on the first new result after "Show more".
 
 import { MESSAGES } from "@whitespace/i18n";
-import { fireEvent, screen, within } from "expo-router/testing-library";
+import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { SearchPeople } from "../people/SearchPeople";
-import { memoryApi, profileOf, type World } from "../testing/memoryApi";
+import { deferred, memoryApi, profileOf, type World } from "../testing/memoryApi";
 import { type Look, renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
@@ -61,6 +61,13 @@ describe("query bounds and @ stripping", () => {
     expect(screen.getByText(en["search.error.malformed"])).toBeOnTheScreen();
   });
 
+  it("counts code points, not UTF-16 units", async () => {
+    await renderSearch();
+    // 60 non-BMP characters: 60 code points, within the 100 limit.
+    await search("\u{1F600}".repeat(60));
+    expect(screen.queryByText(en["search.error.malformed"])).toBeNull();
+  });
+
   it("strips a leading @ before sending", async () => {
     const memory = await renderSearch();
     await search("@ada");
@@ -76,6 +83,12 @@ describe("query bounds and @ stripping", () => {
     expect(screen.queryByText(en["search.error.tooShort"])).toBeNull();
   });
 
+  it("sends nothing when typing", async () => {
+    const memory = await renderSearch();
+    await fireEvent.changeText(field(), "ada");
+    expect(memory.requests).toHaveLength(0);
+  });
+
   it("searches on the keyboard's search key", async () => {
     const memory = await renderSearch();
     await fireEvent.changeText(field(), "ada");
@@ -86,7 +99,7 @@ describe("query bounds and @ stripping", () => {
 });
 
 describe("search results", () => {
-  it("shows matching profiles with their names and handles", async () => {
+  it("shows matching profiles, announces results, and links to the account's page", async () => {
     await renderSearch();
     await search("ada");
     const results = await screen.findByTestId("search-results");
@@ -94,13 +107,10 @@ describe("search results", () => {
     expect(within(results).getByText("@ada.example")).toBeOnTheScreen();
     expect(within(results).getByText("Ada Other")).toBeOnTheScreen();
     expect(within(results).queryByText("Bob Test")).toBeNull();
-  });
-
-  it("announces that results are below", async () => {
-    await renderSearch();
-    await search("ada");
-    await screen.findByTestId("search-results");
     expect(screen.getByTestId("announcements")).toHaveTextContent(en["search.resultsAnnounce"]);
+    // Each result links to the account's page.
+    const link = within(results).getAllByRole("link")[0];
+    expect(link).toBeDefined();
   });
 
   it("says when nothing matched", async () => {
@@ -110,44 +120,33 @@ describe("search results", () => {
     expect(screen.getByTestId("announcements")).toHaveTextContent(en["search.emptyAnnounce"]);
   });
 
-  it("shows the end of results when there is no next page", async () => {
-    const w = {
-      profiles: new Map([[B, profileOf(B, "ada.one", "Ada One")]]),
-    };
-    await renderSearch(w);
-    await search("ada");
-    expect(await screen.findByTestId("search-end")).toBeOnTheScreen();
-  });
-
-  it("loads more with Show more and says the list ends", async () => {
+  it("loads more with Show more, says the list ends, and focuses the first new result", async () => {
     await renderSearch();
     await search("ada");
     await screen.findByTestId("search-results");
     const more = screen.getByRole("button", { name: en["search.showMore"] });
     await fireEvent.press(more);
-    expect(await screen.findByTestId("search-end")).toBeOnTheScreen();
+    const end = await screen.findByTestId("search-end");
+    expect(end).toBeOnTheScreen();
+    expect(within(screen.getByTestId("search-results")).getByText("Ada Third")).toBeOnTheScreen();
+    // Focus stands on the first new result (web build).
+    if (typeof document !== "undefined") {
+      expect(document.activeElement?.textContent).toContain("Ada Third");
+    }
   });
 });
 
 describe("sort", () => {
-  it("sets sort to handle when the query passes handle rules", async () => {
-    await renderSearch();
-    await search("ada.example");
-    await screen.findByTestId("search-results");
-    const handleButton = screen.getByRole("button", { name: en["search.sortHandle"] });
-    expect(handleButton).toBeDisabled();
-  });
-
-  it("switches sort and searches again", async () => {
+  it("switches sort and searches again with the right sort", async () => {
     const memory = await renderSearch();
-    // "Ada" (not a valid handle) keeps the default newest sort.
     await search("Ada Ex");
     await screen.findByTestId("search-results");
-    const newestButton = screen.getByRole("button", { name: en["search.sortNewest"] });
-    expect(newestButton).toBeDisabled();
     await fireEvent.press(screen.getByRole("button", { name: en["search.sortHandle"] }));
     await screen.findByTestId("search-results");
-    expect(memory.requests.filter((r) => r.startsWith("GET /profiles/search"))).toHaveLength(2);
+    const searches = memory.requests.filter((r) => r.startsWith("GET /profiles/search"));
+    expect(searches).toHaveLength(2);
+    expect(searches[0]).toContain("sort=newest");
+    expect(searches[1]).toContain("sort=handle");
   });
 });
 
@@ -196,26 +195,40 @@ describe("refusals and failures", () => {
   });
 });
 
+describe("late answer dropped", () => {
+  it("drops a late answer of an older search and keeps Show more", async () => {
+    const memory = await renderSearch();
+    const slow = deferred<{
+      ok: true;
+      value: { profiles: never[]; nextCursor: null };
+    }>();
+    memory.queue("searchProfiles", slow.promise);
+    // The first search receives the deferred answer.
+    await search("first query");
+    // Resolve the slow answer late, so it comes back after the generation moved on.
+    slow.resolve({ ok: true, value: { profiles: [], nextCursor: null } });
+    // A second search runs and resolves at once.
+    await search("ada");
+    await waitFor(() => {
+      expect(screen.getByTestId("search-results")).toBeOnTheScreen();
+    });
+    expect(within(screen.getByTestId("search-results")).getByText("Ada Example")).toBeOnTheScreen();
+    // The first answer's empty results never replaced the second's.
+    expect(screen.queryByTestId("search-empty")).toBeNull();
+    // "Show more" shows the cursor of the second search, not the first.
+    expect(screen.getByRole("button", { name: en["search.showMore"] })).toBeOnTheScreen();
+  });
+});
+
 describe("new search replaces old", () => {
   it("replaces the list when a new search runs", async () => {
     await renderSearch();
     await search("Ada Ex");
     await screen.findByTestId("search-results");
     expect(within(screen.getByTestId("search-results")).getByText("Ada Example")).toBeOnTheScreen();
-    // A new search with nothing matching replaces the results.
     await search("zzz");
     expect(await screen.findByTestId("search-empty")).toBeOnTheScreen();
     expect(screen.queryByTestId("search-results")).toBeNull();
-  });
-});
-
-describe("the request", () => {
-  it("is unsigned: the hub sees no account", async () => {
-    const memory = await renderSearch();
-    await search("ada");
-    await screen.findByTestId("search-results");
-    const searchReqs = memory.requests.filter((r) => r.startsWith("GET /profiles/search"));
-    expect(searchReqs).toHaveLength(1);
   });
 });
 

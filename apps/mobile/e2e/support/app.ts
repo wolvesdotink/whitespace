@@ -287,16 +287,16 @@ export async function openAccountPage(page: Page, handle: string): Promise<void>
   await expectAccountPage(page, handle);
 }
 
-/** On the Explore tab: searches for `handle` and opens the first result. */
+/** On the Explore tab: searches for `handle` and opens its result. */
 export async function findByHandle(page: Page, handle: string): Promise<void> {
+  const bare = handle.replace(/^@/, "");
   await openTab(page, "tabs.explore");
-  await page.getByTestId("search-field").fill(handle);
+  await page.getByTestId("search-field").fill(bare);
   await page.getByRole("button", { name: text("search.go") }).click();
   await page.getByTestId("search-results").waitFor();
   await page
     .getByTestId("search-results")
-    .getByRole("link")
-    .first()
+    .getByText(`@${bare}`, { exact: true })
     .click();
 }
 

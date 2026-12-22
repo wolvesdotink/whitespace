@@ -1,20 +1,18 @@
 import { Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
-import { isolate } from "../i18n/isolate";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
-import { BylineView, type TimelineByline } from "../page/Timeline";
-import { checkHandle } from "../profile/rules";
+import { BylineView } from "../page/Timeline";
+import { bylineOf } from "../people/PeopleList";
 import type { AccountApi, PublicProfile } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
-import { handleOf } from "./resolvePage";
 import { pageHref } from "./routes";
 
 type Sort = "newest" | "handle";
@@ -22,7 +20,6 @@ type Sort = "newest" | "handle";
 type SearchResult = {
   readonly profiles: readonly PublicProfile[];
   readonly nextCursor: string | null;
-  readonly rule: string;
 };
 
 type ListState =
@@ -40,8 +37,7 @@ type ListState =
 /**
  * Searches for people by name or handle. The search runs when the person
  * presses Enter or the button, never per keystroke. The request is
- * unsigned: the hub does not learn who searched. A query that passes the
- * handle rules sets the sort to "handle" so the exact match comes first.
+ * unsigned: the hub does not learn who searched.
  */
 export function SearchPeople({ api }: { api: AccountApi }) {
   const intl = useIntl();
@@ -56,21 +52,44 @@ export function SearchPeople({ api }: { api: AccountApi }) {
   const [sort, setSort] = useState<Sort>("newest");
   const [list, setList] = useState<ListState>({ kind: "idle" });
   const [activeQuery, setActiveQuery] = useState("");
+  const [focusTarget, setFocusTarget] = useState<string | null>(null);
+  const focusRef = useRef<FocusTarget>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const genRef = useRef(0);
-  const newStartRef = useRef<FocusTarget>(null);
-  const newStartIndex = useRef(-1);
+
+  useEffect(() => {
+    if (focusTarget !== null && focusRef.current !== null) {
+      focus(focusRef.current);
+      setFocusTarget(null);
+    }
+  }, [focusTarget]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  const abort = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+  };
 
   const runSearch = async (query: string, sortOrder: Sort, cursor: string | null) => {
+    abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     const gen = ++genRef.current;
     if (cursor === null) {
       setList({ kind: "searching" });
       setActiveQuery(query);
+      setFocusTarget(null);
     } else {
       setList((prev) =>
         prev.kind === "done" ? { ...prev, moreLoading: true, moreProblem: null } : prev,
       );
     }
-    const answer = await api.searchProfiles(query, sortOrder, cursor);
+    const answer = await api.searchProfiles(query, sortOrder, cursor, controller.signal);
     if (genRef.current !== gen) return;
     if (!answer.ok) {
       const { problem } = answer;
@@ -108,35 +127,46 @@ export function SearchPeople({ api }: { api: AccountApi }) {
     } else {
       setList((prev) => {
         if (prev.kind !== "done") return prev;
-        newStartIndex.current = prev.result.profiles.length;
+        const existing = new Set(prev.result.profiles.map((p) => p.account));
+        const fresh = page.profiles.filter((p) => !existing.has(p.account));
+        const firstNew = fresh[0]?.account ?? null;
         const merged: SearchResult = {
-          profiles: [...prev.result.profiles, ...page.profiles],
+          profiles: [...prev.result.profiles, ...fresh],
           nextCursor: page.nextCursor,
-          rule: page.rule,
         };
+        if (firstNew !== null) setFocusTarget(firstNew);
         return { kind: "done", result: merged, moreLoading: false, moreProblem: null };
       });
-      focus(newStartRef.current);
     }
+  };
+
+  const prepareQuery = (raw: string): string | null => {
+    const stripped = raw.trim().replace(/^@/, "");
+    const normalized = stripped.normalize("NFC");
+    const codePoints = [...normalized].length;
+    if (codePoints < 2) {
+      setFieldError(intl.formatMessage({ id: "search.error.tooShort" }));
+      return null;
+    }
+    if (codePoints > 100) {
+      setFieldError(intl.formatMessage({ id: "search.error.malformed" }));
+      return null;
+    }
+    return normalized;
   };
 
   const submit = () => {
     setFieldError(undefined);
-    const query = handleOf(value);
-    if (query.length < 2) {
-      setFieldError(intl.formatMessage({ id: "search.error.tooShort" }));
+    const query = prepareQuery(value);
+    if (query === null) {
+      abort();
       return;
     }
-    if (query.length > 100) {
-      setFieldError(intl.formatMessage({ id: "search.error.malformed" }));
-      return;
-    }
-    const sortOrder = checkHandle(query) === null ? "handle" : sort;
-    if (sortOrder !== sort) setSort(sortOrder);
-    void runSearch(query, sortOrder, null);
+    void runSearch(query, sort, null);
   };
 
   const switchSort = (next: Sort) => {
+    if (next === sort) return;
     setSort(next);
     if (activeQuery !== "") {
       void runSearch(activeQuery, next, null);
@@ -152,29 +182,11 @@ export function SearchPeople({ api }: { api: AccountApi }) {
     if (activeQuery !== "") void runSearch(activeQuery, sort, null);
   };
 
-  const retryMore = () => {
-    if (list.kind === "done" && list.result.nextCursor !== null) {
-      void runSearch(activeQuery, sort, list.result.nextCursor);
-    }
-  };
-
   const profiles = list.kind === "done" ? list.result.profiles : [];
   const hasResults = profiles.length > 0;
 
   return (
-    <ActionScreen
-      testID="search-people"
-      endSpace={tabBar}
-      scroll={scroll}
-      actions={
-        <PillButton
-          variant="primary"
-          label={intl.formatMessage({ id: "search.go" })}
-          onPress={submit}
-          disabled={list.kind === "searching"}
-        />
-      }
-    >
+    <ActionScreen testID="search-people" endSpace={tabBar} scroll={scroll}>
       <Panel gap="lg">
         <Text variant="title" role="heading">
           {intl.formatMessage({ id: "search.title" })}
@@ -195,6 +207,12 @@ export function SearchPeople({ api }: { api: AccountApi }) {
           onSubmitEditing={submit}
           {...(fieldError !== undefined && { error: fieldError })}
         />
+        <PillButton
+          variant="primary"
+          label={intl.formatMessage({ id: "search.go" })}
+          onPress={submit}
+          disabled={list.kind === "searching"}
+        />
         <Text variant="caption" tone="muted">
           {intl.formatMessage({ id: "search.privacy" })}
         </Text>
@@ -202,7 +220,7 @@ export function SearchPeople({ api }: { api: AccountApi }) {
 
       {list.kind === "searching" && (
         <Text tone="muted" aria-live="polite" testID="search-loading">
-          {intl.formatMessage({ id: "timeline.loading" })}
+          {intl.formatMessage({ id: "search.loading" })}
         </Text>
       )}
 
@@ -235,25 +253,30 @@ export function SearchPeople({ api }: { api: AccountApi }) {
           >
             <PillButton
               variant={sort === "newest" ? "primary" : "outline"}
+              active={sort === "newest"}
               label={intl.formatMessage({ id: "search.sortNewest" })}
               onPress={() => switchSort("newest")}
-              disabled={sort === "newest" || list.kind !== "done"}
             />
             <PillButton
               variant={sort === "handle" ? "primary" : "outline"}
+              active={sort === "handle"}
               label={intl.formatMessage({ id: "search.sortHandle" })}
               onPress={() => switchSort("handle")}
-              disabled={sort === "handle" || list.kind !== "done"}
             />
           </View>
 
-          {profiles.map((profile, index) => (
+          {profiles.map((profile) => (
             <View
               key={profile.account}
-              ref={index === newStartIndex.current ? newStartRef : undefined}
+              ref={profile.account === focusTarget ? focusRef : undefined}
+              tabIndex={-1}
             >
               <Panel gap="sm">
-                <BylineView byline={bylineOf(profile, intl, linkTo)} />
+                <BylineView
+                  byline={bylineOf({ kind: "profile", profile }, intl, (handle) =>
+                    linkTo(pageHref(handle, profile.account)),
+                  )}
+                />
               </Panel>
             </View>
           ))}
@@ -267,7 +290,7 @@ export function SearchPeople({ api }: { api: AccountApi }) {
               problem={list.moreProblem}
               action={{
                 label: intl.formatMessage({ id: "common.tryAgain" }),
-                onPress: retryMore,
+                onPress: loadMore,
               }}
             />
           )}
@@ -289,23 +312,4 @@ export function SearchPeople({ api }: { api: AccountApi }) {
       )}
     </ActionScreen>
   );
-}
-
-function bylineOf(
-  profile: PublicProfile,
-  intl: ReturnType<typeof useIntl>,
-  linkTo: ReturnType<typeof useLinkTo>,
-): TimelineByline {
-  const name = profile.display_name.trim() || intl.formatMessage({ id: "feed.unnamed" });
-  return {
-    name,
-    handle: intl.formatMessage({ id: "ownProfile.handle" }, { handle: profile.handle }),
-    open: {
-      label: intl.formatMessage(
-        { id: "feed.openAuthor" },
-        { name: isolate(name), handle: isolate(profile.handle) },
-      ),
-      ...linkTo(pageHref(profile.handle, profile.account)),
-    },
-  };
 }

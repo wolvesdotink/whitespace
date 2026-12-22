@@ -390,6 +390,62 @@ describe("profiles", () => {
   });
 });
 
+describe("searchProfiles", () => {
+  it("sends GET /profiles/search unsigned with the query, sort and limit", async () => {
+    const { hub, api } = await signedIn();
+    hub.profiles.set(B, {
+      account: B,
+      handle: "bea",
+      display_name: "Bea",
+      bio: null,
+      created_at: SIGNED_AT,
+      updated_at: SIGNED_AT,
+      held_handles: [],
+      next_handle_change_at: null,
+    });
+    const result = await api.searchProfiles("bea", "handle", null);
+    expect(result).toMatchObject({ ok: true });
+    const req = hub.requests.find((r) => r.path.startsWith("/profiles/search"));
+    expect(req).toBeDefined();
+    expect(req?.signed).toBe(false);
+  });
+
+  it("maps query_too_short and malformed", async () => {
+    const { hub, api } = await signedIn();
+    hub.queue("GET /profiles/search", {
+      status: 400,
+      body: { type: "about:blank", title: "query_too_short", status: 400, code: "query_too_short" },
+    });
+    expect(await api.searchProfiles("b", "newest", null)).toEqual({
+      ok: false,
+      problem: { kind: "query_too_short" },
+    });
+    hub.queue("GET /profiles/search", {
+      status: 400,
+      body: { type: "about:blank", title: "malformed", status: 400, code: "malformed" },
+    });
+    expect(await api.searchProfiles("b", "newest", null)).toEqual({
+      ok: false,
+      problem: { kind: "search_malformed" },
+    });
+  });
+
+  it("refuses a malformed shape", async () => {
+    const { hub, api } = await signedIn();
+    hub.queue("GET /profiles/search", {
+      status: 200,
+      body: {
+        profiles: [{ account: "not-hex", handle: "x", display_name: "X" }],
+        next_cursor: null,
+      },
+    });
+    expect(await api.searchProfiles("xx", "newest", null)).toEqual({
+      ok: false,
+      problem: { kind: "unexpected" },
+    });
+  });
+});
+
 describe("a malformed answer", () => {
   it("makes each post of a page with standings that do not decode unverified", async () => {
     const { hub, api } = await signedIn();

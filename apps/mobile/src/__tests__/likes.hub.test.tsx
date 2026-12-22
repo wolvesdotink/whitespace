@@ -108,7 +108,7 @@ it("likes another account's post, which the author sees with the total, and take
     await fireEvent.changeText(screen.getByLabelText(en["search.label"]), "@liked.one");
     await fireEvent.press(screen.getByRole("button", { name: en["search.go"] }));
     expect(await screen.findByTestId("search-results")).toBeOnTheScreen();
-    await fireEvent.press(within(screen.getByTestId("search-results")).getAllByRole("link")[0] as never);
+    await fireEvent.press(within(screen.getByTestId("search-results")).getByText("@liked.one"));
     expect(await heading("Liked One")).toBeOnTheScreen();
     await text("Worth a like.");
     return button(en["like.toggle"]);

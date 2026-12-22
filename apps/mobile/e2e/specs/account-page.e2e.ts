@@ -46,8 +46,15 @@ test("following an account found on the Explore tab brings its posts into the fe
   expect(sent, "typing sent a request").toEqual([]);
   await page.getByRole("button", { name: text("search.go") }).click();
   await page.getByTestId("search-results").waitFor();
+  expect(
+    sent.find((r) => r.path.startsWith("/profiles/search")),
+    "the search request is unsigned",
+  ).toMatchObject({ signed: false });
   sent.length = 0;
-  await page.getByTestId("search-results").getByRole("link").first().click();
+  await page
+    .getByTestId("search-results")
+    .getByText(`@${author.profile.handle}`, { exact: true })
+    .click();
   await expectAccountPage(page, author.profile.handle);
   const pagePosts = page.getByTestId("account-timeline");
   await expect(
