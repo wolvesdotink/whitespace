@@ -41,7 +41,11 @@ export function memoryOrganisations(
     const { name, description } = found;
     return { ok: true, value: { id, name, description, verified: false, role } } as const;
   };
-  /** Records the request, then answers what a test queued or changes the stored organisation. */
+  /**
+   * Records the request, then changes the stored organisation, or answers
+   * what a test queued. The hub made the change too when only its answer
+   * is lost (`unreachable`).
+   */
   const change = async (
     method: keyof OrganisationsApi,
     request: string,
@@ -49,11 +53,11 @@ export function memoryOrganisations(
     apply: (stored: StoredOrganisation) => void,
   ): Promise<Outcome<null>> => {
     requests.push(request);
-    const answer = queued<null>(method);
-    if (answer !== undefined) return answer;
+    const answer = await queued<null>(method);
+    const lost = answer?.ok === false && answer.problem.kind === "unreachable";
     const stored = organisations.get(id);
-    if (stored !== undefined) apply(stored);
-    return done;
+    if (stored !== undefined && (answer === undefined || lost)) apply(stored);
+    return answer ?? done;
   };
   return {
     createOrganisation: async ({ name, description, creationKey }) => {
