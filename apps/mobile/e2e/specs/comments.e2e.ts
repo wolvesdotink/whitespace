@@ -153,6 +153,28 @@ test("a reader opens a post's comments from the post, reads the comment that ver
   await expectAnnounced(ada.page, "announcements", text("comments.shownAgain"));
   expect(await publicIds()).toEqual([commentId]);
 
+  // The author turns comments off from the comments screen, reached by
+  // going back from the hidden comments. The toggle says "Turn comments
+  // on", the closed notice shows, and the writing field leaves.
+  await ada.page.getByRole("button", { name: text("common.back") }).click();
+  const toggle = ada.page.getByTestId("toggle-closed");
+  await expect(toggle).toHaveText(text("comments.turnOff"));
+  await toggle.click();
+  await expect(ada.page.getByTestId("closed-notice")).toBeVisible();
+  await expect(toggle).toHaveText(text("comments.turnOn"));
+  await expect(ada.page.getByTestId("comment-writer")).toHaveCount(0);
+  await expectAnnounced(ada.page, "announcements", text("comments.turnedOff"));
+  // The reader also sees the closed form.
+  await openApp(page, `/post-comments/${postId}?author=${author.account}`);
+  await expect(page.getByTestId("closed-notice")).toBeVisible();
+  await expect(page.getByTestId("comment-writer")).toHaveCount(0);
+  // The author turns comments on again.
+  await toggle.click();
+  await expect(ada.page.getByTestId("closed-notice")).toHaveCount(0);
+  await expect(toggle).toHaveText(text("comments.turnOff"));
+  await expect(ada.page.getByTestId("comment-writer")).toBeVisible();
+  await expectAnnounced(ada.page, "announcements", text("comments.turnedOn"));
+
   // The writer's comment offers Report, named with whose comment it is.
   // Opening the form sends nothing; "Send report" one signed request
   // that names the comment beside its post.

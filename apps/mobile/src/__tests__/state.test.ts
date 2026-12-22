@@ -5,7 +5,7 @@
 import type { Outcome, Post } from "../session/controller";
 import { authorOf, endStores, inBatches, storesFor } from "../state/accountStores";
 import { FollowStore } from "../state/follows";
-import { PagedList } from "../state/pagedList";
+import { type Page, PagedList } from "../state/pagedList";
 import { ROW_STEP, StoryRowStore } from "../state/storyRow";
 import { deferred, memoryApi, profileOf, refused, textPost } from "../testing/memoryApi";
 
@@ -40,7 +40,7 @@ function scripted(
   return { list, cursors };
 }
 
-const ids = (list: PagedList<Item>) => list.getSnapshot().items.map((item) => item.id);
+const ids = <M>(list: PagedList<Item, M>) => list.getSnapshot().items.map((item) => item.id);
 
 describe("PagedList", () => {
   it("reads nothing until asked, then the first page once", async () => {
@@ -221,6 +221,67 @@ describe("PagedList", () => {
     list.filter((item) => item.id !== "a");
     expect(ids(list)).toEqual(["b"]);
     expect(cursors).toEqual([null]);
+  });
+
+  type Closed = { closed: boolean };
+  type Answer = Outcome<Page<Item, Closed>>;
+  const marked = (names: string[], nextCursor: string | null, closed: boolean): Answer => ({
+    ok: true,
+    value: { items: names.map((id) => ({ id })), nextCursor, meta: { closed } },
+  });
+  function withMeta(...answers: (Answer | Promise<Answer>)[]) {
+    return new PagedList<Item, Closed>(async () => {
+      const next = answers.shift();
+      if (next === undefined) throw new Error("no answer left");
+      return next;
+    });
+  }
+
+  it("keeps metadata set while a page was read, until a read that began later", async () => {
+    const first = deferred<Answer>();
+    const next = deferred<Answer>();
+    const list = withMeta(first.promise, next.promise, marked(["a"], null, false));
+    const load = list.load();
+    list.setMeta({ closed: true });
+    first.resolve(marked(["a"], "1", false));
+    await load;
+    expect(list.getSnapshot().meta).toEqual({ closed: true });
+    const more = list.loadMore();
+    list.setMeta({ closed: false });
+    next.resolve(marked(["b"], null, true));
+    await more;
+    expect(ids(list)).toEqual(["a", "b"]);
+    expect(list.getSnapshot().meta).toEqual({ closed: false });
+    list.setMeta({ closed: true });
+    await list.refresh();
+    expect(list.getSnapshot().meta).toEqual({ closed: false });
+  });
+
+  it("keeps the metadata of an empty list while its first page is read again, and when that fails", async () => {
+    const again = deferred<Answer>();
+    const list = withMeta(marked([], null, false), again.promise);
+    await list.load();
+    list.setMeta({ closed: true });
+    const refresh = list.refresh();
+    expect(list.getSnapshot()).toMatchObject({
+      first: { kind: "loading" },
+      meta: { closed: true },
+    });
+    again.resolve(refused({ kind: "unreachable" }));
+    await refresh;
+    expect(list.getSnapshot()).toMatchObject({ first: { kind: "error" }, meta: { closed: true } });
+  });
+
+  it("drops the metadata of a page that a newer walk replaced", async () => {
+    const old = deferred<Answer>();
+    const list = withMeta(marked(["a"], "1", false), old.promise, marked(["a"], "1", false));
+    await list.load();
+    const more = list.loadMore();
+    await list.refresh();
+    old.resolve(marked(["b"], null, true));
+    await more;
+    expect(ids(list)).toEqual(["a"]);
+    expect(list.getSnapshot().meta).toEqual({ closed: false });
   });
 });
 

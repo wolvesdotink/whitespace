@@ -17,9 +17,9 @@ const POST_LABELS: Labels = {
   loadMore: "timeline.loadMore",
 };
 
-export function listStatus<T extends { readonly id: string }>(
-  snapshot: ListSnapshot<T>,
-  list: PagedList<T>,
+export function listStatus<T extends { readonly id: string }, M = undefined>(
+  snapshot: ListSnapshot<T, M>,
+  list: PagedList<T, M>,
   intl: IntlShape,
   labels: Labels = POST_LABELS,
 ): TimelineStatus {
@@ -45,9 +45,9 @@ export function listStatus<T extends { readonly id: string }>(
   }
 }
 
-export function listMore<T extends { readonly id: string }>(
-  snapshot: ListSnapshot<T>,
-  list: PagedList<T>,
+export function listMore<T extends { readonly id: string }, M = undefined>(
+  snapshot: ListSnapshot<T, M>,
+  list: PagedList<T, M>,
   intl: IntlShape,
   labels: Labels = POST_LABELS,
 ): TimelineMore {
