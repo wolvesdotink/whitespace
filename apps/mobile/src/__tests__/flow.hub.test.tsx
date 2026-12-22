@@ -7,7 +7,7 @@
 // in IndexedDB (fake-indexeddb, with the browser's transaction rules), and
 // every request goes through the timed fetch over the global `fetch`.
 
-import { createApiClient } from "@whitespace/api-client";
+import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import * as core from "@whitespace/crypto";
 import {
   loadCrypto,
@@ -26,6 +26,7 @@ import { SessionController } from "../session/controller";
 import { IndexedDbSecretStore } from "../session/indexedDbStore";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { nodeFetch } from "../testing/nodeFetch";
+import { typePhrase } from "../testing/phrase";
 import { ROUTES } from "../testing/routes";
 
 // This project runs with the native preset, which would pick
@@ -111,8 +112,8 @@ async function startedController(browser: Browser) {
   return controller;
 }
 
-async function renderApp(browser: Browser) {
-  const env = environment(browser);
+async function renderApp(browser: Browser, fetch?: FetchFunction) {
+  const env = { ...environment(browser), ...(fetch !== undefined && { fetch }) };
   const wrapper = ({ children }: { children: ReactNode }) => (
     <SessionEnvironmentContext value={() => env}>{children}</SessionEnvironmentContext>
   );
@@ -151,8 +152,8 @@ it("creates an account, sets up and reads the profile with a post, edits it and 
 
   await fireEvent.press(await button(en["welcome.create"]));
   await heading(en["recovery.title"]);
-  await fireEvent.press(screen.getByRole("checkbox", { name: en["recovery.confirm"] }));
-  await fireEvent.press(screen.getByRole("button", { name: en["recovery.continue"] }));
+  await typePhrase(en);
+  await fireEvent.press(screen.getByRole("button", { name: en["recovery.finish"] }));
   // The step shows its heading while it reads the profile; the form follows.
   await heading(en["profileSetup.title"]);
   await fireEvent.changeText(
@@ -196,11 +197,9 @@ it("creates an account, sets up and reads the profile with a post, edits it and 
   await fireEvent.press(screen.getByRole("button", { name: en["account.signOut"] }));
   const confirm = await screen.findAllByRole("button", { name: en["account.signOut"] }, WAIT);
   await fireEvent.press(confirm.at(-1) as (typeof confirm)[number]);
-  expect(await heading(en["signedOut.title"])).toBeOnTheScreen();
-  // The record in IndexedDB kept the root key and dropped the device key.
-  expect(await readAccountRecord(new IndexedDbSecretStore(browser.indexedDB))).toMatchObject({
-    state: "signed_out",
-  });
+  expect(await screen.findByText(en["welcome.signedOut"], {}, WAIT)).toBeOnTheScreen();
+  // The person has the words, so nothing of the account stays here.
+  expect(await readAccountRecord(new IndexedDbSecretStore(browser.indexedDB))).toBeNull();
 
   // The hub took the sign-out: the device key is revoked for every copy.
   const refused = await other.client.get("/profiles/me");
@@ -208,6 +207,41 @@ it("creates an account, sets up and reads the profile with a post, edits it and 
     true,
   );
   other.session.dispose();
+});
+
+it("signs in with the words on another device after a lost answer", async () => {
+  const first = await startedController(newBrowser());
+  await first.create();
+  const made = first.getState();
+  if (made.status !== "signed_in") throw new Error(made.status);
+  await made.api.saveProfile({ handle: "walk.in", display_name: "Walk In", bio: null });
+  const phrase = await first.readPhrase();
+  if (!phrase.ok) throw new Error(phrase.problem.kind);
+  const words = phrase.value.join(" ");
+
+  const browser = newBrowser();
+  let lost = 0;
+  await renderApp(browser, async (input, init) => {
+    const answer = await nodeFetch(input, init);
+    // The hub took the certificate, and this device never hears of it.
+    if (String(input).endsWith("/certificates") && lost++ === 0) throw new TypeError("reset");
+    return answer;
+  });
+  await fireEvent.press(await screen.findByRole("link", { name: en["welcome.signIn"] }, WAIT));
+  await fireEvent.changeText(await screen.findByTestId("sign-in-handle"), "walk.in");
+  await fireEvent.changeText(screen.getByTestId("phrase"), words);
+  await fireEvent.press(await button(en["signIn.submit"]));
+  await heading(en["pending.signInTitle"]);
+  await fireEvent.press(await button(en["pending.tryAgain"]));
+  // The account has its profile, so the app opens on the tabs.
+  await fireEvent.press(await button("Profile, tab, 5 of 5"));
+  expect(await heading("Walk In")).toBeOnTheScreen();
+  const store = new IndexedDbSecretStore(browser.indexedDB);
+  expect(await readAccountRecord(store)).toMatchObject({ rootKey: "phrase_only" });
+
+  await fireEvent.press(await button(en["ownProfile.account"]));
+  expect(await screen.findByText(en["account.phraseKept"], {}, WAIT)).toBeOnTheScreen();
+  first.dispose();
 });
 
 it("turns a taken handle into a field problem", async () => {

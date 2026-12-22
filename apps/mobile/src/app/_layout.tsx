@@ -234,6 +234,8 @@ function Navigation() {
           onboarding={onboarding}
           signedIn={signedIn}
           withAccount={state.status === "signed_in"}
+          withPhrase={state.status === "signed_in" && state.phraseDue}
+          empty={state.status === "none"}
         />
       </View>
       {loading && <LoadingCover />}
@@ -270,10 +272,16 @@ function Routes({
   onboarding,
   signedIn,
   withAccount,
+  withPhrase,
+  empty,
 }: {
   onboarding: boolean;
   signedIn: boolean;
   withAccount: boolean;
+  /** This device still has the recovery phrase to show. */
+  withPhrase: boolean;
+  /** This device holds no account, so one can sign in. */
+  empty: boolean;
 }) {
   const intl = useIntl();
   return (
@@ -368,6 +376,18 @@ function Routes({
         <Stack.Screen
           name="welcome"
           options={{ title: intl.formatMessage({ id: "welcome.tabTitle" }) }}
+        />
+      </Stack.Protected>
+      <Stack.Protected guard={empty}>
+        <Stack.Screen
+          name="sign-in-with-phrase"
+          options={{ title: intl.formatMessage({ id: "signIn.title" }) }}
+        />
+      </Stack.Protected>
+      <Stack.Protected guard={withPhrase}>
+        <Stack.Screen
+          name="recovery-phrase"
+          options={{ title: intl.formatMessage({ id: "recovery.title" }) }}
         />
       </Stack.Protected>
       {/* Any signed-in device can sign out, also during onboarding: a hub

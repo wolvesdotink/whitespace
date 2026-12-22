@@ -18,6 +18,7 @@ export type CryptoCore = Pick<
   typeof Core,
   | "loadCrypto"
   | "createAccount"
+  | "signInWithPhrase"
   | "resumeAccount"
   | "finalizeAccount"
   | "discardPendingAccount"
@@ -27,6 +28,7 @@ export type CryptoCore = Pick<
   | "loadSession"
   | "loadRootKey"
   | "loadRootPublicKey"
+  | "forgetRootKey"
   | "loadViewerState"
   | "saveViewerState"
   | "unixSecondsFromMillis"

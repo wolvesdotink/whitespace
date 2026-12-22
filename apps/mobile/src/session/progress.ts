@@ -2,7 +2,11 @@
 // sign-out ended on this device alone. It holds no secret and nothing about
 // what the person viewed: only the account id and one step or one reason.
 
-export type OnboardingStep = "recovery" | "profile" | "done";
+/**
+ * The recovery phrase has no step here: the account record says whether
+ * this device still has it, and the session asks for as long as it does.
+ */
+export type OnboardingStep = "profile" | "done";
 
 /**
  * Why this device signed out without a sign-out the hub recorded. After a
@@ -38,7 +42,7 @@ type Entry =
   | { readonly account: string; readonly step: OnboardingStep }
   | { readonly account: string; readonly gone: GoneReason };
 
-const STEPS: readonly OnboardingStep[] = ["recovery", "profile", "done"];
+const STEPS: readonly OnboardingStep[] = ["profile", "done"];
 const REASONS: readonly GoneReason[] = [
   "account_deleted",
   "unknown_account",

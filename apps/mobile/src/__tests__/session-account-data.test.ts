@@ -65,7 +65,7 @@ async function signedInDevice(extras: EnvironmentExtras = {}, fetch?: FetchFunct
   const hub = fakeHub(crypto);
   const controller = await start(device, hub, extras, fetch ?? hub.fetch);
   await controller.create();
-  controller.confirmRecovery();
+  controller.putPhraseOff();
   controller.finishOnboarding();
   return { device, hub, controller, state: signedIn(controller.getState()) };
 }

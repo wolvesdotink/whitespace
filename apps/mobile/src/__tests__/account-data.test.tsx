@@ -14,6 +14,7 @@ import type { ExportFile } from "../session/accountExport";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred, memoryApi, refused } from "../testing/memoryApi";
+import { putPhraseOff } from "../testing/phrase";
 import { ROUTES } from "../testing/routes";
 import { renderScreens } from "../testing/screens";
 import {
@@ -68,8 +69,7 @@ async function accountScreen(
   await renderApp(device, hub, { tag, extras });
   const m = tag.startsWith("de") ? de : en;
   await fireEvent.press(await button(m["welcome.create"]));
-  await fireEvent.press(await screen.findByRole("checkbox", { name: m["recovery.confirm"] }));
-  await fireEvent.press(await button(m["recovery.continue"]));
+  await putPhraseOff(m);
   await heading(m["profileSetup.title"]);
   if (handle === null) {
     // Profile setup offers the account screen before there is a profile.

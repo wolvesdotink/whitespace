@@ -1,3 +1,4 @@
+import type { MessageId } from "@whitespace/i18n";
 import { IconButton, Panel, PillButton, Text } from "@whitespace/ui";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback } from "react";
@@ -32,8 +33,7 @@ const MEMBERSHIPS = [
 /**
  * The account: the way to its export and its deletion, and this device's
  * sign-in. Signing out follows the identity protocol: the hub records the
- * sign-out, then the device deletes its key. The account's root key stays
- * in this browser.
+ * sign-out, then the device deletes its key.
  */
 export default function AccountScreen() {
   const { state, actions } = useSession();
@@ -82,7 +82,9 @@ function SignedInDevice({
       void mark.check();
     }, [mark]),
   );
-  const { confirming, ask, cancel, trigger } = useConfirmation(atStake);
+  const asks: MessageId[] = [state.phraseDue ? "account.confirmDue" : "account.confirm"];
+  if (atStake) asks.push("account.confirmUnsent");
+  const { confirming, ask, cancel, trigger } = useConfirmation(asks.join());
   const running = state.busy;
   const busy = running !== null;
   return (
@@ -91,9 +93,7 @@ function SignedInDevice({
       actions={
         confirming ? (
           <Confirm
-            question={intl.formatMessage({
-              id: atStake ? "account.confirmUnsent" : "account.confirm",
-            })}
+            question={asks.map((id) => intl.formatMessage({ id })).join(" ")}
             confirmLabel={intl.formatMessage({ id: "account.signOut" })}
             cancelLabel={intl.formatMessage({ id: "common.cancel" })}
             onConfirm={() => {
@@ -154,6 +154,21 @@ function SignedInDevice({
           disabled={busy}
         />
       </Panel>
+      <Panel gap="lg">
+        <Text variant="title" level={2}>
+          {intl.formatMessage({ id: "recovery.title" })}
+        </Text>
+        <Text>
+          {intl.formatMessage({ id: state.phraseDue ? "account.phraseDue" : "account.phraseKept" })}
+        </Text>
+        {state.phraseDue && (
+          <PillButton
+            label={intl.formatMessage({ id: "account.phraseWrite" })}
+            {...linkTo("/recovery-phrase")}
+            disabled={busy}
+          />
+        )}
+      </Panel>
       {!needsOnboarding(state) &&
         MEMBERSHIPS.map(({ title, what, link, path }) => (
           <Panel key={path} gap="lg">
@@ -196,7 +211,6 @@ function SignedInDevice({
           {intl.formatMessage({ id: "account.deviceTitle" })}
         </Text>
         <Text>{intl.formatMessage({ id: "account.body" })}</Text>
-        <Text tone="muted">{intl.formatMessage({ id: "account.rootKeyStays" })}</Text>
         {state.problem !== null && <ProblemNotice problem={state.problem} />}
         {state.problem?.kind === "post_settling" && (
           // The sign-out stopped because a copy of the pending post may

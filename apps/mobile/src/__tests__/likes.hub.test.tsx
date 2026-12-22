@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import { SessionController } from "../session/controller";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { nodeFetch } from "../testing/nodeFetch";
+import { typePhrase } from "../testing/phrase";
 import { publishText } from "../testing/publish";
 import { ROUTES } from "../testing/routes";
 
@@ -92,8 +93,8 @@ it("likes another account's post, which the author sees with the total, and take
   jest.useRealTimers();
   await fireEvent.press(await button(en["welcome.create"]));
   await heading(en["recovery.title"]);
-  await fireEvent.press(screen.getByRole("checkbox", { name: en["recovery.confirm"] }));
-  await fireEvent.press(screen.getByRole("button", { name: en["recovery.continue"] }));
+  await typePhrase(en);
+  await fireEvent.press(screen.getByRole("button", { name: en["recovery.finish"] }));
   await heading(en["profileSetup.title"]);
   await fireEvent.changeText(
     await screen.findByLabelText(en["profileForm.handle"], {}, WAIT),

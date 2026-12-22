@@ -2,7 +2,7 @@
 // onboarding, the profile tab, the edit screen and sign-out, as a person
 // walks through them.
 
-import { loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
+import { loadCrypto, readAccountRecord, type WhitespaceCrypto } from "@whitespace/crypto";
 import { png } from "@whitespace/crypto/test-png";
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
@@ -14,6 +14,7 @@ import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
 import { nodePhotoEncoder } from "../testing/nodePhotos";
+import { putPhraseOff, typePhrase } from "../testing/phrase";
 import { ROUTES } from "../testing/routes";
 import { environmentFor, newDevice, type TestDevice } from "../testing/session";
 
@@ -56,12 +57,13 @@ async function renderApp(
 const heading = (name: string) => screen.findByRole("heading", { name });
 const button = (name: string) => screen.findByRole("button", { name });
 
+/** The question before a sign-out that also gives up an unfinished post. */
+const UNSENT = `${en["account.confirmDue"]} ${en["account.confirmUnsent"]}`;
+
 /** Walks from the welcome screen to the profile setup. */
 async function createAccount() {
   await fireEvent.press(await button(en["welcome.create"]));
-  await heading(en["recovery.title"]);
-  await fireEvent.press(await screen.findByRole("checkbox", { name: en["recovery.confirm"] }));
-  await fireEvent.press(await button(en["recovery.continue"]));
+  await putPhraseOff(en);
   await heading(en["profileSetup.title"]);
 }
 
@@ -85,7 +87,6 @@ it("creates an account, sets up the profile, shows it and signs out", async () =
   expect(screen.queryByRole("button", { name: /Home, tab/ })).toBeNull();
 
   await createAccount();
-  // Continue stays off until the box is ticked: the walk above ticked it.
   await fillProfile("taken", "Quill");
   expect(await screen.findByText(en["profileForm.error.handleTaken"])).toBeOnTheScreen();
 
@@ -102,7 +103,7 @@ it("creates an account, sets up the profile, shows it and signs out", async () =
   await heading(en["account.title"]);
   await fireEvent.press(await button(en["account.signOut"]));
   // The confirmation asks first; its own button signs out.
-  await screen.findByText(en["account.confirm"]);
+  await screen.findByText(en["account.confirmDue"]);
   const signOuts = await screen.findAllByRole("button", { name: en["account.signOut"] });
   await fireEvent.press(signOuts.at(-1) as (typeof signOuts)[number]);
   await heading(en["signedOut.title"]);
@@ -111,15 +112,6 @@ it("creates an account, sets up the profile, shows it and signs out", async () =
   await fireEvent.press(await button(en["signedOut.remove"]));
   await fireEvent.press(await button(en["signedOut.confirmRemove"]));
   await heading(en["welcome.title"]);
-});
-
-it("keeps Continue off until the recovery box is ticked", async () => {
-  await renderApp(newDevice(), fakeHub(crypto));
-  await fireEvent.press(await button(en["welcome.create"]));
-  await heading(en["recovery.title"]);
-  expect(await button(en["recovery.continue"])).toBeDisabled();
-  await fireEvent.press(screen.getByRole("checkbox", { name: en["recovery.confirm"] }));
-  expect(await button(en["recovery.continue"])).toBeEnabled();
 });
 
 it("comes back to the recovery step after a restart", async () => {
@@ -214,8 +206,8 @@ it("gives an unfinished post up before signing out, and stays signed in while a 
   await act(() => router.navigate("/account"));
   await heading(en["account.title"]);
   await fireEvent.press(await button(en["account.signOut"]));
-  expect(await screen.findByText(en["account.confirmUnsent"])).toBeOnTheScreen();
-  expect(screen.queryByText(en["account.confirm"])).toBeNull();
+  expect(await screen.findByText(UNSENT)).toBeOnTheScreen();
+  expect(screen.queryByText(en["account.confirmDue"])).toBeNull();
   // The hub has no such post, by its clock 60 seconds after the copy left:
   // a copy may still arrive for 371 seconds after it.
   hub.queue("GET /posts/{post_id}", {
@@ -270,7 +262,7 @@ it("gives up a post with photos that nothing signed yet before signing out", asy
   await act(() => router.navigate("/account"));
   await heading(en["account.title"]);
   await fireEvent.press(await button(en["account.signOut"]));
-  expect(await screen.findByText(en["account.confirmUnsent"])).toBeOnTheScreen();
+  expect(await screen.findByText(UNSENT)).toBeOnTheScreen();
   const signOuts = await screen.findAllByRole("button", { name: en["account.signOut"] });
   await fireEvent.press(signOuts.at(-1) as (typeof signOuts)[number]);
   expect(await heading(en["signedOut.title"])).toBeOnTheScreen();
@@ -313,14 +305,14 @@ it("closes the sign-out question when the post at stake ends while it is open", 
   await act(() => router.navigate("/account"));
   await heading(en["account.title"]);
   await fireEvent.press(await button(en["account.signOut"]));
-  expect(await screen.findByText(en["account.confirmUnsent"])).toBeOnTheScreen();
+  expect(await screen.findByText(UNSENT)).toBeOnTheScreen();
   await act(async () => answered.resolve());
-  await waitFor(() => expect(screen.queryByText(en["account.confirmUnsent"])).toBeNull());
+  await waitFor(() => expect(screen.queryByText(UNSENT)).toBeNull());
   // The question does not turn into the other one under the person's finger.
-  expect(screen.queryByText(en["account.confirm"])).toBeNull();
+  expect(screen.queryByText(en["account.confirmDue"])).toBeNull();
   expect(screen.getAllByRole("button", { name: en["account.signOut"] })).toHaveLength(1);
   await fireEvent.press(await button(en["account.signOut"]));
-  expect(await screen.findByText(en["account.confirm"])).toBeOnTheScreen();
+  expect(await screen.findByText(en["account.confirmDue"])).toBeOnTheScreen();
   expect(hub.count("POST /identity/accounts/{account}/sign-outs")).toBe(0);
 });
 
@@ -342,6 +334,12 @@ it("signs out from the profile step when the hub no longer accepts the device", 
   await fireEvent.press(signOuts.at(-1) as (typeof signOuts)[number]);
   expect(await heading(en["signedOut.title"])).toBeOnTheScreen();
   expect(hub.count("POST /identity/accounts/{account}/sign-outs")).toBe(1);
+  // The device may hold the only copy of the words, so it offers them once more.
+  await fireEvent.press(await button(en["account.phraseWrite"]));
+  await typePhrase(en);
+  await fireEvent.press(await button(en["recovery.finish"]));
+  expect(await screen.findByText(en["welcome.signedOut"])).toBeOnTheScreen();
+  expect(await readAccountRecord(device.store)).toBeNull();
 });
 
 it("edits the profile, with a bio, and shows it on the tab", async () => {
@@ -388,8 +386,8 @@ it("walks through onboarding in German", async () => {
   await renderApp(newDevice(), hub, { tag: "de-DE" });
   await fireEvent.press(await button(de["welcome.create"]));
   await heading(de["recovery.title"]);
-  await fireEvent.press(await screen.findByRole("checkbox", { name: de["recovery.confirm"] }));
-  await fireEvent.press(await button(de["recovery.continue"]));
+  await typePhrase(de);
+  await fireEvent.press(await button(de["recovery.finish"]));
   expect(await heading(de["profileSetup.title"])).toBeOnTheScreen();
   await act(async () => {});
 });
@@ -529,7 +527,7 @@ describe("the profile step", () => {
   async function toProfileStep() {
     await fireEvent.press(await button(en["welcome.create"]));
     await heading(en["recovery.title"]);
-    await fireEvent.press(await screen.findByRole("checkbox", { name: en["recovery.confirm"] }));
+    await typePhrase(en);
   }
 
   it("ends onboarding when the account already has a profile, and sends nothing", async () => {
@@ -537,7 +535,7 @@ describe("the profile step", () => {
     await renderApp(newDevice(), hub);
     await toProfileStep();
     existingProfile(hub, lastAccount(hub));
-    await fireEvent.press(await button(en["recovery.continue"]));
+    await fireEvent.press(await button(en["recovery.finish"]));
     expect(await heading(en["feed.emptyTitle"])).toBeOnTheScreen();
     expect(screen.getByRole("button", { name: /Home, tab/ })).toBeOnTheScreen();
     expect(screen.queryByText(en["profileSetup.title"])).toBeNull();
@@ -550,7 +548,7 @@ describe("the profile step", () => {
     await renderApp(newDevice(), hub);
     await toProfileStep();
     hub.queue("GET /profiles/me", "lost");
-    await fireEvent.press(await button(en["recovery.continue"]));
+    await fireEvent.press(await button(en["recovery.finish"]));
     expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
     expect(screen.queryByLabelText(en["profileForm.handle"])).toBeNull();
     expect(screen.queryByRole("button", { name: en["profileSetup.save"] })).toBeNull();
@@ -566,7 +564,7 @@ describe("the profile step", () => {
     await renderApp(newDevice(), hub);
     await toProfileStep();
     hub.queue("GET /profiles/me", problem(401, "wrong_signer"));
-    await fireEvent.press(await button(en["recovery.continue"]));
+    await fireEvent.press(await button(en["recovery.finish"]));
     expect(await screen.findByText(en["problem.deviceNotAccepted"])).toBeOnTheScreen();
     expect(screen.getByRole("heading", { name: en["profileSetup.title"] })).toBeOnTheScreen();
     expect(screen.queryByLabelText(en["profileForm.handle"])).toBeNull();
@@ -583,7 +581,7 @@ describe("the profile step", () => {
     });
     await toProfileStep();
     existingProfile(hub, lastAccount(hub));
-    await fireEvent.press(await button(en["recovery.continue"]));
+    await fireEvent.press(await button(en["recovery.finish"]));
     // The frame, the step's heading and the line show before the hub answers.
     expect(await screen.findByText(en["profileSetup.checking"])).toBeOnTheScreen();
     expect(screen.getByRole("heading", { name: en["profileSetup.title"] })).toBeOnTheScreen();
@@ -612,8 +610,8 @@ describe("the profile step", () => {
     const cleared = { ...device, progress: memoryProgress() };
     await renderApp(cleared, hub);
     expect(await heading(en["recovery.title"])).toBeOnTheScreen();
-    await fireEvent.press(await screen.findByRole("checkbox", { name: en["recovery.confirm"] }));
-    await fireEvent.press(await button(en["recovery.continue"]));
+    await typePhrase(en);
+    await fireEvent.press(await button(en["recovery.finish"]));
     expect(await heading(en["feed.emptyTitle"])).toBeOnTheScreen();
     expect(hub.count("PUT /profiles/me")).toBe(1);
     expect(hub.profiles.get(account)?.bio).toBe("Walks.");
