@@ -6,7 +6,13 @@ import { buildHubSettings, readHubConfig } from "../session/config";
 import type { Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { timedFetch } from "../session/transport";
-import { type CostMonth, type CostPage, type CostReader, costReader } from "./months";
+import {
+  type Commission,
+  type CostMonth,
+  type CostPage,
+  type CostReader,
+  costReader,
+} from "./months";
 
 export type CostSnapshot = {
   /**
@@ -21,6 +27,8 @@ export type CostSnapshot = {
     | { readonly kind: "error"; readonly problem: Problem };
   /** Newest first, as the hub ordered them, every page read so far. */
   readonly months: readonly CostMonth[];
+  /** The commission rate, as the newest page said it. */
+  readonly commission: Commission | null;
   /** Where the next page stands: the month it starts before, or `end` after the last. */
   readonly more:
     | { readonly kind: "end" }
@@ -33,6 +41,7 @@ export type CostSnapshot = {
 const INITIAL: CostSnapshot = {
   first: { kind: "idle" },
   months: [],
+  commission: null,
   more: { kind: "end" },
   refreshing: false,
 };
@@ -103,10 +112,11 @@ export class CostStore {
     const answer = await this.#page(null, fresh);
     if (walk !== this.#walk) return;
     if (answer.ok) {
-      const { ledger, months, next } = answer.value;
+      const { ledger, months, next, commission } = answer.value;
       this.#set({
         first: { kind: "ready", ledger },
         months,
+        commission,
         more: next === null ? { kind: "end" } : { kind: "idle", before: next },
         refreshing: false,
       });

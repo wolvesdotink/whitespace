@@ -46,6 +46,7 @@ use super::totals::{Entered, EntryKind};
 use super::{
     Category, Change, CostSource, Currency, EntryId, Month, Note, Refusal, Source, Sourced,
 };
+use crate::commission::{self, CommissionInForce, MonthPayments};
 use crate::error::Failure;
 
 /// What a take-in did.
@@ -303,13 +304,14 @@ pub(crate) async fn take_in(
 }
 
 /// One month of the public read: its entries summed per category, kind and
-/// day, and the number of accounts with the day it was counted, if the hub
-/// closed the month.
+/// day, the number of accounts with the day it was counted, if the hub
+/// closed the month, and its payments, if the hub took any.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LedgerMonth {
     pub(crate) month: Month,
     pub(crate) entered: Vec<Entered>,
     pub(crate) accounts: Option<(u64, Date)>,
+    pub(crate) payments: Option<MonthPayments>,
 }
 
 /// The months of a page of the public read, newest first.
@@ -321,6 +323,8 @@ pub(crate) struct MonthsPage {
     pub(crate) months: Vec<LedgerMonth>,
     /// The `before` of the next page, or `None` on the last one.
     pub(crate) next: Option<Month>,
+    /// The commission rate, if the hub ever took payments.
+    pub(crate) commission: Option<CommissionInForce>,
 }
 
 /// A row of the public read's sums: month, category, UTC day, whether the
@@ -391,6 +395,7 @@ pub(crate) async fn months(
         .bind(newest)
         .fetch_all(&mut *tx)
         .await?;
+        let payments = commission::month_payments(&mut tx, *oldest, *newest).await?;
         let rows = rows
             .into_iter()
             .map(entered)
@@ -414,9 +419,14 @@ pub(crate) async fn months(
                     .cloned()
                     .collect(),
                 accounts: count,
+                payments: payments
+                    .iter()
+                    .find(|(month, _)| month == day)
+                    .map(|(_, paid)| paid.0.clone()),
             });
         }
     }
+    let commission = commission::in_force(&mut tx).await?;
     tx.commit().await?;
     let next = if more {
         found.last().map(|day| Month::of(*day))
@@ -427,6 +437,7 @@ pub(crate) async fn months(
         currency,
         months,
         next,
+        commission,
     })
 }
 

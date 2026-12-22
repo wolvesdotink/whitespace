@@ -285,9 +285,14 @@ export interface paths {
          *     12 by default and 120 at most. Pass `next_before` as `before` for the
          *     next page.
          *
-         *     Revenue from commissions, support given to the platform, the difference
-         *     and the share of media served from self-hosted nodes are not served
-         *     yet: the costs module README says why.
+         *     On a hub that takes payments each month also has its commission, the
+         *     support given to the platform, what the platform bore itself and the
+         *     difference, and the answer has the commission rate with the numbers that
+         *     produced it. An amount that could show what one person gave or got waits
+         *     for a later month.
+         *
+         *     The share of media served from self-hosted nodes is not served yet: the
+         *     costs module README says why.
          */
         get: operations["get_months"];
         put?: never;
@@ -939,57 +944,6 @@ export interface paths {
          *     names: the caller deletes the post first.
          */
         delete: operations["delete_manifest"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/media/nodes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Read the caller's storage node.
-         * @description Only the account that connected a node reads this. No route tells
-         *     anyone else which account uses a node, or how many do.
-         */
-        get: operations["get_node"];
-        put?: never;
-        /**
-         * Connect a storage node.
-         * @description The caller sends the connect code its node printed. The hub checks, in
-         *     this order:
-         *
-         *     1. The code: the node's signature, that it names the caller's account
-         *        and this hub, that it is at most an hour old, and that the hub took
-         *        no newer one of this node. The code the account is connected by gets
-         *        the first answer again, without another check, while it is that young.
-         *     2. That no other node is connected.
-         *     3. The address: HTTPS, a public DNS name, port 443.
-         *     4. The limits: one connect an hour after hosted storage, one attempt at
-         *        a time, and 3 failed attempts a day.
-         *     5. The node itself: that it answers as the provider that signed, takes a
-         *        small random object under a grant for the account, keeps it under a
-         *        lease and returns it. This takes at most 20 seconds.
-         *
-         *     A newer code of the connected node changes its address, for every
-         *     account on it. Uploads still go to hosted storage: `POST /media/grants`
-         *     names where.
-         */
-        post: operations["post_node"];
-        /**
-         * Disconnect the caller's storage node.
-         * @description New uploads go to hosted storage from then on. This deletes nothing and
-         *     moves nothing: media the node holds for the caller's posts stays there
-         *     and loads from there while the node serves it, and the hub goes on
-         *     renewing its leases while a post names it. When the node is switched
-         *     off, those posts show their placeholder. Idempotent: 204 also when no
-         *     node is connected.
-         */
-        delete: operations["delete_node"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3486,6 +3440,26 @@ export interface components {
          * @enum {string}
          */
         CommentState: "waiting" | "published" | "rephrase" | "held" | "unreviewable" | "hidden";
+        /** @description The commission rate in force. */
+        CommissionInForce: {
+            calculation?: components["schemas"]["RateCalculation"] | null;
+            /**
+             * Format: int32
+             * @description The highest rate possible.
+             */
+            ceiling_basis_points: number;
+            next?: components["schemas"]["NextRate"] | null;
+            /**
+             * Format: int32
+             * @description The rate in hundredths of a percent.
+             */
+            rate_basis_points: number;
+            /**
+             * Format: int32
+             * @description How many months of costs the reserve is to hold.
+             */
+            reserve_months: number;
+        };
         /** @description A commit with its welcome. */
         CommitInput: {
             /** @description The commit, an MLS `PublicMessage` in base64url without padding. */
@@ -3641,14 +3615,6 @@ export interface components {
              */
             received_at: number;
         };
-        /** @description A connect code. */
-        ConnectBody: {
-            /**
-             * @description The text `ws-node --connect` printed: section 6.7 of
-             *     docs/protocol/storage.md. White space in it does not matter.
-             */
-            code: string;
-        };
         /** @description The name and email address an `illegal` report gave. */
         Contact: {
             /** @description The reporter's email address. */
@@ -3770,6 +3736,7 @@ export interface components {
              * @example 2026-11
              */
             month: string;
+            payments?: components["schemas"]["CostMonthPayments"] | null;
             /**
              * @description The sum of every entry of the month, corrections included, in minor
              *     units of `currency`, as decimal digits. It is the sum of
@@ -3779,6 +3746,42 @@ export interface components {
             total_cost_minor: string;
         };
         /**
+         * @description The payments of a month that is over. All but the difference, which follows
+         *     a late cost, never change: a refund, a dispute or a win counts in the month
+         *     it happens in, so an amount can fall below zero. An amount is null while it
+         *     waits, because it could show what one person gave or got: then the first
+         *     later month that can show it holds it too.
+         */
+        CostMonthPayments: {
+            /**
+             * @description What the platform bore itself: fees, losses and disputes.
+             * @example 2300
+             */
+            borne_minor?: string | null;
+            /**
+             * @description The commission earned, less what was given back.
+             * @example 120000
+             */
+            commission_minor?: string | null;
+            /**
+             * @description `commission_minor` plus `support_minor`, less `borne_minor` and
+             *     `total_cost_minor`, without the amounts that wait.
+             * @example -390540
+             */
+            difference_minor: string;
+            /**
+             * @description Support given to the platform, before fees.
+             * @example 30000
+             */
+            support_minor?: string | null;
+            /**
+             * @description The charges that carry the commission. Null exactly when
+             *     `commission_minor` is.
+             * @example 1200000
+             */
+            volume_minor?: string | null;
+        };
+        /**
          * @description A page of the platform's costs per finished month, newest first.
          *
          *     Every amount is a string of decimal digits in minor units, with a `-`
@@ -3786,6 +3789,7 @@ export interface components {
          *     client parses the strings as big integers.
          */
         CostMonths: {
+            commission?: components["schemas"]["CommissionInForce"] | null;
             /**
              * @description The ISO 4217 code of every amount of the ledger. Null while the
              *     ledger holds no entry.
@@ -4884,29 +4888,22 @@ export interface components {
              */
             story: string;
         };
-        /** @description The storage node an account connected. */
-        NodeView: {
+        /** @description The rate after the one in force. */
+        NextRate: {
             /**
-             * Format: int64
-             * @description When the node last answered a check of the hub. The hub checks once
-             *     a day, and more often after a failure.
+             * @description The UTC day since when it applies, `YYYY-MM-DD`: the first of a month.
+             *     While `rate_basis_points` is null, the earliest day possible.
+             * @example 2027-05-01
              */
-            answered_at: number;
+            from: string;
+            /** @description The first of the three months it comes from, `YYYY-MM`. */
+            quarter: string;
             /**
-             * @description Whether the node passed the hub's last check. A node that did not
-             *     stays connected.
+             * Format: int32
+             * @description The rate. Null until it is calculated, which waits for a cost in each
+             *     month of the quarter.
              */
-            answering: boolean;
-            /** @description The node's address. */
-            base_url: string;
-            /**
-             * Format: int64
-             * @description Since when the node is connected, by the hub clock, in seconds since
-             *     the Unix epoch. A new address of the same node does not change it.
-             */
-            connected_at: number;
-            /** @description The node's provider id, 64 lowercase hex digits. */
-            provider_id: string;
+            rate_basis_points?: number | null;
         };
         /** @description One notification of the caller. */
         Notification: {
@@ -5111,10 +5108,6 @@ export interface components {
             replaces?: string | null;
             /** @description Where the comment is in its review. */
             state: components["schemas"]["CommentState"];
-        };
-        /** @description The caller's storage node. */
-        OwnNodeView: {
-            node: components["schemas"]["NodeView"] | null;
         };
         /** @description A report of a profile the caller sent, with the decision of its case. */
         OwnProfileReport: {
@@ -5712,6 +5705,69 @@ export interface components {
              *     section 7.7).
              */
             fell_behind: string[];
+        };
+        /**
+         * @description The numbers that produced a rate, from one finished quarter. They never
+         *     change. An amount that waits in a month is not in them.
+         */
+        RateCalculation: {
+            /** @description What the platform bore itself in the quarter. */
+            borne_minor: string;
+            /**
+             * @description The UTC day of the calculation, `YYYY-MM-DD`.
+             * @example 2027-01-15
+             */
+            calculated_on: string;
+            /** @description The commission of the quarter. */
+            commission_minor: string;
+            /** @description The costs of the quarter, as entered by the day of the calculation. */
+            costs_minor: string;
+            /**
+             * @description What the founders paid, because the income and the reserve did not
+             *     cover the costs.
+             */
+            founders_minor: string;
+            /** @description What entries for earlier quarters changed after their rate was set. */
+            late_costs_minor: string;
+            /**
+             * @description What the commission has to bring: `costs_minor`, `borne_minor` and
+             *     `reserve_top_up_minor`, less `support_minor`.
+             */
+            needed_minor: string;
+            /** @description The first of the quarter's three months, `YYYY-MM`. */
+            quarter: string;
+            /** @description The reserve at the start of the quarter. */
+            reserve_before_minor: string;
+            /**
+             * @description The reserve at the end: `reserve_before_minor`, `commission_minor`,
+             *     `support_minor` and `founders_minor`, less `costs_minor`,
+             *     `borne_minor` and `late_costs_minor`.
+             */
+            reserve_minor: string;
+            /**
+             * @description What the reserve is to hold: `reserve_months` months of the quarter's
+             *     `costs_minor` and `borne_minor`, rounded down.
+             */
+            reserve_target_minor: string;
+            /**
+             * @description A fourth of what `reserve_minor` lacks to `reserve_target_minor`,
+             *     rounded up. Below zero, all that the reserve holds beyond it, which
+             *     lowers the rate.
+             */
+            reserve_top_up_minor: string;
+            /**
+             * @description The UTC day since when the rate applies: the first of the next month.
+             * @example 2027-02-01
+             */
+            since: string;
+            /** @description Support given to the platform in the quarter. */
+            support_minor: string;
+            /**
+             * @description The charges of the quarter that carry the commission. The rate is
+             *     `needed_minor` divided by it, rounded down to a hundredth of a
+             *     percent, at least zero and at most the ceiling.
+             */
+            volume_minor: string;
         };
         /**
          * @description How far a decision reaches.
@@ -8854,226 +8910,6 @@ export interface operations {
             };
             /** @description `hosted_storage_off`: the hub runs without hosted storage. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    get_node: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The node, or null. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OwnNodeView"];
-                };
-            };
-            /** @description `malformed`: the request has a query or a body. Or the signature header does not parse. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description The request is not signed, or the signature was refused. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description The body is larger than any body this module reads. */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    post_node: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description The connect code. */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConnectBody"];
-            };
-        };
-        responses: {
-            /** @description The node is connected. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NodeView"];
-                };
-            };
-            /** @description `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the body or the code does not parse, as after an incomplete paste. Or the request has a query, or the signature header does not parse. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description The request is not signed, or the signature was refused. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `wrong_account`: the code is for another account. `wrong_audience`: it is for another hub. `wrong_signer`, `bad_signature`: the node's signature does not verify. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `node_conflict`: another node is connected, or the account's node changed while this one was checked. Disconnect it first. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
-            410: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description The body is larger than any body this module reads. */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `expired`: the code is older than an hour, or the hub took it or a newer one of this node before. `not_yet_valid`: the node's clock is more than 300 seconds ahead. `address_not_allowed`: the address is not HTTPS with a public DNS name on port 443. `node_unreachable`: nothing the hub can use answers there; the answer does not say why. `node_mismatch`: what answers is not the node that signed. `node_refused`: the node does not serve this account for this hub. `node_check_failed`: the test upload, lease or read failed. */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `rate_limited`: an attempt of the account still runs, 3 attempts failed within a day, or the account connected a node less than an hour ago. `Retry-After` says when the next attempt may start. Or `rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
-            429: {
-                headers: {
-                    /** @description Seconds to wait before asking again. */
-                    "Retry-After"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `hosted_storage_off`: the hub runs without hosted storage, and so without the key it signs grants with. `unavailable`: the hub cannot check a node now, with `Retry-After`; this counts as no attempt. */
-            503: {
-                headers: {
-                    /** @description With `unavailable`: seconds to wait before asking again. */
-                    "Retry-After"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    delete_node: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description No node is connected any more. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description `malformed`: the request has a query or a body. Or the signature header does not parse. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description The request is not signed, or the signature was refused. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description The body is larger than any body this module reads. */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
-            429: {
                 headers: {
                     [name: string]: unknown;
                 };

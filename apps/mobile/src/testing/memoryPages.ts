@@ -3,7 +3,12 @@
 // here; a test queues the refusal it wants to see.
 
 import type { Entry, Membership, PagesApi, ReceivedInvitation } from "../members/api";
-import type { Role as OrganisationRole, OrganisationsApi } from "../organisations/api";
+import type {
+  LegalNotice,
+  Organisation,
+  Role as OrganisationRole,
+  OrganisationsApi,
+} from "../organisations/api";
 import type { Role as ProjectRole, ProjectsApi } from "../projects/api";
 import type { Outcome } from "../session/controller";
 import type { PageKind } from "../session/problems";
@@ -17,7 +22,11 @@ type StoredPage<R extends string> = {
   members: Membership<R>[];
   invitations: { id: string; account: string; role: R; invitedBy: string | null }[];
 };
-export type StoredOrganisation = StoredPage<OrganisationRole>;
+export type StoredOrganisation = StoredPage<OrganisationRole> & {
+  legalNotice?: LegalNotice;
+  website?: string;
+  verifiedAt?: number;
+};
 export type StoredProject = StoredPage<ProjectRole>;
 
 type Method = keyof ProjectsApi;
@@ -31,6 +40,9 @@ export type PagesMethod =
   | Method
   | "createOrganisation"
   | "leaveOrganisation"
+  | "setLegalNotice"
+  | "setWebsite"
+  | "checkWebsite"
   | `projects.${Method}`;
 
 type Hub<M> = {
@@ -48,11 +60,64 @@ export function memoryOrganisations(
   hub: Hub<PagesMethod>,
 ): OrganisationsApi {
   const queued = <T>(method: Method) => hub.queued<T>(ORGANISATION_METHODS[method] ?? method);
-  return memoryPages("organisation", "owner", pages, { ...hub, queued }, (entry, stored) => ({
-    ...entry,
+  const gone = { ok: false, problem: { kind: "organisation", code: "not_found" } } as const;
+  const viewOf = (
+    id: string,
+    stored: StoredOrganisation,
+    role: OrganisationRole,
+  ): Organisation => ({
+    id,
+    name: stored.name,
+    role,
     description: stored.description,
-    verified: false,
-  }));
+    legalNotice: stored.legalNotice ?? null,
+    website: stored.website ?? null,
+    verifiedAt: stored.verifiedAt ?? null,
+  });
+  /** Changes what the hub stores, also when only its answer is lost, as `change` below does. */
+  const write = async <T>(
+    method: "setLegalNotice" | "setWebsite" | "checkWebsite",
+    request: string,
+    id: string,
+    apply: (stored: StoredOrganisation) => T,
+  ): Promise<Outcome<T>> => {
+    hub.requests.push(request);
+    const answer = await hub.queued<T>(method);
+    const stored = pages.get(id);
+    if (stored === undefined) return gone;
+    if (answer?.ok === false && answer.problem.kind !== "unreachable") return answer;
+    const value = apply(stored);
+    return answer ?? { ok: true, value };
+  };
+  return {
+    ...memoryPages("organisation", "owner", pages, { ...hub, queued }, ({ id, role }, stored) =>
+      viewOf(id, { ...stored, ...pages.get(id) }, role),
+    ),
+    readPublicPage: async (id) => {
+      hub.requests.push(`GET /organisations/${id}`);
+      const { name, description, legalNotice, website, verifiedAt } = pages.get(id) ?? {};
+      return name !== undefined && description !== undefined && legalNotice && website && verifiedAt
+        ? { ok: true, value: { name, description, legalNotice, website, verifiedAt } }
+        : gone;
+    },
+    setLegalNotice: (id, notice) =>
+      write("setLegalNotice", `PUT /organisations/${id}/legal-notice`, id, (stored) => {
+        stored.legalNotice = notice;
+        return viewOf(id, stored, "owner");
+      }),
+    setWebsite: (id, sent) =>
+      write("setWebsite", `PUT /organisations/${id}/website ${sent}`, id, (stored) => {
+        const website = sent.replace(/:443$/, "");
+        if (stored.website !== website) delete stored.verifiedAt;
+        stored.website = website;
+        return { website, file: `${website}/.well-known/file.txt`, code: "c0de".repeat(8) };
+      }),
+    checkWebsite: (id) =>
+      write("checkWebsite", `POST /organisations/${id}/website/check`, id, (stored) => {
+        stored.verifiedAt = 1_800_000_000;
+        return viewOf(id, stored, "owner");
+      }),
+  };
 }
 
 export function memoryProjects(

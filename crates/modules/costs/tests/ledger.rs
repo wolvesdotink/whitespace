@@ -608,7 +608,7 @@ async fn a_stranger_reads_finished_months_newest_first_in_pages(pool: PgPool) {
     assert_eq!(empty.header("cache-control"), Some("public, max-age=3600"));
     assert_eq!(
         *empty.assert_status(StatusCode::OK),
-        json!({"currency": null, "currency_digits": null, "months": [], "next_before": null})
+        json!({"currency": null, "currency_digits": null, "months": [], "next_before": null, "commission": null})
     );
 
     site.clock.set(FEB_14);

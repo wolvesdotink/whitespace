@@ -2,7 +2,7 @@
 // sentences a person reads. Each case goes through the API client, as the
 // app reads answers.
 
-import { createApiClient } from "@whitespace/api-client";
+import { createApiClient, organisationProblemCodes } from "@whitespace/api-client";
 import type { ImageStoryRefusalCode } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { problemOfImageStory } from "../compose/refusals";
@@ -201,5 +201,28 @@ describe("reporting", () => {
     const found = await refusal(status, code, "report", pointer);
     expect(found).toEqual(expected);
     expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
+  });
+});
+
+describe("verifying an organisation", () => {
+  const codes = organisationProblemCodes.filter((code) =>
+    /^(website|legal|invalid_(legal|web))/.test(code),
+  );
+
+  it("says for each refusal what to correct, in a sentence of its own", async () => {
+    const said = await Promise.all(
+      codes.map(async (code) => {
+        // The hub sends this one as a 503, which otherwise reads as a hub that failed.
+        const found = await refusal(
+          code === "website_check_busy" ? 503 : 422,
+          code,
+          "organisation",
+        );
+        expect(found).toEqual({ kind: "organisation", code });
+        return sentence(found);
+      }),
+    );
+    expect(codes).toContain("website_file_wrong");
+    expect(new Set(said).size).toBe(codes.length);
   });
 });

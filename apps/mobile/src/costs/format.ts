@@ -1,4 +1,4 @@
-// Amounts, months and days of the cost ledger, written for the reader's
+// Amounts, rates, months and days of the cost ledger, written for the reader's
 // language with the platform's own formatting, and nothing computed on the
 // way: no float holds an amount, and no time zone moves a date.
 
@@ -55,4 +55,9 @@ export function formatMonth(intl: IntlShape, month: CalendarMonth): string {
 /** A day of the hub, such as "3 December 2026", as a calendar day in UTC. */
 export function formatDay(intl: IntlShape, day: CalendarDay): string {
   return intl.formatDate(utcDate(day), { dateStyle: "long", timeZone: "UTC" });
+}
+
+/** A rate in hundredths of a percent, such as "8.25%". */
+export function formatRate(intl: IntlShape, rate: number): string {
+  return intl.formatNumber(rate / 10_000, { style: "percent", maximumFractionDigits: 2 });
 }

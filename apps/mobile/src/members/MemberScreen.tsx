@@ -1,6 +1,6 @@
 import type { MessageId } from "@whitespace/i18n";
 import { IconButton, Panel, Text } from "@whitespace/ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
@@ -82,6 +82,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   offers,
   handOver,
   note,
+  part,
   actions,
 }: {
   api: AccountApi;
@@ -103,6 +104,8 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   handOver?: HandOver<R>;
   /** Who sees the page, or null where there is nothing to say. */
   note: (page: P) => MessageId | null;
+  /** What only this kind of page has, between the note and the members. `edit` shows what a change made of the page. */
+  part?: (page: P, change: Change, edit: (edit: (current: P) => P) => void) => ReactNode;
   actions: (page: P, tools: Tools<E>) => readonly AskedAction[];
 }) {
   const intl = useIntl();
@@ -268,6 +271,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
         </View>
       )}
       {failedRead}
+      {part?.(shown, change, (edit) => page.update(id, edit))}
       {offered.length > 0 && (
         <InvitationsPart
           api={api}

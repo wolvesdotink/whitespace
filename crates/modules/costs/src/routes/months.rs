@@ -12,6 +12,7 @@ use ws_core::{AppState, Problem};
 use ws_protocol::identity::CanonicalQuery;
 
 use super::{Query, RouteClock, malformed, page_limit, query};
+use crate::commission::{CommissionInForce, MonthPayments};
 use crate::error::{Code, Failure};
 use crate::ledger::totals::{EntryKind, cost_per_account, month_totals};
 use crate::ledger::{self, Category, Month};
@@ -61,6 +62,32 @@ pub(crate) struct CostEntered {
     pub entries: u64,
 }
 
+/// The payments of a month that is over. All but the difference, which follows
+/// a late cost, never change: a refund, a dispute or a win counts in the month
+/// it happens in, so an amount can fall below zero. An amount is null while it
+/// waits, because it could show what one person gave or got: then the first
+/// later month that can show it holds it too.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub(crate) struct CostMonthPayments {
+    /// The charges that carry the commission. Null exactly when
+    /// `commission_minor` is.
+    #[schema(example = "1200000")]
+    pub volume_minor: Option<String>,
+    /// The commission earned, less what was given back.
+    #[schema(example = "120000")]
+    pub commission_minor: Option<String>,
+    /// Support given to the platform, before fees.
+    #[schema(example = "30000")]
+    pub support_minor: Option<String>,
+    /// What the platform bore itself: fees, losses and disputes.
+    #[schema(example = "2300")]
+    pub borne_minor: Option<String>,
+    /// `commission_minor` plus `support_minor`, less `borne_minor` and
+    /// `total_cost_minor`, without the amounts that wait.
+    #[schema(example = "-390540")]
+    pub difference_minor: String,
+}
+
 /// What the platform cost in one finished month. Its amounts are decimal
 /// strings that can pass 2^53: parse them as big integers.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -104,6 +131,9 @@ pub(crate) struct CostMonth {
     /// nearest minor unit, a half up. Null without accounts.
     #[schema(example = "265")]
     pub cost_per_account_minor: Option<String>,
+    /// The payments of the month. Null on a hub that took none by then, and
+    /// until the second day after the month.
+    pub payments: Option<CostMonthPayments>,
 }
 
 /// A page of the platform's costs per finished month, newest first.
@@ -126,6 +156,22 @@ pub(crate) struct CostMonths {
     pub months: Vec<CostMonth>,
     /// The `before` of the next page, or null on the last page.
     pub next_before: Option<String>,
+    /// The commission rate. Null on a hub that takes no payments.
+    pub commission: Option<CommissionInForce>,
+}
+
+/// The payments of a month whose costs come to `total`.
+fn payments(paid: &MonthPayments, total: i128) -> CostMonthPayments {
+    let text = |amount: Option<i64>| amount.map(|amount| amount.to_string());
+    let shown = |amount: Option<i64>| i128::from(amount.unwrap_or(0));
+    let income = shown(paid.commission) + shown(paid.support);
+    CostMonthPayments {
+        volume_minor: text(paid.volume),
+        commission_minor: text(paid.commission),
+        support_minor: text(paid.support),
+        borne_minor: text(paid.borne),
+        difference_minor: (income - shown(paid.borne) - total).to_string(),
+    }
 }
 
 fn parse_month(value: Option<&[u8]>) -> Result<Option<Month>, Failure> {
@@ -158,9 +204,14 @@ fn parse_month(value: Option<&[u8]>) -> Result<Option<Month>, Failure> {
 /// 12 by default and 120 at most. Pass `next_before` as `before` for the
 /// next page.
 ///
-/// Revenue from commissions, support given to the platform, the difference
-/// and the share of media served from self-hosted nodes are not served
-/// yet: the costs module README says why.
+/// On a hub that takes payments each month also has its commission, the
+/// support given to the platform, what the platform bore itself and the
+/// difference, and the answer has the commission rate with the numbers that
+/// produced it. An amount that could show what one person gave or got waits
+/// for a later month.
+///
+/// The share of media served from self-hosted nodes is not served yet: the
+/// costs module README says why.
 #[utoipa::path(
     get,
     path = "/months",
@@ -205,6 +256,7 @@ pub(super) async fn get_months(
         month,
         entered,
         accounts: count,
+        payments: paid,
     } in &page.months
     {
         let totals = month_totals(entered)
@@ -252,6 +304,7 @@ pub(super) async fn get_months(
             cost_per_account_minor: count
                 .and_then(|(accounts, _)| cost_per_account(total, accounts))
                 .map(|cost| cost.to_string()),
+            payments: paid.as_ref().map(|paid| payments(paid, totals.total())),
         });
     }
     let body = CostMonths {
@@ -259,6 +312,7 @@ pub(super) async fn get_months(
         currency_digits: page.currency.map(ledger::Currency::digits),
         months,
         next_before: page.next.map(|month| month.to_string()),
+        commission: page.commission,
     };
     Ok((
         [(

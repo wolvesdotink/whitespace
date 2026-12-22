@@ -1308,7 +1308,7 @@
           "costs"
         ],
         "summary": "The platform's costs.",
-        "description": "What the platform paid per finished month, from its cost ledger: the\ntotal, each category, every entry summed per category, kind and the\nday of its take-in, the number\nof accounts when the month closed, and the cost per account. The same\nfor every caller, without a signature. Amounts are whole minor units of\n`currency`, as decimal digits that can pass 2^53: parse them as big\nintegers. Single entries and their notes are not\nserved.\n\nOnly months that are over, by the hub's UTC clock, and that have at\nleast one entry are served, newest first. A page holds `limit` months,\n12 by default and 120 at most. Pass `next_before` as `before` for the\nnext page.\n\nRevenue from commissions, support given to the platform, the difference\nand the share of media served from self-hosted nodes are not served\nyet: the costs module README says why.",
+        "description": "What the platform paid per finished month, from its cost ledger: the\ntotal, each category, every entry summed per category, kind and the\nday of its take-in, the number\nof accounts when the month closed, and the cost per account. The same\nfor every caller, without a signature. Amounts are whole minor units of\n`currency`, as decimal digits that can pass 2^53: parse them as big\nintegers. Single entries and their notes are not\nserved.\n\nOnly months that are over, by the hub's UTC clock, and that have at\nleast one entry are served, newest first. A page holds `limit` months,\n12 by default and 120 at most. Pass `next_before` as `before` for the\nnext page.\n\nOn a hub that takes payments each month also has its commission, the\nsupport given to the platform, what the platform bore itself and the\ndifference, and the answer has the commission rate with the numbers that\nproduced it. An amount that could show what one person gave or got waits\nfor a later month.\n\nThe share of media served from self-hosted nodes is not served yet: the\ncosts module README says why.",
         "operationId": "get_months",
         "parameters": [
           {
@@ -3403,276 +3403,6 @@
           },
           "503": {
             "description": "`hosted_storage_off`: the hub runs without hosted storage.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "whitespace_signature": []
-          }
-        ],
-        "x-whitespace-limit-class": "media_manifest"
-      }
-    },
-    "/media/nodes": {
-      "get": {
-        "tags": [
-          "media"
-        ],
-        "summary": "Read the caller's storage node.",
-        "description": "Only the account that connected a node reads this. No route tells\nanyone else which account uses a node, or how many do.",
-        "operationId": "get_node",
-        "responses": {
-          "200": {
-            "description": "The node, or null.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OwnNodeView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "`malformed`: the request has a query or a body. Or the signature header does not parse.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "The request is not signed, or the signature was refused.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The body is larger than any body this module reads.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "whitespace_signature": []
-          }
-        ],
-        "x-whitespace-limit-class": "account_read"
-      },
-      "post": {
-        "tags": [
-          "media"
-        ],
-        "summary": "Connect a storage node.",
-        "description": "The caller sends the connect code its node printed. The hub checks, in\nthis order:\n\n1. The code: the node's signature, that it names the caller's account\n   and this hub, that it is at most an hour old, and that the hub took\n   no newer one of this node. The code the account is connected by gets\n   the first answer again, without another check, while it is that young.\n2. That no other node is connected.\n3. The address: HTTPS, a public DNS name, port 443.\n4. The limits: one connect an hour after hosted storage, one attempt at\n   a time, and 3 failed attempts a day.\n5. The node itself: that it answers as the provider that signed, takes a\n   small random object under a grant for the account, keeps it under a\n   lease and returns it. This takes at most 20 seconds.\n\nA newer code of the connected node changes its address, for every\naccount on it. Uploads still go to hosted storage: `POST /media/grants`\nnames where.",
-        "operationId": "post_node",
-        "requestBody": {
-          "description": "The connect code.",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConnectBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The node is connected.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NodeView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "`malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the body or the code does not parse, as after an incomplete paste. Or the request has a query, or the signature header does not parse.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "The request is not signed, or the signature was refused.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "`wrong_account`: the code is for another account. `wrong_audience`: it is for another hub. `wrong_signer`, `bad_signature`: the node's signature does not verify.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "`node_conflict`: another node is connected, or the account's node changed while this one was checked. Disconnect it first.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "`account_deleted`: the hub deleted the caller's account while the request ran.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The body is larger than any body this module reads.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "`expired`: the code is older than an hour, or the hub took it or a newer one of this node before. `not_yet_valid`: the node's clock is more than 300 seconds ahead. `address_not_allowed`: the address is not HTTPS with a public DNS name on port 443. `node_unreachable`: nothing the hub can use answers there; the answer does not say why. `node_mismatch`: what answers is not the node that signed. `node_refused`: the node does not serve this account for this hub. `node_check_failed`: the test upload, lease or read failed.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "`rate_limited`: an attempt of the account still runs, 3 attempts failed within a day, or the account connected a node less than an hour ago. `Retry-After` says when the next attempt may start. Or `rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
-            "headers": {
-              "Retry-After": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "Seconds to wait before asking again."
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "`hosted_storage_off`: the hub runs without hosted storage, and so without the key it signs grants with. `unavailable`: the hub cannot check a node now, with `Retry-After`; this counts as no attempt.",
-            "headers": {
-              "Retry-After": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "With `unavailable`: seconds to wait before asking again."
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "whitespace_signature": []
-          }
-        ],
-        "x-whitespace-limit-class": "media_manifest"
-      },
-      "delete": {
-        "tags": [
-          "media"
-        ],
-        "summary": "Disconnect the caller's storage node.",
-        "description": "New uploads go to hosted storage from then on. This deletes nothing and\nmoves nothing: media the node holds for the caller's posts stays there\nand loads from there while the node serves it, and the hub goes on\nrenewing its leases while a post names it. When the node is switched\noff, those posts show their placeholder. Idempotent: 204 also when no\nnode is connected.",
-        "operationId": "delete_node",
-        "responses": {
-          "204": {
-            "description": "No node is connected any more."
-          },
-          "400": {
-            "description": "`malformed`: the request has a query or a body. Or the signature header does not parse.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "The request is not signed, or the signature was refused.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The body is larger than any body this module reads.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "`rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14735,6 +14465,54 @@
           "hidden"
         ]
       },
+      "CommissionInForce": {
+        "type": "object",
+        "description": "The commission rate in force.",
+        "required": [
+          "rate_basis_points",
+          "ceiling_basis_points",
+          "reserve_months"
+        ],
+        "properties": {
+          "calculation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RateCalculation",
+                "description": "The numbers that produced the rate. Null while it is the ceiling it\nstarts at."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ceiling_basis_points": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The highest rate possible."
+          },
+          "next": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NextRate",
+                "description": "The change after this rate. Null before the first calculation, which\nfollows once a quarter has a cost in each month."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rate_basis_points": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The rate in hundredths of a percent."
+          },
+          "reserve_months": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many months of costs the reserve is to hold."
+          }
+        }
+      },
       "CommitInput": {
         "type": "object",
         "description": "A commit with its welcome.",
@@ -15023,20 +14801,6 @@
           }
         }
       },
-      "ConnectBody": {
-        "type": "object",
-        "description": "A connect code.",
-        "required": [
-          "code"
-        ],
-        "properties": {
-          "code": {
-            "type": "string",
-            "description": "The text `ws-node --connect` printed: section 6.7 of\ndocs/protocol/storage.md. White space in it does not matter."
-          }
-        },
-        "additionalProperties": false
-      },
       "Contact": {
         "type": "object",
         "description": "The name and email address an `illegal` report gave.",
@@ -15205,10 +14969,67 @@
             "description": "The month, `YYYY-MM`.",
             "example": "2026-11"
           },
+          "payments": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostMonthPayments",
+                "description": "The payments of the month. Null on a hub that took none by then, and\nuntil the second day after the month."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "total_cost_minor": {
             "type": "string",
             "description": "The sum of every entry of the month, corrections included, in minor\nunits of `currency`, as decimal digits. It is the sum of\n`categories`.",
             "example": "318240"
+          }
+        }
+      },
+      "CostMonthPayments": {
+        "type": "object",
+        "description": "The payments of a month that is over. All but the difference, which follows\na late cost, never change: a refund, a dispute or a win counts in the month\nit happens in, so an amount can fall below zero. An amount is null while it\nwaits, because it could show what one person gave or got: then the first\nlater month that can show it holds it too.",
+        "required": [
+          "difference_minor"
+        ],
+        "properties": {
+          "borne_minor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the platform bore itself: fees, losses and disputes.",
+            "example": "2300"
+          },
+          "commission_minor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commission earned, less what was given back.",
+            "example": "120000"
+          },
+          "difference_minor": {
+            "type": "string",
+            "description": "`commission_minor` plus `support_minor`, less `borne_minor` and\n`total_cost_minor`, without the amounts that wait.",
+            "example": "-390540"
+          },
+          "support_minor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Support given to the platform, before fees.",
+            "example": "30000"
+          },
+          "volume_minor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The charges that carry the commission. Null exactly when\n`commission_minor` is.",
+            "example": "1200000"
           }
         }
       },
@@ -15219,6 +15040,17 @@
           "months"
         ],
         "properties": {
+          "commission": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommissionInForce",
+                "description": "The commission rate. Null on a hub that takes no payments."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "currency": {
             "type": [
               "string",
@@ -17109,40 +16941,30 @@
         },
         "additionalProperties": false
       },
-      "NodeView": {
+      "NextRate": {
         "type": "object",
-        "description": "The storage node an account connected.",
+        "description": "The rate after the one in force.",
         "required": [
-          "provider_id",
-          "base_url",
-          "connected_at",
-          "answered_at",
-          "answering"
+          "quarter",
+          "from"
         ],
         "properties": {
-          "answered_at": {
-            "type": "integer",
-            "format": "int64",
-            "description": "When the node last answered a check of the hub. The hub checks once\na day, and more often after a failure.",
-            "minimum": 0
-          },
-          "answering": {
-            "type": "boolean",
-            "description": "Whether the node passed the hub's last check. A node that did not\nstays connected."
-          },
-          "base_url": {
+          "from": {
             "type": "string",
-            "description": "The node's address."
+            "description": "The UTC day since when it applies, `YYYY-MM-DD`: the first of a month.\nWhile `rate_basis_points` is null, the earliest day possible.",
+            "example": "2027-05-01"
           },
-          "connected_at": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Since when the node is connected, by the hub clock, in seconds since\nthe Unix epoch. A new address of the same node does not change it.",
-            "minimum": 0
-          },
-          "provider_id": {
+          "quarter": {
             "type": "string",
-            "description": "The node's provider id, 64 lowercase hex digits."
+            "description": "The first of the three months it comes from, `YYYY-MM`."
+          },
+          "rate_basis_points": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The rate. Null until it is calculated, which waits for a cost in each\nmonth of the quarter."
           }
         }
       },
@@ -17537,26 +17359,6 @@
           "state": {
             "$ref": "#/components/schemas/CommentState",
             "description": "Where the comment is in its review."
-          }
-        }
-      },
-      "OwnNodeView": {
-        "type": "object",
-        "description": "The caller's storage node.",
-        "required": [
-          "node"
-        ],
-        "properties": {
-          "node": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/NodeView",
-                "description": "The node, or null while the account has none and uses hosted\nstorage only."
-              },
-              {
-                "type": "null"
-              }
-            ]
           }
         }
       },
@@ -18599,6 +18401,91 @@
               "type": "string"
             },
             "description": "The groups for which the hub dropped entries of this device, 64 hex\ndigits each. The device has to be added to them again (messaging\nsection 7.7)."
+          }
+        }
+      },
+      "RateCalculation": {
+        "type": "object",
+        "description": "The numbers that produced a rate, from one finished quarter. They never\nchange. An amount that waits in a month is not in them.",
+        "required": [
+          "quarter",
+          "calculated_on",
+          "since",
+          "costs_minor",
+          "borne_minor",
+          "late_costs_minor",
+          "commission_minor",
+          "support_minor",
+          "reserve_before_minor",
+          "founders_minor",
+          "reserve_minor",
+          "reserve_target_minor",
+          "reserve_top_up_minor",
+          "needed_minor",
+          "volume_minor"
+        ],
+        "properties": {
+          "borne_minor": {
+            "type": "string",
+            "description": "What the platform bore itself in the quarter."
+          },
+          "calculated_on": {
+            "type": "string",
+            "description": "The UTC day of the calculation, `YYYY-MM-DD`.",
+            "example": "2027-01-15"
+          },
+          "commission_minor": {
+            "type": "string",
+            "description": "The commission of the quarter."
+          },
+          "costs_minor": {
+            "type": "string",
+            "description": "The costs of the quarter, as entered by the day of the calculation."
+          },
+          "founders_minor": {
+            "type": "string",
+            "description": "What the founders paid, because the income and the reserve did not\ncover the costs."
+          },
+          "late_costs_minor": {
+            "type": "string",
+            "description": "What entries for earlier quarters changed after their rate was set."
+          },
+          "needed_minor": {
+            "type": "string",
+            "description": "What the commission has to bring: `costs_minor`, `borne_minor` and\n`reserve_top_up_minor`, less `support_minor`."
+          },
+          "quarter": {
+            "type": "string",
+            "description": "The first of the quarter's three months, `YYYY-MM`."
+          },
+          "reserve_before_minor": {
+            "type": "string",
+            "description": "The reserve at the start of the quarter."
+          },
+          "reserve_minor": {
+            "type": "string",
+            "description": "The reserve at the end: `reserve_before_minor`, `commission_minor`,\n`support_minor` and `founders_minor`, less `costs_minor`,\n`borne_minor` and `late_costs_minor`."
+          },
+          "reserve_target_minor": {
+            "type": "string",
+            "description": "What the reserve is to hold: `reserve_months` months of the quarter's\n`costs_minor` and `borne_minor`, rounded down."
+          },
+          "reserve_top_up_minor": {
+            "type": "string",
+            "description": "A fourth of what `reserve_minor` lacks to `reserve_target_minor`,\nrounded up. Below zero, all that the reserve holds beyond it, which\nlowers the rate."
+          },
+          "since": {
+            "type": "string",
+            "description": "The UTC day since when the rate applies: the first of the next month.",
+            "example": "2027-02-01"
+          },
+          "support_minor": {
+            "type": "string",
+            "description": "Support given to the platform in the quarter."
+          },
+          "volume_minor": {
+            "type": "string",
+            "description": "The charges of the quarter that carry the commission. The rate is\n`needed_minor` divided by it, rounded down to a hundredth of a\npercent, at least zero and at most the ceiling."
           }
         }
       },
