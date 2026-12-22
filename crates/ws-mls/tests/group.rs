@@ -224,7 +224,8 @@ fn leaf_verification_refusals() {
     };
     let bob_id = identity(&bob_device, bob);
     let bob_other = identity(&bob_device, bob);
-    let eve_id = identity(&eve_device, eve);
+    // Eve's device certifies a key under Bob's account.
+    let forged = identity(&eve_device, bob);
     // Bob's device certifies a key for Eve's account.
     let misnamed = identity(&bob_device, eve);
     let revoked = KeyStatus::RevokedAt(UnixTime::from_secs(1_699_999_000));
@@ -285,11 +286,11 @@ fn leaf_verification_refusals() {
             Some(|e| matches!(e, ws_mls::Error::MissingCertificateExtension(_))),
         ),
         (
-            "Eve's device certifies Eve's key, and the credential names Bob",
+            "Eve's device certifies a key for Bob's account, and the credential names Bob",
             leaf_package(
-                &eve_id.signer,
+                &forged.signer,
                 basic(bob_name),
-                Some(&eve_id.leaf_extensions),
+                Some(&forged.leaf_extensions),
             ),
             &eve_device,
             eve,
