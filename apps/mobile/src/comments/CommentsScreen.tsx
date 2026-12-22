@@ -243,6 +243,14 @@ export function CommentsScreen({
     },
     [api, remove, list, announcer, mode],
   );
+  const appealComment = useCallback(
+    async (id: string) => {
+      const answer = await api.appealComment(id);
+      if (answer.ok) void own.reload();
+      return answer.ok ? ({ ok: true } as const) : answer;
+    },
+    [api, own],
+  );
   const authored = author === api.account;
 
   // The toggle: the author turns comments off or on.
@@ -396,6 +404,7 @@ export function CommentsScreen({
               state={ownShown}
               retry={() => void own.reload()}
               onDelete={deleteComment}
+              onAppeal={appealComment}
               mode={mode}
               closed={closed}
             />

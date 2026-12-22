@@ -20,6 +20,7 @@ export {
 } from "./account.ts";
 export { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 export {
+  type AppealState,
   type CommentPage,
   type CommentReason,
   type CommentState,

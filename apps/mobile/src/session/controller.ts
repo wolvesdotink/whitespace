@@ -12,6 +12,7 @@ import type {
   Abandoned,
   AbandonOptions,
   AccountRecord,
+  AppealState,
   AspectRatioCode,
   Clock,
   CommentPage,
@@ -245,6 +246,9 @@ export type CommentsPage = {
  * keeps it: the text this device signed, checked against this device's
  * key, and the hub's unsigned word on its review.
  */
+/** The appeal values this build has words for. */
+const APPEAL_STATES = new Set<string>(["open", "rejected"]);
+
 export type OwnComment = {
   readonly id: string;
   readonly text: string;
@@ -255,6 +259,11 @@ export type OwnComment = {
    * and for a reason this build does not know.
    */
   readonly reason: CommentReason | null;
+  /**
+   * Where the writer's appeal stands: `open`, `rejected`, or `null` when
+   * no appeal was lodged or the value is one this build does not know.
+   */
+  readonly appeal: AppealState | null;
 };
 
 /**
@@ -517,6 +526,13 @@ export interface AccountApi {
   ): Promise<Outcome<CommentState>>;
   /** Deletes one of the account's comments, in any state. Deleting it twice is safe. */
   deleteComment(commentId: string): Promise<Outcome<null>>;
+  /**
+   * Appeals a held or sent-back comment to a moderator. The hub answers a
+   * repeat with the first appeal, so sending the same again after a lost
+   * answer changes nothing. A comment id that is not one gets `appeal_gone`
+   * without a request. Signed.
+   */
+  appealComment(commentId: string): Promise<Outcome<null>>;
   /**
    * The account's own comments under the post `postId` that are not
    * published, newest first. The hub lists them for every post at once,
@@ -2186,6 +2202,18 @@ export class SessionController {
         }
         return { ok: false, problem: problemOf(answer.error, "signed") };
       },
+      appealComment: async (commentId) => {
+        if (!isPostId(commentId)) return { ok: false, problem: { kind: "appeal_gone" } };
+        const answer = await hub.post("/moderation/appeals", {
+          body: { comment_id: commentId },
+        });
+        if (answer.ok) return { ok: true, value: null };
+        const { error } = answer;
+        if (error.kind === "problem" && error.status === 404) {
+          return { ok: false, problem: { kind: "appeal_gone" } };
+        }
+        return { ok: false, problem: problemOf(error, "signed") };
+      },
       readOwnComments: async (postId, signal) => {
         if (!isPostId(postId)) return { ok: true, value: { comments: [], failed: false } };
         const session = this.#session;
@@ -2208,7 +2236,7 @@ export class SessionController {
           });
           if (!page.ok) return { ok: false, problem: problemOf(page.error, "signed") };
           failed ||= page.failed > 0;
-          for (const { comment, state, reason } of page.comments) {
+          for (const { comment, state, reason, appeal } of page.comments) {
             if (comment.postIdText !== postId || state === "published") continue;
             own.push({
               id: comment.commentIdText,
@@ -2216,6 +2244,7 @@ export class SessionController {
               // The state and the reason are the hub's unsigned word.
               state: isKnown(OWN_STATES, state) ? state : "unknown",
               reason: reason !== null && isKnown(REASONS, reason) ? reason : null,
+              appeal: appeal !== null && APPEAL_STATES.has(appeal) ? appeal : null,
             });
           }
           cursor = page.nextCursor;

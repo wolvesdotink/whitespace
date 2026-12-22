@@ -124,6 +124,11 @@ export type Problem =
    */
   | { readonly kind: "comment_gone" }
   /**
+   * The comment can no longer be appealed (404): it was published,
+   * deleted, replaced, or the writer already appealed it.
+   */
+  | { readonly kind: "appeal_gone" }
+  /**
    * The hub runs another export of this account (409 `export_in_progress`)
    * or as many exports as it allows at once (429 `export_busy`).
    */
@@ -455,6 +460,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.postGone" };
     case "comment_gone":
       return { id: "report.commentGone" };
+    case "appeal_gone":
+      return { id: "comments.appealGone" };
     case "export_busy":
       return { id: "problem.exportBusy" };
     case "export_failed":
