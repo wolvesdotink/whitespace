@@ -23,9 +23,20 @@ import { type PublishedComment, verifyComments } from "./comments.ts";
 import type { StaffSigner, VerifiedStory, ViewerState } from "./core.ts";
 import { addCertificates, pinAccount } from "./directory.ts";
 import { CryptoError } from "./errors.ts";
+import { type PostRead, verifyGivenPost } from "./post.ts";
 
 /** A staff role, as the hub names it. */
 export type StaffRole = components["schemas"]["Role"];
+
+/**
+ * The post a case is about, as a moderator reads it: the hub's word on what
+ * moderation decisions left of it, `null` without an answer, and the post if
+ * it verified as the case's. One that is `gone` reads as `not_found`.
+ */
+export interface CasePostRead {
+  readonly state: components["schemas"]["CasePostState"] | null;
+  readonly read: PostRead;
+}
 
 /**
  * The comment a case names, as a moderator reads it: the hub's word on who
@@ -193,6 +204,35 @@ export class StaffClient {
       path: { case_id: caseId },
       ...withSignal(signal),
     });
+  }
+
+  /**
+   * `GET /moderation/cases/{case_id}/post`: the post of a post's case, also
+   * while a removal withholds it, verified with `viewer` as the post
+   * `postId` of `author`, both hex, as the case names them; a case whose
+   * author's account was deleted names none, and its post is gone.
+   * `directory` reads the author's root key statement, unsigned. The hub
+   * writes each read to the staff log as `case_read`.
+   */
+  async casePost(options: {
+    readonly caseId: string;
+    readonly postId: string;
+    readonly author: string | null;
+    readonly viewer: ViewerState;
+    readonly directory: ApiClient;
+    readonly signal?: AbortSignal;
+  }): Promise<CasePostRead> {
+    const { caseId, author, directory: client, ...target } = options;
+    const answer = await this.#client.get("/moderation/cases/{case_id}/post", {
+      path: { case_id: caseId },
+      ...withSignal(options.signal),
+    });
+    if (!answer.ok) return { state: null, read: { kind: "failed", error: answer.error } };
+    const { state, post, record, ...beside } = answer.data;
+    if (post == null || record == null) return { state, read: { kind: "not_found" } };
+    if (author === null) return { state, read: { kind: "unverified" } };
+    const given = { ...beside, post, record };
+    return { state, read: await verifyGivenPost({ ...target, client, author, given }) };
   }
 
   /**
