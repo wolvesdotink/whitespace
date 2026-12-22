@@ -879,7 +879,7 @@
   "organisationPage.title": "Page of an organisation",
   "organisationPage.missing": "There is no public page here. The organisation may not exist, or its website may not be verified.",
   "organisationPage.verified": "Website verified",
-  "organisationPage.verifiedMeans": "On {date}, this organisation showed that it controls the website below. Whitespace did not check the organisation’s name, description or legal notice.",
+  "organisationPage.verifiedMeans": "On {date}, this organisation showed that it controls the website below. Whitespace did not check the organisation's name, description or legal notice.",
   "organisationPage.openWebsite": "Open {website} in the browser",
   "projects.error.gone": "This project no longer exists, or you are not a member of it any more.",
   "projects.error.lastOwner": "A project needs its owner. Make another member the owner first, or archive the project.",
