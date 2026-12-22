@@ -815,7 +815,7 @@
   "organisation.roleChanged": "{name} now has the role “{role}”.",
   "organisation.ownRoleChanged": "You now have the role “{role}”.",
   "organisation.remove": "Remove",
-  "organisation.removeConfirm": "Remove {name} from {organisation}? To come back, they need a new invitation.",
+  "organisation.removeConfirm": "Remove {name} from {from}? To come back, they need a new invitation.",
   "organisation.removed": "{name} is not a member any more.",
   "organisation.leave": "Leave organisation",
   "organisation.leaveConfirm": "Leave {name}? You will not see it any more. To come back, you need a new invitation.",

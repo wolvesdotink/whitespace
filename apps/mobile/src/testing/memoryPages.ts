@@ -1,0 +1,157 @@
+// The organisations of the memory API: the hub's answers for
+// what the own account does. The hub's rules on who may do what are not
+// here; a test queues the refusal it wants to see.
+
+import type { Entry, Membership, PagesApi, ReceivedInvitation } from "../members/api";
+import type { Role as OrganisationRole, OrganisationsApi } from "../organisations/api";
+import type { Outcome } from "../session/controller";
+import type { PageKind } from "../session/problems";
+
+type StoredPage<R extends string> = {
+  name: string;
+  description: string;
+  /** Newest first, as the hub lists them. */
+  members: Membership<R>[];
+  invitations: { id: string; account: string; role: R; invitedBy: string | null }[];
+};
+export type StoredOrganisation = StoredPage<OrganisationRole>;
+
+type Method = keyof OrganisationsApi;
+/** The requests about organisations a test queues answers for under a longer name. */
+const ORGANISATION_METHODS: Partial<Record<Method, PagesMethod>> = {
+  create: "createOrganisation",
+  leave: "leaveOrganisation",
+};
+export type PagesMethod = Method | "createOrganisation" | "leaveOrganisation";
+
+type Hub<M> = {
+  readonly own: string;
+  readonly requests: string[];
+  readonly queued: <T>(method: M) => Promise<Outcome<T>> | undefined;
+  readonly page: <T>(
+    items: readonly T[],
+    cursor: string | null,
+  ) => { items: T[]; nextCursor: string | null };
+};
+
+export function memoryOrganisations(
+  pages: Map<string, StoredOrganisation>,
+  hub: Hub<PagesMethod>,
+): OrganisationsApi {
+  const queued = <T>(method: Method) => hub.queued<T>(ORGANISATION_METHODS[method] ?? method);
+  return memoryPages("organisation", "owner", pages, { ...hub, queued }, (entry, stored) => ({
+    ...entry,
+    description: stored.description,
+    verified: false,
+  }));
+}
+
+function memoryPages<R extends string, V>(
+  kind: PageKind,
+  owner: R,
+  pages: Map<string, StoredPage<R>>,
+  { own, requests, queued, page }: Hub<Method>,
+  view: (entry: Entry<R>, stored: StoredPage<R>) => V,
+): PagesApi<R, V, V> {
+  const root = `/${kind}s`;
+  /** The id each creation key made. */
+  const made = new Map<string, string>();
+  const viewOf = (id: string): Outcome<V> => {
+    const stored = pages.get(id);
+    const role = stored?.members.find(({ account }) => account === own)?.role;
+    return stored === undefined || role === undefined
+      ? { ok: false, problem: { kind, code: "not_found" } }
+      : { ok: true, value: view({ id, name: stored.name, role }, stored) };
+  };
+  /** Records a read and answers it, unless a test queued another answer. */
+  const read = async <T>(method: Method, path: string, answer: () => Outcome<T>) => {
+    requests.push(`GET ${root}${path}`);
+    return queued<T>(method) ?? answer();
+  };
+  /**
+   * Records the request, then changes the stored page, or answers what a
+   * test queued. The hub made the change too when only its answer is lost
+   * (`unreachable`).
+   */
+  const change = async (
+    method: Method,
+    verb: "POST" | "PUT" | "DELETE",
+    id: string,
+    path: string,
+    apply: (stored: StoredPage<R>) => void,
+  ): Promise<Outcome<null>> => {
+    requests.push(`${verb} ${root}/${id}/${path}`);
+    const answer = await queued<null>(method);
+    const lost = answer?.ok === false && answer.problem.kind === "unreachable";
+    const stored = pages.get(id);
+    if (stored !== undefined && (answer === undefined || lost)) apply(stored);
+    return answer ?? { ok: true, value: null };
+  };
+  const without = (stored: StoredPage<R>, member: string) => {
+    stored.members = stored.members.filter(({ account }) => account !== member);
+  };
+  return {
+    create: async ({ name, description, creationKey }) => {
+      requests.push(`POST ${root}`);
+      const id = made.get(creationKey) ?? `${made.size + 1}`.padStart(32, "0");
+      if (!made.has(creationKey)) {
+        made.set(creationKey, id);
+        const members = [{ account: own, role: owner }];
+        pages.set(id, { name, description, members, invitations: [] });
+      }
+      // A queued answer comes after the hub stored it, as a lost one does.
+      return queued("create") ?? viewOf(id);
+    },
+    read: (id) => read("read", `/${id}`, () => viewOf(id)),
+    list: (cursor) =>
+      read("list", "", () => {
+        const mine = [...pages.keys()].map(viewOf).flatMap((one) => (one.ok ? [one.value] : []));
+        return { ok: true, value: page(mine, cursor) };
+      }),
+    leave: (id) => change("leave", "POST", id, "leave", (stored) => without(stored, own)),
+    readReceivedInvitations: (cursor) =>
+      read("readReceivedInvitations", "/invitations", () => {
+        const received = [...pages].flatMap(([to, { name, invitations }]) =>
+          invitations
+            .filter(({ account }) => account === own)
+            .map(({ account: _, ...rest }): ReceivedInvitation<R> => ({ ...rest, to, name })),
+        );
+        return { ok: true, value: page(received, cursor) };
+      }),
+    acceptInvitation: (id, invitation) =>
+      change("acceptInvitation", "POST", id, `invitations/${invitation}/accept`, (stored) => {
+        const accepted = stored.invitations.find((item) => item.id === invitation);
+        if (accepted === undefined) return;
+        stored.members.unshift({ account: own, role: accepted.role });
+        stored.invitations = stored.invitations.filter((item) => item !== accepted);
+      }),
+    endInvitation: (id, invitation) =>
+      change("endInvitation", "DELETE", id, `invitations/${invitation}`, (stored) => {
+        stored.invitations = stored.invitations.filter((item) => item.id !== invitation);
+      }),
+    readMembers: (id, cursor) =>
+      read("readMembers", `/${id}/members`, () => ({
+        ok: true,
+        value: page(pages.get(id)?.members ?? [], cursor),
+      })),
+    readSentInvitations: (id, cursor) =>
+      read("readSentInvitations", `/${id}/invitations`, () => ({
+        ok: true,
+        value: page(pages.get(id)?.invitations ?? [], cursor),
+      })),
+    invite: (id, account, role) =>
+      change("invite", "POST", id, `invitations ${account} ${role}`, (stored) => {
+        stored.invitations.unshift({ id: `to-${account}`, account, role, invitedBy: own });
+      }),
+    setMemberRole: (id, account, role) =>
+      change("setMemberRole", "PUT", id, `members/${account} ${role}`, (stored) => {
+        stored.members = stored.members.map((member) =>
+          member.account === account ? { account, role } : member,
+        );
+      }),
+    removeMember: (id, account) =>
+      change("removeMember", "DELETE", id, `members/${account}`, (stored) =>
+        without(stored, account),
+      ),
+  };
+}

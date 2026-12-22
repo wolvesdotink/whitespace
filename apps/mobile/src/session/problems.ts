@@ -1,7 +1,7 @@
 // Turns what went wrong into something a person can read. Screens show a
 // problem through its message id and never a raw code, status or stack.
 
-import type { ApiError, OrganisationProblemCode } from "@whitespace/api-client";
+import type { ApiError, OrganisationProblemCode, ProjectProblemCode } from "@whitespace/api-client";
 import type { MessageId } from "@whitespace/i18n";
 import { Platform } from "react-native";
 import type { PhotoFault } from "../compose/refusals";
@@ -71,36 +71,56 @@ const REPORT_FIELDS: Readonly<Record<string, ReportField>> = {
 };
 
 /**
- * The refusals of the organisations module the app has words for, by the
- * hub's code, and two the app finds itself: a handle no one has, and a
- * member who is gone by the time their role changes.
+ * The refusals about members and invitations the app has words for, by the
+ * code the organisations and the projects module share, and two the app
+ * finds itself: a handle no one has, and a member who is gone by the time
+ * their role changes.
  */
-const ORGANISATION_MESSAGES = {
+const MEMBER_MESSAGES = {
   name_too_short: "profileForm.error.nameEmpty",
   name_too_long: "profileForm.error.nameTooLong",
   name_bad_characters: "profileForm.error.nameCharacters",
   description_too_long: "organisations.error.descriptionTooLong",
   description_bad_characters: "organisations.error.descriptionCharacters",
   too_many_line_breaks: "organisations.error.descriptionLineBreaks",
-  organisation_limit_reached: "organisations.error.limit",
-  not_found: "organisations.error.gone",
   forbidden: "organisations.error.role",
   invalid_role: "organisations.error.role",
   cannot_invite_account: "organisations.error.cannotInvite",
   already_a_member: "organisations.error.alreadyMember",
   invitation_limit_reached: "organisations.error.invitationLimit",
   invitation_not_found: "organisations.error.invitationGone",
-  last_owner: "organisations.error.lastOwner",
   unknown_handle: "organisations.error.unknownHandle",
   member_not_found: "organisations.error.memberGone",
 } as const satisfies Partial<
-  Record<OrganisationProblemCode | "unknown_handle" | "member_not_found", MessageId>
+  Record<
+    (OrganisationProblemCode & ProjectProblemCode) | "unknown_handle" | "member_not_found",
+    MessageId
+  >
 >;
+/** The refusals of each module, with the words that name what it is about. */
+const PAGE_MESSAGES = {
+  organisation: {
+    ...MEMBER_MESSAGES,
+    organisation_limit_reached: "organisations.error.limit",
+    not_found: "organisations.error.gone",
+    last_owner: "organisations.error.lastOwner",
+  } as const satisfies Partial<
+    Record<OrganisationProblemCode | keyof typeof MEMBER_MESSAGES, MessageId>
+  >,
+};
 
-export type OrganisationRefusal = keyof typeof ORGANISATION_MESSAGES;
+/** What a page with members is. */
+export type PageKind = keyof typeof PAGE_MESSAGES;
+/** A refusal both modules have. */
+export type MemberRefusal = keyof typeof MEMBER_MESSAGES;
+export type OrganisationRefusal = keyof typeof PAGE_MESSAGES.organisation;
 
-function isOrganisationRefusal(code: string): code is OrganisationRefusal {
-  return Object.hasOwn(ORGANISATION_MESSAGES, code);
+const has = <M extends object>(messages: M, code: PropertyKey): code is keyof M =>
+  Object.hasOwn(messages, code);
+
+/** The hub's code of a refusal about an organisation, otherwise null. */
+export function pageRefusal(problem: Problem): OrganisationRefusal | null {
+  return problem.kind === "organisation" ? problem.code : null;
 }
 
 export type Problem =
@@ -355,7 +375,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
         const field = data.pointer === null ? undefined : REPORT_FIELDS[data.pointer];
         if (field !== undefined) return { kind: "report_field", field };
       }
-      if (context === "organisation" && isOrganisationRefusal(code)) {
+      if (context === "organisation" && has(PAGE_MESSAGES.organisation, code)) {
         return { kind: "organisation", code };
       }
       if (
@@ -573,7 +593,7 @@ export function messageOf(problem: Problem): {
     case "footprint_unreadable":
       return { id: Platform.OS === "web" ? "footprint.unreadableWeb" : "footprint.unreadableApp" };
     case "organisation":
-      return { id: ORGANISATION_MESSAGES[problem.code] };
+      return { id: PAGE_MESSAGES.organisation[problem.code] };
     case "storage":
       return { id: "problem.storage" };
     case "unexpected":

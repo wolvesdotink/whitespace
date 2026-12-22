@@ -164,7 +164,7 @@ export function storesFor(api: AccountApi): AccountStores {
     notifications: new PagedList((cursor) =>
       readNotificationsPage(api, cursor, (id) => newNotifications.shown(id)),
     ),
-    organisations: new PagedList((cursor) => api.readOrganisations(cursor)),
+    organisations: new PagedList((cursor) => api.organisations.list(cursor)),
     newNotifications,
   };
   stores.set(api, made);

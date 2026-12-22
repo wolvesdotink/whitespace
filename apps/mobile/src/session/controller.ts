@@ -412,7 +412,8 @@ export type Outcome<T> =
 export type StoryRowAccount = { readonly account: string; readonly newestStoryId: string };
 
 /** What a signed-in screen can ask the hub, as this account. */
-export interface AccountApi extends OrganisationsApi {
+export interface AccountApi {
+  readonly organisations: OrganisationsApi;
   /** The account id, 32 lowercase hex digits. */
   readonly account: string;
   /** The account's profile, or `null` if it has none yet. */
@@ -1763,7 +1764,7 @@ export class SessionController {
     const verifyOthers = (page: PostPage, list: string | null) =>
       this.#verifyOthers(env, crypto, hub, page, { own: account, list }, live, stored, lookupOf);
     const api: AccountApi = {
-      ...organisationsApi(hub),
+      organisations: organisationsApi(hub),
       account,
       readProfile: async () => {
         const answer = await hub.get("/profiles/me");

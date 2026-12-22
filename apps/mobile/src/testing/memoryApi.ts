@@ -50,14 +50,15 @@ import {
 } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { type KeyValue, storedOpened } from "../stories/opened";
-import { memoryOrganisations, type StoredOrganisation } from "./memoryOrganisations";
+import { memoryOrganisations, type PagesMethod, type StoredOrganisation } from "./memoryPages";
 import { memoryStorage } from "./memoryStorage";
 
 export const OWN = "a".repeat(32);
 
 type Method = Exclude<
-  keyof AccountApi,
+  keyof AccountApi | PagesMethod,
   | "account"
+  | "organisations"
   | "photos"
   | "preparePost"
   | "publishPost"
@@ -372,7 +373,7 @@ export function memoryApi(
   };
 
   const api: AccountApi = {
-    ...memoryOrganisations(OWN, state.organisations, { requests, queued, page }),
+    organisations: memoryOrganisations(state.organisations, { own: OWN, requests, queued, page }),
     account: OWN,
     readProfile: async () =>
       (await queued<OwnProfile | null>("readProfile")) ?? { ok: true, value: null },
