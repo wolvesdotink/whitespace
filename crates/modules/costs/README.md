@@ -370,8 +370,8 @@ Every test runs on a manual or a fixed clock, or on Tokio's paused clock, with t
 - The commission rate and its calculation, the reserve, and founder funding (the plan's "Commission at cost").
 - Revenue from commissions, support given to the platform, and the difference, which need the payments module.
 - The share of media served from self-hosted nodes: no node reports to the hub.
-- "Your footprint", with an estimated cost per account, and prices and bills of any kind.
-- On the app's cost page (`apps/mobile`, `/platform-costs`): an account's own footprint, the commission rate, revenue and support, a chart over time and a download of the numbers.
+- On the app's footprint screen (`apps/mobile`, `/footprint`): an estimated cost per account, a chart, what connecting a storage node would save, and usage on a node. The screen shows each day's storage and served bytes; the estimated cost needs a price per unit.
+- On the app's cost page (`apps/mobile`, `/platform-costs`): the commission rate, revenue and support, a chart over time and a download of the numbers.
 - Adapters of `CostSource` other than manual entries: cloud invoices, Stripe fees, app store fees.
 - Changing the ledger's currency, and currencies with other than two minor digits.
 - A check of the system clock before a month is closed. A system clock far ahead closes a month that has not ended, with the accounts of that moment, and the count stays: the triggers keep it, and the closing in the real month after finds it. A fix: skip the closing while the system clock and the database's `now()` differ by more than an hour.
