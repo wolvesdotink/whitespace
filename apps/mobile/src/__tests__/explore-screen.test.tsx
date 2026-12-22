@@ -1,6 +1,7 @@
 import { MESSAGES } from "@whitespace/i18n";
-import { fireEvent, screen } from "expo-router/testing-library";
+import { act, fireEvent, screen } from "expo-router/testing-library";
 import { ExploreScreen } from "../explore/ExploreScreen";
+import { storesFor } from "../state/accountStores";
 import { memoryApi, profileOf, textPost, type World } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
@@ -58,6 +59,33 @@ describe("explore sample", () => {
     // Retry loads the real data.
     await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
     await screen.findByText("Post by Bob");
+  });
+
+  it("leaves out blocked accounts, past a page of only them, and one blocked while it shows", async () => {
+    const D = "d".repeat(32);
+    const posts = new Map(world().posts).set(D, [
+      textPost(`01${"d".repeat(64)}`, D, "Post by Dee", 1_700_000_000),
+    ]);
+    const memory = await renderExplore({ ...world(), posts, blocked: [C] }, 1);
+    expect(await screen.findByText("Post by Ada")).toBeOnTheScreen();
+    expect(screen.queryByText("Post by Bob")).toBeNull();
+    await act(async () => {
+      await storesFor(memory.api).blockStore.change(B, true);
+    });
+    expect(await screen.findByText("Post by Dee")).toBeOnTheScreen();
+    expect(screen.queryByText("Post by Ada")).toBeNull();
+  });
+
+  it("shows no post while the blocked accounts are not known, and a retry reads them", async () => {
+    const memory = memoryApi({ ...world(), blocked: [C] });
+    memory.queue("readBlocks", { ok: false, problem: { kind: "unreachable" } });
+    currentApi = memory;
+    await renderScreens(memory.api, { index: Explore }, "/");
+    expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+    expect(screen.queryByText(/Post by/)).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
+    expect(await screen.findByText("Post by Ada")).toBeOnTheScreen();
+    expect(screen.queryByText("Post by Bob")).toBeNull();
   });
 
   it("deduplicates when a later page repeats a post id", async () => {

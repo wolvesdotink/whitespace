@@ -288,7 +288,7 @@ fn input_of(envelope: &[u8]) -> Result<ReviewInput, Failure> {
 /// # Errors
 ///
 /// If the database fails, or the app state lacks the key directory, the
-/// published posts or the account standing.
+/// published posts, the account standing or the block check.
 pub async fn review_round(state: &AppState) -> Result<Round, RoundError> {
     if state.comment_reviewer().is_none() {
         return Ok(Round::default());
@@ -303,12 +303,15 @@ pub async fn review_round(state: &AppState) -> Result<Round, RoundError> {
     let standing = state
         .account_standing()
         .ok_or(Failure::Internal("the app has no account standing"))?;
+    let blocks = state
+        .block_check()
+        .ok_or(Failure::Internal("the app has no block check"))?;
     let now = store::clock(pool, directory).await?;
     let lease = UnixTime::from_secs(now.as_secs().saturating_add(LEASE));
     let mut round = Round::default();
     let mut asked = Vec::new();
     for due in store::claim(pool, now, lease, ROUND_SIZE, CANDIDATES).await? {
-        if store::may_publish(pool, posts, standing, &due.account, &due.post_id).await? {
+        if store::may_publish(pool, posts, standing, blocks, &due.account, &due.post_id).await? {
             asked.push(due);
         } else {
             let until = UnixTime::from_secs(now.as_secs().saturating_add(MAX_REVIEW_DELAY));
@@ -327,7 +330,7 @@ pub async fn review_round(state: &AppState) -> Result<Round, RoundError> {
             failed.push(due);
             continue;
         };
-        match store::apply(pool, directory, posts, standing, due, verdict).await? {
+        match store::apply(pool, directory, posts, standing, blocks, due, verdict).await? {
             Applied::Decided => round.decided = round.decided.saturating_add(1),
             Applied::Gone | Applied::Deferred => {
                 round.unchanged = round.unchanged.saturating_add(1);

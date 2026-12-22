@@ -45,6 +45,7 @@ function keepsComment(problem: Problem): boolean {
     case "device_not_accepted":
     case "not_replaceable":
     case "comments_closed":
+    case "comment_not_allowed":
     case "comment_deleted":
       return false;
     default:
