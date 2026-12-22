@@ -125,7 +125,10 @@
 //! 2. the shared lock on each key's row in the identity module, through
 //!    [`KeyRecords::lock_recorded_device`], in ascending order of key id,
 //!    each held until the commit. The recording of a revocation takes the
-//!    same row exclusively before it reads the hub clock for R;
+//!    same row exclusively before it reads the hub clock for R, and so
+//!    does a root key change for every key it ends. Then, without a lock,
+//!    it reads the root key and the root key changes of each account, and
+//!    drops the keys the changes leave out, whatever is stored for them;
 //! 3. no lock: it reads the stored answers, keyed by key id, and peeks at
 //!    the hub clock with [`KeyDirectory::peek_hub_clock`], which takes no
 //!    lock and waits for none;
@@ -133,10 +136,9 @@
 //!    [`SIGN_CHUNK`] such keys, transaction-scoped advisory locks of class
 //!    [`STANDING_LOCK_CLASS`], in ascending order of the lock's key. Then
 //!    it reads the stored answers and peeks at the clock again, since
-//!    another lookup may have signed while it waited, reads the root key
-//!    of each account it signs for, which takes no lock, to check the
-//!    records as a verifier would ([`check_evidence`]), and signs what is
-//!    still stale, holding no clock lock;
+//!    another lookup may have signed while it waited, and signs what is
+//!    still stale, holding no clock lock, after it checked the records as
+//!    a verifier would ([`sign_standing`]);
 //! 5. the hub clock row, through [`KeyDirectory::hub_clock_at_least`],
 //!    which locks the row until the commit when it moves the stored clock
 //!    forward;
@@ -158,11 +160,11 @@
 //! [`ROOT_LOCK_CLASS`]), the clock row and its row, in that order. A
 //! provider entry takes the same but the account row, with the signing
 //! lock of its provider (class [`PROVIDER_LOCK_CLASS`]). Each gives its
-//! permit back after a signing transaction commits. Version 1 has no
-//! operation that changes a recorded root key, but an account deletion
-//! removes it: the account row lock makes the deletion wait until a
-//! statement about the account is stored, so the deletion's handler
-//! removes it ([`erase`]). The provider settings are the process's own.
+//! permit back after a signing transaction commits. A root key change
+//! replaces the root key and an account deletion removes it. The account
+//! row lock makes both wait until a statement about the account is stored,
+//! so the deletion's handler removes it ([`erase`]). The provider settings
+//! are the process's own.
 //!
 //! The activation at start takes the configuration row exclusively, then
 //! the rows of `hub_key_certificates` it inserts, then the clock row
@@ -278,10 +280,10 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 use ws_core::{KeyDirectory, KeyRecords, RecordedDevice};
 use ws_crypto::{ContentHash, VerifyingKey};
 use ws_protocol::directory::{
-    HubKeyRole, KeyStanding, ProviderEntry, Revocation, RootKeyStatement,
+    HubKeyRole, KeyStanding, ProviderEntry, Revocation, RootKeyChain, RootKeyPins, RootKeyStatement,
 };
-use ws_protocol::identity::{SignedDeviceCertificate, SignedDeviceRevocation, SignedSignOut};
-use ws_protocol::{AccountId, KeyId, ProviderId, StructureType, UnixTime};
+use ws_protocol::identity::{Audience, SignedDeviceCertificate};
+use ws_protocol::{AccountId, KeyId, ProviderId, UnixTime};
 
 use crate::env::Env;
 use crate::error::Failure;
@@ -631,61 +633,47 @@ async fn stored_standings(
         .collect()
 }
 
-/// The revocation envelope as the protocol's type: a device revocation or
-/// a sign-out, by its structure type.
-fn revocation(envelope: &[u8]) -> Result<Revocation, Failure> {
-    let wrong = |_| Failure::Internal("a recorded revocation that does not parse");
-    let layout = SignedSignOut::from_bytes(envelope).map_err(wrong)?;
-    match layout.structure_type_code() {
-        c if c == StructureType::DeviceRevocation.code() => Ok(Revocation::Device(
-            SignedDeviceRevocation::from_bytes(envelope).map_err(wrong)?,
-        )),
-        c if c == StructureType::SignOut.code() => Ok(Revocation::SignOut(layout)),
-        _ => Err(Failure::Internal(
-            "a recorded revocation of another structure type",
-        )),
-    }
-}
-
-/// Checks the evidence of `device` as a verifier checks it in a key
-/// standing (steps 7 and 8 of section 11.3 of the directory protocol):
-/// the certificate verifies with the account's `root` key and is issued no
-/// more than the clock skew after the hub recorded it, and a revocation or
-/// sign-out verifies and is signed no more than the skew after R.
-///
-/// Before signing a fresh standing, the hub verifies the stored
-/// certificate and any revocation or sign-out at their recording times. If
-/// that check fails, the lookup returns 500 and logs the evidence failure
-/// without returning a signed answer. The identity module checks those
-/// times when it records new evidence, but a record from before that check
-/// can still fail here. Its recorded times are kept as they are.
-fn check_evidence(device: &RecordedDevice, root: &VerifyingKey) -> Result<(), Failure> {
-    let certificate = SignedDeviceCertificate::from_bytes(&device.certificate)
-        .and_then(|signed| signed.verify(root, &device.account, device.certified_at))
-        .map_err(|_| {
-            Failure::Internal(
-                "a recorded device certificate does not verify at the time the hub recorded it",
-            )
-        })?;
-    if let Some(recorded) = &device.revocation {
-        let at = recorded.revoked_at;
-        let checked = match revocation(&recorded.envelope)? {
-            Revocation::Device(signed) => signed.verify(root, &device.account, at).map(|_| ()),
-            Revocation::SignOut(signed) => signed
-                .verify(certificate.contents().device_key(), &device.account, at)
-                .map(|_| ()),
-            // `revocation` gives none: the identity module records no root
-            // key change.
-            Revocation::RootKeyChange(_) => Err(ws_protocol::Error::WrongStructureType),
-        };
-        checked.map_err(|_| Failure::Internal("a recorded revocation does not verify at its R"))?;
-    }
-    Ok(())
+/// The recorded root key of `account` with its root key changes, verified
+/// at the time the hub recorded the last one.
+async fn root_key_chain(
+    conn: &mut PgConnection,
+    cx: &Context<'_>,
+    account: &AccountId,
+) -> Result<RootKeyChain, Failure> {
+    let recorded = cx
+        .records
+        .root_key(conn, account)
+        .await?
+        .ok_or(Failure::Internal(
+            "a device key of an account without a root key",
+        ))?;
+    let root_key = VerifyingKey::from_bytes(&recorded.root_key)
+        .map_err(|_| Failure::Internal("a recorded root key that does not parse"))?;
+    let changes: Vec<&[u8]> = recorded.changes.iter().map(Vec::as_slice).collect();
+    let audience = Audience::of(cx.keys.root_key());
+    RootKeyChain::verify(
+        account,
+        &root_key,
+        &changes,
+        &audience,
+        recorded.recorded_at,
+    )
+    .map_err(|_| Failure::Internal("recorded root key changes that do not verify"))
 }
 
 /// Signs the key standing answer of `device` at `at`.
+///
+/// Before it signs, it checks the evidence as a verifier with the root keys
+/// `pins` checks it (steps 6 to 8 of section 11.3 of the directory
+/// protocol), which includes that the certificate is issued, and the
+/// revocation signed, no more than the clock skew after the hub recorded
+/// it. If that fails, the lookup returns 500 and logs the evidence failure
+/// without returning a signed answer. The identity module checks those
+/// times when it records new evidence, but a record from before that check
+/// can still fail here. Its recorded times are kept as they are.
 fn sign_standing(
     device: &RecordedDevice,
+    pins: &RootKeyPins,
     at: UnixTime,
     signer: &DirectoryKey,
 ) -> Result<Answer, Failure> {
@@ -694,17 +682,25 @@ fn sign_standing(
     let revoked = device
         .revocation
         .as_ref()
-        .map(|r| Ok::<_, Failure>((r.revoked_at, revocation(&r.envelope)?)))
-        .transpose()?;
-    let envelope = KeyStanding::new(
+        .map(|r| Ok((r.revoked_at, Revocation::from_bytes(&r.envelope)?)))
+        .transpose()
+        .map_err(|_: ws_protocol::Error| {
+            Failure::Internal("a recorded revocation that does not parse")
+        })?;
+    let standing = KeyStanding::new(
         device.account,
         at,
         device.certified_at,
         certificate,
         revoked,
     )
-    .and_then(|standing| standing.sign(signer.signing_key()))
-    .map_err(|_| Failure::Internal("signing a key standing answer failed"))?;
+    .map_err(|_| Failure::Internal("recorded times of a device key that are out of order"))?;
+    standing.check_evidence(pins, at).map_err(|_| {
+        Failure::Internal("a recorded certificate or revocation that no verifier accepts")
+    })?;
+    let envelope = standing
+        .sign(signer.signing_key())
+        .map_err(|_| Failure::Internal("signing a key standing answer failed"))?;
     Ok(Answer {
         envelope: envelope.as_bytes().to_vec(),
         answered_at: at,
@@ -774,7 +770,9 @@ enum Attempt {
 
 /// The key standing answers of `keys`, in ascending order of key id, by
 /// the steps of the module docs. A key the identity module has no record
-/// of gets no answer. `None` for an account that does not exist.
+/// of gets no answer, nor does one that the account's root key changes
+/// leave out ([`RootKeyChain::leaves_out`]). `None` for an account that
+/// does not exist.
 ///
 /// Every signature counts against [`Limits::max_signed`], also one that
 /// a later check discards, and no transaction signs more than is left.
@@ -849,6 +847,23 @@ async fn standings_attempt(
         }
     }
     hook!(cx.env, StandingsLocked);
+    // The root keys, after every lock: a root key change that ends one of
+    // the keys shows here, or waits for this transaction.
+    let mut pins = RootKeyPins::new();
+    for (device, _) in recorded.values() {
+        if pins.root_key(&device.account).is_none() {
+            let chain = root_key_chain(&mut tx, cx, &device.account).await?;
+            pins.insert_chain(device.account, chain)
+                .map_err(|_| Failure::Internal("two root keys of an account"))?;
+        }
+    }
+    recorded.retain(|id, (device, _)| {
+        let certifier = SignedDeviceCertificate::from_bytes(&device.certificate)
+            .map(|certificate| certificate.signer_key_id());
+        // One that does not parse is refused when it is signed for.
+        let chain = pins.chain(&device.account);
+        !chain.is_some_and(|chain| certifier.is_ok_and(|by| chain.leaves_out(id, &by)))
+    });
     if recorded.is_empty() {
         // Nothing to answer, and nothing to sign: no signing check.
         let now = cx.clock.hub_clock(&mut tx).await?;
@@ -905,24 +920,9 @@ async fn standings_attempt(
         if !to_sign.is_empty() {
             hook!(cx.env, StandingsSigning);
         }
-        let mut roots: BTreeMap<AccountId, VerifyingKey> = BTreeMap::new();
         for id in to_sign {
             let (device, _) = &recorded[&id];
-            let root = match roots.get(&device.account) {
-                Some(root) => root.clone(),
-                None => {
-                    let recorded = cx.records.root_key(&mut tx, &device.account).await?.ok_or(
-                        Failure::Internal("a device key of an account without a root key"),
-                    )?;
-                    let root = VerifyingKey::from_bytes(&recorded.root_key).map_err(|_| {
-                        Failure::Internal("a recorded root key that does not parse")
-                    })?;
-                    roots.insert(device.account, root.clone());
-                    root
-                }
-            };
-            check_evidence(device, &root)?;
-            signed.push((id, sign_standing(device, now, cx.signer)?));
+            signed.push((id, sign_standing(device, &pins, now, cx.signer)?));
             hook!(cx.env, StandingSigned);
         }
     }
@@ -1054,11 +1054,12 @@ async fn stored_provider(
 
 // Root key statements.
 
-/// The root key statement of `account`, or `None` if it does not exist.
+/// The root key statement of `account` and its root key changes, oldest
+/// first, all of one moment, or `None` if it does not exist.
 pub(crate) async fn root_key_statement(
     cx: &Context<'_>,
     account: &AccountId,
-) -> Result<Option<Served<Answer>>, Failure> {
+) -> Result<Option<(Served<Answer>, Vec<Vec<u8>>)>, Failure> {
     let signer = cx.signer.key_id();
     let mut permit = None;
     for _ in 0..MAX_ATTEMPTS {
@@ -1152,11 +1153,12 @@ pub(crate) async fn root_key_statement(
             let (_, _, _, answer) =
                 stored.ok_or(Failure::Internal("no root key statement to serve"))?;
             let cache_seconds = cx.cache_seconds([&answer], at);
-            return Ok(Some(Served {
+            let served = Served {
                 answers: answer,
                 now: at,
                 cache_seconds,
-            }));
+            };
+            return Ok(Some((served, recorded.changes)));
         }
         // Stale at the final reading: the next transaction signs, with
         // the lock this one did not hold, or again after a long signing.

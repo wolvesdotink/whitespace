@@ -1528,7 +1528,7 @@
             }
           },
           "500": {
-            "description": "Internal error. The hub also answers 500 when a recorded device certificate, revocation or sign-out of a key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure.",
+            "description": "Internal error. The hub also answers 500 when a recorded device certificate, revocation, sign-out or root key change of a key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1567,7 +1567,7 @@
           "directory"
         ],
         "summary": "The root key statement of an account.",
-        "description": "The hub directory key states which root key the hub recorded for the\naccount, and when (section 8 of docs/protocol/directory.md). A\nverifier pins it on first use and refuses a later statement that names\nanother key. Signed and cached as the key standing answers are.",
+        "description": "The hub directory key states which root key the hub recorded for the\naccount, and when (section 8 of docs/protocol/directory.md). A\nverifier pins it on first use and refuses a later statement that names\nanother key, unless `changes` lead there from the pinned one (section\n8.6). The statement and the changes are of one moment. The hub signs\nnothing about the changes: the account's root keys signed them. Signed\nand cached as the key standing answers are.",
         "operationId": "root_key",
         "parameters": [
           {
@@ -1777,7 +1777,7 @@
           "directory"
         ],
         "summary": "The key standing answer of one device key.",
-        "description": "The hub directory key states that the device key acts for an account,\nwith its certificate exactly as the hub recorded it and, if the hub\nrecorded a revocation or sign-out, that envelope with R, the first time\nthe hub recorded one (section 7 of docs/protocol/directory.md). The\nhub serves a stored answer younger than 21600 seconds whose facts match\nthe current records, and signs a new one otherwise. A lookup whose\nshared lock is granted after a revocation commits sees that revocation.\nThe oldest answer and the remaining signing window determine `max-age`\nat the final clock reading. A key the\nhub has no record of gets 404 and no signed answer: a verifier treats\nthat as no answer (section 7.1).",
+        "description": "The hub directory key states that the device key acts for an account,\nwith its certificate exactly as the hub recorded it and, if a\nrevocation, a sign-out or a root key change ended the key, that envelope\nwith R, the first time the hub recorded one (section 7 of\ndocs/protocol/directory.md). The hub serves a stored answer younger\nthan 21600 seconds whose facts match the current records, and signs a\nnew one otherwise. A lookup whose shared lock is granted after a\nrevocation commits sees that revocation. The oldest answer and the\nremaining signing window determine `max-age` at the final clock\nreading. A key the hub has no record of gets 404 and no signed answer,\nand so does one that a root key change of its account left out\n(section 13), also if it was revoked before: a verifier treats that as\nno answer (section 7.1).",
         "operationId": "key_standing",
         "parameters": [
           {
@@ -1812,7 +1812,7 @@
             }
           },
           "404": {
-            "description": "`unknown_key`: the hub has no record of the key.",
+            "description": "`unknown_key`: the hub has no record of the key, or a root key change of its account left it out.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1832,7 +1832,7 @@
             }
           },
           "500": {
-            "description": "Internal error. The hub also answers 500 when a recorded device certificate, revocation or sign-out of a key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure.",
+            "description": "Internal error. The hub also answers 500 when a recorded device certificate, revocation, sign-out or root key change of a key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16553,7 +16553,7 @@
             "items": {
               "type": "string"
             },
-            "description": "One key standing envelope (structure type 49) for each device key\nthe hub recorded for the account, revoked ones included, in\nascending order of key id, in base64url without padding."
+            "description": "One key standing envelope (structure type 49) for each device key\nthe hub recorded for the account, revoked ones included, in\nascending order of key id, in base64url without padding. A key that\nthe root key changes of the account leave out has none."
           }
         }
       },
@@ -19550,9 +19550,17 @@
         "type": "object",
         "description": "The root key statement of an account.",
         "required": [
-          "statement"
+          "statement",
+          "changes"
         ],
         "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every root key change the hub recorded for the account, oldest\nfirst: the envelopes (structure type 20 of docs/protocol/identity.md)\nexactly as received, in base64url without padding. The last one leads\nto the root key of `statement`. Empty if the root key never changed."
+          },
           "statement": {
             "type": "string",
             "description": "The root key statement envelope (structure type 50), signed by the\nhub directory key, in base64url without padding."

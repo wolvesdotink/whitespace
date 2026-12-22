@@ -203,7 +203,7 @@ export function fakeHub(
         const statement = rootKeys.get(pathname.split("/")[3] ?? "");
         return statement === undefined
           ? answer(404, problem(404, "unknown_account").body)
-          : answer(200, { statement });
+          : answer(200, { statement, changes: [] });
       }
       // No post has comments, unless a test queues a page.
       case "GET /comments/by-post/{post_id}":

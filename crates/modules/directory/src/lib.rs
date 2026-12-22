@@ -41,7 +41,7 @@
 //! | `GET /directory/hub-root-key` | the hub root key, which signs them |
 //! | `GET /directory/key-standings/{key_id}` | the key standing answer of a device key |
 //! | `GET /directory/accounts/{account}/key-standings` | the answers of every device key of an account |
-//! | `GET /directory/accounts/{account}/root-key` | the root key statement of an account |
+//! | `GET /directory/accounts/{account}/root-key` | the root key statement of an account and its root key changes |
 //! | `GET /directory/providers/{provider_id}` | the provider entry of a provider |
 //!
 //! No route is signed: answers are not secret (section 4), and storage
