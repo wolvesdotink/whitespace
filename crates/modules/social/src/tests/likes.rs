@@ -254,21 +254,34 @@ async fn the_removal_is_done_for_a_post_nobody_liked_and_for_a_second_delivery(p
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_like_that_waits_for_a_block_is_refused(pool: PgPool) {
+async fn a_like_never_outlives_a_block_made_at_the_same_moment(pool: PgPool) {
     let (site, gates, quills) = setup(pool).await;
     let (quill, moss) = (account(QUILL), account(MOSS));
-    // Both have their rows, so the like waits for the lock and not for an insert.
-    site.follow(moss, quill).await;
+    let block = || {
+        let site = site.clone();
+        tokio::spawn(async move { site.block(quill, moss).await })
+    };
+    // The block is first: the like waits for it and is refused.
     let gate = gates.arm(Point::ChangeRecorded);
-    let blocker = site.clone();
-    let block = tokio::spawn(async move { blocker.block(quill, moss).await });
+    let blocked = block();
     gate.reached().await;
     let like = spawn_like(&site, moss, quills, true);
     site.wait_for_lock_waiters(1).await;
     gate.release();
-    join(block).await.assert_status(StatusCode::CREATED);
+    join(blocked).await.assert_status(StatusCode::CREATED);
     join(like)
         .await
         .assert_refused(StatusCode::CONFLICT, "like_not_allowed");
-    assert_eq!(site.like_rows(quills).await, (0, 0));
+
+    // The like is first: the block waits for it and removes it.
+    site.unblock(quill, moss).await;
+    let gate = gates.arm(Point::ChangeRecorded);
+    let like = spawn_like(&site, moss, quills, true);
+    gate.reached().await;
+    let blocked = block();
+    site.wait_for_lock_waiters(1).await;
+    gate.release();
+    join(like).await.assert_status(StatusCode::OK);
+    join(blocked).await.assert_status(StatusCode::CREATED);
+    assert_eq!(site.like_rows(quills).await, (0, 1));
 }
