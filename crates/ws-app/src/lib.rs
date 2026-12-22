@@ -60,6 +60,7 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
     registry.register(ws_organisations::Organisations::new())?;
     registry.register(ws_projects::Projects::new())?;
     registry.register(ws_messaging::Messaging::new())?;
+    registry.register(ws_payments::Payments::new())?;
 
     Ok(registry)
 }

@@ -50,6 +50,7 @@ import {
 } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { type KeyValue, storedOpened } from "../stories/opened";
+import { memoryOrganisations, type StoredOrganisation } from "./memoryOrganisations";
 import { memoryStorage } from "./memoryStorage";
 
 export const OWN = "a".repeat(32);
@@ -174,6 +175,8 @@ export type World = {
   reports: OwnReport[];
   /** The own account's notifications, newest first. */
   notifications: Notification[];
+  /** Every organisation on the hub, by id; the own account sees those it is a member of. */
+  organisations: Map<string, StoredOrganisation>;
 };
 
 export function profileOf(
@@ -274,6 +277,7 @@ export function memoryApi(
     withheldComments: world.withheldComments ?? new Map(),
     reports: world.reports ?? [],
     notifications: world.notifications ?? [],
+    organisations: world.organisations ?? new Map(),
   };
   /** The id of every comment the hub received, retries included, in order. */
   const sentComments: string[] = [];
@@ -368,6 +372,7 @@ export function memoryApi(
   };
 
   const api: AccountApi = {
+    ...memoryOrganisations(OWN, state.organisations, { requests, queued, page }),
     account: OWN,
     readProfile: async () =>
       (await queued<OwnProfile | null>("readProfile")) ?? { ok: true, value: null },

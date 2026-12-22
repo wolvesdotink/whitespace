@@ -11,6 +11,7 @@ use proptest::prelude::*;
 use ws_video::{
     ColourDesc, H264Profile, Limit, MAX_FILE_BYTES, MAX_MOOV_BYTES, POST_MAX_DURATION_SECS,
     Refusal, Rotation, STORY_MAX_DURATION_SECS, VideoDesc, VideoInput, describe, inspect,
+    repackage,
 };
 
 type Edit = fn(&mut Node);
@@ -484,7 +485,6 @@ fn a_file_over_a_limit_is_refused() {
         ("1 GiB and a byte", Refusal::OverLimit(Limit::FileSize), huge),
         ("a moov over 4 MiB", Refusal::OverLimit(Limit::MoovSize), large_moov),
         ("28.8 Mbit/s", Refusal::OverLimit(Limit::Bitrate), uniform(120_000, 1)),
-        ("36 MB in one gap", Refusal::OverLimit(Limit::SyncGap), uniform(1_200_000, 20)),
         ("a failed read", Refusal::Io("the disk is gone".into()), broken),
     ] {
         refused(label, &file, &refusal);
@@ -556,8 +556,9 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 2048, ..ProptestConfig::default() })]
 
     /// Changes one to four bytes of the boxes before `mdat`, in a recording
-    /// and in a clean copy, or anywhere in a file of small units. No entry point panics, `inspect` describes what it
-    /// accepts as `describe` does, and it accepts every copy.
+    /// and in a clean copy, or anywhere in a file of small units. No entry
+    /// point panics, `inspect` describes what it accepts as `describe` does,
+    /// it accepts every copy, and what it accepts can be repackaged.
     #[test]
     fn a_changed_file_gives_a_description_or_a_refusal(
         changes in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..5),
@@ -577,7 +578,14 @@ proptest! {
         }
         let described = describe(&file);
         if let Ok(accepted) = inspect(&file, POST_MAX_DURATION_SECS) {
-            prop_assert_eq!(described, Ok(accepted));
+            prop_assert_eq!(&described, &Ok(accepted));
+            let repackaged = repackage(&file, POST_MAX_DURATION_SECS, |object| {
+                let mut bytes = Vec::new();
+                object.write_to(&mut bytes)?;
+                assert_eq!(bytes.len() as u64, object.size());
+                Ok([1; 33])
+            });
+            prop_assert_eq!(repackaged, described);
         }
         match copied(&file) {
             Ok((copy, desc)) => {

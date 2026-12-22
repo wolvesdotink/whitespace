@@ -28,7 +28,7 @@ A module that needs another module's records takes a trait from this crate, impl
 
 ## Payment traits
 
-Three traits for money, from steps 1 to 3 of `docs/decisions/0006-money.md`. No module uses them yet.
+Three traits for money, from steps 1 to 3 of `docs/decisions/0006-money.md`. The payments module uses `CommissionRate` and the objects of `PaymentProvider`; nothing calls a provider yet.
 
 ### PaymentProvider
 

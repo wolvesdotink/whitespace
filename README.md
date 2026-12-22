@@ -32,7 +32,7 @@ crates/       Rust library crates
   ws-mls      MLS with the pure post-quantum suite through OpenMLS: signer, leaf and commit checks
   ws-protocol Storage, identity, posts, comments and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, comments, directory answers
   ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints and previews
-  ws-video    Reads untrusted MP4 and QuickTime files for the hub and writes their clean copy: box structure, codec checks and limits
+  ws-video    Reads untrusted MP4 and QuickTime files for the hub, writes their clean copy and repackages it for streaming: box structure, codec checks and limits
   ws-fetch    Guarded HTTPS fetcher for a storage node's address: address validation, DNS range checks, TLS, size and time limits
   ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
   modules/    Feature modules, one crate each. No module depends on another
@@ -48,6 +48,7 @@ crates/       Rust library crates
     moderation Reports of posts and comments, the cases moderators work on and their decisions
     notifications Each account's list of what was done to it or decided about it
     messaging MLS key packages: publishing, handing one out per device, counting, deleting
+    payments  The record of money: payments, an append-only ledger and the intents to transfer. No routes yet
 api/          OpenAPI documents of the hub and of ws-ops, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
