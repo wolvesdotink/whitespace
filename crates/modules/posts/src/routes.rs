@@ -1233,76 +1233,58 @@ async fn list_account_posts(
     ),
 )]
 async fn get_explore(State(state): State<AppState>, query: RawQuery) -> Result<Response, Failure> {
-    use crate::ordering::{explore_period, explore_period_remaining, explore_seed};
-
     let query = unsigned_query(&query)?;
     let [cursor, limit] = pick(query.pairs(), [b"cursor", b"limit"])?;
     let explore_cursor = decode_explore(cursor)?;
     let limit = page_limit(limit)?;
 
+    // Draw the sample for the current period if it has not been drawn
+    // yet, and get the period number.
+    let period = store::draw_explore(state.pool(), directory(&state)?, standing(&state)?).await?;
+
+    let offset = match &explore_cursor {
+        Some(ec) if ec.period == period => ec.offset,
+        _ => 0,
+    };
+
     let mut found = None;
     for _ in 0..READ_ATTEMPTS {
-        let candidates = store::explore_candidates(
+        let ep = store::explore_page(
             state.pool(),
             directory(&state)?,
             hub(&state)?,
             records(&state)?,
             standing(&state)?,
-        )
-        .await?;
-
-        let now_secs = candidates.now_secs;
-        let period = explore_period(now_secs);
-        let seed = explore_seed(now_secs);
-
-        let offset = match &explore_cursor {
-            Some(ec) if ec.period == period => ec.offset,
-            _ => 0,
-        };
-
-        let page = store::explore_page_from(
-            state.pool(),
-            records(&state)?,
-            candidates.rows,
-            seed,
+            period,
             offset,
             limit,
         )
         .await?;
 
-        let answers = directory_answers(&state, &page.served, page.following_post.as_ref()).await?;
+        let answers =
+            directory_answers(&state, &ep.page.served, ep.page.following_post.as_ref()).await?;
         if let Some(answers) = answers {
-            found = Some((page, answers, period, offset, now_secs));
+            found = Some((ep, answers));
             break;
         }
     }
-    let (page, directory, period, offset, now_secs) = found.ok_or(Failure::Busy)?;
+    let (ep, directory) = found.ok_or(Failure::Busy)?;
 
-    let next_cursor = page.following.map(|_| {
-        let next_offset = offset.saturating_add(limit);
-        encode_explore(period, next_offset)
+    let next_cursor = ep.page.following.and_then(|_| {
+        ep.last_position.map(|pos| {
+            let next_offset = u32::try_from(pos).unwrap_or(u32::MAX).saturating_add(1);
+            encode_explore(period, next_offset)
+        })
     });
 
-    let remaining = explore_period_remaining(now_secs);
-    let cache = format!("public, max-age={remaining}");
-
     let body = PostPage {
-        posts: post_views(&page.served),
+        posts: post_views(&ep.page.served),
         directory,
         next_cursor,
         rule: Rule::ExploreSample,
     };
 
-    Ok((
-        StatusCode::OK,
-        [(
-            header::CACHE_CONTROL,
-            HeaderValue::from_str(&cache)
-                .unwrap_or_else(|_| HeaderValue::from_static("public, max-age=3600")),
-        )],
-        Json(body),
-    )
-        .into_response())
+    Ok((StatusCode::OK, Json(body)).into_response())
 }
 
 /// Your following feed.

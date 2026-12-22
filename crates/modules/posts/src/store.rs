@@ -944,6 +944,10 @@ async fn delete_row(
         .bind(&post_id.to_bytes()[..])
         .execute(&mut **tx)
         .await?;
+    sqlx::query("DELETE FROM posts.explore_sample WHERE post_id = $1")
+        .bind(&post_id.to_bytes()[..])
+        .execute(&mut **tx)
+        .await?;
     let event = PostDeleted {
         post_id: post_id.to_text(),
         account: text::hex(account.as_bytes()),
@@ -1510,15 +1514,18 @@ pub(crate) async fn feed_page(
     Ok((page, mark))
 }
 
-/// The query of the explore sample: recent posts in a time window, at
-/// most [`EXPLORE_POSTS_PER_ACCOUNT`] per account (newest first), capped
-/// at [`EXPLORE_MAX_SAMPLE`]. It reads through `posts_by_published_at`.
-/// A withheld or deleted post is filtered out by the index's partial
-/// condition and the WHERE clause.
-const EXPLORE_SQL: &str = "SELECT p.post_id, p.account, p.received_at, p.published_at, p.seq,
-            p.envelope, p.signer_key_id, p.record, p.manifest_id
+/// The advisory lock class for the explore draw, "expl" in ASCII. A
+/// draw of period P takes `pg_advisory_xact_lock(EXPLORE_LOCK_CLASS, P)`
+/// so two first requests of the same period serialise.
+const EXPLORE_LOCK_CLASS: i32 = 0x6578_706c;
+
+/// The candidate query of the explore draw: light rows (post id, account,
+/// seq) from the window, at most [`EXPLORE_POSTS_PER_ACCOUNT`] per
+/// account (newest first), capped at [`EXPLORE_MAX_SAMPLE`]. It reads
+/// through `posts_by_published_at`.
+const EXPLORE_CANDIDATES_SQL: &str = "SELECT p.post_id, p.account, p.seq
      FROM (
-         SELECT q.*,
+         SELECT q.post_id, q.account, q.seq,
                 ROW_NUMBER() OVER (PARTITION BY q.account ORDER BY q.seq DESC) AS rn
          FROM posts.posts q
          WHERE q.published_at >= $1 AND NOT q.deleted AND q.withheld_by IS NULL
@@ -1527,138 +1534,294 @@ const EXPLORE_SQL: &str = "SELECT p.post_id, p.account, p.received_at, p.publish
      ORDER BY p.seq DESC
      LIMIT $3";
 
-/// The candidates of the explore sample, with the hub clock reading for
-/// the cache headers.
-pub(crate) struct ExploreCandidates {
-    pub(crate) rows: Vec<Row>,
-    pub(crate) now_secs: u64,
+/// A light candidate row for the explore draw.
+struct CandidateRow {
+    post_id: ContentId,
+    account: AccountId,
+    seq: u64,
 }
 
-/// The explore sample: all candidate posts from the window, limited per
-/// account, with standings checked. The caller shuffles them by the seed.
+/// Draws the explore sample for the current period if it has not been
+/// drawn yet, and returns the period number. The draw is serialised by
+/// an advisory lock: `INSERT ... ON CONFLICT DO NOTHING` marks the
+/// period, and the lock makes a second request wait for the first.
 ///
-/// Unlike a feed or account page this reads the whole sample in one query,
-/// because the same sample serves every caller of the period. The query
-/// uses `posts_by_published_at` to scan only the window, then a window
-/// function limits each account's contribution, then a row-count limit
-/// caps the total.
-pub(crate) async fn explore_candidates(
+/// The seed is 32 random bytes from the operating system, used once for
+/// the shuffle and dropped. It is not stored, logged or served.
+///
+/// After the draw, periods older than the one before the current are
+/// deleted.
+pub(crate) async fn draw_explore(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
-    hub: &dyn HubDirectory,
-    records: &dyn ManifestRecords,
     standing: &dyn AccountStanding,
-) -> Result<ExploreCandidates, Failure> {
-    use crate::ordering::{EXPLORE_MAX_SAMPLE, EXPLORE_POSTS_PER_ACCOUNT, EXPLORE_WINDOW_SECS};
+) -> Result<u64, Failure> {
+    use crate::ordering::{
+        EXPLORE_MAX_SAMPLE, EXPLORE_POSTS_PER_ACCOUNT, EXPLORE_WINDOW_SECS, OrderingInput,
+        PostAttributes, Rule, explore_period,
+    };
 
-    let mut tx = begin_page(pool).await?;
+    let mut tx = begin(pool).await?;
 
+    // Read the clock to determine the period.
     let now = directory.peek_hub_clock(&mut tx).await?;
     let now_secs = now.as_secs();
-    let window_start = now_secs.saturating_sub(EXPLORE_WINDOW_SECS);
+    let period = explore_period(now_secs);
+    let period_i64 = i64::try_from(period)
+        .map_err(|_| Failure::Internal("the explore period does not fit in i64"))?;
+
+    // Serialise draws of this period.
+    sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+        .bind(EXPLORE_LOCK_CLASS)
+        .bind(i32::try_from(period & 0x7FFF_FFFF).unwrap_or(0))
+        .execute(&mut *tx)
+        .await?;
+
+    // If already drawn, nothing to do.
+    let already: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM posts.explore_draws WHERE period = $1)")
+            .bind(period_i64)
+            .fetch_one(&mut *tx)
+            .await?;
+    if already {
+        tx.commit().await?;
+        return Ok(period);
+    }
+
+    let window_start =
+        (period * crate::ordering::EXPLORE_PERIOD_SECS).saturating_sub(EXPLORE_WINDOW_SECS);
     let window_start_db = text::time_to_db(window_start)?;
 
-    let selected: Vec<DbRow> = sqlx::query_as(EXPLORE_SQL)
+    // Read light candidate rows.
+    let selected: Vec<(Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(EXPLORE_CANDIDATES_SQL)
         .bind(window_start_db)
         .bind(i64::from(EXPLORE_POSTS_PER_ACCOUNT))
         .bind(i64::from(EXPLORE_MAX_SAMPLE))
         .fetch_all(&mut *tx)
         .await?;
 
-    let rows: Vec<Row> = selected.into_iter().map(row).collect::<Result<_, _>>()?;
-    let rows = servable(&mut tx, directory, hub, records, rows).await?;
+    let candidates: Vec<CandidateRow> = selected
+        .into_iter()
+        .map(|(post_id, account, seq)| {
+            Ok(CandidateRow {
+                post_id: text::post_id_from_db(&post_id)?,
+                account: text::account_from_db(&account)?,
+                seq: text::seq_from_db(seq)?,
+            })
+        })
+        .collect::<Result<_, Failure>>()?;
+
+    // Filter deleted accounts.
+    let mut accounts: Vec<AccountId> = candidates.iter().map(|r| r.account).collect();
+    accounts.sort_unstable();
+    accounts.dedup();
+    let gone = standing.deleted(&mut tx, &accounts).await?;
+    let candidates: Vec<CandidateRow> = candidates
+        .into_iter()
+        .filter(|r| !gone.contains(&r.account))
+        .collect();
+
+    // Draw 32 random bytes from the OS. The seed is used once and
+    // dropped: it is not stored, logged or served.
+    let seed: [u8; 32] =
+        ws_crypto::random_bytes().map_err(|_| Failure::Internal("the random source failed"))?;
+
+    // Order by the rule.
+    let attributes: Vec<PostAttributes> = candidates
+        .iter()
+        .map(|r| PostAttributes {
+            post_id: r.post_id,
+            account: r.account,
+            published_at: UnixTime::from_secs(0),
+            seq: r.seq,
+        })
+        .collect();
+    let ordered = Rule::ExploreSample.order(OrderingInput {
+        posts: attributes,
+        follows: None,
+        seed,
+    });
+
+    // Mark the period as drawn.
+    sqlx::query("INSERT INTO posts.explore_draws (period) VALUES ($1)")
+        .bind(period_i64)
+        .execute(&mut *tx)
+        .await?;
+
+    // Store the sample.
+    for (position, attr) in ordered.iter().enumerate() {
+        let pos = i32::try_from(position).unwrap_or(i32::MAX);
+        sqlx::query(
+            "INSERT INTO posts.explore_sample (period, position, post_id)
+             VALUES ($1, $2, $3)",
+        )
+        .bind(period_i64)
+        .bind(pos)
+        .bind(&attr.post_id.to_bytes()[..])
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    // Delete old periods (older than the one before the current).
+    let keep_since = period.saturating_sub(1);
+    let keep_since_i64 = i64::try_from(keep_since).unwrap_or(0);
+    sqlx::query("DELETE FROM posts.explore_draws WHERE period < $1")
+        .bind(keep_since_i64)
+        .execute(&mut *tx)
+        .await?;
+
+    tx.commit().await?;
+    Ok(period)
+}
+
+/// One page of the explore sample with the position of the last row,
+/// for the cursor.
+pub(crate) struct ExplorePage {
+    pub(crate) page: Page,
+    /// The position of the last row on the page, or `None` if the page
+    /// is empty.
+    pub(crate) last_position: Option<i32>,
+}
+
+/// One page of the explore sample from the stored rows. Reads positions
+/// after `offset` in the current period, joined to the posts table, with
+/// the same eligibility checks every public read applies. A post that no
+/// longer may be served is left out and the walk continues past it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one per collaborator: pool, records, page"
+)]
+pub(crate) async fn explore_page(
+    pool: &PgPool,
+    directory: &dyn KeyDirectory,
+    hub: &dyn HubDirectory,
+    records: &dyn ManifestRecords,
+    standing: &dyn AccountStanding,
+    period: u64,
+    offset: u32,
+    limit: u32,
+) -> Result<ExplorePage, Failure> {
+    let period_i64 = i64::try_from(period)
+        .map_err(|_| Failure::Internal("the explore period does not fit in i64"))?;
+    let offset_i32 = i32::try_from(offset).unwrap_or(i32::MAX);
+    let take = i64::from(limit).saturating_add(1);
+
+    let mut tx = begin_page(pool).await?;
+
+    // Read stored sample rows joined to posts. The position is included
+    // so the cursor can track it. The join skips deleted and withheld
+    // posts.
+    type ExploreRow = (
+        i32,
+        Vec<u8>,
+        Vec<u8>,
+        i64,
+        i64,
+        i64,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+    );
+    let selected: Vec<ExploreRow> = sqlx::query_as(
+        "SELECT s.position,
+                p.post_id, p.account, p.received_at, p.published_at, p.seq,
+                p.envelope, p.signer_key_id, p.record, p.manifest_id
+         FROM posts.explore_sample s
+         JOIN posts.posts p ON p.post_id = s.post_id
+            AND NOT p.deleted AND p.withheld_by IS NULL
+         WHERE s.period = $1 AND s.position >= $2
+         ORDER BY s.position
+         LIMIT $3",
+    )
+    .bind(period_i64)
+    .bind(offset_i32)
+    .bind(take)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let positions: Vec<i32> = selected.iter().map(|(pos, ..)| *pos).collect();
+    let mut rows: Vec<Row> = selected
+        .into_iter()
+        .map(
+            |(
+                _,
+                post_id,
+                account,
+                received_at,
+                published_at,
+                seq,
+                envelope,
+                signer,
+                record,
+                manifest,
+            )| {
+                row((
+                    post_id,
+                    account,
+                    received_at,
+                    published_at,
+                    seq,
+                    envelope,
+                    signer,
+                    record,
+                    manifest,
+                ))
+            },
+        )
+        .collect::<Result<_, _>>()?;
+
+    // Key standing and account standing checks, as every public read.
+    let ids_before: Vec<ContentId> = rows.iter().map(|r| r.post_id).collect();
+    rows = servable(&mut tx, directory, hub, records, rows).await?;
 
     let mut accounts: Vec<AccountId> = rows.iter().map(|r| r.account).collect();
     accounts.sort_unstable();
     accounts.dedup();
     let gone = standing.deleted(&mut tx, &accounts).await?;
-    let rows: Vec<Row> = rows
-        .into_iter()
-        .filter(|r| !gone.contains(&r.account))
-        .collect();
+    rows.retain(|r| !gone.contains(&r.account));
 
-    tx.commit().await?;
-    Ok(ExploreCandidates { rows, now_secs })
-}
-
-/// One page of the explore sample. The caller provides the full set of
-/// candidate rows (already filtered by standings) and the page parameters.
-/// The function shuffles by the seed, paginates, and assembles the served
-/// posts with their media data.
-pub(crate) async fn explore_page_from(
-    pool: &PgPool,
-    records: &dyn ManifestRecords,
-    rows: Vec<Row>,
-    seed: [u8; 32],
-    offset: u32,
-    limit: u32,
-) -> Result<Page, Failure> {
-    use crate::ordering::{PostAttributes, explore_key};
-
-    let attributes: Vec<PostAttributes> = rows
+    // Rebuild position tracking: keep only the positions of rows that survived.
+    let kept_ids: std::collections::HashSet<ContentId> = rows.iter().map(|r| r.post_id).collect();
+    let kept_positions: Vec<i32> = positions
         .iter()
-        .map(|r| PostAttributes {
-            post_id: r.post_id,
-            account: r.account,
-            published_at: r.published_at,
-            seq: r.seq,
-        })
+        .zip(ids_before.iter())
+        .filter(|(_, id)| kept_ids.contains(id))
+        .map(|(pos, _)| *pos)
         .collect();
 
-    let mut indexed: Vec<(usize, [u8; 32])> = attributes
-        .iter()
-        .enumerate()
-        .map(|(i, attr)| (i, explore_key(&seed, &attr.post_id)))
-        .collect();
-    indexed.sort_by_key(|(_, k)| *k);
-
-    let start = usize::try_from(offset).unwrap_or(usize::MAX);
-    let take = usize::try_from(limit).unwrap_or(usize::MAX);
-
-    let page_indices: Vec<usize> = indexed
-        .iter()
-        .skip(start)
-        .take(take)
-        .map(|(i, _)| *i)
-        .collect();
-
-    let following_index = indexed.get(start.saturating_add(take)).map(|(i, _)| *i);
-
-    let following = following_index.and_then(|i| rows.get(i).map(|r| r.seq));
-    let following_post = following_index.and_then(|i| {
-        rows.get(i).map(|r| Eligibility {
-            account: r.account,
-            signer_key_id: r.signer_key_id,
-            received_at: r.received_at,
-            manifest: r
-                .manifest
-                .as_ref()
-                .map(|m| (m.signer_key_id, m.received_at)),
-        })
+    // The page is the first `limit` servable rows; the extra one tells
+    // whether the sample continues.
+    let take_usize = usize::try_from(limit).unwrap_or(usize::MAX);
+    let following = rows.get(take_usize).map(|r| r.seq);
+    let following_post = rows.get(take_usize).map(|r| Eligibility {
+        account: r.account,
+        signer_key_id: r.signer_key_id,
+        received_at: r.received_at,
+        manifest: r
+            .manifest
+            .as_ref()
+            .map(|m| (m.signer_key_id, m.received_at)),
     });
+    rows.truncate(take_usize);
 
-    let mut page_rows = Vec::with_capacity(page_indices.len());
-    let mut taken = vec![false; rows.len()];
-    for &idx in &page_indices {
-        if idx < taken.len() {
-            taken[idx] = true;
-        }
-    }
-    let mut drain: Vec<Option<Row>> = rows.into_iter().map(Some).collect();
-    for &idx in &page_indices {
-        if let Some(row) = drain.get_mut(idx).and_then(|r| r.take()) {
-            page_rows.push(row);
-        }
-    }
+    // The last scanned position determines the next cursor. Use the
+    // position of the last row on the page, +1.
+    let last_position = kept_positions
+        .get(take_usize.min(kept_positions.len()).saturating_sub(1))
+        .copied();
 
-    let mut tx = begin_read(pool).await?;
+    let page_rows = rows;
     let media = media_data(&mut tx, records, &page_rows).await?;
     tx.commit().await?;
 
-    Ok(Page {
-        served: served(page_rows, &media)?,
-        following,
-        following_post,
+    Ok(ExplorePage {
+        page: Page {
+            served: served(page_rows, &media)?,
+            following,
+            following_post,
+        },
+        last_position,
     })
 }
 

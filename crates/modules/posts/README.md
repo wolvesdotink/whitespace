@@ -6,7 +6,7 @@ The crate docs (`cargo doc -p ws-posts --open`) hold the full rules. This file i
 
 ## Routes
 
-Every answer carries `Cache-Control: no-store`, so a deleted post stops being served at once, except the explore sample, which carries `Cache-Control: public, max-age=<seconds_until_period_end>` because every caller in one period sees the same posts in the same order and a deleted or withheld post is filtered at read time.
+Every answer carries `Cache-Control: no-store`, so a deleted post stops being served at once.
 
 | Route | Signed | Does | Answers |
 |---|---|---|---|
@@ -192,11 +192,11 @@ A post whose signing key was revoked at or before its receipt time reads as `pos
 
 ## Explore
 
-A random sample of recent posts, identical for every caller in the same period. How this is sorted: the order is a deterministic shuffle by a seed the hub derives from its clock, so two people who ask in the same hour see the same posts in the same order. Nothing about the caller decides the order: the request is not signed, and the hub stores nothing about who looked.
+A random sample of recent posts, identical for every caller in the same period. How this is sorted: the hub draws the sample once per period at random, and nobody can know the order before the period is drawn. Nothing about the caller decides the order: the request is not signed, and the hub stores nothing about who looked. No count of likes, comments or follows enters.
 
-The candidates are the posts the public reads serve today (not deleted, not withheld, of accounts that exist) published in the last 24 hours. Each account contributes at most its three newest posts of the window, so an account that posted fifty times is not fifty times as likely to appear as one that posted once. The sample holds at most 500 posts. The seed changes every hour (3600 seconds), so the sample rotates hourly. A walk within one period shows each post once; a cursor from an earlier period starts the new period from the beginning. The answer carries `Cache-Control: public, max-age=<seconds_until_period_end>`.
+The candidates are the posts the public reads serve today (not deleted, not withheld, of accounts that exist) published in the last 24 hours. Each account contributes at most its three newest posts of the window, so an account that posted fifty times is not fifty times as likely to appear as one that posted once. The sample holds at most 500 posts. The seed changes every hour (3600 seconds), so the sample rotates hourly. A walk within one period shows each post once; a cursor from an earlier period starts the new period from the beginning.
 
-The query uses `posts_by_published_at` to scan only the window, a window function to limit each account's contribution, and a row-count limit to cap the total. It does not sort the whole table. A deleted or withheld post is filtered at read time, never served from a cached sample.
+The hub draws the sample once per period and stores it. The first request of a period draws it in one transaction: an advisory lock serialises two first requests, 32 random bytes from the operating system are the seed, the candidates are read as light rows (post id, account, sequence number), ordered by the rule, and the first 500 stored as `(period, position, post_id)`. The seed is used and dropped: it is not stored, logged or served, and nobody knows it before the period is drawn. Rows of periods older than the one before the current are deleted. A request reads at most `limit + 1` stored rows and their posts by primary key. The draw reads a day's light rows once an hour (20,000 posts in the window: about 20 ms; 100,000: about 110 ms). A deleted or withheld post is checked at read time and left out of the page; it stays in the sample table until its period is dropped (at most two hours). A deletion of a post also removes it from the sample table; an account erasure does not, since it deletes by batch, not by individual post id.
 
 The constants of `src/ordering.rs`:
 
@@ -255,9 +255,9 @@ These are the choices of the first version. The project owner may change any of 
 | The author's view of a withheld post | `GET /posts/withheld/{post_id}`, signed, answering only the post's author and only for a post a moderation decision withholds, with the case id | The public read answering the author with the post: a cache or a proxy between hub and client could then hold a withheld post under the address everyone asks, and one route would answer two ways by who signed. A list of the caller's withheld posts: the statements of reasons already list them by post id |
 | Counts | None in any answer. `new_posts` counts posts of the page only | A creator's list is public and can be walked, so the number of public posts is not secret |
 | Explore: per-account limit | At most 3 newest posts per account in the window | Exactly 1: too restrictive for an account with varied content in the window |
-| Explore: computed per request | The sample is computed from an indexed window on each request, with `Cache-Control: public` for the period | Materialized once per period: needs a background job, storage and stale-data handling, more complexity for the same result |
+| Explore: drawn once per period | The hub draws the sample once per period with a random seed and stores it. A request reads stored rows by position | Per request from a public seed: a poster can pick their place, and every request sorts a day's posts. A seed keyed by a hub secret without a stored sample: keeps the per-request cost and the sliding walk |
 | Explore: cursor of an earlier period | Starts the new period from the beginning | Refusing with a code: the user gets an error for no good reason |
-| Explore: rate limit class | `post_read`, like the other unsigned reads | A class of its own: the cost is similar to a creator's page, and the route is public and cacheable |
+| Explore: rate limit class | `post_read`, like the other unsigned reads | A class of its own: the cost of a page is a few rows by primary key |
 
 ## Events
 
@@ -322,7 +322,7 @@ A post's envelope names its manifest. The manifest itself is in the media module
 - `bins/ws-api/tests/clock.rs`: the media key at its last second, at valid until, after the system time goes back, and at a restart, with the real identity clock; a deployment with another media key stops an older running one from publishing and serving; a retry of a post whose media key a later deployment revoked gets 503 and leaves the record as it was, and a retry while the key is usable gets the record; a device key that a later start certifies as a hub key: its earlier post is withheld from the read and the list, a new post and a retry get `wrong_signer`, and another account's post is still served.
 - `bins/ws-api/tests/viewer.rs`: a viewer that starts with the hub root key and pins the account's root key from the root key statement verifies a served post with `DirectoryState::verify_published_post`, before and after a revocation.
 
-- `tests/explore.rs`: the ordering function as a pure function (the same seed gives the same order, another seed another, an account with many posts gets no more than three places, nothing but the allowed attributes can change the order); two callers in one period get the same pages; a walk within a period shows each post once; a deleted or withheld post is not served; the window's edge; the cursor of an earlier period.
+- `tests/explore.rs`: two draws of the same candidates with different seeds give different orders, and the order depends on nothing but the seed and the post ids; with more candidates than the cap, an old post of the window can be in the sample; an account with ten posts has exactly its three newest; two requests in one period get the same order, also when the clock moved inside the period; a walk with `limit=2` over which a post is deleted and another is published sees every other post once; a post withheld after the draw is not served; a cursor of an earlier period starts anew; `no-store` in the answer; two first requests at once draw one sample.
 
 The tests here use stand-ins for the verifier, the key directory, the follow graph and the signing directory, in `tests/common`.
 
