@@ -41,7 +41,11 @@ test("following an account found on the Explore tab brings its posts into the fe
   await expect(
     page.getByRole("heading", { name: text("explore.heading"), exact: true }),
   ).toBeVisible();
-  await expect(page.getByText(text("explore.empty"))).toBeVisible();
+  // The sample is empty, or holds posts of an earlier hour when this run crosses
+  // the hour: either shows that the first read of the sample has answered.
+  await expect(
+    page.getByText(text("explore.empty")).or(page.getByRole("article")).first(),
+  ).toBeVisible();
   await walkScreen(page, "explore");
   // Typing sends nothing; searching then opening the result sends the reads it shows.
   const sent = recordHubRequests(page);
