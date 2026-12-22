@@ -238,7 +238,7 @@ async fn publish_key_packages(
 /// Returns one key package per device of the target account that is not
 /// revoked. A regular package is handed out once; the last-resort package
 /// only when no regular one is left. A block in either direction, a
-/// missing or deleted account, and an account with no packages all answer
+/// missing, deleted or closed account, and an account with no packages all answer
 /// the same empty list with 200.
 #[utoipa::path(
     get, path = "/key-packages/{account}", tag = "messaging",

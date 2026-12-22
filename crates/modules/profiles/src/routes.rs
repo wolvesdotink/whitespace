@@ -13,7 +13,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
     AccountStanding, AppState, LimitClass, Problem, ProfileField, READING_PASS_HEADER, Reader,
-    SignedRequest, limited,
+    SignedRequest, limited, open_to_closed,
 };
 
 use crate::env::Env;
@@ -62,7 +62,10 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
             LimitClass::ProfileWrite,
             routes!(put_own, delete_own),
         ))
-        .routes(limited(LimitClass::AccountRead, routes!(get_own)))
+        .routes(open_to_closed(limited(
+            LimitClass::AccountRead,
+            routes!(get_own),
+        )))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(private_cache));
     let public = OpenApiRouter::default()
