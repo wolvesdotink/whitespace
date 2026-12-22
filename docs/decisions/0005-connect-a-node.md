@@ -1,6 +1,6 @@
 # 0005: Connecting a storage node to an account
 
-Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`, `bins/ws-conformance`, the protocol documents and `infra/`. Built so far: the connection statement (storage section 6.7), the node's identity key, `ws-node --connect` with the accounts a node serves, the fetcher (`crates/ws-fetch`), the node's HTTPS client and its reads of the hub's keys.
+Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`, `bins/ws-conformance`, the protocol documents and `infra/`. Built so far: the connection statement (storage section 6.7), the node's identity key, `ws-node --connect` with the accounts a node serves, the fetcher (`crates/ws-fetch`), the node's HTTPS client and its reads of the hub's keys, and the upload check (`check_node` in `crates/ws-fetch`).
 
 ## Decision
 
@@ -159,7 +159,7 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 3. **The viewer's ask and the back-off.**
 4. **The fetcher.** Done.
 5. **`infra/` egress** for the fetcher (question 4).
-6. **The upload check as a library** over HTTPS and for a named account. `ws-conformance` has it over plain HTTP for a fixed account.
+6. **The upload check as a library** over HTTPS and for a named account. Done: `check_node` in `crates/ws-fetch`. `ws-conformance` signs the same grant and lease and sends them over plain HTTP for a fixed account.
 7. **The delist feed per provider.** The node's HTTPS poll is done.
 8. **The preview store.**
 9. **The connection record**, `POST` and `DELETE /media/nodes`, the daily check, deletion and export. Needs 4 to 6.

@@ -33,7 +33,7 @@ crates/       Rust library crates
   ws-protocol Storage, identity, posts, comments and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, comments, directory answers
   ws-imaging  Inspects untrusted images for the hub: limits, metadata checks, display hints and previews
   ws-video    Reads untrusted MP4 and QuickTime files for the hub, writes their clean copy and repackages it for streaming: box structure, codec checks and limits
-  ws-fetch    HTTPS between a hub and its storage nodes: the guarded fetcher for a node's address, and a node's client for its hub
+  ws-fetch    HTTPS between a hub and its storage nodes: the guarded fetcher for a node's address, the hub's check of a node, and a node's client for its hub
   ws-storage  Storage provider side of the storage protocol: uploads under grants, leases, expiry and restart recovery
   modules/    Feature modules, one crate each. No module depends on another
     identity  Accounts, device keys, revocations and the check of signed requests
