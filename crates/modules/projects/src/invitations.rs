@@ -1,12 +1,5 @@
-//! The invitations of a project, and the members they make.
-//!
-//! # Lock order
-//!
-//! 1. Account standings (shared, through `AccountStanding::lock_standing`).
-//! 2. Project rows: `FOR UPDATE` in [`invite`] and in both erasures, in
-//!    ascending id order there, and `FOR SHARE` in [`accept`].
-//! 3. Invitation rows: `FOR UPDATE` in [`accept`], through the unique
-//!    constraint in [`invite`], through the delete in [`remove`].
+//! The invitations of a project, and the members they make. The lock order
+//! is in [`crate::store`].
 
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
@@ -17,7 +10,10 @@ use ws_core::{
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
-use crate::store::{ERASE_BATCH, EXPORT_PAGE, ROLE_ADMIN, id, not_a_member, random_id};
+use crate::store::{
+    ERASE_BATCH, EXPORT_PAGE, ROLE_ADMIN, below_admin, id, lock_to_change, membership,
+    not_a_member, random_id, require_member,
+};
 
 /// How many open invitations one project may hold at most.
 const INVITATION_LIMIT: i64 = 100;
@@ -26,8 +22,6 @@ const INVITATION_LIMIT: i64 = 100;
 pub(crate) const CURSOR_MINE: char = 'i';
 /// The cursor prefix of a project's invitations.
 pub(crate) const CURSOR_PROJECT: char = 'v';
-/// The cursor prefix of a project's members.
-pub(crate) const CURSOR_MEMBER: char = 'm';
 
 /// One open invitation.
 #[derive(Debug, Clone)]
@@ -87,37 +81,6 @@ async fn hide_deleted_inviters(
     Ok(())
 }
 
-/// The caller's role in the project, or the 404 that a project which does
-/// not exist gives too.
-async fn require_member(
-    conn: &mut PgConnection,
-    project: &[u8; 16],
-    caller: &AccountId,
-) -> Result<i16, Failure> {
-    member_role(conn, project, caller)
-        .await?
-        .ok_or_else(not_a_member)
-}
-
-async fn member_role(
-    conn: &mut PgConnection,
-    project: &[u8; 16],
-    account: &AccountId,
-) -> Result<Option<i16>, Failure> {
-    Ok(sqlx::query_scalar(
-        "SELECT role FROM projects.members
-         WHERE project = $1 AND member_kind = 0 AND member = $2",
-    )
-    .bind(&project[..])
-    .bind(id(account))
-    .fetch_optional(conn)
-    .await?)
-}
-
-fn below_admin() -> Failure {
-    Failure::refuse(Code::Forbidden, "Only an admin or the owner may do this.")
-}
-
 fn cannot_invite() -> Failure {
     Failure::refuse(Code::CannotInviteAccount, "This account cannot be invited.")
 }
@@ -147,20 +110,9 @@ pub(crate) async fn invite(
 ) -> Result<(Invitation, bool), Failure> {
     let (mut tx, target_standing) = begin_write_on::<Code>(pool, standing, caller, target).await?;
 
-    // The join locks nothing for a caller who is not a member. It reads the
-    // role before it waits for the lock, which holds while no route lowers a
-    // role or removes a member: a route that does must read it again here.
-    let (caller_role, project_name): (i16, String) = sqlx::query_as(
-        "SELECT m.role, p.name FROM projects.members m
-         JOIN projects.projects p ON p.id = m.project
-         WHERE m.project = $1 AND m.member_kind = 0 AND m.member = $2
-         FOR UPDATE OF p",
-    )
-    .bind(&project[..])
-    .bind(id(caller))
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(not_a_member)?;
+    let (project_name, caller_role) = lock_to_change(&mut tx, project, caller)
+        .await?
+        .ok_or_else(not_a_member)?;
     if caller_role < ROLE_ADMIN {
         return Err(below_admin());
     }
@@ -173,7 +125,7 @@ pub(crate) async fn invite(
     if caller == target {
         return Err(cannot_invite());
     }
-    if member_role(&mut tx, project, target).await?.is_some() {
+    if membership(&mut tx, project, target).await?.is_some() {
         return Err(Failure::refuse(
             Code::AlreadyAMember,
             "The account is already a member of this project.",
@@ -263,9 +215,8 @@ pub(crate) async fn accept(
 ) -> Result<Accepted, Failure> {
     let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
 
-    // Only a member or an invited person takes the lock, or waits for it:
-    // to anyone else a project that is locked would answer later than one
-    // that does not exist.
+    // Only a member or an invited person takes the lock, or waits for it,
+    // as in `lock_for_member`. An archived project has no invitations.
     let project_name: String = sqlx::query_scalar(
         "SELECT p.name FROM projects.projects p
          WHERE p.id = $1 AND (
@@ -315,15 +266,9 @@ pub(crate) async fn accept(
     }
 
     // The membership this accept made, or an earlier one.
-    let (role, joined_at) = sqlx::query_as(
-        "SELECT role, joined_at FROM projects.members
-         WHERE project = $1 AND member_kind = 0 AND member = $2",
-    )
-    .bind(&project[..])
-    .bind(id(caller))
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(invitation_not_found)?;
+    let (role, joined_at) = membership(&mut tx, project, caller)
+        .await?
+        .ok_or_else(invitation_not_found)?;
     tx.commit().await?;
     Ok(Accepted {
         project_name,
@@ -346,8 +291,8 @@ pub(crate) async fn remove(
     inv_id: &[u8; 16],
 ) -> Result<(), Failure> {
     let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
-    let role = member_role(&mut tx, project, caller).await?;
-    if role.is_some_and(|role| role < ROLE_ADMIN) {
+    let member = membership(&mut tx, project, caller).await?;
+    if member.is_some_and(|(role, _)| role < ROLE_ADMIN) {
         return Err(below_admin());
     }
     sqlx::query(
@@ -357,7 +302,7 @@ pub(crate) async fn remove(
     .bind(&inv_id[..])
     .bind(&project[..])
     .bind(id(caller))
-    .bind(role.is_some())
+    .bind(member.is_some())
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -449,41 +394,6 @@ pub(crate) async fn of_project(
     Ok(Page::new(items, limit, CURSOR_PROJECT, |inv| {
         (inv.created_at, inv.id)
     }))
-}
-
-/// One member of a project: the account, the role and when they joined.
-pub(crate) type Member = ([u8; 16], i16, OffsetDateTime);
-
-/// The people who are members of a project, newest first, for every member.
-pub(crate) async fn members(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    caller: &AccountId,
-    project: &[u8; 16],
-    after: Option<Position>,
-    limit: usize,
-) -> Result<Page<Member>, Failure> {
-    let mut tx = begin_read_as::<Code>(pool, standing, caller).await?;
-    require_member(&mut tx, project, caller).await?;
-    let rows: Vec<Member> = sqlx::query_as(
-        "SELECT member, role, joined_at FROM projects.members
-         WHERE project = $1 AND member_kind = 0
-           AND (joined_at, member) < (coalesce($2, 'infinity'), coalesce($3, ''::bytea))
-         ORDER BY joined_at DESC, member DESC
-         LIMIT $4",
-    )
-    .bind(&project[..])
-    .bind(after.map(|(at, _)| at))
-    .bind(after.map(|(_, key)| key))
-    .bind(one_more(limit))
-    .fetch_all(&mut *tx)
-    .await?;
-    Ok(Page::new(
-        rows,
-        limit,
-        CURSOR_MEMBER,
-        |&(account, _, at)| (at, account),
-    ))
 }
 
 /// Removes the invitations a deleted account received, and clears

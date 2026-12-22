@@ -48,9 +48,12 @@ pub enum Code {
     /// `invitation_not_found`: no open invitation with this id for the
     /// caller.
     InvitationNotFound,
-    /// `invalid_role`: the role in the body is not one an invitation can
-    /// give.
+    /// `invalid_role`: the role in the body is not one the caller may give.
     InvalidRole,
+    /// `last_owner`: the owner cannot step down, be removed or leave.
+    LastOwner,
+    /// `project_archived`: the project is archived and takes no such change.
+    ProjectArchived,
 }
 
 impl RefusalCode for Code {
@@ -80,6 +83,8 @@ impl RefusalCode for Code {
             Self::InvitationLimitReached => "invitation_limit_reached",
             Self::InvitationNotFound => "invitation_not_found",
             Self::InvalidRole => "invalid_role",
+            Self::LastOwner => "last_owner",
+            Self::ProjectArchived => "project_archived",
         }
     }
 
@@ -94,9 +99,11 @@ impl RefusalCode for Code {
             | Self::DescriptionTooLong
             | Self::DescriptionBadCharacters
             | Self::TooManyLineBreaks => StatusCode::BAD_REQUEST,
-            Self::ProjectLimitReached | Self::AlreadyAMember | Self::InvitationLimitReached => {
-                StatusCode::CONFLICT
-            }
+            Self::ProjectLimitReached
+            | Self::AlreadyAMember
+            | Self::InvitationLimitReached
+            | Self::LastOwner
+            | Self::ProjectArchived => StatusCode::CONFLICT,
             Self::NotFound | Self::InvitationNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
             Self::Forbidden => StatusCode::FORBIDDEN,

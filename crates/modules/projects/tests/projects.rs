@@ -26,6 +26,7 @@ async fn a_creator_owns_the_project_and_a_repeat_returns_it(pool: PgPool) {
             "description": "A project",
             "created_at": created_at,
             "is_private": true,
+            "archived_at": null,
             "role": "owner",
         })
     );
