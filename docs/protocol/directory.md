@@ -283,7 +283,7 @@ Rejected alternative: the latest certificate decides. A network attacker could r
 
 ### 7.1 Decision: one key per answer, no signed negative answers
 
-Each key standing answer is about one device key. An answer for several keys is several answers side by side. That lets the hub sign each key once per serving interval, whoever asks and in whatever combination, and lets caches keep answers per key. Asking for every key of an account gives every answer for that account. It costs one ML-DSA-65 signature per device key per 12 hours, which the hub can afford.
+Each key standing answer is about one device key. An answer for several keys is several answers side by side. That lets the hub sign each key once per serving interval, whoever asks and in whatever combination, and lets caches keep answers per key. Asking for every key of an account gives every answer for that account, up to a cap: a hub MAY refuse a request for which it would have to sign too many. The reference hub signs at most 256 for one request and then answers 503. Asked again, it goes on with the rest. An answer costs one ML-DSA-65 signature per device key per 12 hours, which the hub can afford.
 
 A "no such key" answer is not signed. A verifier that gets no answer for a key treats it as a key the directory does not list, which is refused with `wrong_signer` wherever a lookup needs a key. A signed negative answer would only prove that the hub chose to deny the key, which a hub can do by withholding as well.
 
@@ -354,7 +354,7 @@ A viewer SHOULD pin the root key of every account it follows, when it follows. I
 
 ### 8.3 The account's own devices
 
-A device knows the root key of its own account: the root key signed its device certificate, so the device knows the root key's key id from the certificate's signer key id, and the root key itself from enrolment. A device SHOULD fetch the root key statement of its own account at least once a day and check it against that key id, and SHOULD read the hub's list of the account's device keys (identity section 9.7) and show the user every one it does not know. It does not ask for the key standing answers of all of them, which a thief who adds devices can make too many to answer. A statement with another root key, or a device key the user did not add, is shown to the user at once.
+A device knows the root key of its own account: the root key signed its device certificate, so the device knows the root key's key id from the certificate's signer key id, and the root key itself from enrolment. A device SHOULD fetch the root key statement of its own account at least once a day and check it against that key id, and SHOULD read the hub's list of the account's device keys (identity section 9.7) and show the user every one it does not know. It does not ask for the key standing answers of all of them, because a thief who adds devices can push them over the cap of section 7.1. A statement with another root key, or a device key the user did not add, is shown to the user at once.
 
 This is how version 1 makes a change of root key visible to the account's devices, as identity section 18 asks. It does not make the change visible to every verifier: the hub can show the true root key to the account's devices and another one to others.
 
@@ -644,7 +644,7 @@ A later HTTP binding MUST carry:
 
 - the hub root key, for a verifier that knows its key id only;
 - the hub's current hub key certificates, all of them, so that a verifier can refresh its keyring;
-- the key standing answer for a device key id, and the answers for every device key of an account;
+- the key standing answer for a device key id, and the answers for every device key of an account, up to the cap of section 7.1;
 - the root key statement of an account, with every root key change recorded for it, oldest first (section 8.6);
 - the provider entry of a provider id;
 - several answers in one response, each as its whole envelope, with its length;
