@@ -7,7 +7,8 @@
 //! with its own clock as now and as the publication time P, signs the
 //! publication record of the posts protocol with P through the
 //! [`ws_core::HubRecordSigner`], and serves both exactly as stored until
-//! the story ends at P plus 86400 seconds. For an image story the
+//! the story ends at P plus 86400 seconds, an image story no longer than
+//! until its manifest expires. For an image story the
 //! manifest must already be published through the media module, and the
 //! hub serves it with the manifest, display hints and delisted objects,
 //! as the posts module does for a post with images. From then on no route

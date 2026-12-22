@@ -254,7 +254,12 @@ export interface VerifiedStory {
   /** From the hub's signed record, as is `publishedAt`. */
   readonly receivedAt: UnixSeconds;
   readonly publishedAt: UnixSeconds;
-  /** `publishedAt` plus 86400 seconds, or sooner for an image whose manifest expires before that. */
+  /**
+   * When the story ends: `publishedAt` plus 86400 seconds. Sooner for an
+   * image whose manifest stops verifying while the story would still show:
+   * then 300 seconds after that moment, so that a viewer who stops 300
+   * seconds before the end stops with the manifest.
+   */
   readonly expiresAt: UnixSeconds;
   readonly language: string | null;
   readonly paidPartnership: boolean;

@@ -161,7 +161,8 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
 /// expiry time, must be as fresh as the story, and its original must
 /// match 9:16 with no other original in the manifest. Then the hub signs
 /// the publication record with P and stores it with the story. The story
-/// is served until P plus 86400 seconds.
+/// is served until P plus 86400 seconds, an image story no longer than
+/// until its manifest expires.
 ///
 /// A retry of a live story gets the record of its first publication, a
 /// retry of an ended one `expired`. A deleted story id is never published

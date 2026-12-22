@@ -175,8 +175,10 @@ pub struct VerifiedStory {
     pub received_at: u64,
     /// When the hub published the story, from the signed record.
     pub published_at: u64,
-    /// When the story ends: `published_at` plus 86400 seconds, or sooner
-    /// for an image whose manifest expires before that.
+    /// When the story ends: `published_at` plus 86400 seconds. Sooner for
+    /// an image whose manifest stops verifying while the story would still
+    /// show: then 300 seconds after that moment, so that a viewer who
+    /// stops 300 seconds before the end stops with the manifest.
     pub expires_at: u64,
     /// The language of the text, a lowercase BCP 47 tag.
     pub language: Option<String>,
