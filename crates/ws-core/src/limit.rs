@@ -28,7 +28,8 @@
 //! A route counts against two budgets of its class. One belongs to the
 //! client, the address the request came from, and the server checks it
 //! before any other work. The other belongs to the account of a signed
-//! request, and [`SignedRequest`](crate::SignedRequest) checks it only
+//! request, or to its device key, see [`LimitClass::counts_device_keys`],
+//! and [`SignedRequest`](crate::SignedRequest) checks it only
 //! after the signature verified, through the [`AccountLimit`] the server
 //! puts into the request. A refusal from either is [`RateLimited`].
 
@@ -42,7 +43,7 @@ use axum::response::{IntoResponse, Response};
 use utoipa::openapi::path::{Operation, PathItem};
 use utoipa::openapi::{ContentBuilder, Ref, RefOr, ResponseBuilder};
 use utoipa_axum::router::UtoipaMethodRouter;
-use ws_protocol::AccountId;
+use ws_protocol::{AccountId, KeyId};
 
 use crate::{PROBLEM_JSON, Problem};
 
@@ -106,6 +107,9 @@ classes! {
     AccountCreation = "account_creation",
     /// Adding, revoking and signing out device keys.
     DeviceKeys = "device_keys",
+    /// What the holder of an account needs to win against somebody who has
+    /// its recovery words: reading its device keys and changing its root key.
+    OwnKeys = "own_keys",
     /// Deleting an account and asking how far a deletion got.
     AccountDeletion = "account_deletion",
     /// The account export.
@@ -201,6 +205,7 @@ impl LimitClass {
     pub const fn has_account_budget(self) -> bool {
         match self {
             LimitClass::DeviceKeys
+            | LimitClass::OwnKeys
             | LimitClass::AccountExport
             | LimitClass::ProfileWrite
             | LimitClass::AccountRead
@@ -242,6 +247,13 @@ impl LimitClass {
         }
     }
 
+    /// Whether the account budget of the class belongs to each device key of
+    /// the account alone. A thief who signed in with the recovery words
+    /// could use up one that all of them share, and hold up the owner.
+    pub const fn counts_device_keys(self) -> bool {
+        matches!(self, LimitClass::OwnKeys)
+    }
+
     /// Whether a suspended account may send a signed request with `method`
     /// to a route of the class. The identity module's
     /// [`RequestVerifier`](crate::RequestVerifier) refuses every other one.
@@ -277,6 +289,7 @@ impl LimitClass {
             // protection from others, the conversations it is in, and from
             // `Health` on what no account signs.
             LimitClass::DeviceKeys
+            | LimitClass::OwnKeys
             | LimitClass::AccountExport
             | LimitClass::AccountRead
             | LimitClass::Feed
@@ -395,9 +408,13 @@ fn operations_mut(item: &mut PathItem) -> impl Iterator<Item = &mut Operation> {
 /// is there only for an operation that may spend an account budget.
 fn description(class: LimitClass, account: bool) -> String {
     if account {
+        let signer = match class.counts_device_keys() {
+            true => "device key",
+            false => "account",
+        };
         format!(
             "`rate_limited`: the client sent too many requests of the rate limit class \
-             `{class}`, or, for a signed request whose signature verified, its account did. \
+             `{class}`, or, for a signed request whose signature verified, its {signer} did. \
              The response includes `Retry-After` in seconds."
         )
     } else {
@@ -490,7 +507,7 @@ impl IntoResponse for RateLimited {
     }
 }
 
-type Admit = dyn Fn(AccountId) -> Result<(), RateLimited> + Send + Sync;
+type Admit = dyn Fn(AccountId, KeyId) -> Result<(), RateLimited> + Send + Sync;
 
 /// The account budget of the class of one request.
 ///
@@ -515,8 +532,8 @@ pub struct AccountLimit {
 impl AccountLimit {
     /// The budget that `admit` spends and `check` reads without spending.
     pub fn new(
-        admit: impl Fn(AccountId) -> Result<(), RateLimited> + Send + Sync + 'static,
-        check: impl Fn(AccountId) -> Result<(), RateLimited> + Send + Sync + 'static,
+        admit: impl Fn(AccountId, KeyId) -> Result<(), RateLimited> + Send + Sync + 'static,
+        check: impl Fn(AccountId, KeyId) -> Result<(), RateLimited> + Send + Sync + 'static,
     ) -> Self {
         Self {
             admit: Arc::new(admit),
@@ -524,25 +541,26 @@ impl AccountLimit {
         }
     }
 
-    /// Spends one request of `account`'s budget, or refuses.
+    /// Spends one request of the budget of `account`, or of its key `device`
+    /// if the class counts device keys, or refuses.
     ///
     /// # Errors
     ///
-    /// [`RateLimited`] when the account has no budget left.
-    pub fn admit(&self, account: AccountId) -> Result<(), RateLimited> {
-        (self.admit)(account)
+    /// [`RateLimited`] when the budget is used up.
+    pub fn admit(&self, account: AccountId, device: KeyId) -> Result<(), RateLimited> {
+        (self.admit)(account, device)
     }
 
-    /// Whether `account` has a request left, without spending it. Another
-    /// request of the account can spend it in between, so a route that
-    /// checks still spends with [`AccountLimit::admit`] before it serves.
+    /// Whether [`AccountLimit::admit`] has a request left, without spending
+    /// it. Another request of the account can spend it in between, so a route
+    /// that checks still spends with [`AccountLimit::admit`] before it serves.
     ///
     /// # Errors
     ///
-    /// [`RateLimited`] when the account has no budget left, with the same
-    /// wait [`AccountLimit::admit`] would give.
-    pub fn check(&self, account: AccountId) -> Result<(), RateLimited> {
-        (self.check)(account)
+    /// [`RateLimited`] when the budget is used up, with the same wait
+    /// [`AccountLimit::admit`] would give.
+    pub fn check(&self, account: AccountId, device: KeyId) -> Result<(), RateLimited> {
+        (self.check)(account, device)
     }
 }
 

@@ -118,7 +118,7 @@
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{ExportHeaderSigner, LookupError, RecordedRootKey};
-use ws_protocol::limits::MAX_CLOCK_SKEW_SECS;
+use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, NEW_DEVICE_SECS};
 use ws_protocol::{AccountId, KeyId, UnixTime, identity::VerifiedRequest};
 
 use crate::env::Env;
@@ -182,12 +182,24 @@ pub(crate) struct Device {
     pub(crate) revocation: Option<Revocation>,
 }
 
-/// Everything the hub records about the keys of one account.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AccountKeys {
-    pub(crate) root_key: Vec<u8>,
-    pub(crate) root_key_recorded_at: u64,
-    pub(crate) devices: Vec<Device>,
+/// A device key as the list of section 9.7 shows it.
+pub(crate) struct ListedKey {
+    pub(crate) key_id: KeyId,
+    pub(crate) recorded_at: u64,
+    /// Until when the key is new, if it still is.
+    pub(crate) new_until: Option<u64>,
+    pub(crate) revoked_at: Option<u64>,
+}
+
+/// How many keys one page of the list holds. An entry has under 180 bytes, so
+/// a page stays below the 200 KB of section 9.7.
+const LIST_PAGE: usize = 1024;
+
+/// Until when a device key recorded at `recorded_at` is new (section 9.7).
+/// `None` if it no longer is at `clock`, or if it `created` the account.
+fn new_until(recorded_at: u64, created: bool, clock: UnixTime) -> Option<u64> {
+    let until = recorded_at.saturating_add(NEW_DEVICE_SECS);
+    (!created && clock.as_secs() < until).then_some(until)
 }
 
 /// A device key and its certificate, verified and ready to record.
@@ -1320,40 +1332,63 @@ async fn load_device(conn: &mut PgConnection, key_id: &KeyId) -> Result<Device, 
     device_from_row(row)
 }
 
-/// The root key, device keys and revocations of `account`, or `None` if it
-/// does not exist. Devices come in the order the hub recorded them.
-pub(crate) async fn account_keys(
+/// One page of the device keys of `account` that no root key change ended, in
+/// the order the hub recorded them, then of key id, and whether more follow.
+/// It begins after the key `after`, which may have ended since the page
+/// before. `None` if that is no device key of the account.
+pub(crate) async fn listed_keys(
     pool: &PgPool,
     account: &AccountId,
-) -> Result<Option<AccountKeys>, Failure> {
-    // One snapshot for both queries.
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .execute(&mut *tx)
-        .await?;
-    let Some((root_key, recorded_at)): Option<(Vec<u8>, i64)> =
-        sqlx::query_as("SELECT root_key, recorded_at FROM identity.accounts WHERE account = $1")
+    after: Option<&KeyId>,
+    env: &Env,
+) -> Result<Option<(Vec<ListedKey>, bool)>, Failure> {
+    let mut conn = pool.acquire().await?;
+    let place: Option<(i64, Vec<u8>)> = match after {
+        None => Some((-1, Vec::new())),
+        Some(key) => {
+            sqlx::query_as(
+                "SELECT recorded_at, key_id FROM identity.device_keys
+                 WHERE key_id = $1 AND account = $2",
+            )
+            .bind(&key.as_bytes()[..])
             .bind(&account.as_bytes()[..])
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut *conn)
             .await?
-    else {
+        }
+    };
+    let Some((recorded_at, id)) = place else {
         return Ok(None);
     };
-    let rows: Vec<DeviceRow> = sqlx::query_as(select_devices!(
-        "WHERE d.account = $1 ORDER BY d.recorded_at, d.key_id"
-    ))
+    let clock = peek_hub_clock(&mut conn, env).await?;
+    // Key id, when it was recorded, whether it created the account, R.
+    let mut rows: Vec<(Vec<u8>, i64, bool, Option<i64>)> = sqlx::query_as(
+        "SELECT d.key_id, d.recorded_at, d.key_id = a.creation_key_id, r.recorded_at
+         FROM identity.device_keys d
+         JOIN identity.accounts a ON a.account = d.account
+         LEFT JOIN identity.revocations r ON r.key_id = d.key_id
+         WHERE d.account = $1 AND d.left_out IS NULL AND (d.recorded_at, d.key_id) > ($2, $3)
+         ORDER BY d.recorded_at, d.key_id LIMIT $4",
+    )
     .bind(&account.as_bytes()[..])
-    .fetch_all(&mut *tx)
+    .bind(recorded_at)
+    .bind(&id)
+    .bind(i64::try_from(LIST_PAGE + 1).unwrap_or(i64::MAX))
+    .fetch_all(&mut *conn)
     .await?;
-    tx.commit().await?;
-    Ok(Some(AccountKeys {
-        root_key,
-        root_key_recorded_at: from_db(recorded_at)?,
-        devices: rows
-            .into_iter()
-            .map(device_from_row)
-            .collect::<Result<_, _>>()?,
-    }))
+    let more = rows.len() > LIST_PAGE;
+    rows.truncate(LIST_PAGE);
+    let keys = rows
+        .into_iter()
+        .map(|(id, recorded_at, created, revoked_at)| {
+            let recorded_at = from_db(recorded_at)?;
+            Ok(ListedKey {
+                key_id: key_id(&id)?,
+                recorded_at,
+                new_until: new_until(recorded_at, created, clock),
+                revoked_at: revoked_at.map(from_db).transpose()?,
+            })
+        });
+    Ok(Some((keys.collect::<Result<_, Failure>>()?, more)))
 }
 
 // Account deletion, section 9.5 of the identity protocol.

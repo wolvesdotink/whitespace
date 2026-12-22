@@ -8,9 +8,8 @@ use axum::http::{Request, StatusCode};
 use common::*;
 use serde_json::json;
 use sqlx::PgPool;
-use ws_crypto::VerifyingKey;
-use ws_protocol::identity::{DeviceCertificate, SignedDeviceCertificate, SignedDeviceRevocation};
-use ws_protocol::{AccountId, KeyId, StructureType, UnixTime};
+use ws_protocol::identity::DeviceCertificate;
+use ws_protocol::{AccountId, StructureType, UnixTime};
 
 const BAD: StatusCode = StatusCode::BAD_REQUEST;
 const UNAUTHORIZED: StatusCode = StatusCode::UNAUTHORIZED;
@@ -131,7 +130,7 @@ async fn create_account_records_the_root_key_and_the_certificate(pool: PgPool) {
         .await
         .assert_refused(CONFLICT, "account_exists");
 
-    // The new device can sign requests, and the signed route has the keys.
+    // The new device can sign requests, and the signed route lists it.
     let account = Account {
         id: account,
         root,
@@ -140,17 +139,12 @@ async fn create_account_records_the_root_key_and_the_certificate(pool: PgPool) {
     let keys = hub.read_keys(&account, &account.device).await;
     let keys = keys.assert_status(StatusCode::OK);
     assert_eq!(
-        keys["root_key"],
-        b64(account.root.verifying_key().as_bytes())
-    );
-    assert_eq!(keys["root_key_recorded_at"], T0 + 5);
-    assert_eq!(
         keys["devices"],
         json!([{
             "key_id": hex(key_id(&account.device).as_bytes()),
-            "certificate": b64(&certificate),
             "recorded_at": T0 + 5,
-            "revocation": null,
+            "new_until": null,
+            "revoked_at": null,
         }])
     );
 }
@@ -186,17 +180,12 @@ async fn a_creation_retry_matches_only_the_creation_certificate(pool: PgPool) {
         .assert_refused(CONFLICT, "account_exists");
 
     // The creation certificate is: the retry is acknowledged, nothing more.
-    let keys = hub.read_keys(&account, &account.device).await;
-    let original = keys.body["devices"]
-        .as_array()
-        .and_then(|devices| {
-            devices
-                .iter()
-                .find(|d| d["key_id"] == hex(key_id(&account.device).as_bytes()))
-        })
-        .and_then(|d| d["certificate"].as_str())
-        .map(unb64)
-        .unwrap_or_default();
+    let original: Vec<u8> =
+        sqlx::query_scalar("SELECT certificate FROM identity.device_keys WHERE key_id = $1")
+            .bind(&key_id(&account.device).as_bytes()[..])
+            .fetch_one(&hub.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
     let reply = hub.complete(account.id, &original, &account.device).await;
     assert_eq!(reply.assert_status(StatusCode::OK), &acknowledgement);
 
@@ -448,7 +437,6 @@ async fn add_certificate_records_a_second_device(pool: PgPool) {
             "key_id": hex(key_id(&laptop).as_bytes()),
             "certificate": b64(&certificate),
             "recorded_at": T0 + 10,
-            "revocation": null,
         })
     );
 
@@ -465,7 +453,16 @@ async fn add_certificate_records_a_second_device(pool: PgPool) {
     let keys = hub.read_keys(&account, &laptop).await;
     let devices = keys.assert_status(StatusCode::OK)["devices"].clone();
     assert_eq!(devices.as_array().map(Vec::len), Some(2));
-    assert_eq!(devices[1], body);
+    assert_eq!(devices[1]["key_id"], body["key_id"]);
+
+    // It is new for 14 days.
+    let until = T0 + 10 + 14 * 86_400;
+    for (now, new_until) in [(until - 1, json!(until)), (until, json!(null))] {
+        hub.clock.set(now);
+        let keys = hub.read_keys(&account, &laptop).await;
+        let devices = &keys.assert_status(StatusCode::OK)["devices"];
+        assert_eq!(devices[1]["new_until"], new_until);
+    }
 }
 
 #[sqlx::test(migrations = false)]
@@ -879,30 +876,7 @@ async fn revocation_records_r_and_stops_the_key(pool: PgPool) {
         .and_then(|devices| devices.iter().find(|d| d["key_id"] == body["key_id"]))
         .cloned()
         .unwrap_or_default();
-    assert_eq!(
-        listed["revocation"],
-        json!({"kind": "device_revocation", "envelope": b64(&envelope), "recorded_at": T0 + 20})
-    );
-
-    // A client can check the chain: the revocation verifies with the root
-    // key from the answer.
-    let root = VerifyingKey::from_bytes(&unb64(keys.body["root_key"].as_str().unwrap_or_default()))
-        .unwrap_or_else(|err| panic!("{err}"));
-    let id = account.id;
-    let verified = SignedDeviceRevocation::from_bytes(&unb64(
-        listed["revocation"]["envelope"]
-            .as_str()
-            .unwrap_or_default(),
-    ))
-    .and_then(|signed| signed.verify(&root, &id, UnixTime::from_secs(T0)))
-    .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(verified.contents().device_key(), key_id(phone));
-    let certificate = SignedDeviceCertificate::from_bytes(&unb64(
-        listed["certificate"].as_str().unwrap_or_default(),
-    ))
-    .and_then(|signed| signed.verify(&root, &id, UnixTime::from_secs(T0)))
-    .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(certificate.contents().device_key_id(), key_id(phone));
+    assert_eq!(listed["revoked_at"], T0 + 20);
 }
 
 #[sqlx::test(migrations = false)]
@@ -1136,8 +1110,8 @@ async fn keys_of_another_account_can_be_read(pool: PgPool) {
     let request = hub.signed_keys_request(reader.id, &reader.device, target.id, T0);
     let reply = hub.send(request).await;
     let body = reply.assert_status(StatusCode::OK);
-    assert_eq!(body["account"], target.hex());
-    assert_eq!(body["root_key_id"], hex(key_id(&target.root).as_bytes()));
+    let device = hex(key_id(&target.device).as_bytes());
+    assert_eq!(body["devices"][0]["key_id"], device);
 
     let unknown = AccountId::from_bytes([5; 16]);
     let request = hub.signed_keys_request(reader.id, &reader.device, unknown, T0);
@@ -1369,26 +1343,91 @@ async fn routes_that_need_no_signature_ignore_the_header(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn every_recorded_device_appears_in_recording_order(pool: PgPool) {
+async fn the_list_of_keys_comes_in_pages_without_those_a_change_ended(pool: PgPool) {
     let hub = Hub::start(pool).await;
     let account = hub.create_account().await;
-    let mut expected = vec![key_id(&account.device)];
-    for _ in 0..3 {
-        hub.clock.advance(1);
-        let device = device_key();
-        hub.add_device(&account, &device).await;
-        expected.push(key_id(&device));
+    let other = hub.create_account().await;
+    // 1025 more keys, two in each second, all revoked, so that every member
+    // has a value.
+    for query in [
+        "INSERT INTO identity.device_keys
+         SELECT sha256(n::text::bytea), $1, '\\x42', '\\x43', $2 + n / 2, NULL
+         FROM generate_series(1, 1025) n",
+        "INSERT INTO identity.revocations (key_id, kind, envelope, recorded_at)
+         SELECT key_id, 'sign_out', '\\x44', $2 FROM identity.device_keys
+         WHERE account = $1 AND certificate = '\\x43'",
+    ] {
+        sqlx::query(query)
+            .bind(&account.id.as_bytes()[..])
+            .bind(i64::try_from(T0).unwrap_or_default())
+            .execute(&hub.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
     }
-    let keys = hub.read_keys(&account, &account.device).await;
-    let listed: Vec<String> = keys.assert_status(StatusCode::OK)["devices"]
-        .as_array()
-        .map(|devices| {
-            devices
-                .iter()
-                .map(|d| d["key_id"].as_str().unwrap_or_default().to_owned())
-                .collect()
-        })
-        .unwrap_or_default();
-    let expected: Vec<String> = expected.iter().map(|k: &KeyId| hex(k.as_bytes())).collect();
-    assert_eq!(listed, expected);
+    let recorded: Vec<String> = sqlx::query_scalar(
+        "SELECT encode(key_id, 'hex') FROM identity.device_keys WHERE account = $1
+         ORDER BY recorded_at, key_id",
+    )
+    .bind(&account.id.as_bytes()[..])
+    .fetch_all(&hub.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    // A root key change ends the last key of the first page and one of the
+    // second.
+    let end = async |key: &str| {
+        sqlx::query(
+            "UPDATE identity.device_keys SET left_out = false WHERE key_id = decode($1, 'hex')",
+        )
+        .bind(key)
+        .execute(&hub.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    };
+    let read = async |query: &str| {
+        let path = format!("/identity/accounts/{}/keys", account.hex());
+        let (device, now) = (&account.device, hub.now());
+        let signature = sign(
+            device,
+            account.id,
+            &hub.audience,
+            "GET",
+            &path,
+            query,
+            b"",
+            now,
+            None,
+        );
+        let request =
+            Request::get(format!("{path}?{query}")).header("whitespace-signature", signature);
+        let request = request.body(Body::empty());
+        hub.send(request.unwrap_or_else(|err| panic!("{err}")))
+            .await
+    };
+    let ids = |page: &Reply| -> Vec<String> {
+        let devices = page.assert_status(StatusCode::OK)["devices"].as_array();
+        let ids = devices.into_iter().flatten().map(|d| d["key_id"].as_str());
+        ids.map(|id| id.unwrap_or_default().to_owned()).collect()
+    };
+
+    let first = read("").await;
+    assert_eq!(ids(&first), recorded[..1024]);
+    assert!(first.body.to_string().len() < 200_000);
+    assert_eq!(first.body["next_cursor"], recorded[1023]);
+    end(&recorded[1023]).await;
+    end(&recorded[1024]).await;
+    let second = read(&format!("cursor={}", recorded[1023])).await;
+    assert_eq!(ids(&second), recorded[1025..]);
+    assert_eq!(second.body["next_cursor"], json!(null));
+    // Without them, all others fit on one page.
+    let left = [&recorded[..1023], &recorded[1025..]].concat();
+    let only = read("").await;
+    assert_eq!(ids(&only), left);
+    assert_eq!(only.body["next_cursor"], json!(null));
+
+    let stranger = hex(key_id(&other.device).as_bytes());
+    for cursor in ["cursor=x".to_owned(), format!("cursor={stranger}")] {
+        read(&cursor)
+            .await
+            .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+    }
 }

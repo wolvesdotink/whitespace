@@ -143,11 +143,6 @@ async fn a_change_is_the_revocation_of_the_keys_it_ends_and_hides_those_it_leave
     hub.read_keys(&account, &ended)
         .await
         .assert_refused(StatusCode::UNAUTHORIZED, "wrong_signer");
-    // Until step 6 of identity section 19 the list has no kind for a change.
-    // It must not show the ended key as one that still acts.
-    hub.read_keys(&account, &account.device)
-        .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 #[sqlx::test(migrations = false)]

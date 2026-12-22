@@ -15,6 +15,7 @@ import {
   loadSession,
   MemorySecretStore,
   markSignedOut,
+  pinServedRootKey,
   readAccountRecord,
   resumeAccount,
   type SecretStore,
@@ -88,8 +89,19 @@ async function expectListed(
     path: { account: created.session.accountText },
   });
   if (!keys.ok) throw new Error(keys.error.message);
-  const rootKey = await loadRootPublicKey(crypto, store);
-  expect(toHex(fromBase64(keys.data.root_key))).toBe(toHex(rootKey ?? new Uint8Array()));
+  const viewer = crypto.createViewerState(running().rootKey, systemClock);
+  const hubKeys = await created.client.get("/directory/hub-keys");
+  if (!hubKeys.ok) throw new Error(hubKeys.error.message);
+  for (const certificate of hubKeys.data.certificates) {
+    viewer.addHubKeyCertificate(fromBase64(certificate));
+  }
+  const rootKey = await created.client.get("/directory/accounts/{account}/root-key", {
+    path: { account: created.session.accountText },
+  });
+  if (!rootKey.ok) throw new Error(rootKey.error.message);
+  pinServedRootKey(viewer, created.session.account, rootKey.data);
+  const pinned = viewer.pinnedRootKey(created.session.account);
+  expect(pinned).toEqual(await loadRootPublicKey(crypto, store));
   expect(keys.data.devices.map((d) => d.key_id)).toEqual([toHex(created.session.deviceKeyId)]);
 }
 

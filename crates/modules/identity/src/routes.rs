@@ -24,8 +24,7 @@ use ws_protocol::{AccountId, KeyId, StructureType};
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::store::{
-    self, AccountKeys, Creation, Deletion, Device, NewDevice, NewRevocationRecord, Revocation,
-    RevocationKind,
+    self, Creation, Deletion, Device, NewDevice, NewRevocationRecord, RevocationKind,
 };
 use crate::text;
 use crate::verifier::{IdentityVerifier, parse_signature};
@@ -45,7 +44,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
             LimitClass::AccountCreation,
             routes!(create_account),
         ))
-        .routes(limited(LimitClass::AccountRead, routes!(account_keys)))
+        .routes(limited(LimitClass::OwnKeys, routes!(account_keys)))
         .routes(limited(LimitClass::DeviceKeys, routes!(add_certificate)))
         .routes(limited(LimitClass::DeviceKeys, routes!(revoke)))
         .routes(limited(LimitClass::DeviceKeys, routes!(sign_out)))
@@ -166,8 +165,9 @@ pub struct DeletionView {
 /// The answer to an account creation: which account was created, with
 /// which root key and which first device key.
 ///
-/// It names only what the request itself carried. The account's keys are
-/// served by `GET /identity/accounts/{account}/keys`, which is signed.
+/// It names only what the request itself carried. `GET
+/// /identity/accounts/{account}/keys`, which is signed, lists the account's
+/// device keys.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct AccountCreated {
     /// The account id, 32 lowercase hex digits.
@@ -208,21 +208,7 @@ pub enum RevocationKindView {
     SignOut,
 }
 
-/// A recorded revocation or sign-out.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct RevocationView {
-    /// Which statement it is.
-    pub kind: RevocationKindView,
-    /// The envelope exactly as the hub received it, in base64url without
-    /// padding.
-    pub envelope: String,
-    /// R: when the hub recorded it, by the hub clock, in seconds since the
-    /// Unix epoch. The revocation takes effect at R (section 9.4 of the
-    /// identity protocol).
-    pub recorded_at: u64,
-}
-
-/// A device key of an account.
+/// A device key that the hub recorded for an account.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct DeviceView {
     /// The key id of the device key, 64 lowercase hex digits.
@@ -233,43 +219,36 @@ pub struct DeviceView {
     /// When the hub recorded the certificate, by the hub clock, in seconds
     /// since the Unix epoch.
     pub recorded_at: u64,
-    /// The revocation or sign-out of the key, if the hub recorded one. A
-    /// key with a revocation never acts again.
-    pub revocation: Option<RevocationView>,
 }
 
-/// Every key that acts or acted for an account, as the hub recorded it.
+/// A device key in the list of an account's keys. All times are by the hub
+/// clock, in seconds since the Unix epoch.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ListedDevice {
+    /// The key id of the device key, 64 lowercase hex digits.
+    pub key_id: String,
+    /// When the hub recorded its certificate.
+    pub recorded_at: u64,
+    /// Until when the key is new, 14 days after the hub recorded it, or null
+    /// if it is not new any more or created the account.
+    pub new_until: Option<u64>,
+    /// R, when the hub recorded its revocation or sign-out, or null if it
+    /// still acts.
+    pub revoked_at: Option<u64>,
+}
+
+/// One page of the device keys of an account that no root key change ended.
 ///
-/// A client verifies it chain by chain: it checks each certificate and each
-/// device revocation against the root key, and each sign-out against the
-/// device key its certificate holds. It should trust the root key only from
-/// a source it trusts for the account. Until the key directory exists, that
-/// source is this hub (section 4 of the identity protocol).
+/// The hub does not sign it. Whoever needs a certificate or a revocation
+/// reads the key standing answer of that one key from the directory.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct AccountKeysView {
-    /// The account id, 32 lowercase hex digits.
-    pub account: String,
-    /// The account's root key: an encoded ML-DSA-87 verifying key in
-    /// base64url without padding.
-    pub root_key: String,
-    /// The key id of the root key, 64 lowercase hex digits.
-    pub root_key_id: String,
-    /// When the hub recorded the root key, by the hub clock, in seconds
-    /// since the Unix epoch.
-    pub root_key_recorded_at: u64,
-    /// The device keys, in the order the hub recorded them.
-    pub devices: Vec<DeviceView>,
-}
-
-fn revocation_view(revocation: &Revocation) -> RevocationView {
-    RevocationView {
-        kind: match revocation.kind {
-            RevocationKind::DeviceRevocation => RevocationKindView::DeviceRevocation,
-            RevocationKind::SignOut => RevocationKindView::SignOut,
-        },
-        envelope: text::base64(&revocation.envelope),
-        recorded_at: revocation.recorded_at,
-    }
+    /// At most 1024 device keys, in the order the hub recorded them, then of
+    /// key id.
+    pub devices: Vec<ListedDevice>,
+    /// The `cursor` of the next page, the last key id of this one, or null on
+    /// the last page.
+    pub next_cursor: Option<String>,
 }
 
 fn receipt(device: &Device) -> Result<RevocationReceipt, Failure> {
@@ -279,7 +258,10 @@ fn receipt(device: &Device) -> Result<RevocationReceipt, Failure> {
         .ok_or(Failure::Internal("a revoked device has no revocation"))?;
     Ok(RevocationReceipt {
         key_id: text::hex(device.key_id.as_bytes()),
-        kind: revocation_view(revocation).kind,
+        kind: match revocation.kind {
+            RevocationKind::DeviceRevocation => RevocationKindView::DeviceRevocation,
+            RevocationKind::SignOut => RevocationKindView::SignOut,
+        },
         recorded_at: revocation.recorded_at,
     })
 }
@@ -289,20 +271,7 @@ fn device_view(device: &Device) -> DeviceView {
         key_id: text::hex(device.key_id.as_bytes()),
         certificate: text::base64(&device.certificate),
         recorded_at: device.recorded_at,
-        revocation: device.revocation.as_ref().map(revocation_view),
     }
-}
-
-fn keys_view(account: &AccountId, keys: &AccountKeys) -> Result<AccountKeysView, Failure> {
-    let root_key = VerifyingKey::from_bytes(&keys.root_key)
-        .map_err(|_| Failure::Internal("a stored root key does not parse"))?;
-    Ok(AccountKeysView {
-        account: text::hex(account.as_bytes()),
-        root_key: text::base64(&keys.root_key),
-        root_key_id: text::hex(KeyId::of(&root_key).as_bytes()),
-        root_key_recorded_at: keys.root_key_recorded_at,
-        devices: keys.devices.iter().map(device_view).collect(),
-    })
 }
 
 // Parsing input.
@@ -501,8 +470,7 @@ async fn reserve(
 /// the account was created with exactly that certificate, the hub accepts
 /// the request like any other request of the device key and answers 200.
 /// Both answers acknowledge the creation and name nothing the request did
-/// not carry. The account's keys come from
-/// `GET /identity/accounts/{account}/keys`.
+/// not carry. The account's keys come from the key directory.
 #[utoipa::path(
     post,
     path = "/accounts",
@@ -674,12 +642,13 @@ async fn acknowledge(
     ))
 }
 
-/// Read which keys act for an account.
+/// List the device keys of an account.
 ///
-/// Returns the root key, every device certificate and every recorded
-/// revocation and sign-out, with the times the hub recorded them, so that
-/// a client can verify each chain itself. These are the stored envelopes,
-/// not a signed directory answer.
+/// Every device key that no root key change ended, revoked ones too, with the
+/// times of section 9.7 of the identity protocol. The app shows them, and a
+/// device that replaces the recovery phrase reads them all from the first
+/// page. A key that is recorded in the second in which a page ends can be
+/// missing from that read, and shows in the next.
 ///
 /// Signed by any device key that acts for any account: the app signs every
 /// request to the hub.
@@ -687,13 +656,17 @@ async fn acknowledge(
     get,
     path = "/accounts/{account}/keys",
     tag = "identity",
-    params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
+    params(
+        ("account" = String, Path, description = "The account id, 32 lowercase hex digits."),
+        ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before. Without it, the first page."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
-        (status = 200, description = "The account's keys.", body = AccountKeysView),
+        (status = 200, description = "One page of the account's device keys.", body = AccountKeysView),
         (
             status = 400,
-            description = "`malformed`: the account id or the signature header does not parse. \
+            description = "`malformed`: the account id or the signature header does not parse, or \
+                           the cursor is no device key of the account. \
                            Also `over_limit`, `unknown_version` and `unsupported_algorithm` for \
                            the signature header.",
             body = Problem,
@@ -723,14 +696,41 @@ async fn acknowledge(
 )]
 async fn account_keys(
     State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
     Path(account): Path<String>,
-    _signed: SignedRequest,
+    signed: SignedRequest,
 ) -> Result<Json<AccountKeysView>, Problem> {
     let account = account_id(&account)?;
-    let Some(keys) = store::account_keys(state.pool(), &account).await? else {
-        return Err(missing_account(&state, &account).await.into());
+    root_key_of(&state, &account).await?;
+    let no_cursor = || malformed("The cursor is not the id of a device key of this account.");
+    let cursors: Vec<&[u8]> = signed.query_values(b"cursor").collect();
+    let after = match cursors.as_slice() {
+        [] => None,
+        [one] => Some(
+            std::str::from_utf8(one)
+                .ok()
+                .and_then(text::parse_key_id)
+                .ok_or_else(no_cursor)?,
+        ),
+        _ => return Err(no_cursor().into()),
     };
-    Ok(Json(keys_view(&account, &keys)?))
+    let (keys, more) = store::listed_keys(state.pool(), &account, after.as_ref(), &shared.env)
+        .await?
+        .ok_or_else(no_cursor)?;
+    let devices: Vec<ListedDevice> = keys
+        .iter()
+        .map(|key| ListedDevice {
+            key_id: text::hex(key.key_id.as_bytes()),
+            recorded_at: key.recorded_at,
+            new_until: key.new_until,
+            revoked_at: key.revoked_at,
+        })
+        .collect();
+    let last = devices.last().filter(|_| more);
+    Ok(Json(AccountKeysView {
+        next_cursor: last.map(|last| last.key_id.clone()),
+        devices,
+    }))
 }
 
 /// Add a device key to an account.
@@ -850,7 +850,7 @@ async fn enrol(
         .is_none()
     {
         signable
-            .admit_account(account)
+            .admit_account(account, key_id)
             .map_err(Failure::RateLimited)?;
     }
     let device = NewDevice {
@@ -883,8 +883,7 @@ async fn enrol(
 /// A user who lost every device still holds the root key and can revoke.
 /// If the key was revoked before, the first revocation stands and the hub
 /// answers 200 with its kind and R. The answer names nothing else: the
-/// certificate and the envelopes come from the signed route
-/// `GET /identity/accounts/{account}/keys`.
+/// certificate and the revocation come from the key directory.
 #[utoipa::path(
     post,
     path = "/accounts/{account}/revocations",

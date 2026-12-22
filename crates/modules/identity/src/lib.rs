@@ -179,9 +179,9 @@ pub use env::DELETION_LOCK_TIMEOUT;
 pub use error::{Code, Place, Refusal, status};
 pub use export_route::{NewExport, SealedExportBytes};
 pub use routes::{
-    AccountCreated, AccountKeysView, DeletionView, DeviceView, NewAccount, NewAccountDeletion,
-    NewCertificate, NewRevocation, NewSignOut, Reservation, ReservationRequest, RevocationKindView,
-    RevocationReceipt, RevocationView,
+    AccountCreated, AccountKeysView, DeletionView, DeviceView, ListedDevice, NewAccount,
+    NewAccountDeletion, NewCertificate, NewRevocation, NewSignOut, Reservation, ReservationRequest,
+    RevocationKindView, RevocationReceipt,
 };
 pub use store::RESERVATION_LIFETIME_SECS;
 pub use text::parse_key_id;

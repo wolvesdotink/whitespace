@@ -132,10 +132,6 @@ async fn create_an_account_add_a_device_publish_verify_and_sign_out(pool: PgPool
         &call(&setup, Some(&second), "GET", &keys_path, "").await,
         StatusCode::OK,
     );
-    assert_eq!(
-        keys["root_key"],
-        URL_SAFE_NO_PAD.encode(root.verifying_key())
-    );
     assert_eq!(keys["devices"].as_array().map(Vec::len), Some(2));
     let reply = call(
         &setup,

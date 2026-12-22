@@ -543,8 +543,7 @@ export interface paths {
          *     the account was created with exactly that certificate, the hub accepts
          *     the request like any other request of the device key and answers 200.
          *     Both answers acknowledge the creation and name nothing the request did
-         *     not carry. The account's keys come from
-         *     `GET /identity/accounts/{account}/keys`.
+         *     not carry. The account's keys come from the key directory.
          */
         post: operations["create_account"];
         delete?: never;
@@ -701,11 +700,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Read which keys act for an account.
-         * @description Returns the root key, every device certificate and every recorded
-         *     revocation and sign-out, with the times the hub recorded them, so that
-         *     a client can verify each chain itself. These are the stored envelopes,
-         *     not a signed directory answer.
+         * List the device keys of an account.
+         * @description Every device key that no root key change ended, revoked ones too, with the
+         *     times of section 9.7 of the identity protocol. The app shows them, and a
+         *     device that replaces the recovery phrase reads them all from the first
+         *     page. A key that is recorded in the second in which a page ends can be
+         *     missing from that read, and shows in the next.
          *
          *     Signed by any device key that acts for any account: the app signs every
          *     request to the hub.
@@ -740,8 +740,7 @@ export interface paths {
          *     A user who lost every device still holds the root key and can revoke.
          *     If the key was revoked before, the first revocation stands and the hub
          *     answers 200 with its kind and R. The answer names nothing else: the
-         *     certificate and the envelopes come from the signed route
-         *     `GET /identity/accounts/{account}/keys`.
+         *     certificate and the revocation come from the key directory.
          */
         post: operations["revoke"];
         delete?: never;
@@ -3228,8 +3227,9 @@ export interface components {
          * @description The answer to an account creation: which account was created, with
          *     which root key and which first device key.
          *
-         *     It names only what the request itself carried. The account's keys are
-         *     served by `GET /identity/accounts/{account}/keys`, which is signed.
+         *     It names only what the request itself carried. `GET
+         *     /identity/accounts/{account}/keys`, which is signed, lists the account's
+         *     device keys.
          */
         AccountCreated: {
             /** @description The account id, 32 lowercase hex digits. */
@@ -3257,32 +3257,22 @@ export interface components {
             account: string;
         };
         /**
-         * @description Every key that acts or acted for an account, as the hub recorded it.
+         * @description One page of the device keys of an account that no root key change ended.
          *
-         *     A client verifies it chain by chain: it checks each certificate and each
-         *     device revocation against the root key, and each sign-out against the
-         *     device key its certificate holds. It should trust the root key only from
-         *     a source it trusts for the account. Until the key directory exists, that
-         *     source is this hub (section 4 of the identity protocol).
+         *     The hub does not sign it. Whoever needs a certificate or a revocation
+         *     reads the key standing answer of that one key from the directory.
          */
         AccountKeysView: {
-            /** @description The account id, 32 lowercase hex digits. */
-            account: string;
-            /** @description The device keys, in the order the hub recorded them. */
-            devices: components["schemas"]["DeviceView"][];
             /**
-             * @description The account's root key: an encoded ML-DSA-87 verifying key in
-             *     base64url without padding.
+             * @description At most 1024 device keys, in the order the hub recorded them, then of
+             *     key id.
              */
-            root_key: string;
-            /** @description The key id of the root key, 64 lowercase hex digits. */
-            root_key_id: string;
+            devices: components["schemas"]["ListedDevice"][];
             /**
-             * Format: int64
-             * @description When the hub recorded the root key, by the hub clock, in seconds
-             *     since the Unix epoch.
+             * @description The `cursor` of the next page, the last key id of this one, or null on
+             *     the last page.
              */
-            root_key_recorded_at: number;
+            next_cursor?: string | null;
         };
         /** @description One page of a list of accounts. */
         AccountPage: {
@@ -4156,7 +4146,7 @@ export interface components {
              */
             regular: number;
         };
-        /** @description A device key of an account. */
+        /** @description A device key that the hub recorded for an account. */
         DeviceView: {
             /**
              * @description The device certificate envelope exactly as the hub received it, in
@@ -4171,7 +4161,6 @@ export interface components {
              *     since the Unix epoch.
              */
             recorded_at: number;
-            revocation?: components["schemas"]["RevocationView"] | null;
         };
         /**
          * @description The key directory's answers a viewer needs to verify the posts of an
@@ -4613,6 +4602,31 @@ export interface components {
         LikesView: {
             /** @description One entry per post id of the request, in the request's order. */
             likes: components["schemas"]["LikeView"][];
+        };
+        /**
+         * @description A device key in the list of an account's keys. All times are by the hub
+         *     clock, in seconds since the Unix epoch.
+         */
+        ListedDevice: {
+            /** @description The key id of the device key, 64 lowercase hex digits. */
+            key_id: string;
+            /**
+             * Format: int64
+             * @description Until when the key is new, 14 days after the hub recorded it, or null
+             *     if it is not new any more or created the account.
+             */
+            new_until?: number | null;
+            /**
+             * Format: int64
+             * @description When the hub recorded its certificate.
+             */
+            recorded_at: number;
+            /**
+             * Format: int64
+             * @description R, when the hub recorded its revocation or sign-out, or null if it
+             *     still acts.
+             */
+            revoked_at?: number | null;
         };
         /** @description A staff key of a member. */
         ListedKey: {
@@ -6138,23 +6152,6 @@ export interface components {
              * Format: int64
              * @description R: when the hub recorded the revocation, by the hub clock, in
              *     seconds since the Unix epoch.
-             */
-            recorded_at: number;
-        };
-        /** @description A recorded revocation or sign-out. */
-        RevocationView: {
-            /**
-             * @description The envelope exactly as the hub received it, in base64url without
-             *     padding.
-             */
-            envelope: string;
-            /** @description Which statement it is. */
-            kind: components["schemas"]["RevocationKindView"];
-            /**
-             * Format: int64
-             * @description R: when the hub recorded it, by the hub clock, in seconds since the
-             *     Unix epoch. The revocation takes effect at R (section 9.4 of the
-             *     identity protocol).
              */
             recorded_at: number;
         };
@@ -8564,7 +8561,10 @@ export interface operations {
     };
     account_keys: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The `next_cursor` of the page before. Without it, the first page. */
+                cursor?: string;
+            };
             header?: never;
             path: {
                 /** @description The account id, 32 lowercase hex digits. */
@@ -8574,7 +8574,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The account's keys. */
+            /** @description One page of the account's device keys. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8583,7 +8583,7 @@ export interface operations {
                     "application/json": components["schemas"]["AccountKeysView"];
                 };
             };
-            /** @description `malformed`: the account id or the signature header does not parse. Also `over_limit`, `unknown_version` and `unsupported_algorithm` for the signature header. */
+            /** @description `malformed`: the account id or the signature header does not parse, or the cursor is no device key of the account. Also `over_limit`, `unknown_version` and `unsupported_algorithm` for the signature header. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8619,7 +8619,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;
