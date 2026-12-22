@@ -1308,7 +1308,7 @@
           "costs"
         ],
         "summary": "The platform's costs.",
-        "description": "What the platform paid per finished month, from its cost ledger: the\ntotal, each category, every entry summed per category, kind and the\nday of its take-in, the number\nof accounts when the month closed, and the cost per account. The same\nfor every caller, without a signature. Amounts are whole minor units of\n`currency`, as decimal digits that can pass 2^53: parse them as big\nintegers. Single entries and their notes are not\nserved.\n\nOnly months that are over, by the hub's UTC clock, and that have at\nleast one entry are served, newest first. A page holds `limit` months,\n12 by default and 120 at most. Pass `next_before` as `before` for the\nnext page.\n\nRevenue from commissions, support given to the platform, the difference\nand the share of media served from self-hosted nodes are not served\nyet: the costs module README says why.",
+        "description": "What the platform paid per finished month, from its cost ledger: the\ntotal, each category, every entry summed per category, kind and the\nday of its take-in, the number\nof accounts when the month closed, and the cost per account. The same\nfor every caller, without a signature. Amounts are whole minor units of\n`currency`, as decimal digits that can pass 2^53: parse them as big\nintegers. Single entries and their notes are not\nserved.\n\nOnly months that are over, by the hub's UTC clock, and that have at\nleast one entry are served, newest first. A page holds `limit` months,\n12 by default and 120 at most. Pass `next_before` as `before` for the\nnext page.\n\nOn a hub that takes payments each month also has its commission, the\nsupport given to the platform, what the platform bore itself and the\ndifference, and the answer has the commission rate with the numbers that\nproduced it. An amount that could show what one person gave or got waits\nfor a later month.\n\nThe share of media served from self-hosted nodes is not served yet: the\ncosts module README says why.",
         "operationId": "get_months",
         "parameters": [
           {
@@ -12820,6 +12820,56 @@
           "hidden"
         ]
       },
+      "CommissionInForce": {
+        "type": "object",
+        "description": "The commission rate in force.",
+        "required": [
+          "rate_basis_points",
+          "ceiling_basis_points",
+          "reserve_months",
+          "next_quarter",
+          "next_from"
+        ],
+        "properties": {
+          "calculation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RateCalculation",
+                "description": "The numbers that produced the rate. Null until the first quarter was\ncalculated: the rate starts at the ceiling."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ceiling_basis_points": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The highest rate possible."
+          },
+          "next_from": {
+            "type": "string",
+            "description": "The UTC day from which the next rate can be set, `YYYY-MM-DD`. It is\nset once each month of that quarter has a cost, and this rate stays\nuntil then.",
+            "example": "2027-04-15"
+          },
+          "next_quarter": {
+            "type": "string",
+            "description": "The first of the three months the next rate comes from, `YYYY-MM`."
+          },
+          "rate_basis_points": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The rate in hundredths of a percent.",
+            "example": 1000
+          },
+          "reserve_months": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many months of costs the reserve is to hold.",
+            "example": 6
+          }
+        }
+      },
       "Complaint": {
         "oneOf": [
           {
@@ -13250,10 +13300,67 @@
             "description": "The month, `YYYY-MM`.",
             "example": "2026-11"
           },
+          "payments": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostMonthPayments",
+                "description": "The payments of the month. Null on a hub that took none by then, and\nuntil the second day after the month."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "total_cost_minor": {
             "type": "string",
             "description": "The sum of every entry of the month, corrections included, in minor\nunits of `currency`, as decimal digits. It is the sum of\n`categories`.",
             "example": "318240"
+          }
+        }
+      },
+      "CostMonthPayments": {
+        "type": "object",
+        "description": "The payments of a month that is over. All but the difference, which follows\na late cost, never change: a refund, a dispute or a win counts in the month\nit happens in, so an amount can fall below zero. An amount is null while it\nwaits, because it could show what one person gave or got: then the first\nlater month that can show it holds it too.",
+        "required": [
+          "difference_minor"
+        ],
+        "properties": {
+          "borne_minor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the platform bore itself: fees, losses and disputes.",
+            "example": "2300"
+          },
+          "commission_minor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commission earned, less what was given back.",
+            "example": "120000"
+          },
+          "difference_minor": {
+            "type": "string",
+            "description": "`commission_minor` plus `support_minor`, less `borne_minor` and\n`total_cost_minor`, without the amounts that wait.",
+            "example": "-390540"
+          },
+          "support_minor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Support given to the platform, before fees.",
+            "example": "30000"
+          },
+          "volume_minor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The charges that carry the commission. Null exactly when\n`commission_minor` is.",
+            "example": "1200000"
           }
         }
       },
@@ -13264,6 +13371,17 @@
           "months"
         ],
         "properties": {
+          "commission": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommissionInForce",
+                "description": "The commission rate. Null on a hub that takes no payments."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "currency": {
             "type": [
               "string",
@@ -16306,6 +16424,86 @@
           "publication": {
             "type": "string",
             "description": "The publication record the hub media key signed, structure type 33,\nin base64url without padding. It states when the hub received and\npublished the post. A successful retry of the same post gets the\noriginal record."
+          }
+        }
+      },
+      "RateCalculation": {
+        "type": "object",
+        "description": "The numbers that produced a rate, from one finished quarter. They never\nchange. An amount that waits in a month is not in them.",
+        "required": [
+          "quarter",
+          "since",
+          "costs_minor",
+          "borne_minor",
+          "late_costs_minor",
+          "commission_minor",
+          "support_minor",
+          "reserve_before_minor",
+          "founders_minor",
+          "reserve_minor",
+          "reserve_target_minor",
+          "reserve_top_up_minor",
+          "needed_minor",
+          "volume_minor"
+        ],
+        "properties": {
+          "borne_minor": {
+            "type": "string",
+            "description": "What the platform bore itself in the quarter."
+          },
+          "commission_minor": {
+            "type": "string",
+            "description": "The commission of the quarter."
+          },
+          "costs_minor": {
+            "type": "string",
+            "description": "The costs of the quarter, as entered by that day."
+          },
+          "founders_minor": {
+            "type": "string",
+            "description": "What the founders paid, because the income and the reserve did not\ncover the costs."
+          },
+          "late_costs_minor": {
+            "type": "string",
+            "description": "What entries for earlier quarters changed after their rate was set."
+          },
+          "needed_minor": {
+            "type": "string",
+            "description": "What the commission has to bring: `costs_minor`, `borne_minor` and\n`reserve_top_up_minor`, less `support_minor`."
+          },
+          "quarter": {
+            "type": "string",
+            "description": "The first of the quarter's three months, `YYYY-MM`.",
+            "example": "2026-10"
+          },
+          "reserve_before_minor": {
+            "type": "string",
+            "description": "The reserve at the start of the quarter."
+          },
+          "reserve_minor": {
+            "type": "string",
+            "description": "The reserve at the end: `reserve_before_minor`, `commission_minor`,\n`support_minor` and `founders_minor`, less `costs_minor`,\n`borne_minor` and `late_costs_minor`."
+          },
+          "reserve_target_minor": {
+            "type": "string",
+            "description": "What the reserve is to hold: `reserve_months` months of the quarter's\n`costs_minor` and `borne_minor`, rounded down."
+          },
+          "reserve_top_up_minor": {
+            "type": "string",
+            "description": "`reserve_target_minor` less `reserve_minor`. Below zero, the reserve\nholds more than it is to, which lowers the rate."
+          },
+          "since": {
+            "type": "string",
+            "description": "The UTC day since when the rate applies, `YYYY-MM-DD`.",
+            "example": "2027-01-15"
+          },
+          "support_minor": {
+            "type": "string",
+            "description": "Support given to the platform in the quarter."
+          },
+          "volume_minor": {
+            "type": "string",
+            "description": "The charges of the quarter that carry the commission. The rate is\n`needed_minor` divided by it, rounded down to a hundredth of a\npercent, at least zero and at most the ceiling."
           }
         }
       },

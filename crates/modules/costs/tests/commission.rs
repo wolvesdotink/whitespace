@@ -1,5 +1,5 @@
-//! The payments of each month and the rate that follows from them, on Postgres,
-//! with a stand-in for the payments module.
+//! The payments on the public cost page and the rate that follows from them,
+//! on Postgres, with a stand-in for the payments module.
 
 mod common;
 
@@ -91,21 +91,23 @@ async fn rate(site: &Site) -> BasisPoints {
     StoredRate.rate(&mut conn).await.unwrap()
 }
 
-/// The rows of `table`, oldest first.
-async fn stored(site: &Site, table: &str) -> Vec<Value> {
-    let query = format!("SELECT to_jsonb(t) FROM costs.{table} t ORDER BY t");
-    let rows = sqlx::query_scalar(sqlx::AssertSqlSafe(query));
-    rows.fetch_all(&site.pool).await.unwrap()
+/// The payments that the page shows for `month`.
+fn shown(page: &Value, month: &str) -> Value {
+    let months = page["months"].as_array().unwrap();
+    let month = months.iter().find(|shown| shown["month"] == month);
+    month.unwrap()["payments"].clone()
 }
 
 #[sqlx::test(migrations = false)]
-async fn the_rate_follows_from_the_costs_and_payments_of_the_finished_quarter(pool: PgPool) {
+async fn the_page_shows_the_payments_and_the_rate_that_follows_from_them(pool: PgPool) {
     let site = Site::start(pool).await;
     let payments = Payments::default();
     // No cost, no currency: nothing to settle.
     assert!(settle(&site, &payments, "2026-10-20").await.is_empty());
-    let months = ["2026-07", "2026-08", "2026-09", "2026-10"];
-    enter(&site, "2026-10-20", &months, "100.00").await;
+    enter(&site, "2026-10-20", &["2026-09", "2026-10"], "100.00").await;
+    let page = site.months("").await.body;
+    assert_eq!(page["commission"], Value::Null, "no payments yet");
+    assert_eq!(shown(&page, "2026-09"), Value::Null);
 
     payments.add("2026-10-21", Kind::Charge, 100_000);
     payments.add("2026-10-31", Kind::Charge, 100_000);
@@ -113,48 +115,68 @@ async fn the_rate_follows_from_the_costs_and_payments_of_the_finished_quarter(po
     payments.add("2026-11-01", Kind::Gift, 300);
     assert_eq!(rate(&site).await, BasisPoints::new(1000).unwrap());
     let start = settle(&site, &payments, "2026-10-21").await;
-    assert_eq!(start, ["month 2026-09", "rate 1000 from 2026-07"]);
+    assert_eq!(start, ["month 2026-09"]);
     // The day after a month is for what was being entered as it ended.
     assert!(settle(&site, &payments, "2026-11-01").await.is_empty());
     let october = settle(&site, &payments, "2026-11-02").await;
     assert_eq!(october, ["month 2026-10"]);
+    let page = site.months("").await.body;
+    assert_eq!(
+        page["commission"],
+        json!({"rate_basis_points": 1000, "ceiling_basis_points": 1000, "reserve_months": 6,
+               "next_quarter": "2026-07", "next_from": "2026-10-15", "calculation": null}),
+        "the start"
+    );
+    // One gift waits, and the difference is one of the numbers beside it.
+    assert_eq!(
+        shown(&page, "2026-10"),
+        json!({"volume_minor": "200000", "commission_minor": "20000", "support_minor": null,
+               "borne_minor": "0", "difference_minor": "10000"})
+    );
 
-    // The hub was off over the end of November and December. No rate as long
-    // as a month has no costs.
+    // The hub was off over the end of November and December.
     payments.add("2026-12-31", Kind::Charge, -500);
     payments.add("2026-12-31", Kind::Charge, 500_500);
     enter(&site, "2027-01-10", &["2026-11"], "100.00").await;
     let caught_up = settle(&site, &payments, "2027-01-20").await;
     assert_eq!(caught_up, ["month 2026-11", "month 2026-12"]);
     // The gift that waited in October counts in November, with the second.
-    let support = stored(&site, "month_payments").await;
-    let support: Vec<&Value> = support.iter().map(|month| &month["support"]).collect();
-    assert_eq!(support, [&json!(0), &Value::Null, &json!(1000), &json!(0)]);
+    let page = site.months("").await.body;
+    assert_eq!(shown(&page, "2026-11")["support_minor"], "1000");
 
+    // No rate as long as a month of its quarter has no costs.
+    enter(&site, "2027-01-20", &["2026-07", "2026-08"], "100.00").await;
+    let rates = settle(&site, &payments, "2027-01-20").await;
+    assert_eq!(rates, ["rate 1000 from 2026-07"]);
     enter(&site, "2027-01-20", &["2026-12"], "100.00").await;
     let rates = settle(&site, &payments, "2027-01-20").await;
     assert_eq!(rates, ["rate 685 from 2026-10"]);
     assert_eq!(rate(&site).await, BasisPoints::new(685).unwrap());
-    let last_quarter = json!({
-        "quarter": "2026-10-01", "set_on": "2027-01-20", "rate": 685, "ceiling": 1000,
-        "reserve_months": 6, "costs": 30000, "late_costs": 0, "borne": 0,
-        "commission": 70000, "support": 1000, "volume": 700_000, "reserve_before": 0,
-        "founders": 0, "reserve": 41000, "reserve_target": 60000, "needed": 48000,
-        "ledger_total": 60000,
+    let calculation = json!({
+        "quarter": "2026-10", "since": "2027-01-20", "costs_minor": "30000",
+        "borne_minor": "0", "late_costs_minor": "0", "commission_minor": "70000",
+        "support_minor": "1000", "reserve_before_minor": "0", "founders_minor": "0",
+        "reserve_minor": "41000", "reserve_target_minor": "60000",
+        "reserve_top_up_minor": "19000", "needed_minor": "48000", "volume_minor": "700000",
     });
-    assert_eq!(stored(&site, "rates").await[1], last_quarter);
+    let page = site.months("").await.body;
+    assert_eq!(page["commission"]["calculation"], calculation);
+    assert_eq!(page["commission"]["next_quarter"], "2027-01");
+    assert_eq!(page["commission"]["next_from"], "2027-04-15");
 
     // A late cost changes no rate. The next one has it.
     let months = ["2026-12", "2027-01", "2027-02", "2027-03"];
     enter(&site, "2027-04-10", &months, "40.00").await;
     let months = settle(&site, &payments, "2027-04-14").await;
     assert_eq!(months, ["month 2027-01", "month 2027-02", "month 2027-03"]);
+    let page = site.months("").await.body;
+    assert_eq!(page["commission"]["calculation"], calculation);
     let rates = settle(&site, &payments, "2027-04-15").await;
     assert_eq!(rates, ["rate 1000 from 2027-01"]);
-    let rates = stored(&site, "rates").await;
-    assert_eq!(rates[1], last_quarter);
-    assert_eq!(rates[2]["late_costs"], 4000);
-    assert_eq!(rates[2]["reserve"], 25000);
+    let page = site.months("").await.body;
+    let calculation = &page["commission"]["calculation"];
+    assert_eq!(calculation["late_costs_minor"], "4000");
+    assert_eq!(calculation["reserve_minor"], "25000");
 
     for sql in [
         "UPDATE costs.rates SET set_on = set_on",

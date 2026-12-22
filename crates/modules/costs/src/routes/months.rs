@@ -12,6 +12,7 @@ use ws_core::{AppState, Problem};
 use ws_protocol::identity::CanonicalQuery;
 
 use super::{Query, RouteClock, malformed, page_limit, query};
+use crate::commission::{CEILING, InForce, MonthPayments, RESERVE_MONTHS};
 use crate::error::{Code, Failure};
 use crate::ledger::totals::{EntryKind, cost_per_account, month_totals};
 use crate::ledger::{self, Category, Month};
@@ -61,6 +62,99 @@ pub(crate) struct CostEntered {
     pub entries: u64,
 }
 
+/// The payments of a month that is over. All but the difference, which follows
+/// a late cost, never change: a refund, a dispute or a win counts in the month
+/// it happens in, so an amount can fall below zero. An amount is null while it
+/// waits, because it could show what one person gave or got: then the first
+/// later month that can show it holds it too.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub(crate) struct CostMonthPayments {
+    /// The charges that carry the commission. Null exactly when
+    /// `commission_minor` is.
+    #[schema(example = "1200000")]
+    pub volume_minor: Option<String>,
+    /// The commission earned, less what was given back.
+    #[schema(example = "120000")]
+    pub commission_minor: Option<String>,
+    /// Support given to the platform, before fees.
+    #[schema(example = "30000")]
+    pub support_minor: Option<String>,
+    /// What the platform bore itself: fees, losses and disputes.
+    #[schema(example = "2300")]
+    pub borne_minor: Option<String>,
+    /// `commission_minor` plus `support_minor`, less `borne_minor` and
+    /// `total_cost_minor`, without the amounts that wait.
+    #[schema(example = "-390540")]
+    pub difference_minor: String,
+}
+
+/// The commission rate in force.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub(crate) struct CommissionInForce {
+    /// The rate in hundredths of a percent.
+    #[schema(example = 1000)]
+    pub rate_basis_points: i16,
+    /// The highest rate possible.
+    pub ceiling_basis_points: i16,
+    /// How many months of costs the reserve is to hold.
+    #[schema(example = 6)]
+    pub reserve_months: i16,
+    /// The first of the three months the next rate comes from, `YYYY-MM`.
+    pub next_quarter: String,
+    /// The UTC day from which the next rate can be set, `YYYY-MM-DD`. It is
+    /// set once each month of that quarter has a cost, and this rate stays
+    /// until then.
+    #[schema(example = "2027-04-15")]
+    pub next_from: String,
+    /// The numbers that produced the rate. Null until the first quarter was
+    /// calculated: the rate starts at the ceiling.
+    pub calculation: Option<RateCalculation>,
+}
+
+/// The numbers that produced a rate, from one finished quarter. They never
+/// change. An amount that waits in a month is not in them.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub(crate) struct RateCalculation {
+    /// The first of the quarter's three months, `YYYY-MM`.
+    #[schema(example = "2026-10")]
+    pub quarter: String,
+    /// The UTC day since when the rate applies, `YYYY-MM-DD`.
+    #[schema(example = "2027-01-15")]
+    pub since: String,
+    /// The costs of the quarter, as entered by that day.
+    pub costs_minor: String,
+    /// What the platform bore itself in the quarter.
+    pub borne_minor: String,
+    /// What entries for earlier quarters changed after their rate was set.
+    pub late_costs_minor: String,
+    /// The commission of the quarter.
+    pub commission_minor: String,
+    /// Support given to the platform in the quarter.
+    pub support_minor: String,
+    /// The reserve at the start of the quarter.
+    pub reserve_before_minor: String,
+    /// What the founders paid, because the income and the reserve did not
+    /// cover the costs.
+    pub founders_minor: String,
+    /// The reserve at the end: `reserve_before_minor`, `commission_minor`,
+    /// `support_minor` and `founders_minor`, less `costs_minor`,
+    /// `borne_minor` and `late_costs_minor`.
+    pub reserve_minor: String,
+    /// What the reserve is to hold: `reserve_months` months of the quarter's
+    /// `costs_minor` and `borne_minor`, rounded down.
+    pub reserve_target_minor: String,
+    /// `reserve_target_minor` less `reserve_minor`. Below zero, the reserve
+    /// holds more than it is to, which lowers the rate.
+    pub reserve_top_up_minor: String,
+    /// What the commission has to bring: `costs_minor`, `borne_minor` and
+    /// `reserve_top_up_minor`, less `support_minor`.
+    pub needed_minor: String,
+    /// The charges of the quarter that carry the commission. The rate is
+    /// `needed_minor` divided by it, rounded down to a hundredth of a
+    /// percent, at least zero and at most the ceiling.
+    pub volume_minor: String,
+}
+
 /// What the platform cost in one finished month. Its amounts are decimal
 /// strings that can pass 2^53: parse them as big integers.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -104,6 +198,9 @@ pub(crate) struct CostMonth {
     /// nearest minor unit, a half up. Null without accounts.
     #[schema(example = "265")]
     pub cost_per_account_minor: Option<String>,
+    /// The payments of the month. Null on a hub that took none by then, and
+    /// until the second day after the month.
+    pub payments: Option<CostMonthPayments>,
 }
 
 /// A page of the platform's costs per finished month, newest first.
@@ -126,6 +223,52 @@ pub(crate) struct CostMonths {
     pub months: Vec<CostMonth>,
     /// The `before` of the next page, or null on the last page.
     pub next_before: Option<String>,
+    /// The commission rate. Null on a hub that takes no payments.
+    pub commission: Option<CommissionInForce>,
+}
+
+/// The payments of a month whose costs come to `total`.
+fn payments(paid: &MonthPayments, total: i128) -> CostMonthPayments {
+    let text = |amount: Option<i64>| amount.map(|amount| amount.to_string());
+    let shown = |amount: Option<i64>| i128::from(amount.unwrap_or(0));
+    let income = shown(paid.commission) + shown(paid.support);
+    CostMonthPayments {
+        volume_minor: text(paid.volume),
+        commission_minor: text(paid.commission),
+        support_minor: text(paid.support),
+        borne_minor: text(paid.borne),
+        difference_minor: (income - shown(paid.borne) - total).to_string(),
+    }
+}
+
+/// The rate in force, which is the ceiling before the first calculation.
+fn in_force(rate: InForce) -> CommissionInForce {
+    let InForce { calculation, next } = rate;
+    let (next_quarter, next_from) = next;
+    let numbers = calculation.as_ref();
+    CommissionInForce {
+        rate_basis_points: numbers.map_or(CEILING, |c| c.rate),
+        ceiling_basis_points: numbers.map_or(CEILING, |c| c.ceiling),
+        reserve_months: numbers.map_or(RESERVE_MONTHS, |c| c.reserve_months),
+        next_quarter: Month::of(next_quarter).to_string(),
+        next_from: ws_core::format_day(next_from),
+        calculation: calculation.map(|c| RateCalculation {
+            quarter: c.quarter.chars().take("YYYY-MM".len()).collect(),
+            since: c.set_on,
+            costs_minor: c.costs.to_string(),
+            borne_minor: c.borne.to_string(),
+            late_costs_minor: c.late_costs.to_string(),
+            commission_minor: c.commission.to_string(),
+            support_minor: c.support.to_string(),
+            reserve_before_minor: c.reserve_before.to_string(),
+            founders_minor: c.founders.to_string(),
+            reserve_minor: c.reserve.to_string(),
+            reserve_target_minor: c.reserve_target.to_string(),
+            reserve_top_up_minor: (c.reserve_target - c.reserve).to_string(),
+            needed_minor: c.needed.to_string(),
+            volume_minor: c.volume.to_string(),
+        }),
+    }
 }
 
 fn parse_month(value: Option<&[u8]>) -> Result<Option<Month>, Failure> {
@@ -158,9 +301,14 @@ fn parse_month(value: Option<&[u8]>) -> Result<Option<Month>, Failure> {
 /// 12 by default and 120 at most. Pass `next_before` as `before` for the
 /// next page.
 ///
-/// Revenue from commissions, support given to the platform, the difference
-/// and the share of media served from self-hosted nodes are not served
-/// yet: the costs module README says why.
+/// On a hub that takes payments each month also has its commission, the
+/// support given to the platform, what the platform bore itself and the
+/// difference, and the answer has the commission rate with the numbers that
+/// produced it. An amount that could show what one person gave or got waits
+/// for a later month.
+///
+/// The share of media served from self-hosted nodes is not served yet: the
+/// costs module README says why.
 #[utoipa::path(
     get,
     path = "/months",
@@ -205,6 +353,7 @@ pub(super) async fn get_months(
         month,
         entered,
         accounts: count,
+        payments: paid,
     } in &page.months
     {
         let totals = month_totals(entered)
@@ -252,6 +401,7 @@ pub(super) async fn get_months(
             cost_per_account_minor: count
                 .and_then(|(accounts, _)| cost_per_account(total, accounts))
                 .map(|cost| cost.to_string()),
+            payments: paid.as_ref().map(|paid| payments(paid, totals.total())),
         });
     }
     let body = CostMonths {
@@ -259,6 +409,7 @@ pub(super) async fn get_months(
         currency_digits: page.currency.map(ledger::Currency::digits),
         months,
         next_before: page.next.map(|month| month.to_string()),
+        commission: page.commission.map(in_force),
     };
     Ok((
         [(
