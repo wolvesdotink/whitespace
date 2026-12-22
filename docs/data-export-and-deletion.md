@@ -68,11 +68,14 @@ A storage provider the hub does not run is not told of the deletion. It keeps th
 
 The hub accepts a correctly signed deletion when its clock is within 300 seconds of the signing time. Deletion status becomes `complete` once all deliveries for events naming the account are done and the dispatcher removes those events and their deliveries. Anyone can look up that status by account id.
 
+Somebody who lost their keys can ask the operator, who exports or deletes one account with a command on the server, by the same code. The file is then in the clear. [The guide](deploy.md#when-somebody-who-cannot-sign-in-asks) says what the operator checks first.
+
 ## What stays, and for how long
 
 | What | Why | How long |
 |---|---|---|
 | The account id and the time of the deletion | So the hub never gives the same id to someone else, and can say that the id was deleted | For good |
+| The account id in the staff log, if the operator exported or deleted the account, with the owner's staff id and the time, and the reason beside it | So the platform can show who did it and why | The entry for good; the operator can correct the reason |
 | The ids of the account's device keys, without the account | So the hub never accepts these keys again for any account | For good |
 | The ids of the account's upload grants, at the hub's storage provider, without the account | So no upload under such a grant completes after the deletion | Until the grant's expiry plus 300 seconds |
 | The account id, on the hub's storage provider's list of ended accounts | So that a lease or an upload grant the hub signed for the account before the deletion, and that reaches the provider after it, is refused and leaves no hold that names the account | Until the provider's sweep reads a time 4200 seconds after the reading of the first sweep that finds the entry: the longest a lease signed before the deletion can still be accepted, its delivery window of 3600 seconds plus twice the clock skew of 300 seconds. With the default sweep interval of 300 seconds, 70 to 80 minutes after the erasure. While the API process is down, or while hosted storage is off on a database that holds provider state, the provider does not sweep, and the entry stays until its sweeps run again |

@@ -80,7 +80,7 @@ curl -s "$HUB/legal/terms/de" | sha256sum
 - **The comment review.** The text and the language of every comment go to a model, without the writer's name. The statement says who runs the model's server. This platform's promise is that the operator does, on their own servers: check that `WS_REVIEWER_URL` points there.
 - **Who else gets data:** the hosting company, the payment provider where payments are on, and the storage nodes people connect.
 - **What the app keeps on the device:** the account's keys and the app's own state, and no cookie or tracker.
-- How a person gets a copy of their data and deletes the account: both are in the app, on the account screen.
+- How a person gets a copy of their data and deletes the account, and that somebody who cannot sign in asks at the contact point, where the operator has to be sure who they are: both are in the app, on the account screen.
 
 ## Terms
 
@@ -120,6 +120,7 @@ curl -s "$HUB/legal/terms/de" | sha256sum
 5. Does the sentence beside the button point to the privacy statement clearly enough, given that the person does not accept it but is told of it?
 6. The hub sends no email. Somebody who reports illegal content without an account gets the confirmation and later the decision on a page, with a code shown once. Is that enough for article 16, paragraphs 4 and 5, given that they left an email address?
 7. The name and address in a report of illegal content go 184 days after the last decision about it, once no complaint is open (`WS_REPORTER_CONTACT_DAYS`, which can be longer and not shorter). The reason is that a decision can be contested for six months. Is that long enough for a dispute in court or before a settlement body, and may it be that long, given that somebody without an account cannot end it sooner?
+8. Somebody who lost their keys asks for a copy of an account's data or for its deletion. The hub knows no name and no address of theirs. What proof is enough, may the operator refuse without it, and what do a parent, an heir and an authority have to show? [The guide](deploy.md#when-somebody-who-cannot-sign-in-asks) says what can be checked.
 
 ## Decisions
 
