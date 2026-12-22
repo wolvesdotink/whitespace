@@ -65,7 +65,7 @@ async function signedInDevice(extras: EnvironmentExtras = {}, fetch?: FetchFunct
   const hub = fakeHub(crypto);
   const controller = await start(device, hub, extras, fetch ?? hub.fetch);
   await controller.create();
-  controller.confirmRecovery();
+  controller.putPhraseOff();
   controller.finishOnboarding();
   return { device, hub, controller, state: signedIn(controller.getState()) };
 }
@@ -213,17 +213,41 @@ describe("deleting the account", () => {
     expect(await readAccountRecord(device.store)).toMatchObject({ state: "finalized" });
   });
 
-  it("brings the other tab to the signed-out screen with the reason", async () => {
+  it.each([
+    ["the signed-out", "signed_out", false],
+    ["the welcome", "none", true],
+  ] as const)("brings the other tab to %s screen with the reason", async (_, status, kept) => {
     const device = newDevice();
     const hub = fakeHub(crypto);
     const channels = memoryChannels();
     const a = await start(device, hub, { channel: channels.open() });
     await a.create();
-    const b = await start(device, hub, { channel: channels.open() });
+    // Another write, without a reason, comes while this tab reads the record.
+    const other = channels.open();
+    let meanwhile = () => {};
+    const store = {
+      ...device.store,
+      get: async (key: Parameters<typeof device.store.get>[0]) => {
+        const read = await device.store.get(key);
+        meanwhile();
+        // check-allow(test-clock): lets the channel deliver before the read ends.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        return read;
+      },
+    };
+    const b = await start({ ...device, store }, hub, { channel: channels.open() });
     expect(b.getState().status).toBe("signed_in");
-    await a.deleteAccount();
-    const state = await stateMatching(b, (s) => s.status === "signed_out");
-    expect(state).toMatchObject({ gone: "deletion_accepted" });
+    const phrase = await a.readPhrase();
+    if (kept) await a.forgetPhrase();
+    meanwhile = () => {
+      meanwhile = () => {};
+      other.post();
+    };
+    await a.deleteAccount(kept && phrase.ok ? phrase.value.join(" ") : null);
+    const reason = (s: SessionState) =>
+      s.status === "none" ? s.ended : s.status === "signed_out" ? s.gone : null;
+    const state = await stateMatching(b, (s) => reason(s) === "deletion_accepted");
+    expect(state.status).toBe(status);
   });
 
   it("ends in one signed-out record when two tabs delete at once", async () => {

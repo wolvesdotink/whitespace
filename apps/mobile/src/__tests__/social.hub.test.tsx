@@ -14,6 +14,7 @@ import { SessionController } from "../session/controller";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { inSentence } from "../testing/fixtures";
 import { nodeFetch } from "../testing/nodeFetch";
+import { typePhrase } from "../testing/phrase";
 import { publishText } from "../testing/publish";
 import { ROUTES } from "../testing/routes";
 
@@ -87,8 +88,8 @@ it("follows an account, sees its post in the feed and on its page, and unfollows
   jest.useRealTimers();
   await fireEvent.press(await button(en["welcome.create"]));
   await heading(en["recovery.title"]);
-  await fireEvent.press(screen.getByRole("checkbox", { name: en["recovery.confirm"] }));
-  await fireEvent.press(screen.getByRole("button", { name: en["recovery.continue"] }));
+  await typePhrase(en);
+  await fireEvent.press(screen.getByRole("button", { name: en["recovery.finish"] }));
   // The step shows its heading while it reads the profile; the form follows.
   await heading(en["profileSetup.title"]);
   await fireEvent.changeText(
