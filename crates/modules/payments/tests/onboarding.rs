@@ -172,7 +172,21 @@ async fn a_lost_answer_leads_to_the_same_account(pool: PgPool) {
         assert_eq!(hub.state(person).await, "pending", "{what}");
         hub.pass(minutes).await;
         hub.provider.set_time(NOW + minutes * 60);
+        // The hub does not know the account yet, so nobody tells it of this.
+        let made = hub.accounts().await.get(before).cloned();
+        if let Some(made) = &made {
+            let set = hub
+                .provider
+                .set_account_status(made, AccountStatus::InReview);
+            set.unwrap();
+        }
         let reply = hub.link(person).await;
+        let state = if made.is_some() {
+            "in_review"
+        } else {
+            "pending"
+        };
+        assert_eq!(hub.state(person).await, state, "{what}");
         let accounts = hub.accounts().await;
         if answers {
             assert_eq!(accounts.len(), before + 1, "{what}");

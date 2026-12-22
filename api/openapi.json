@@ -6404,7 +6404,7 @@
             }
           },
           "503": {
-            "description": "`payments_off`: the hub has no payment provider. `provider_unavailable`:\nit answered no link. A statement is stored: ask for a link later.",
+            "description": "`payments_off`: the hub has no payment provider.",
             "content": {
               "application/problem+json": {
                 "schema": {

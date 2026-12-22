@@ -90,6 +90,12 @@ enum Refusals {
     /// The body is too large.
     #[response(status = 413, content_type = "application/problem+json")]
     TooLarge(Problem),
+}
+
+/// Why a route that answers a link can answer none.
+#[derive(IntoResponses)]
+#[expect(dead_code, reason = "it only describes the answers")]
+enum NoLink {
     /// `payments_off`: the hub has no payment provider. `provider_unavailable`:
     /// it answered no link. A statement is stored: ask for a link later.
     #[response(status = 503, content_type = "application/problem+json")]
@@ -112,6 +118,7 @@ enum Refusals {
         (status = 422, description = "`country_not_supported`. Nothing was stored.",
             body = Problem, content_type = "application/problem+json"),
         Refusals,
+        NoLink,
     ),
 )]
 async fn start(
@@ -152,6 +159,7 @@ async fn start(
         (status = 409, description = "`not_started`: the caller has made no statement.",
             body = Problem, content_type = "application/problem+json"),
         Refusals,
+        NoLink,
     ),
 )]
 async fn renew_link(
@@ -170,7 +178,12 @@ async fn renew_link(
 #[utoipa::path(
     get, path = "/onboarding", tag = "payments",
     security(("whitespace_signature" = [])),
-    responses((status = 200, description = "The state.", body = OnboardingView), Refusals),
+    responses(
+        (status = 200, description = "The state.", body = OnboardingView),
+        (status = 503, description = "`payments_off`: the hub has no payment provider.",
+            body = Problem, content_type = "application/problem+json"),
+        Refusals,
+    ),
 )]
 async fn read(
     State(state): State<AppState>,
@@ -216,8 +229,8 @@ async fn link(
     let connected = match &payee.connected_account {
         Some(id) => ConnectedAccountId::new(id.clone()),
         None => {
-            let id = create(pool, provider, payee).await?;
-            payees::connect(pool, payee.payee, &id).await?
+            let (id, status) = create(pool, provider, payee).await?;
+            payees::connect(pool, payee.payee, &id, status).await?
         }
     };
     let url = ask(provider.create_account_link(&connected, page, page)).await;
@@ -230,7 +243,7 @@ async fn create(
     pool: &PgPool,
     provider: &dyn PaymentProvider,
     payee: &Payee,
-) -> Result<ConnectedAccountId, Failure> {
+) -> Result<(ConnectedAccountId, AccountStatus), Failure> {
     let reference = payee.payee.to_string();
     let now = clock(pool).await?;
     if payee.attempt > 0 {
@@ -238,7 +251,7 @@ async fn create(
         let listed = ask(provider.list_connected_accounts(since)).await;
         let mut listed = listed.map_err(unavailable)?.into_iter();
         if let Some(found) = listed.find(|a| a.reference.as_ref() == Some(&reference)) {
-            return Ok(found.id);
+            return Ok((found.id, found.status));
         }
     }
     let attempt = payees::begin_attempt(pool, payee, now).await?;
@@ -246,5 +259,6 @@ async fn create(
     let attempt = attempt.ok_or_else(open)?;
     let key = format!("account-{reference}-{attempt}");
     let created = provider.create_connected_account(&payee.country, &reference, &key);
-    ask(created).await.map_err(unavailable)
+    let created = ask(created).await.map_err(unavailable)?;
+    Ok((created, AccountStatus::Pending))
 }

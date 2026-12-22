@@ -305,6 +305,18 @@ async fn a_deleted_payee_gets_only_what_was_due(pool: PgPool) {
         work(&site, after).await;
         assert_eq!(intent(&site, &payment).await.0, state);
     }
+
+    // A dispute lost, and won after all: the money was due all along.
+    let dispute = site.provider.open_dispute(&payment.charge, 1000, 2000);
+    let dispute = dispute.unwrap();
+    for (day, end) in [(8, DisputeStatus::Lost), (40, DisputeStatus::Won)] {
+        site.provider.end_dispute(&dispute, end).unwrap();
+        let read = site.provider.read_dispute(&dispute).await.unwrap();
+        see(&site, Seen::Dispute(read), day * DAY).await;
+        work(&site, day * DAY).await;
+    }
+    let states = site.intents(payment.id).await;
+    assert_eq!(states, ["confirmed", "confirmed"]);
 }
 
 #[sqlx::test(migrations = false)]

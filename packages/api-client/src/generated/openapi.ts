@@ -10390,10 +10390,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /**
-             * @description `payments_off`: the hub has no payment provider. `provider_unavailable`:
-             *     it answered no link. A statement is stored: ask for a link later.
-             */
+            /** @description `payments_off`: the hub has no payment provider. */
             503: {
                 headers: {
                     [name: string]: unknown;

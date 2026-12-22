@@ -81,16 +81,24 @@ pub(crate) async fn begin_attempt(
 }
 
 /// Stores the connected account of a payee who has none, and answers the one
-/// they have now.
+/// they have now. `status` is what the provider said of an account it already
+/// had: the hub did not know the account when the provider told it of changes.
 pub(crate) async fn connect(
     pool: &PgPool,
     payee: Uuid,
     connected: &ConnectedAccountId,
+    status: AccountStatus,
 ) -> Result<ConnectedAccountId, Error> {
-    let store = "UPDATE payments.payees SET connected_account = coalesce(connected_account, $2) \
+    let store = "UPDATE payments.payees SET connected_account = coalesce(connected_account, $2), \
+                     state = CASE WHEN connected_account IS NULL THEN $3::jsonb #>> '{}' \
+                             ELSE state END \
                  WHERE payee = $1 RETURNING connected_account";
     let store = sqlx::query_scalar(store).bind(payee);
-    let stored = store.bind(connected.as_str()).fetch_one(pool).await?;
+    let stored = store
+        .bind(connected.as_str())
+        .bind(Json(status))
+        .fetch_one(pool)
+        .await?;
     Ok(ConnectedAccountId::new(stored))
 }
 
@@ -126,9 +134,12 @@ pub(crate) fn erase_on_deletion() -> Subscription {
             .event
             .account_id()
             .ok_or("the event names nobody")?;
-        let erase = "UPDATE payments.payees SET account = NULL, \
-                     deleted_at = extract(epoch FROM now())::bigint WHERE account = $1";
+        // The event can arrive late, and what fell due meanwhile was not due
+        // when the person left.
+        let erase = "UPDATE payments.payees SET account = NULL, deleted_at = $2 \
+                     WHERE account = $1";
         let erase = sqlx::query(erase).bind(&account.as_bytes()[..]);
+        let erase = erase.bind(delivery.occurred_at.unix_timestamp());
         let erased = erase.execute(state.pool()).await.map(|_| ());
         erased.map_err(|error| loggable_database_error(&error).into())
     };
