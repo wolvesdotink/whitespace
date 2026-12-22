@@ -49,6 +49,9 @@
 //! The [`comment`] module adds the signed comment on a post, and the
 //! hub's signed record of it that a viewer needs before it shows one.
 //!
+//! The [`message`] module holds the plaintext of an encrypted message and
+//! the commitment that makes it reportable.
+//!
 //! The [`directory`] module adds the signed answers of the key directory:
 //! hub key certificates from the hub root key, key standing answers for
 //! device keys, root key statements that verifiers pin, and provider
@@ -174,6 +177,7 @@ mod ids;
 mod lease;
 pub mod limits;
 mod manifest;
+pub mod message;
 mod object;
 pub mod post;
 pub mod story;

@@ -55,7 +55,7 @@ use ws_protocol::{
     AccountId, ContentId, KeyId, LeaseAcknowledgement, Manifest, MediaType, ObjectEntry,
     ObjectRole, ObjectState, ProviderId, SignedLease, UnixTime,
 };
-use ws_storage::AccountUsage;
+use ws_storage::{AccountUsage, ByteRange};
 
 /// Upper bound for any wait. Tests that pass never wait this long.
 pub const WAIT_LIMIT: Duration = Duration::from_secs(30);
@@ -484,6 +484,16 @@ impl HostedStorage for FakeStorage {
                 .get(&id)
                 .and_then(|bytes| u64::try_from(bytes.len()).ok()))
         })
+    }
+
+    /// The tests of videos upload to a real provider, as those of derived
+    /// objects do.
+    fn held_size(&self, _: AccountId, _: ContentId) -> StorageFuture<'_, Option<u64>> {
+        Box::pin(async { Err(StorageFailure::Unavailable) })
+    }
+
+    fn read_range(&self, _: ContentId, _: ByteRange) -> StorageFuture<'_, Option<Vec<u8>>> {
+        Box::pin(async { Err(StorageFailure::Unavailable) })
     }
 
     fn fetch_object(&self, id: ContentId, size: ScanSize) -> StorageFuture<'_, Fetched> {
