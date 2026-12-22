@@ -1,8 +1,8 @@
 # ws-payments
 
-The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, and 10 of [decision 0006](../../../docs/decisions/0006-money.md) and the transfer worker of step 11. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
+The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md) and the transfer worker of step 11. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
 
-No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, and the page to which the provider sends a browser back.
+No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, and the page to which the provider sends a browser back.
 
 | Route | Does | Answers |
 |---|---|---|
@@ -73,6 +73,8 @@ A refusal of a transfer makes the intent `failed`. The worker needs a `PaymentSe
 | `apply_platform_payout` | Enters a payout of the platform's own balance, and its return when it failed |
 | `apply_balance_transaction` | Enters a movement that names no other object: a `provider_fee`, a `negative_balance` or a `top_up` |
 
+`LedgerTotals` implements `ws_core::PaymentCosts`, see "What the public may know of the ledger".
+
 The caller keeps to this:
 
 - **Read first, then apply.** Read the object from the provider outside any transaction, and pass it. `apply` runs its own short transaction, so none is open during a call to the provider.
@@ -91,6 +93,14 @@ The caller checks the amount of a payment, the minimum of 2.00 euros included, a
 An older read that arrives after a newer one does no harm. What moved money stays true, so an older read only shows fewer movements, whose entries exist. Everything else a refund or a dispute asks for follows from the furthest stage it was seen in, which only moves forward: pending, taken, failed for a refund; inquiry, inquiry closed, open, lost, won for a dispute.
 
 A dispute counts as won once its money is back, not when its status says so.
+
+## What the public may know of the ledger
+
+`LedgerTotals` answers three totals of a period: the charges with their commission, the support to the platform, and what the platform bore. An entry counts on the UTC day it was entered. So a refund, a dispute or a late win counts when it happens, and the total of a past month never changes.
+
+A total is held back unless nothing moved, or at least ten parts make it up and none is more than half of it. A part is all that one recipient got, for the charges, and one payment for the other two. Parts that take money back count by their size.
+
+The ledger does not store who gives. So ten gifts of one person pass as ten parts until build step 9 stores the supporter: then a part must become one supporter.
 
 ## Accounts and deletion
 
@@ -131,4 +141,7 @@ Build step 15 carries the answers out. It also adds a person's payments to the e
 | A reversal refused again after a late win undid the first refusal | The undo is undone | A second `reversal_failed`, which the unique index keeps out |
 | A transfer of a cancelled intent, seen after a late win | The payee keeps it, and the new intent is cancelled unless the worker has sent it | Reversing it and paying again, while the provider refuses a second transfer above the charge. If the second one goes through all the same, that one is reversed |
 | A new intent after a late win | Due at once | Another seven days, which the payee has waited already |
+| A refund after the month of its charge | Counts in its own month | Correcting the month of the charge: a public number would change, and the change would show one person's payment |
+| A total that could name one person | Held back by the number of its parts and by the largest | The number alone: one large gift among nine small ones shows as nearly the whole total. Rounding: a reader still learns about how much |
+| Volume at a rate of zero | Charges count whatever their commission was | Charges with a commission only: a quarter at zero would have no volume, and the next rate would be the ceiling |
 | Unclear cases | The money waits as `held` and staff are told: a dispute below the charge or in another currency, a status the hub does not know, a refund of a part of the charge, a refund that failed before it took money | A guess that moves money |

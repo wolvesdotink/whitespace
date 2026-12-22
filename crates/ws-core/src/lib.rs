@@ -48,10 +48,10 @@
 //!   the manner of a comment, which the binaries hand it.
 //! - [`PaymentProvider`]: the payment provider behind which Stripe
 //!   Connect or another provider stands.
-//! - [`CommissionRate`]: the current commission rate in basis points.
-//!   [`FixedRate`]: holds it at a fixed value for the first quarters.
+//! - [`CommissionRate`]: the current commission rate in basis points, from
+//!   the costs module.
 //! - [`PaymentCosts`]: what the costs module reads from the payments
-//!   module. A hub without one has no implementation.
+//!   module, on a hub that takes payments.
 //! - [`Task`]: a loop a module runs in the worker beside the dispatcher.
 //! - [`UsageRecorded`]: how a source of cost, such as the hub's storage
 //!   provider, reports usage to the costs module without depending on it.
@@ -215,7 +215,9 @@ pub use usage::{
     format_day, parse_amount, parse_day,
 };
 
-pub use commission::{CalendarMonth, CommissionRate, FixedRate, MonthlyCosts, PaymentCosts};
+#[cfg(any(test, feature = "testing"))]
+pub use commission::FixedRate;
+pub use commission::{CommissionRate, Earned, PaymentCosts, PaymentTotals};
 pub use money::{
     BalanceTransactionId, BasisPoints, ChargeId, CheckoutId, ConnectedAccountId, Currency,
     DisputeId, Money, PayoutId, ProviderError, RefundId, TransferId, TransferReversalId,

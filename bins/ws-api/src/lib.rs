@@ -105,7 +105,9 @@
 //! once, it asks the costs module to store the number of accounts for the
 //! month that ended, which it does once per month (see
 //! [`ws_costs::close_month`]). So while the hub runs, a month's number of
-//! accounts is counted within a minute of the month's end.
+//! accounts is counted within a minute of the month's end. On a hub that
+//! takes payments it also has the costs module store the payments of the
+//! month and the commission rate, see [`ws_costs::settle_payments`].
 //!
 //! A lost claim stops new provider state steps, and the API shuts down so
 //! a replacement can acquire the backend root. [`serve_until`] watches the
@@ -1016,8 +1018,8 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     };
     // In both configurations: with hosted storage off it still removes
     // expired grants.
-    let renewal = tokio::spawn(renew_leases(state));
-    let closing = tokio::spawn(close_cost_months(pool.clone()));
+    let renewal = tokio::spawn(renew_leases(state.clone()));
+    let closing = tokio::spawn(close_cost_months(state));
 
     let claim_lost = hosted
         .as_ref()
@@ -1070,15 +1072,18 @@ const CLOSE_MONTH_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Closes the cost month that ended, every [`CLOSE_MONTH_INTERVAL`], the
 /// first time at once. Runs until aborted; an abort rolls back a close
-/// that was not committed, and the next try makes it.
-async fn close_cost_months(pool: PgPool) {
+/// that was not committed, and the next try makes it. On a hub with a
+/// payment provider it then settles the payments, as far as they are due.
+async fn close_cost_months(state: AppState) {
+    let pool = state.pool();
+    let takes_payments = state.extension::<ws_payments::PaymentService>().is_some();
     let counter = IdentityDirectory::new();
     let mut interval = tokio::time::interval(CLOSE_MONTH_INTERVAL);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         interval.tick().await;
         let now = ws_costs::Clock::now(&ws_costs::SystemClock);
-        match ws_costs::close_month(&pool, &counter, now).await {
+        match ws_costs::close_month(pool, &counter, now).await {
             Ok(ws_costs::Closing::Closed { month, accounts }) => {
                 info!(%month, accounts, "cost month closed");
             }
@@ -1087,6 +1092,24 @@ async fn close_cost_months(pool: PgPool) {
                 error = %ws_core::loggable_database_error(&err),
                 "closing the cost month failed"
             ),
+        }
+        if takes_payments {
+            settle_payments(pool).await;
+        }
+    }
+}
+
+/// Settles what is due of the payments. What fails waits for the next try.
+async fn settle_payments(pool: &PgPool) {
+    loop {
+        match ws_costs::settle_payments(pool, &ws_payments::LedgerTotals).await {
+            Ok(Some(settled)) => info!(?settled, "payments settled"),
+            Ok(None) => return,
+            Err(err) => {
+                let error = ws_core::loggable_database_error(&err);
+                warn!(%error, "settling the payments failed");
+                return;
+            }
         }
     }
 }
