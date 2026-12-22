@@ -39,6 +39,9 @@ CREATE TABLE rates (
     founders bigint NOT NULL CHECK (founders >= 0),
     reserve bigint NOT NULL CHECK (reserve >= 0),
     reserve_target bigint NOT NULL,
+    -- The part of what the reserve lacks that this rate asks for, or below 0
+    -- all that it holds beyond its target.
+    top_up bigint NOT NULL,
     needed bigint NOT NULL,
     -- Every entry of the ledger up to the end of the quarter, as this rate
     -- saw it: what the next one finds beyond it is late.
@@ -46,7 +49,7 @@ CREATE TABLE rates (
     CHECK (rate BETWEEN 0 AND ceiling),
     CHECK (reserve = reserve_before + commission + support + founders
                      - costs - late_costs - borne),
-    CHECK (needed = costs + borne + (reserve_target - reserve) - support)
+    CHECK (needed = costs + borne + top_up - support)
 );
 
 CREATE TRIGGER month_payments_stay BEFORE UPDATE OR DELETE ON month_payments

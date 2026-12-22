@@ -35,6 +35,9 @@ const CEILING: i16 = 1000;
 /// How many months of costs the reserve is to hold.
 const RESERVE_MONTHS: i16 = 6;
 
+/// A rate asks for this part of what the reserve lacks: one fourth.
+const TOP_UP_PART: i64 = 4;
+
 /// The commission rate the costs module set last before this month, or the
 /// ceiling before the first.
 #[derive(Debug, Clone, Copy)]
@@ -86,13 +89,14 @@ struct Calculation {
     founders: i64,
     reserve: i64,
     reserve_target: i64,
+    top_up: i64,
     needed: i64,
     ledger_total: i64,
 }
 
 impl Calculation {
     /// Fills in what follows from the inputs, by the plan's formula: the
-    /// quarter's costs, plus what the reserve lacks, less the support, over
+    /// quarter's costs, plus a top-up of the reserve, less the support, over
     /// the volume.
     fn calculate(self) -> Self {
         let costs = self.costs + self.borne;
@@ -102,7 +106,15 @@ impl Calculation {
         let reserve = left.max(0);
         // Rounded down to a whole minor unit.
         let reserve_target = costs.max(0) * i64::from(RESERVE_MONTHS) / 3;
-        let needed = costs + (reserve_target - reserve) - self.support;
+        let missing = reserve_target - reserve;
+        // What it lacks is spread, rounded up so that it fills. What it holds
+        // beyond the target lowers the rate at once.
+        let top_up = if missing > 0 {
+            (missing + TOP_UP_PART - 1) / TOP_UP_PART
+        } else {
+            missing
+        };
+        let needed = costs + top_up - self.support;
         Self {
             rate: rate(needed, self.volume),
             ceiling: CEILING,
@@ -110,6 +122,7 @@ impl Calculation {
             founders: reserve - left,
             reserve,
             reserve_target,
+            top_up,
             needed,
             ..self
         }
@@ -314,17 +327,17 @@ mod tests {
             (
                 "a first quarter",
                 [900, 0, 0, 100, 50, 1000, 0],
-                (750, 0, 1800, 2650, 1000),
+                (750, 0, 1800, 1300, 1000),
             ),
             (
                 "no volume",
                 [900, 0, 0, 0, 0, 0, 0],
-                (900, 0, 1800, 2700, 1000),
+                (900, 0, 1800, 1350, 1000),
             ),
             (
                 "a negative volume",
                 [900, 0, 0, 0, 0, -5, 0],
-                (900, 0, 1800, 2700, 1000),
+                (900, 0, 1800, 1350, 1000),
             ),
             ("nothing at all", [0; 7], (0, 0, 0, 0, 0)),
             // 300 of 7000 is 4.285... percent.
@@ -348,11 +361,12 @@ mod tests {
                 [300, 0, 0, 0, 900, 10_000, 600],
                 (0, 1200, 600, -1200, 0),
             ),
-            // They come out of the reserve, which the next quarters fill.
+            // They come out of the reserve. The rate asks for a fourth of the
+            // 50 it lacks, rounded up.
             (
                 "late costs",
                 [300, 50, 0, 300, 0, 10_000, 600],
-                (0, 550, 600, 350, 350),
+                (0, 550, 600, 313, 313),
             ),
         ];
         for (name, inputs, expected) in cases {
