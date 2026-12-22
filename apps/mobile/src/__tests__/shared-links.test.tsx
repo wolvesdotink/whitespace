@@ -2,7 +2,7 @@
 // what a visitor reads, what it leaves behind, and where an account made
 // from there leads. The hub's answers are signed as the real hub signs them.
 
-import * as core from "@whitespace/crypto";
+import { loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
 import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
@@ -31,9 +31,9 @@ const en = MESSAGES.en;
 const PAGE = "/u/aurelia";
 const POST = `/post-comments/${signedPage().posts[0]?.post_id}`;
 
-let crypto: core.WhitespaceCrypto;
+let crypto: WhitespaceCrypto;
 beforeAll(async () => {
-  crypto = await core.loadCrypto();
+  crypto = await loadCrypto();
 });
 
 /** A hub with one account and its one post. */
@@ -85,7 +85,7 @@ async function createAccount() {
 it("shows an account's page and a post to a visitor, unsigned, and keeps nothing on the device", async () => {
   const hub = hubWithAuthor();
   const device = newDevice();
-  const kept = jest.spyOn(device.store, "set");
+  const kept = [jest.spyOn(device.store, "set"), jest.spyOn(device.store, "replace")];
   await open(PAGE, hub, device);
   expect(await screen.findByText(TEXT)).toBeOnTheScreen();
   expect(screen.getByTestId("visitor-line")).toBeOnTheScreen();
@@ -97,7 +97,7 @@ it("shows an account's page and a post to a visitor, unsigned, and keeps nothing
   expect(screen.getByText(TEXT)).toBeOnTheScreen();
   expect(screen.queryByTestId("comment-writer")).toBeNull();
   expect(hub.requests.filter((request) => request.signed)).toEqual([]);
-  expect(kept).not.toHaveBeenCalled();
+  for (const write of kept) expect(write).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -127,10 +127,16 @@ it("leads back to the page a visitor read once they have an account, and never s
 
   // The next start, slow to read what this device holds, asks for the phrase first.
   const held = deferred<void>();
+  const { store } = device;
   await open(PAGE, hub, device, {
-    loadCore: async () => {
-      await held.promise;
-      return core;
+    store: {
+      get: async (key) => {
+        await held.promise;
+        return store.get(key);
+      },
+      set: (key, value) => store.set(key, value),
+      delete: (key) => store.delete(key),
+      replace: (key, expected, next) => store.replace(key, expected, next),
     },
   });
   expect(await screen.findByTestId("session-loading")).toBeOnTheScreen();
