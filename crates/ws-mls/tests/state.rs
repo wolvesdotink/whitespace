@@ -82,10 +82,13 @@ fn reopen(device: Device, disk: &Disk) -> Device {
     let group = device.group.as_ref().map(|group| group.group_id().clone());
     let provider = DeviceState::open(&key(), disk.clone()).expect("open");
     let load = |id: GroupId| MlsGroup::load(provider.storage(), &id).expect("load");
+    let identity = provider.identity().expect("read").expect("an identity");
+    assert_eq!(identity.credential, device.identity.credential);
+    assert_eq!(identity.leaf_extensions, device.identity.leaf_extensions);
     Device {
         account: device.account,
         device_key: device.device_key,
-        identity: provider.identity().expect("read").expect("an identity"),
+        identity,
         group: group.and_then(load),
         provider,
     }
@@ -156,15 +159,20 @@ fn a_write_that_fails_leaves_the_old_state_and_can_be_repeated() {
     let mut bob = reopen(bob, &disk);
     assert_eq!(bob.epoch(), 1);
 
-    // The second time only the first write fails.
+    // The second time only the first write fails, and the message arrives
+    // while the platform still writes the merge.
     bob.receive(&commit).expect("merge again");
     let _refused = bob.provider.changes();
+    let merge = bob.provider.changes();
+    let read = bob.receive(&message).expect("read");
+    assert_eq!(read.as_deref(), Some(&b"after the commit"[..]));
+    disk.write(&merge);
+    bob.provider.saved(&merge);
     save(&bob, &disk);
     let mut bob = reopen(bob, &disk);
-    assert_eq!(
-        bob.receive(&message).expect("read").as_deref(),
-        Some(&b"after the commit"[..])
-    );
+    assert_eq!(bob.epoch(), 2);
+    let again = bob.receive(&message);
+    assert!(again.is_err(), "the used message key came back");
 }
 
 /// The byte strings of a value that are long enough for a secret.
