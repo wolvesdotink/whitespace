@@ -276,7 +276,7 @@ it("publishes the same signed post once, however often it is sent, and never aft
   expect(posts.ok && posts.value.posts.map((post) => post.id)).toEqual([first.postId]);
 
   // The explore route answers unsigned. The hub draws the sample from
-  // [window_start, period_start) (store.rs, draw_explore_sample), so the
+  // [window_start, period_start) (store.rs, draw_explore), so the
   // post published seconds ago cannot appear: this hub has no earlier period.
   const explore = await state.api.readExplore(null);
   expect(explore.ok).toBe(true);

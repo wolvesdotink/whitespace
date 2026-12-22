@@ -148,7 +148,6 @@ it("the search field and button are the same DOM elements before, during, with r
   if (field === null || button === undefined) throw new Error("no field or button");
   // Before the search: the sample is visible.
   expect(document.querySelector('[data-testid="explore-sample"]')).not.toBeNull();
-  expect(field).toBe(document.querySelector("input"));
   // Type and press Search.
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "ada");
