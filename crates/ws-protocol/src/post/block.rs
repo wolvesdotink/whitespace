@@ -1,6 +1,6 @@
 //! Blocks: the typed parts of a post, in order.
 
-use core::num::NonZeroU32;
+use core::num::{NonZeroU16, NonZeroU32};
 
 use crate::{
     ContentId, Error, MediaType,
@@ -71,7 +71,10 @@ impl Block {
         let (medium, picture) = match self {
             Self::Text(_) | Self::Unsupported(_) => (None, None),
             Self::Image(block) => (None, image(block.original)),
-            Self::Video(block) => (Some((block.original, MediaUse::Video)), image(block.poster)),
+            Self::Video(block) => (
+                Some((block.original, MediaUse::Video)),
+                block.poster.and_then(image),
+            ),
             Self::Audio(block) => (
                 Some((block.original, MediaUse::Audio)),
                 block.cover().map(|id| (id, MediaUse::Cover)),
@@ -143,6 +146,11 @@ fn write_sized_text(text: &str, w: &mut Writer) -> Result<(), Error> {
     Ok(())
 }
 
+/// Reads the width or the height of a video in pixels, which is never 0.
+fn read_side(r: &mut Reader<'_>) -> Result<NonZeroU16, Error> {
+    NonZeroU16::new(r.u16()?).ok_or(Error::Malformed)
+}
+
 /// Reads a duration in milliseconds, which is never 0.
 fn read_duration(r: &mut Reader<'_>) -> Result<NonZeroU32, Error> {
     NonZeroU32::new(r.u32()?).ok_or(Error::Malformed)
@@ -190,23 +198,27 @@ fn read_body(kind: u16, body: &[u8]) -> Result<Block, Error> {
         VIDEO_BLOCK => {
             let mut r = Reader::new(body);
             let original = ContentId::read(&mut r)?;
-            let aspect_ratio = AspectRatio::from_code(r.u8()?)?;
+            let size = [read_side(&mut r)?, read_side(&mut r)?];
             let duration_ms = read_duration(&mut r)?;
-            let poster = ContentId::read(&mut r)?;
+            let poster = match r.u8()? {
+                0 => None,
+                1 => Some(ContentId::read(&mut r)?),
+                _ => return Err(Error::Malformed),
+            };
             let alt_text = read_sized_text(&mut r)?;
             let (extensions, critical) = read_block_extensions(&mut r)?;
             r.finish()?;
-            match aspect_ratio {
-                Some(aspect_ratio) if !critical => Ok(Block::Video(VideoBlock {
-                    original,
-                    aspect_ratio,
-                    duration_ms,
-                    poster,
-                    alt_text,
-                    extensions,
-                })),
-                _ => Ok(unsupported()),
+            if critical {
+                return Ok(unsupported());
             }
+            Ok(Block::Video(VideoBlock {
+                original,
+                size,
+                duration_ms,
+                poster,
+                alt_text,
+                extensions,
+            }))
         }
         AUDIO_BLOCK => {
             let mut r = Reader::new(body);
@@ -302,7 +314,7 @@ impl TextBlock {
     }
 }
 
-/// The aspect ratio an image or a video block is shown in. The composer
+/// The aspect ratio an image block is shown in. The composer
 /// crops every image to one of these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AspectRatio {
@@ -471,36 +483,40 @@ impl ImageBlock {
 }
 
 /// A block that shows one video: an original of the post's media manifest,
-/// in a fixed aspect ratio, with its duration, a poster and an optional alt
-/// text. The poster is a second original of the same manifest, an image.
+/// with its size, its duration, an optional poster and an optional alt text.
+/// The poster is a second original of the same manifest, an image.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct VideoBlock {
     original: ContentId,
-    aspect_ratio: AspectRatio,
+    size: [NonZeroU16; 2],
     duration_ms: NonZeroU32,
-    poster: ContentId,
+    poster: Option<ContentId>,
     alt_text: Box<str>,
     extensions: Vec<Extension>,
 }
 
 impl VideoBlock {
-    /// Builds a video block with no extensions. An empty `alt_text` means
-    /// none.
+    /// Builds a video block with no extensions. `size` is the width and the
+    /// height the video is shown at. An empty `alt_text` means none.
     ///
     /// # Errors
     ///
-    /// As for [`ImageBlock::new`].
+    /// As for [`ImageBlock::new`], and [`Error::Malformed`] for a poster that
+    /// is the video itself.
     pub fn new(
         original: ContentId,
-        aspect_ratio: AspectRatio,
+        size: [NonZeroU16; 2],
         duration_ms: NonZeroU32,
-        poster: ContentId,
+        poster: Option<ContentId>,
         alt_text: &str,
     ) -> Result<Self, Error> {
+        if poster == Some(original) {
+            return Err(Error::Malformed);
+        }
         check_format(alt_text)?;
         Ok(Self {
             original,
-            aspect_ratio,
+            size,
             duration_ms,
             poster,
             alt_text: alt_text.into(),
@@ -523,9 +539,9 @@ impl VideoBlock {
         self.original
     }
 
-    /// The aspect ratio the video is shown in.
-    pub fn aspect_ratio(&self) -> AspectRatio {
-        self.aspect_ratio
+    /// The width and the height of the video in pixels, as it is shown.
+    pub fn size(&self) -> [NonZeroU16; 2] {
+        self.size
     }
 
     /// How long the video plays, in milliseconds, as the creator signed it.
@@ -535,8 +551,9 @@ impl VideoBlock {
         self.duration_ms
     }
 
-    /// The content id of the poster in the post's manifest.
-    pub fn poster(&self) -> ContentId {
+    /// The content id of the poster in the post's manifest, if the creator
+    /// chose one.
+    pub fn poster(&self) -> Option<ContentId> {
         self.poster
     }
 
@@ -553,9 +570,17 @@ impl VideoBlock {
     fn body(&self) -> Result<Vec<u8>, Error> {
         let mut w = Writer::new();
         self.original.write(&mut w);
-        w.u8(self.aspect_ratio.code());
+        for side in self.size {
+            w.u16(side.get());
+        }
         w.u32(self.duration_ms.get());
-        self.poster.write(&mut w);
+        match &self.poster {
+            None => w.u8(0),
+            Some(id) => {
+                w.u8(1);
+                id.write(&mut w);
+            }
+        }
         write_sized_text(&self.alt_text, &mut w)?;
         write_extensions(&self.extensions, &mut w)?;
         Ok(w.into_vec())
@@ -600,8 +625,12 @@ impl AudioBlock {
     ///
     /// # Errors
     ///
-    /// As for [`ImageBlock::new`].
+    /// As for [`ImageBlock::new`], and [`Error::Malformed`] for a cover that
+    /// is the recording itself.
     pub fn with_cover(mut self, cover: ContentId, alt_text: &str) -> Result<Self, Error> {
+        if cover == self.original {
+            return Err(Error::Malformed);
+        }
         check_format(alt_text)?;
         self.cover = Some((cover, alt_text.into()));
         Ok(self)

@@ -5,6 +5,8 @@
 
 mod support;
 
+use core::num::{NonZeroU16, NonZeroU32};
+
 use support::posts::*;
 use support::*;
 use ws_protocol::{
@@ -460,11 +462,19 @@ fn constructors_check_the_format_rule() {
         ImageBlock::new(id, AspectRatio::Square, "\u{0}"),
         Err(Error::Malformed)
     );
-    let (ms, ratio) = (core::num::NonZeroU32::MIN, AspectRatio::Square);
-    let video = VideoBlock::new(id, ratio, ms, id, "\u{0}");
-    assert_eq!(video, Err(Error::Malformed));
-    for (title, alt) in [("", ""), ("\u{0}", ""), ("x", "\u{0}")] {
-        let audio = AudioBlock::new(id, ms, title).and_then(|block| block.with_cover(id, alt));
+    let (ms, size) = (NonZeroU32::MIN, [NonZeroU16::MIN; 2]);
+    let other = ContentId::of(b"another original");
+    for (poster, alt) in [(other, "\u{0}"), (id, "")] {
+        let video = VideoBlock::new(id, size, ms, Some(poster), alt);
+        assert_eq!(video, Err(Error::Malformed), "{alt:?}");
+    }
+    for (cover, title, alt) in [
+        (other, "", ""),
+        (other, "\u{0}", ""),
+        (other, "x", "\u{0}"),
+        (id, "x", ""),
+    ] {
+        let audio = AudioBlock::new(id, ms, title).and_then(|block| block.with_cover(cover, alt));
         assert_eq!(audio, Err(Error::Malformed), "{title:?} {alt:?}");
     }
     // A post too large for one envelope.

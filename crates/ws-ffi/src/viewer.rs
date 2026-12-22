@@ -670,17 +670,17 @@ impl fmt::Debug for ViewerState {
 
 #[cfg(test)]
 mod tests {
-    use core::num::NonZeroU32;
+    use core::num::{NonZeroU16, NonZeroU32};
 
-    use ws_protocol::post::{AspectRatio, AudioBlock, UnsupportedBlock, VideoBlock};
+    use ws_protocol::post::{AudioBlock, UnsupportedBlock, VideoBlock};
 
     use super::*;
 
     #[test]
     fn a_video_and_a_recording_show_the_fallback_card_and_nothing_of_their_body() {
         let id = ContentId::of;
-        let ms = NonZeroU32::MIN;
-        let video = VideoBlock::new(id(b"v"), AspectRatio::Square, ms, id(b"p"), "alt").unwrap();
+        let (ms, size) = (NonZeroU32::MIN, [NonZeroU16::MIN; 2]);
+        let video = VideoBlock::new(id(b"v"), size, ms, Some(id(b"p")), "alt").unwrap();
         let audio = AudioBlock::new(id(b"a"), ms, "title")
             .and_then(|block| block.with_cover(id(b"p"), "alt"))
             .unwrap();

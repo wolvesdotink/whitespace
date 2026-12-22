@@ -104,9 +104,9 @@ fn block_json(block: &Block) -> Value {
         Block::Video(v) => json!({
             "type": 3,
             "original": v.original().to_text(),
-            "aspect_ratio": v.aspect_ratio().code(),
+            "size": v.size(),
             "duration_ms": v.duration_ms(),
-            "poster": v.poster().to_text(),
+            "poster": v.poster().map(|id| id.to_text()),
             "alt_text": v.alt_text(),
             "extensions": extensions_json(v.extensions()),
         }),
@@ -457,11 +457,23 @@ fn image_block(data: &[u8], alt: &[u8]) -> Vec<u8> {
 }
 
 /// A video block of 12.5 seconds by section 8.6.
-fn raw_video(original: &[u8], aspect: u8, poster: &[u8], extensions: &[u8]) -> Vec<u8> {
+fn raw_video(original: &[u8], poster: &[u8], extensions: &[u8]) -> Vec<u8> {
+    let rest = [&[1], &cid(poster)[..]].concat();
+    sized_video(original, [1080, 1620], 12_500, &rest, extensions)
+}
+
+/// A video block. `poster` is its poster flag and the poster.
+fn sized_video(
+    original: &[u8],
+    size: [u16; 2],
+    duration_ms: u32,
+    poster: &[u8],
+    extensions: &[u8],
+) -> Vec<u8> {
     let mut body = cid(original).to_vec();
-    body.push(aspect);
-    body.extend(12_500u32.to_be_bytes());
-    body.extend(cid(poster));
+    body.extend(size.map(u16::to_be_bytes).concat());
+    body.extend(duration_ms.to_be_bytes());
+    body.extend(poster);
     body.extend(text_body(b"Waves on the shore", extensions));
     raw_block(3, &body)
 }
@@ -671,7 +683,7 @@ fn post_cases() -> Vec<Case> {
         of_media(
             "post-video",
             "A video of the manifest video-and-audio with its poster and alt text.",
-            raw_video(&video(), 4, &photo(), &[0]),
+            raw_video(&video(), &photo(), &[0]),
             unsupported,
         ),
         of_media(
@@ -689,25 +701,25 @@ fn post_cases() -> Vec<Case> {
         of_media(
             "post-video-of-image",
             "A video block whose original is an image.",
-            raw_video(&second_photo(), 4, &photo(), &[0]),
+            raw_video(&second_photo(), &photo(), &[0]),
             E(MediaMismatch),
         ),
         of_media(
             "post-video-poster-of-audio",
             "A video block whose poster is not an image.",
-            raw_video(&video(), 4, &audio(), &[0]),
+            raw_video(&video(), &audio(), &[0]),
             E(MediaMismatch),
         ),
         of_media(
             "post-video-poster-of-preview",
             "A video block whose poster is the preview of the manifest, not an original.",
-            raw_video(&video(), 4, &photo_preview(), &[0]),
+            raw_video(&video(), &photo_preview(), &[0]),
             E(UnknownSource),
         ),
         of_media(
             "post-video-as-its-poster",
             "A video block that names one original as the video and the poster.",
-            raw_video(&video(), 4, &video(), &[0]),
+            raw_video(&video(), &video(), &[0]),
             E(Malformed),
         ),
         Case::new(
@@ -715,7 +727,7 @@ fn post_cases() -> Vec<Case> {
             "An image block, and a video block with the same original as its poster.",
             P::new(vec![
                 image_block(&photo(), b""),
-                raw_video(&video(), 4, &photo(), &[0]),
+                raw_video(&video(), &photo(), &[0]),
             ])
             .manifest("video-and-audio")
             .sign("creator"),
@@ -723,15 +735,33 @@ fn post_cases() -> Vec<Case> {
             E(Malformed),
         ),
         of_media(
-            "post-video-unknown-aspect",
-            "A video block with aspect ratio 7.",
-            raw_video(&video(), 7, &photo(), &[0]),
+            "post-video-without-poster",
+            "A video with poster flag 0, and nothing between it and the alt text.",
+            sized_video(&video(), [1920, 1080], 1, &[0], &[0]),
             unsupported,
+        ),
+        of_media(
+            "post-video-width-0",
+            "A video block with width 0.",
+            sized_video(&video(), [0, 1080], 1, &[0], &[0]),
+            E(Malformed),
+        ),
+        of_media(
+            "post-video-height-0",
+            "A video block with height 0.",
+            sized_video(&video(), [1920, 0], 1, &[0], &[0]),
+            E(Malformed),
+        ),
+        of_media(
+            "post-video-poster-flag-2",
+            "A video block with poster flag 2.",
+            sized_video(&video(), [1920, 1080], 1, &[2], &[0]),
+            E(Malformed),
         ),
         of_media(
             "post-video-critical-extension",
             "A video block with critical extension 2, whose original is an image: an unsupported block is not checked against the manifest.",
-            raw_video(&second_photo(), 4, &photo(), &[1, 0, 2, 0, 0]),
+            raw_video(&second_photo(), &photo(), &[1, 0, 2, 0, 0]),
             unsupported,
         ),
         of_media(

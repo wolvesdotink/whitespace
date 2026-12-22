@@ -8,8 +8,8 @@
 //! - [`TextBlock`]: plain text, without markup, mentions or links.
 //! - [`ImageBlock`]: one original of the post's media manifest, in a fixed
 //!   [`AspectRatio`], with an optional alt text.
-//! - [`VideoBlock`]: a video original in a fixed [`AspectRatio`], with its
-//!   duration, a poster that is an image original, and an optional alt text.
+//! - [`VideoBlock`]: a video original with its size and its duration, an
+//!   optional poster that is an image original, and an optional alt text.
 //! - [`AudioBlock`]: an audio original with its duration, a title and an
 //!   optional cover that is an image original.
 //!

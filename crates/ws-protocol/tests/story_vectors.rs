@@ -208,11 +208,11 @@ fn cases() -> Vec<Case> {
     let mut stranger = S::text();
     stranger.account = *other_account().as_bytes();
     let mut video = S::image("story", 4);
-    // A complete video block: the original, 9:16, 1 ms, a poster, no alt
-    // text and no extensions.
-    let body = [&ContentId::of(&photo()).to_bytes()[..], &[4, 0, 0, 0, 1]];
-    let poster = [&ContentId::of(b"poster").to_bytes()[..], &[0, 0, 0]];
-    video.block = block(3, &[body.concat(), poster.concat()].concat());
+    // A complete video block: the original, 9 by 16 pixels, 1 ms, no poster,
+    // no alt text and no extensions.
+    let facts = [0, 9, 0, 16, 0, 0, 0, 1, 0, 0, 0, 0];
+    let body = [&ContentId::of(&photo()).to_bytes()[..], &facts].concat();
+    video.block = block(3, &body);
     vec![
         case(
             "image",

@@ -3,7 +3,7 @@
 
 mod support;
 
-use core::num::NonZeroU32;
+use core::num::{NonZeroU16, NonZeroU32};
 use std::sync::OnceLock;
 
 use proptest::prelude::*;
@@ -56,25 +56,27 @@ fn unknown_block() -> impl Strategy<Value = Block> {
         .prop_map(|(kind, body)| Block::Unsupported(UnsupportedBlock::new(kind, &body).unwrap()))
 }
 
-/// A block with media: an image, a video or a recording with or without a
-/// cover. Its originals come from one seed.
+/// A block with media: an image, a video with or without a poster, or a
+/// recording with or without a cover. Its originals come from one seed.
 fn media_block() -> impl Strategy<Value = Block> {
     let alt = prop::option::of(text()).prop_map(Option::unwrap_or_default);
-    let fields = (aspect_ratio(), any::<NonZeroU32>(), text(), alt);
-    (0..4, any::<[u8; 8]>(), fields, extensions()).prop_map(
-        |(kind, seed, (ratio, ms, title, alt), e)| {
+    let size = any::<[NonZeroU16; 2]>();
+    let fields = ((aspect_ratio(), size), any::<NonZeroU32>(), text(), alt);
+    (0..5, any::<[u8; 8]>(), fields, extensions()).prop_map(
+        |(kind, seed, ((ratio, size), ms, title, alt), e)| {
             let original = ContentId::of(&seed);
             let picture = ContentId::of(&seed[1..]);
             if kind == 0 {
                 let block = ImageBlock::new(original, ratio, &alt).unwrap();
                 return Block::Image(block.with_extensions(e).unwrap());
             }
-            if kind == 1 {
-                let block = VideoBlock::new(original, ratio, ms, picture, &alt).unwrap();
+            if kind == 1 || kind == 2 {
+                let poster = (kind == 1).then_some(picture);
+                let block = VideoBlock::new(original, size, ms, poster, &alt).unwrap();
                 return Block::Video(block.with_extensions(e).unwrap());
             }
             let mut block = AudioBlock::new(original, ms, &title).unwrap();
-            if kind == 2 {
+            if kind == 3 {
                 block = block.with_cover(picture, &alt).unwrap();
             }
             Block::Audio(block.with_extensions(e).unwrap())
@@ -122,8 +124,14 @@ fn post() -> impl Strategy<Value = Post> {
                     .into_iter()
                     .filter(|b| match b {
                         Block::Image(image) => seen.insert(image.original()),
-                        Block::Video(video) => seen.insert(video.original()),
-                        Block::Audio(audio) => seen.insert(audio.original()),
+                        Block::Video(video) => {
+                            let free = seen.insert(video.original());
+                            video.poster().is_none_or(|id| seen.insert(id)) && free
+                        }
+                        Block::Audio(audio) => {
+                            let free = seen.insert(audio.original());
+                            audio.cover().is_none_or(|id| seen.insert(id)) && free
+                        }
                         Block::Text(_) | Block::Unsupported(_) => true,
                     })
                     .collect();

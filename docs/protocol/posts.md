@@ -312,7 +312,7 @@ A block is unsupported when this version cannot show it:
 
 - its type is not 1 to 4;
 - it is a block of a known type whose extension list holds an even, critical, type that this version does not know. Version 1 defines no block extension types, so that is every even type;
-- it is an image or video block with an aspect ratio code this version does not know.
+- it is an image block with an aspect ratio code this version does not know.
 
 The body of a block of a known type is still read by its layout, also when the block turns out to be unsupported. A body that breaks the layout makes the whole post `malformed`. The layout of a block type never changes. New values only take codes that were unknown before, and new fields only come as extensions, so a well-formed body stays well-formed for every later version.
 
@@ -393,14 +393,16 @@ The blocks are shown in their order. How the viewer arranges them on screen, for
 
 ### 8.6 Video block
 
-Type 3. One video with its poster, both originals of the post's media manifest.
+Type 3. One video with an optional poster, originals of the post's media manifest.
 
 | Field | Type | Rule |
 |---|---|---|
 | original | `bytes[33]` | content id of an entry with role original in the manifest, a video |
-| aspect ratio | `u8` | a code from the table of section 8.4, not 0 |
+| width | `u16` | pixels, not 0, section 8.6.2 |
+| height | `u16` | pixels, not 0, section 8.6.2 |
 | duration | `u32` | milliseconds, not 0, section 8.6.1 |
-| poster | `bytes[33]` | content id of another entry with role original in the manifest, an image |
+| poster flag | `u8` | 0 without a poster, 1 with, section 8.6.3 |
+| poster | `bytes[33]`, only if the flag is 1 | content id of another entry with role original in the manifest, an image |
 | alt text length | `u16` | 0 to 65535; 0 means no alt text |
 | alt text | `bytes[alt text length]` | section 9 |
 | extensions | extension list | section 8.2 |
@@ -408,16 +410,15 @@ Type 3. One video with its poster, both originals of the post's media manifest.
 Parsing, in this order:
 
 1. An original with an algorithm byte other than `0x01`: `unsupported_algorithm`.
-2. Aspect ratio 0: `malformed`. An aspect ratio this version does not know makes the block unsupported.
+2. Width or height 0: `malformed`.
 3. Duration 0: `malformed`.
-4. A poster with an algorithm byte other than `0x01`: `unsupported_algorithm`.
-5. An alt text that breaks the format rule of section 9.1: `malformed`.
-6. The extension list by section 8.2.
-7. Bytes left in the body after the extension list: `malformed`.
+4. Poster flag other than 0 or 1: `malformed`.
+5. A poster with an algorithm byte other than `0x01`: `unsupported_algorithm`.
+6. An alt text that breaks the format rule of section 9.1: `malformed`.
+7. The extension list by section 8.2.
+8. Bytes left in the body after the extension list: `malformed`.
 
-A video is between 9:16 and 16:9. Every code of version 1 is, so a reader checks nothing more. A revision that adds a code outside that range says that a video block with it is unsupported.
-
-The viewer reserves a box of the block's aspect ratio, as for an image, and shows the verified poster in it until the person starts the video. The poster fits the box as an image does, cropping if it does not match. The alt text describes the video, and the viewer passes it to the screen reader as the description of the whole block, poster included. The poster is what the creator chose to show: nothing states that it is a frame of the video.
+The viewer reserves a box of the ratio of width to height before the file arrives, and shows the whole video in it. It gives a video narrower than 9:16 a box of 9:16 and one wider than 16:9 a box of 16:9, with empty space beside or above the video, so that no post is taller or flatter than an image can be. It shows the verified poster in the box until the person starts the video, cropping if it does not match, and a plain box without a poster. The alt text describes the video, and the viewer passes it to the screen reader as the description of the whole block, poster included. The poster is what the creator chose to show: nothing states that it is a frame of the video.
 
 #### 8.6.1 Decision: the duration is signed in milliseconds, and the file decides
 
@@ -431,6 +432,19 @@ Rejected alternatives:
 - Ticks and a timescale, as the file holds them. Every reader would divide by a number a stranger wrote, for a precision nobody sees.
 - Refusing a block whose file plays for another time. Players measure the ends of the first and last frame differently, so the same post would show on one phone and not on another.
 - No duration. The viewer would have to load a playlist to say how long a video is.
+
+#### 8.6.2 Decision: the size as shown is signed, in pixels
+
+Width and height are those a player shows: after the rotation the file states, and with the width stretched by the shape of its pixels, rounded down. They are the size the hub's scan reads from the file, so a hub compares the fields with it directly. A video of any ratio is well-formed. Which ratios a hub publishes is the hub's rule (section 12.1), so it can change without a new version of the format. When the file shows another size, the viewer keeps the box and shows the whole video in it.
+
+Rejected alternatives:
+
+- The six ratio codes of an image. Phones and cameras also record 3:2 or 16:10, and the app cannot crop a video in version 1, so such a video could not be posted. An installed viewer shows the fallback card for a code added later.
+- A ratio in lowest terms. It says less than the size, and a reader would have to refuse 2:4 or accept two ways to write one ratio.
+
+#### 8.6.3 Decision: a video may come without a poster
+
+The flag lets a later hub make the poster itself and put it into the derivation, or show a frame of the video, for a creator who chose none. The first hub that publishes videos asks for a poster (section 12.1), since it cannot make one. Rejected: a poster in every video block, as the first app will send it. Installed viewers would then refuse a video without one for good.
 
 ### 8.7 Audio block
 
@@ -647,6 +661,7 @@ For each original a supported block names, the viewer MUST apply the display pro
 | aspect ratio | creator | yes |
 | alt text | creator | yes |
 | poster of a video, title and cover of a recording | creator | yes |
+| size of a video | creator | yes, section 8.6.2 |
 | duration of a video or a recording | creator | yes, section 8.6.1 |
 | pixel width and height | hub, from the image | no |
 | blurhash | hub | no |
@@ -725,7 +740,7 @@ Before it publishes a post, the hub MUST, in this order:
 
 The hub refuses unsupported blocks because it cannot check what it does not know: it scans media and text before publication, and it would publish content it never looked at. Once a hub can check a block type, it accepts it.
 
-A video or audio block gets the answer of an unknown type because no hub checks one against its file yet. A hub that starts to publish them MUST, before it does, check what a viewer cannot: that its scan accepted the file, that the video's size as shown matches the block's aspect ratio, that the duration agrees with the file, that the poster matches the aspect ratio by section 10.5, that a derivation it signed lets a viewer play the file, and the publish rule and lengths of section 9 on the title and the alt text. The revision that adds these checks gives their order and codes. Rejected alternative: publish such a post now, since it verifies. Nobody could play it, and the hub would have published a file it never looked at.
+A video or audio block gets the answer of an unknown type because no hub checks one against its file yet. A hub that starts to publish them MUST, before it does, check what a viewer cannot: that its scan accepted the file, that the video's size as shown is the one in the block and its ratio lies between 9:16 and 16:9, that the duration agrees with the file, that the block has a poster unless the hub makes one, that the poster has the ratio of the video within the tolerance of section 10.5, that a derivation it signed lets a viewer play the file, and the publish rule and lengths of section 9 on the title and the alt text. The revision that adds these checks gives their order and codes. Rejected alternative: publish such a post now, since it verifies. Nobody could play it, and the hub would have published a file it never looked at.
 
 The hub MAY keep optional extensions it does not know, at the post or block level, and publish the post with them. They are signed, and viewers ignore them.
 
@@ -898,6 +913,7 @@ A parser MUST check each limit as soon as it has read the value the limit applie
 | text of a text block | 1 to 65535 bytes |
 | title of an audio block | 1 to 65535 bytes |
 | alt text of an image or video block, or of a cover | 0 to 65535 bytes |
+| width and height of a video block | 1 to 65535 pixels each |
 | duration of a video or audio block | 1 to 4294967295 milliseconds |
 | language tag | 0 to 35 bytes |
 | extensions per list, extension value | as in storage section 14 |
