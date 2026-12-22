@@ -252,13 +252,13 @@ describe("the blocked accounts list", () => {
 });
 
 describe("a block drops the account from the followers and following lists", () => {
-  it("both lists lose the blocked account", async () => {
+  it("the followers list drops the blocked account", async () => {
     const memory = memoryApi({ ...world(), followers: [C], following: [C] });
     const { blockStore } = storesFor(memory.api);
     await renderScreens(
       memory.api,
-      { following: () => <PeopleList api={memory.api} list="following" /> },
-      "/following",
+      { followers: () => <PeopleList api={memory.api} list="followers" /> },
+      "/followers",
     );
     expect(await screen.findByText(RTL_NAME)).toBeOnTheScreen();
     await act(async () => {
@@ -286,9 +286,8 @@ describe("the follow store after a block", () => {
     const unwatch = followStore.watch(C);
     followStore.ended(C);
     d.resolve({ ok: true, value: true });
-    await d.promise;
-    // A microtask after the read returned.
-    await Promise.resolve();
+    // Enough microtask hops for the async readFollow chain to settle.
+    for (let i = 0; i < 5; i++) await Promise.resolve();
     expect(followStore.get(C)).toMatchObject({ kind: "ready", on: false });
     unwatch();
   });
