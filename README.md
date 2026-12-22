@@ -48,7 +48,7 @@ crates/       Rust library crates
     moderation Reports of posts, comments and stories, the cases moderators work on and their decisions
     notifications Each account's list of what was done to it or decided about it
     messaging MLS key packages: publishing, handing one out per device, counting, deleting
-    payments  The record of money: payments, an append-only ledger and the intents to transfer. No routes yet
+    payments  The record of money: payments, an append-only ledger and the intents to transfer, the webhook of the payment provider, and the transfer worker
 api/          OpenAPI documents of the hub and of ws-ops, generated from the code
 docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
@@ -355,6 +355,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `invitation_write` | `POST /organisations/{id}/invitations`, `DELETE /organisations/{id}/invitations/{invitation_id}`, `POST /organisations/{id}/invitations/{invitation_id}/accept`, `PUT /organisations/{id}/members/{account}`, `DELETE /organisations/{id}/members/{account}`, `POST /organisations/{id}/leave`, `POST /projects/{id}/invitations`, `DELETE /projects/{id}/invitations/{invitation_id}`, `POST /projects/{id}/invitations/{invitation_id}/accept`, `PUT /projects/{id}/members/{account}`, `DELETE /projects/{id}/members/{account}`, `POST /projects/{id}/leave` | 6000/60 | 60/600 | Inviting, accepting, declining or withdrawing invitations and changing, removing or leaving memberships insert or delete rows and lock the caller's standing. 60, then one every 10 seconds per account, is enough for an admin who invites a team at once. A class of its own so the team invite does not compete with the 10 of organisation creation |
 | `key_package_publish` | `POST /messaging/key-packages`, `DELETE /messaging/key-packages` | 6000/60 | 100/3600 | Publishing and deleting MLS key packages. Each publish verifies the key package's MLS signature and certificate. 100 requests an hour for all devices of an account together, where the protocol asks for 100 per device (messaging section 13.1) |
 | `key_package_fetch` | `GET /messaging/key-packages/{account}` | 6000/60 | 50/3600 | Fetching another account's key packages to start a conversation. Each fetch consumes one regular package per device. 50 per hour per account is the protocol's limit (messaging section 13.1) |
+| `payment_webhook` | `POST /payments/webhook` | 6000/60 | | What the payment provider tells the hub. It sends every event from a few addresses, a handful for each payment, and repeats one that was refused. An event with a wrong signature costs one hash |
 
 Existing limits stay where they are: the export slots, the media module's `rate_limited` for concurrent uploads and unexpired grants, the hosted provider's own upload limits and its connection admission.
 
