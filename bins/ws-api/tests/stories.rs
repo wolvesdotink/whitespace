@@ -496,6 +496,7 @@ async fn the_row_holds_at_most_its_cap_of_accounts(pool: PgPool) {
     let reader = setup.device().await;
     let at = setup.now().as_secs();
     let mut newest = Vec::new();
+    let mut last = None;
     for n in 0..=ws_stories::MAX_FOLLOWED_WITH_STORIES as u64 {
         let device = setup.device().await;
         clock.set(at + n);
@@ -506,8 +507,15 @@ async fn the_row_holds_at_most_its_cap_of_accounts(pool: PgPool) {
         );
         follow(&setup, &reader, "PUT", &device).await;
         newest.push((hex(device.account.as_bytes()), id(&envelope)));
+        last = Some(device);
     }
     newest.reverse();
-    newest.truncate(ws_stories::MAX_FOLLOWED_WITH_STORIES);
-    assert_eq!(row(&setup, &reader).await, newest);
+    let cap = ws_stories::MAX_FOLLOWED_WITH_STORIES;
+    assert_eq!(row(&setup, &reader).await, newest[..cap]);
+    // The newest account's story is withheld: the account the cap left
+    // out takes its place.
+    setup
+        .revoke(&last.unwrap_or_else(|| panic!("no account")))
+        .await;
+    assert_eq!(row(&setup, &reader).await, newest[1..]);
 }

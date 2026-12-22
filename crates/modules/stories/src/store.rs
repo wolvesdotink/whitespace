@@ -900,30 +900,39 @@ pub(crate) async fn following(
     let follows = graph.following(&mut tx, reader).await?;
     let now = directory.peek_hub_clock(&mut tx).await?;
     let newest = unended(&mut tx, &follows, now, 1).await?;
-    let mut found = servable(
-        &mut tx,
-        directory,
-        hub,
-        manifest_records,
-        newest.clone(),
-        now,
-    )
-    .await?;
-    let mut shown: HashSet<AccountId> = found.iter().map(|s| s.account).collect();
-    // An account whose newest story is withheld may have an older one that
-    // [`live`] serves: read those accounts as it reads them.
-    let withheld: Vec<AccountId> = newest
-        .iter()
-        .map(|s| s.account)
-        .filter(|account| !shown.contains(account))
-        .collect();
+    let mut found: Vec<Live> = Vec::new();
+    // Accounts whose newest story is withheld. One may have an older story
+    // that [`live`] serves: read those accounts as it reads them.
+    let mut withheld: Vec<AccountId> = Vec::new();
+    // `newest` has the order of the answer, so once the answer is full no
+    // later account can enter it, and its keys and manifest stay unread.
+    for batch in newest.chunks(MAX_FOLLOWED_WITH_STORIES) {
+        if found.len() >= MAX_FOLLOWED_WITH_STORIES {
+            break;
+        }
+        let kept = servable(
+            &mut tx,
+            directory,
+            hub,
+            manifest_records,
+            batch.to_vec(),
+            now,
+        )
+        .await?;
+        let shown: HashSet<AccountId> = kept.iter().map(|s| s.account).collect();
+        withheld.extend(
+            batch
+                .iter()
+                .map(|s| s.account)
+                .filter(|a| !shown.contains(a)),
+        );
+        found.extend(kept);
+    }
     if !withheld.is_empty() {
         let older = unended(&mut tx, &withheld, now, MAX_LIVE_STORIES).await?;
-        for story in servable(&mut tx, directory, hub, manifest_records, older, now).await? {
-            if shown.insert(story.account) {
-                found.push(story);
-            }
-        }
+        let mut shown = HashSet::new();
+        let kept = servable(&mut tx, directory, hub, manifest_records, older, now).await?;
+        found.extend(kept.into_iter().filter(|s| shown.insert(s.account)));
     }
     tx.commit().await?;
     found.sort_by(|a, b| {
