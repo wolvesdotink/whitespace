@@ -174,11 +174,7 @@ impl Book {
         let amount = intent.amount;
         if intent.transfer_id.is_none() {
             intent.transfer_id = Some(id.to_owned());
-            // A cancelled intent stays cancelled, so its transfer goes back
-            // whatever becomes of the charge.
-            if intent.state != State::Cancelled {
-                intent.state = State::Confirmed;
-            }
+            intent.state = State::Confirmed;
             let accounts = (main, ProviderBalance);
             self.enter(Entry::new(Kind::Transfer, id, accounts, amount));
         }
@@ -391,28 +387,34 @@ impl Book {
         }
     }
 
-    /// A charge that is not given back pays its payee once: through an
-    /// intent that is alive, through a transfer whose reversal was refused,
-    /// or through a new intent.
+    /// A charge that is not given back pays its payee once: through a
+    /// transfer they still have, through an intent that is alive, or through
+    /// a new intent.
     fn pay_the_rest(&mut self, waiting: State, now: i64) {
-        let mut refused = None;
-        for (at, intent) in self.intents.iter().enumerate() {
-            let sent = intent.transfer_id.as_deref();
-            if sent.is_some_and(|transfer| self.is_reversed(transfer)) {
-                continue;
-            }
-            match sent.and_then(|transfer| self.refusal(transfer)) {
-                Some(refusal) => refused = Some((at, refusal)),
-                None if intent.state == State::Cancelled => {}
-                None => return,
+        let mut intents = std::mem::take(&mut self.intents);
+        let unsent = |i: &Intent| i.transfer_id.is_none();
+        let has_it = |i: &Intent| {
+            i.transfer_id
+                .as_deref()
+                .is_some_and(|t| !self.is_reversed(t))
+        };
+        let kept = intents.iter().find(|i| has_it(i)).map(|i| i.id);
+        let alive = |i: &Intent| unsent(i) && i.state != State::Cancelled;
+        let paid = kept.is_some() || intents.iter().any(alive);
+        let mut refusal = None;
+        for intent in intents.iter_mut().filter(|_| kept.is_some()) {
+            if Some(intent.id) == kept {
+                intent.state = State::Confirmed;
+                refusal = intent.transfer_id.as_deref().and_then(|t| self.refusal(t));
+            } else if unsent(intent) && intent.state != State::Sent {
+                intent.state = State::Cancelled;
             }
         }
-        if let Some((at, refusal)) = refused {
-            // The payee has the money and keeps it.
+        self.intents = intents;
+        if let Some(refusal) = refusal {
             self.undo(refusal);
-            if let Some(intent) = self.intents.get_mut(at) {
-                intent.state = State::Confirmed;
-            }
+        }
+        if paid {
             return;
         }
         let shares = self.entries.iter();
@@ -512,13 +514,11 @@ impl Book {
         })
     }
 
-    /// The transfers that must go back and have not: those of a charge given
-    /// back, and those the provider made for a cancelled intent.
+    /// The transfers of a charge given back that have not gone back.
     pub(crate) fn to_reverse(&self) -> impl Iterator<Item = &str> {
         let back = self.given_back_by().is_some();
-        let due = self.intents.iter();
-        due.filter(move |i| back || i.state == State::Cancelled)
-            .filter_map(|i| i.transfer_id.as_deref())
+        let due = self.intents.iter().filter(move |_| back);
+        due.filter_map(|i| i.transfer_id.as_deref())
             .filter(|transfer| !self.is_reversed(transfer))
     }
 

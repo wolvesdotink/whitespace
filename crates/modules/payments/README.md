@@ -46,5 +46,6 @@ A dispute counts as won once its money is back, not when its status says so.
 | Two disputes on one charge | The payee bears one, whichever is still out: the win of one goes to the losses while another is out | The payee bears the first the hub saw: when the win of the first arrives after the second dispute, a loss of the second would never reach the payee |
 | A refund beside an open dispute | It debits the losses and still gives the charge back, so a later win goes to the losses too | Waiting for the dispute's end, while the balance has moved already |
 | A reversal refused again after a late win undid the first refusal | The undo is undone | A second `reversal_failed`, which the unique index keeps out |
+| A transfer of a cancelled intent, seen after a late win | The payee keeps it, and the new intent is cancelled unless the worker has sent it | Reversing it and paying again, while the provider refuses a second transfer above the charge |
 | A new intent after a late win | Due at once | Another seven days, which the payee has waited already |
 | Unclear cases | The money waits as `held` and staff are told: a dispute below the charge, a status the hub does not know, a refund that failed before it took money | A guess that moves money |
