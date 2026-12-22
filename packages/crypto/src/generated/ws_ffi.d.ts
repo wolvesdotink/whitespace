@@ -1,6 +1,62 @@
 /* tslint:disable */
 /* eslint-disable */
 
+/** The two files of a clean copy. A method that throws has failed. */
+export interface CopyHost {
+    readonly sourceLength: number;
+    readSource(offset: number, length: number): Uint8Array;
+    /** `piece` is a view into the memory of the module, valid during the call. */
+    writeCopy(piece: Uint8Array): void;
+}
+
+
+
+/**
+ * A clean copy.
+ */
+export class CleanFile {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The content id of the copy in hex.
+     */
+    readonly contentIdText: string;
+    /**
+     * How long it plays, in milliseconds.
+     */
+    readonly durationMillis: number;
+    /**
+     * Its size in bytes.
+     */
+    readonly size: number;
+}
+
+/**
+ * The clean copy of a video.
+ */
+export class CleanVideo {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The file.
+     */
+    readonly file: CleanFile;
+    /**
+     * Whether it has sound.
+     */
+    readonly hasSound: boolean;
+    /**
+     * The height of the picture after its rotation.
+     */
+    readonly height: number;
+    /**
+     * The width of the picture after its rotation.
+     */
+    readonly width: number;
+}
+
 /**
  * Why a draft cannot be published.
  */
@@ -671,6 +727,16 @@ export class ViewerState {
 export function checkPostDraft(draft: PostDraft): DraftFault | undefined;
 
 /**
+ * Writes the clean copy of the sound in `files`.
+ */
+export function cleanSound(files: CopyHost): CleanFile;
+
+/**
+ * Writes the clean copy of the video in `files`.
+ */
+export function cleanVideo(files: CopyHost, max_duration_secs: number): CleanVideo;
+
+/**
  * The content id of `data`, 33 bytes.
  */
 export function contentId(data: Uint8Array | number[]): Uint8Array;
@@ -719,6 +785,8 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_cleanfile_free: (a: number, b: number) => void;
+    readonly __wbg_cleanvideo_free: (a: number, b: number) => void;
     readonly __wbg_draftfault_free: (a: number, b: number) => void;
     readonly __wbg_exportrequest_free: (a: number, b: number) => void;
     readonly __wbg_objectcheck_free: (a: number, b: number) => void;
@@ -737,6 +805,15 @@ export interface InitOutput {
     readonly __wbg_verifiedstory_free: (a: number, b: number) => void;
     readonly __wbg_viewerstate_free: (a: number, b: number) => void;
     readonly checkPostDraft: (a: number) => number;
+    readonly cleanSound: (a: any) => [number, number, number];
+    readonly cleanVideo: (a: any, b: number) => [number, number, number];
+    readonly cleanfile_contentIdText: (a: number) => [number, number];
+    readonly cleanfile_durationMillis: (a: number) => [number, number, number];
+    readonly cleanfile_size: (a: number) => number;
+    readonly cleanvideo_file: (a: number) => number;
+    readonly cleanvideo_hasSound: (a: number) => number;
+    readonly cleanvideo_height: (a: number) => number;
+    readonly cleanvideo_width: (a: number) => number;
     readonly contentId: (a: number, b: number) => [number, number];
     readonly contentIdText: (a: number, b: number) => [number, number];
     readonly draftfault_block: (a: number) => number;
@@ -874,10 +951,10 @@ export interface InitOutput {
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;
-    readonly __wbindgen_malloc: (a: number, b: number) => number;
-    readonly __wbindgen_free: (a: number, b: number, c: number) => void;
-    readonly __externref_drop_slice: (a: number, b: number) => void;
     readonly __externref_table_dealloc: (a: number) => void;
+    readonly __wbindgen_free: (a: number, b: number, c: number) => void;
+    readonly __wbindgen_malloc: (a: number, b: number) => number;
+    readonly __externref_drop_slice: (a: number, b: number) => void;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_start: () => void;
 }
