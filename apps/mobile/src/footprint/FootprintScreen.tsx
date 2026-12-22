@@ -116,7 +116,12 @@ export function FootprintScreen({ read }: { read: FootprintReader }) {
       {days.length > 0 && (
         <View role="list" testID="footprint-days">
           {days.map((day) => (
-            <View key={day.day} ref={day.id === landing?.id ? focusRef : undefined} tabIndex={-1}>
+            <View
+              key={day.day}
+              ref={day.id === landing?.id ? focusRef : undefined}
+              tabIndex={-1}
+              testID={`footprint-day-${day.day}`}
+            >
               <DayRow day={day} />
             </View>
           ))}
@@ -163,7 +168,7 @@ function DayRow({ day }: { day: UsageDay }) {
   const dayLabel = calDay !== null ? formatDay(intl, calDay) : day.day;
   const sentence = intl.formatMessage({ id: "footprint.day" }, { day: dayLabel, stored, served });
   return (
-    <Panel gap="sm" testID={`footprint-day-${day.day}`}>
+    <Panel gap="sm">
       <View accessible accessibilityLabel={sentence} role="listitem">
         <Text variant="label">{dayLabel}</Text>
         <View
