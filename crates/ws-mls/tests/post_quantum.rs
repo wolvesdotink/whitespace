@@ -159,7 +159,7 @@ fn member_advertising_a_classical_suite_fails() {
                 CIPHERSUITE,
                 Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519,
             ]),
-            None,
+            Some(&[ws_mls::CERTIFICATE_EXTENSION_TYPE]),
             None,
             Some(&[CredentialType::Basic]),
         ))
