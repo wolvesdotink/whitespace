@@ -89,7 +89,7 @@ An account deletion before the decision can still take the media from it: when t
 
 ### Locks
 
-The order every transaction of the module takes its locks in, and why no two of them wait in a circle, stands in one place: the documentation at the top of [`src/store.rs`](src/store.rs).
+The order every transaction of the module takes its locks in, and why no two of them wait in a circle, stands in one place: the documentation at the top of [`src/store/mod.rs`](src/store/mod.rs).
 
 ## The statement of reasons
 

@@ -4,7 +4,7 @@ The comments module: signed comments under posts, their review, and the publishe
 
 The module depends on no other module crate and reads no other module's tables. It asks the identity module about keys and accounts through `KeyDirectory` and `AccountStanding` of ws-core, the posts module whether a post is published and whose it is through `PublishedPosts`, and the directory module for signed key standings through `HubDirectory`. It answers other modules, through `PublishedComments` of ws-core, whether a comment is published, who wrote it and under which post, withholds a comment for a moderation decision and lifts that again, and gives the comment a case names in whatever state it is; the moderation module asks it for a report of a comment, withholds a comment it removes, lifts the withholding when a complaint reverses the removal, and reads a case's comment for a moderator. The wire format of a comment and its record is in [docs/protocol/comments.md](../../../docs/protocol/comments.md).
 
-The crate docs (`cargo doc -p ws-comments --open`) hold the full rules. `src/store.rs` gives the lock order of every transaction and argues why no comment lands after its post's or its writer's deletion. This file is the short version.
+The crate docs (`cargo doc -p ws-comments --open`) hold the full rules. `src/store/mod.rs` gives the lock order of every transaction and argues why no comment lands after its post's or its writer's deletion. This file is the short version.
 
 ## Routes
 

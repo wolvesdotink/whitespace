@@ -1,0 +1,132 @@
+//! The account export, and an account deletion.
+
+use sqlx::{PgConnection, PgPool};
+use ws_protocol::AccountId;
+
+use super::cases::ReportRow;
+use super::{Content, content};
+use crate::error::Failure;
+
+/// Reports a page of the export holds.
+pub(crate) const BATCH: i64 = 100;
+
+/// The reports of `account` after the report id `after`, by report id, at
+/// most [`BATCH`], each with what its case names.
+pub(crate) async fn export_page(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    after: &[u8],
+) -> Result<Vec<(ReportRow, Content)>, Failure> {
+    // The columns of a report, then what the case names.
+    type ExportRow = (
+        Vec<u8>,
+        i64,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+        Vec<u8>,
+        Vec<u8>,
+        Option<Vec<u8>>,
+    );
+    let rows: Vec<ExportRow> = sqlx::query_as(
+        "SELECT r.report_id, r.received_at, r.category, r.ground, r.explanation, r.name,
+                    r.email, c.kind, c.author, c.content_id, c.post_id
+             FROM moderation.reports r JOIN moderation.cases c USING (case_id)
+             WHERE r.reporter = $1 AND r.report_id > $2
+             ORDER BY r.report_id LIMIT $3",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(after)
+    .bind(BATCH)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(
+            |(
+                id,
+                at,
+                category,
+                ground,
+                explanation,
+                name,
+                email,
+                kind,
+                author,
+                content_id,
+                post_id,
+            )| {
+                let named = content(&kind, author, &content_id, post_id)?;
+                Ok(((id, at, category, ground, explanation, name, email), named))
+            },
+        )
+        .collect()
+}
+
+/// The columns of a complaint as its complainant exports it: id, time,
+/// party, text, the case id for the author or the report id for a
+/// reporter, and the outcome, the reasons and the time of its decision.
+pub(crate) type ComplaintRow = (
+    Vec<u8>,
+    i64,
+    String,
+    String,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+);
+
+/// The complaints of `account` after the complaint id `after`, by
+/// complaint id, at most [`BATCH`]. A reporter's complaint names their
+/// report, never the case.
+pub(crate) async fn export_complaints(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    after: &[u8],
+) -> Result<Vec<ComplaintRow>, Failure> {
+    Ok(sqlx::query_as(
+        "SELECT k.complaint_id, k.received_at, k.party, k.explanation,
+                CASE WHEN k.party = 'author' THEN k.case_id END, r.report_id,
+                k.outcome, k.reasons, k.decided_at
+         FROM moderation.complaints k LEFT JOIN moderation.reports r
+              ON k.party = 'reporter' AND r.case_id = k.case_id AND r.reporter = k.complainant
+         WHERE k.complainant = $1 AND k.complaint_id > $2
+         ORDER BY k.complaint_id LIMIT $3",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(after)
+    .bind(BATCH)
+    .fetch_all(&mut *conn)
+    .await?)
+}
+
+/// Takes the account off its reports and its complaints, in batches, each
+/// its own transaction. They stay with their cases. A second run finds
+/// nothing to change.
+pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
+    for sql in [
+        "UPDATE moderation.reports SET reporter = NULL WHERE report_id IN (
+             SELECT report_id FROM moderation.reports WHERE reporter = $1
+             ORDER BY report_id LIMIT $2 FOR UPDATE)",
+        "UPDATE moderation.complaints SET complainant = NULL WHERE complaint_id IN (
+             SELECT complaint_id FROM moderation.complaints WHERE complainant = $1
+             ORDER BY complaint_id LIMIT $2 FOR UPDATE)",
+    ] {
+        loop {
+            let count = sqlx::query(sql)
+                .bind(&account.as_bytes()[..])
+                .bind(BATCH)
+                .execute(pool)
+                .await?
+                .rows_affected();
+            if count < BATCH.unsigned_abs() {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
