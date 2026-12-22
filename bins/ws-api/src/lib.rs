@@ -105,7 +105,9 @@
 //! once, it asks the costs module to store the number of accounts for the
 //! month that ended, which it does once per month (see
 //! [`ws_costs::close_month`]). So while the hub runs, a month's number of
-//! accounts is counted within a minute of the month's end.
+//! accounts is counted within a minute of the month's end. On a hub that
+//! takes payments it also has the costs module store the payments of the
+//! month and the commission rate, see [`ws_costs::settle_payments`].
 //!
 //! A lost claim stops new provider state steps, and the API shuts down so
 //! a replacement can acquire the backend root. [`serve_until`] watches the
@@ -1028,11 +1030,15 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         }
         None => ws_storage_http::Limits::default(),
     };
+    let scans: Vec<_> = (0..ws_media::VIDEO_SCAN_SLOTS)
+        .filter(|_| hosted.is_some())
+        .map(|_| tokio::spawn(scan_videos(state.clone())))
+        .collect();
     // In both configurations: with hosted storage off it still removes
     // expired grants.
     let renewal = tokio::spawn(renew_leases(state.clone()));
-    let checks = tokio::spawn(check_nodes(state));
-    let closing = tokio::spawn(close_cost_months(pool.clone()));
+    let checks = tokio::spawn(check_nodes(state.clone()));
+    let closing = tokio::spawn(close_cost_months(state));
 
     let claim_lost = hosted
         .as_ref()
@@ -1050,6 +1056,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     renewal.abort();
     checks.abort();
     closing.abort();
+    scans.iter().for_each(tokio::task::JoinHandle::abort);
     if let Some(hosted) = hosted {
         hosted.shut_down(POOL_CLOSE_TIMEOUT).await;
     }
@@ -1093,6 +1100,19 @@ async fn check_nodes(state: AppState) {
     }
 }
 
+/// Scans the videos the app reported, one after the other. Runs until aborted,
+/// which stops a scan at its next read; another task takes it a minute later.
+async fn scan_videos(state: AppState) {
+    loop {
+        match ws_media::scan_next_video(&state).await {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(error) => warn!(%error, "scanning a video failed"),
+        }
+        tokio::time::sleep(Duration::from_secs(ws_media::VIDEO_SCAN_POLL_SECS)).await;
+    }
+}
+
 /// How often the hub tries to close the cost month that ended. Each try
 /// is one indexed read once the month is closed, and a minute is the most
 /// a month's number of accounts can be counted late while the hub runs.
@@ -1100,15 +1120,18 @@ const CLOSE_MONTH_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Closes the cost month that ended, every [`CLOSE_MONTH_INTERVAL`], the
 /// first time at once. Runs until aborted; an abort rolls back a close
-/// that was not committed, and the next try makes it.
-async fn close_cost_months(pool: PgPool) {
+/// that was not committed, and the next try makes it. On a hub with a
+/// payment provider it then settles the payments, as far as they are due.
+async fn close_cost_months(state: AppState) {
+    let pool = state.pool();
+    let takes_payments = state.extension::<ws_payments::PaymentService>().is_some();
     let counter = IdentityDirectory::new();
     let mut interval = tokio::time::interval(CLOSE_MONTH_INTERVAL);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         interval.tick().await;
         let now = ws_costs::Clock::now(&ws_costs::SystemClock);
-        match ws_costs::close_month(&pool, &counter, now).await {
+        match ws_costs::close_month(pool, &counter, now).await {
             Ok(ws_costs::Closing::Closed { month, accounts }) => {
                 info!(%month, accounts, "cost month closed");
             }
@@ -1117,6 +1140,24 @@ async fn close_cost_months(pool: PgPool) {
                 error = %ws_core::loggable_database_error(&err),
                 "closing the cost month failed"
             ),
+        }
+        if takes_payments {
+            settle_payments(pool).await;
+        }
+    }
+}
+
+/// Settles what is due of the payments. What fails waits for the next try.
+async fn settle_payments(pool: &PgPool) {
+    loop {
+        match ws_costs::settle_payments(pool, &ws_payments::LedgerTotals).await {
+            Ok(Some(settled)) => info!(?settled, "payments settled"),
+            Ok(None) => return,
+            Err(err) => {
+                let error = ws_core::loggable_database_error(&err);
+                warn!(%error, "settling the payments failed");
+                return;
+            }
         }
     }
 }

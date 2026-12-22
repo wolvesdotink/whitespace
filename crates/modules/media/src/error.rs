@@ -7,7 +7,7 @@ use ws_core::{LookupError, Problem};
 use ws_protocol::ContentId;
 
 /// The `Retry-After` of a refusal that sending again later can fix:
-/// `rate_limited` and `unavailable`.
+/// `rate_limited`, `unavailable` and `scan_pending`.
 pub const RETRY_AFTER_SECS: u64 = 5;
 
 /// A machine-readable error code, the `code` member of a problem.
@@ -98,11 +98,13 @@ pub enum Code {
     /// request ran.
     AccountDeleted,
     /// `delisted`: the hub delisted the content id (section 16 of the
-    /// storage protocol), so it issues no grant for it. The provider's
+    /// storage protocol), so it issues no grant for it and accepts no
+    /// manifest that names it as a video or a file of sound. The provider's
     /// code for an upload of a delisted content id.
     Delisted,
     /// `media_type_not_supported`: an entry has a media type the hub does
-    /// not scan yet, which is every type but JPEG, PNG and WebP. With
+    /// not scan yet, which is every type but JPEG, PNG, WebP, MP4 and audio
+    /// MP4. With
     /// `objects`.
     MediaTypeNotSupported,
     /// `image_type_mismatch`: the bytes are not an image of the type the
@@ -148,11 +150,38 @@ pub enum Code {
     /// `node_conflict`: another node is connected, or the account's node
     /// changed while the hub checked this one.
     NodeConflict,
+    /// `scan_not_found`: the hub knows of no scan of this object for the
+    /// caller, or the caller's account does not hold the object.
+    ScanNotFound,
+    /// `scan_pending`: the hub still scans a video or derives what a player
+    /// streams. The app waits and asks again; it uploads nothing again. With
+    /// `objects`.
+    ScanPending,
+    /// `scan_failed`: the hub gave up a scan of a video that failed again and
+    /// again. The app reports the video once more.
+    ScanFailed,
+    /// `video_too_long`: longer than a post or a story may hold or the hub reads. The
+    /// `video_` codes stand for files of sound too.
+    VideoTooLong,
+    /// `video_too_large`: the file has too many bytes.
+    VideoTooLarge,
+    /// `video_quality_too_high`: the picture or the bitrate is above a limit.
+    VideoQualityTooHigh,
+    /// `video_unsupported_format`: a codec, profile, rotation, cut or
+    /// container the hub does not take.
+    VideoUnsupportedFormat,
+    /// `video_type_mismatch`: a video without picture, or sound without sound.
+    VideoTypeMismatch,
+    /// `video_malformed`: the file does not parse, or ends before its data.
+    VideoMalformed,
+    /// `video_not_clean_copy`: the file is not laid out as a clean copy, or
+    /// holds what one leaves out, such as a place or a name.
+    VideoNotCleanCopy,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 53] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -196,6 +225,16 @@ impl Code {
         Self::NodeRefused,
         Self::NodeCheckFailed,
         Self::NodeConflict,
+        Self::ScanNotFound,
+        Self::ScanPending,
+        Self::ScanFailed,
+        Self::VideoTooLong,
+        Self::VideoTooLarge,
+        Self::VideoQualityTooHigh,
+        Self::VideoUnsupportedFormat,
+        Self::VideoTypeMismatch,
+        Self::VideoMalformed,
+        Self::VideoNotCleanCopy,
     ];
 
     /// The codes of a scan's refusal, which the store keeps as verdicts:
@@ -216,7 +255,7 @@ impl Code {
     /// Whether a refusal with this code is a finding about an object a
     /// manifest lists: the provider does not serve it, serves it with
     /// another size or other bytes, it is of a type the hub does not scan,
-    /// or the scanner refused it. Every other code, such as `unavailable`
+    /// or a scan refused it. Every other code, such as `unavailable`
     /// for a provider that is not ready, says nothing about the objects.
     pub(crate) fn is_about_an_object(self) -> bool {
         matches!(
@@ -226,6 +265,7 @@ impl Code {
                 | Self::SizeMismatch
                 | Self::HashMismatch
         ) || Self::IMAGE.contains(&self)
+            || self.as_str().starts_with("video_")
     }
 
     /// The code as it appears in the `code` member of a problem.
@@ -274,6 +314,16 @@ impl Code {
             Self::NodeRefused => "node_refused",
             Self::NodeCheckFailed => "node_check_failed",
             Self::NodeConflict => "node_conflict",
+            Self::ScanNotFound => "scan_not_found",
+            Self::ScanPending => "scan_pending",
+            Self::ScanFailed => "scan_failed",
+            Self::VideoTooLong => "video_too_long",
+            Self::VideoTooLarge => "video_too_large",
+            Self::VideoQualityTooHigh => "video_quality_too_high",
+            Self::VideoUnsupportedFormat => "video_unsupported_format",
+            Self::VideoTypeMismatch => "video_type_mismatch",
+            Self::VideoMalformed => "video_malformed",
+            Self::VideoNotCleanCopy => "video_not_clean_copy",
         }
     }
 
@@ -287,9 +337,10 @@ impl Code {
     /// entries or that the scan refuses, and a node that does not pass its
     /// check. Objects the provider does not hold, a full account and a
     /// deleted manifest id are 409: the hub's records rule them out until
-    /// something changes. Too many uploads at once is 429, an unknown
-    /// manifest or delist list 404, a hub without hosted storage or a provider that is not
-    /// ready 503, and a deleted account 410.
+    /// something changes, and so does a scan that has not ended. Too many
+    /// uploads at once is 429, an unknown manifest, scan or delist list 404, a
+    /// hub without hosted storage or a provider that is not ready 503, as is a
+    /// scan the hub gave up, and a deleted account 410.
     pub const fn status(self) -> StatusCode {
         match self {
             Self::Malformed
@@ -323,15 +374,25 @@ impl Code {
             | Self::NodeUnreachable
             | Self::NodeMismatch
             | Self::NodeRefused
-            | Self::NodeCheckFailed => StatusCode::UNPROCESSABLE_ENTITY,
+            | Self::NodeCheckFailed
+            | Self::VideoTooLong
+            | Self::VideoTooLarge
+            | Self::VideoQualityTooHigh
+            | Self::VideoUnsupportedFormat
+            | Self::VideoTypeMismatch
+            | Self::VideoMalformed
+            | Self::VideoNotCleanCopy => StatusCode::UNPROCESSABLE_ENTITY,
             Self::ObjectsMissing
             | Self::StorageFull
             | Self::ManifestDeleted
             | Self::ManifestInUse
-            | Self::NodeConflict => StatusCode::CONFLICT,
+            | Self::NodeConflict
+            | Self::ScanPending => StatusCode::CONFLICT,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
-            Self::ManifestNotFound | Self::NotFound => StatusCode::NOT_FOUND,
-            Self::HostedStorageOff | Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::ManifestNotFound | Self::ScanNotFound | Self::NotFound => StatusCode::NOT_FOUND,
+            Self::HostedStorageOff | Self::Unavailable | Self::ScanFailed => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
             Self::AccountDeleted => StatusCode::GONE,
         }
     }
@@ -477,7 +538,7 @@ impl IntoResponse for Failure {
                 }
                 let response = problem.into_response();
                 match code {
-                    Code::RateLimited | Code::Unavailable => {
+                    Code::RateLimited | Code::Unavailable | Code::ScanPending => {
                         with_retry_after(response, retry_after)
                     }
                     _ => response,

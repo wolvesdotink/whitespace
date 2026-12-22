@@ -4309,6 +4309,7 @@ dependencies = [
  "ws-media",
  "ws-messaging",
  "ws-moderation",
+ "ws-payments",
  "ws-posts",
  "ws-profiles",
  "ws-protocol",
@@ -4501,6 +4502,7 @@ dependencies = [
  "wasm-bindgen",
  "ws-crypto",
  "ws-protocol",
+ "ws-video",
  "zeroize",
 ]
 
@@ -4575,6 +4577,7 @@ dependencies = [
  "ws-imaging",
  "ws-protocol",
  "ws-storage",
+ "ws-video",
  "zeroize",
 ]
 
@@ -4732,6 +4735,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "thiserror",
+ "time",
  "tokio",
  "tower",
  "tracing",

@@ -806,6 +806,15 @@ pub trait StateStore: Send + Sync + 'static {
         system: &dyn SystemClock,
     ) -> impl Future<Output = Result<AccountUsage, StorageError>> + Send;
 
+    /// Whether a hold of `account` on `content_id` is live at the provider
+    /// clock, which is not stored.
+    fn holds(
+        &self,
+        account: AccountId,
+        content_id: ContentId,
+        system: &dyn SystemClock,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send;
+
     /// Whether the content id is on the delist list, section 10.3 step 3.
     fn is_delisted(
         &self,

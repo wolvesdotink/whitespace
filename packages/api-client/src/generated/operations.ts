@@ -272,23 +272,17 @@ export const operationTable = {
       }
     }
   },
-  "/media/nodes": {
+  "/media/scans/{media_type}/{content_id}": {
     "get": {
       "signed": true,
       "success": {
         "200": "json"
       }
     },
-    "post": {
+    "put": {
       "signed": true,
       "success": {
         "200": "json"
-      }
-    },
-    "delete": {
-      "signed": true,
-      "success": {
-        "204": "none"
       }
     }
   },
@@ -578,6 +572,28 @@ export const operationTable = {
       "signed": true,
       "success": {
         "204": "none"
+      }
+    }
+  },
+  "/payments/onboarding": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/payments/onboarding/link": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
       }
     }
   },

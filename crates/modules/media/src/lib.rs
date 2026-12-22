@@ -29,6 +29,8 @@
 //! | `POST /media/nodes` | yes | Connects the caller's storage node |
 //! | `GET /media/nodes` | yes | Reads the caller's storage node |
 //! | `DELETE /media/nodes` | yes | Disconnects the caller's storage node |
+//! | `PUT /media/scans/{media_type}/{content_id}` | yes | Reports an uploaded video or file of sound to be scanned |
+//! | `GET /media/scans/{media_type}/{content_id}` | yes | Reads where that scan stands |
 //! | `GET /storage/v1/providers/{provider_id}/delistings` | no | A signed page of a storage provider's delist list |
 //!
 //! The hub authorizes `GET /media/manifests/{manifest_id}` only for the
@@ -72,6 +74,8 @@
 //! [`store_derived`] uploads an object the hub made from an original of a
 //! manifest, and [`attach_derivation`] records that the hub made it, in a
 //! derivation the hub media key signed, and leases it with the manifest.
+//! [`scan_next_video`] derives the segments and playlists of a video, and the
+//! registration attaches them.
 //!
 //! # Storage nodes
 //!
@@ -102,15 +106,14 @@
 //!
 //! # Not done yet
 //!
-//! - Scanning of video and of AVIF and HEIC images, which the hub refuses
-//!   with `media_type_not_supported`, and of what an image shows
-//!   (moderation). The scan checks the structure, the limits and the
-//!   metadata of JPEG, PNG and WebP images.
+//! - Manifests with an AVIF or HEIC image, which the hub refuses with
+//!   `media_type_not_supported`.
+//! - A scan of what an image or a video shows (moderation). The scans check
+//!   the structure, the limits and the metadata.
 //! - Display hints and previews from the scan, for posts section 10.4.
 //! - Providers other than the hosted one. An entry that lists another
 //!   provider is refused with `unsupported_location`.
-//! - The job that derives objects from a video, see `docs/decisions/0004-video-and-audio.md`,
-//!   and usage metering.
+//! - Usage metering.
 //! - Telling a provider the hub does not run that an account was deleted.
 //! - Application-layer confidentiality for unpublished media. An observer
 //!   who can read the application messages can learn content ids from
@@ -159,6 +162,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 mod text;
+mod video;
 
 // Lets the helpers in `tests/common`, which `src/tests` shares with the
 // integration tests, name this crate as `ws_media` in both places.
@@ -184,13 +188,14 @@ pub use nodes::{NodeAccess, NodeFuture, Nodes, check_nodes};
 pub use records::{Delister, MediaRecords};
 pub use routes::{
     BODY_LIMIT_BYTES, ConnectBody, GrantBody, GrantView, LocationView, ManifestView, NO_STORE,
-    NewManifest, NodeView, ObjectView, OwnNodeView, ReceiptView,
+    NewManifest, NodeView, ObjectView, OwnNodeView, ReceiptView, ScanView,
 };
 pub use scan::{ImageScanner, SCAN_SLOTS, SCANNER_REVISION, Scanner, scans};
 pub use store::{
     GRANT_UPLOAD_RATE, MAX_OPEN_GRANTS, MIN_GRANT_LIFETIME_SECS, RENEW_BATCH, RENEW_MARGIN_SECS,
     RENEW_RETRY_MAX_SECS, RENEW_RETRY_MIN_SECS, RenewReport, grant_lifetime,
 };
+pub use video::{ScanState, VIDEO_SCAN_POLL_SECS, VIDEO_SCAN_SLOTS, scan_next_video};
 
 /// How often the binary should call [`renew_leases`] and [`check_nodes`],
 /// each in a task of its own: every ten minutes.
@@ -269,6 +274,16 @@ impl Module for Media {
                 include_str!("../migrations/0008_delist_feeds.sql"),
             ),
             Migration::new(
+                9,
+                "scans of videos",
+                include_str!("../migrations/0009_video_scans.sql"),
+            ),
+            Migration::new(
+                10,
+                "facts of videos",
+                include_str!("../migrations/0010_video_facts.sql"),
+            ),
+            Migration::new(
                 11,
                 "connected storage nodes",
                 include_str!("../migrations/0011_nodes.sql"),
@@ -310,7 +325,8 @@ impl std::fmt::Display for RenewError {
 impl std::error::Error for RenewError {}
 
 /// Renews the leases that are due, see the store's module docs, and
-/// removes the rows of expired grants. The binary calls it every
+/// removes the rows of expired grants and of scans of videos that ended a
+/// day ago without a verdict. The binary calls it every
 /// [`RENEW_INTERVAL_SECS`], also while hosted storage is off. Several
 /// processes may call it at once. Renewal attempts for a manifest run one at a time, and each attempt records its acknowledgement or failure before another attempt starts.
 /// Renews nothing while hosted storage is off, and still removes expired
@@ -329,6 +345,7 @@ pub async fn renew_leases(state: &AppState) -> Result<RenewReport, RenewError> {
     let grants_reclaimed = store::reclaim_grants(state.pool(), directory)
         .await
         .map_err(failed)?;
+    store::reclaim_scans(state.pool()).await.map_err(failed)?;
     let Some(hosted) = state.extension::<HostedMedia>() else {
         return Ok(RenewReport {
             grants_reclaimed,

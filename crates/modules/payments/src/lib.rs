@@ -5,7 +5,8 @@
 //! brings it to what the provider says of one of its objects, and two more
 //! functions enter what moves the platform's balance beside the payments.
 //! `POST /payments/webhook` hears from the provider what changed, and a task
-//! of the worker sends the transfers. See the README.
+//! of the worker sends the transfers. [`LedgerTotals`] answers what the cost
+//! page may show. See the README.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -30,7 +31,11 @@
 )]
 
 mod book;
+mod error;
+mod onboarding;
+mod payees;
 mod store;
+mod totals;
 mod transfers;
 mod webhook;
 mod words;
@@ -38,13 +43,17 @@ mod words;
 use std::sync::Arc;
 
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AppState, CommissionRate, Migration, Module, PaymentProvider, ProviderError, Task};
+use ws_core::{
+    AccountExport, AppState, CommissionRate, Migration, Module, PaymentProvider, ProviderError,
+    Subscription, Task,
+};
 
 pub use book::INTENT_METADATA;
 pub use store::{
     Error, Outcome, Recipient, Seen, apply, apply_balance_transaction, apply_platform_payout,
-    connect_account, needs_staff, open_payment,
+    needs_staff, open_payment,
 };
+pub use totals::LedgerTotals;
 pub use transfers::transfer_step;
 
 /// What a hub needs to take payments. The binary puts it into the
@@ -56,8 +65,11 @@ pub use transfers::transfer_step;
 pub struct PaymentService {
     /// The payment provider.
     pub provider: Arc<dyn PaymentProvider>,
-    /// What says which commission a charge carries.
+    /// What says which commission a charge carries: the costs module's
+    /// `StoredRate`.
     pub rates: Arc<dyn CommissionRate>,
+    /// Where the provider sends the browser back, the same for everybody.
+    pub onboarding_page: String,
 }
 
 /// The payments module.
@@ -78,14 +90,25 @@ impl Module for Payments {
 
     fn migrations(&self) -> Vec<Migration> {
         let transfers = include_str!("../migrations/0002_transfers.sql");
+        let onboarding = include_str!("../migrations/0003_onboarding.sql");
         vec![
             Migration::new(1, "ledger", include_str!("../migrations/0001_ledger.sql")),
             Migration::new(2, "transfers", transfers),
+            Migration::new(3, "onboarding", onboarding),
+            Migration::new(4, "totals", include_str!("../migrations/0004_totals.sql")),
         ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
-        webhook::router()
+        webhook::router().merge(onboarding::router())
+    }
+
+    fn subscriptions(&self) -> Vec<Subscription> {
+        vec![payees::erase_on_deletion()]
+    }
+
+    fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
+        Some(Arc::new(payees::PaymentsExport))
     }
 
     fn tasks(&self) -> Vec<Task> {

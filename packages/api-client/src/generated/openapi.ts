@@ -877,8 +877,8 @@ export interface paths {
          *     6. Every entry lists no location or only the hosted provider:
          *        `unsupported_location`.
          *     7. The publish gate, gate steps 1 to 3. An entry of a type other than
-         *        JPEG, PNG and WebP is refused with `media_type_not_supported`
-         *        before anything is fetched. The hub then asks the provider, without
+         *        JPEG, PNG, WebP and, for an original, MP4 and audio MP4 is refused
+         *        with `media_type_not_supported` before anything is fetched. The hub then asks the provider, without
          *        reading the bytes, whether it serves every object at its entry's
          *        size. It refuses objects it does not serve with `objects_missing`,
          *        then objects it serves with another size with `size_mismatch`. Only
@@ -890,7 +890,12 @@ export interface paths {
          *        about 0.3 seconds, and other accounts' scans can make it wait for a
          *        slot. A scan that has started goes on when the request ends, such
          *        as at the request timeout, and keeps its verdict, so a retry goes
-         *        on from there.
+         *        on from there. An original that is a video or a file of sound is not
+         *        scanned here: the account must hold it at the provider, else
+         *        `objects_missing`, and its scan must have accepted it, see
+         *        `PUT /media/scans/{media_type}/{content_id}`. While there is no
+         *        verdict the hub scans it in the background and answers
+         *        `scan_pending`; its refusals have a code that starts with `video_`.
          *     8. Gate step 4. The hub sends one lease for the intended retention.
          *        The in-process provider applies the lease only when every listed
          *        object is present at the atomic lease decision. An
@@ -905,6 +910,11 @@ export interface paths {
          *        `objects`.
          *     9. The hub reads its clock for the receipt time and checks step 5 again
          *        at it.
+         *     10. The hub signs and leases what it derived from each video. Only then
+         *        it answers 201. If the provider no longer holds the segments, or if
+         *        this step fails, the manifest stays accepted and the answer is the
+         *        refusal, `scan_pending` for lost segments, which the hub makes again.
+         *        Sending the same manifest again finishes the step and answers 200.
          *
          *     See the module README for the scan, its bounds and its refusals.
          */
@@ -934,7 +944,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/media/nodes": {
+    "/media/scans/{media_type}/{content_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -942,44 +952,28 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Read the caller's storage node.
-         * @description Only the account that connected a node reads this. No route tells
-         *     anyone else which account uses a node, or how many do.
+         * Read where the scan of a video or a file of sound stands.
+         * @description `waiting`: ask again in a few seconds. `accepted`: the hub takes the file.
+         *     `refused`: never these bytes; `code` starts with `video_`. `stopped`: no
+         *     verdict; `code` says why, such as `storage_full` or `scan_failed`, and a new
+         *     report starts the scan again.
          */
-        get: operations["get_node"];
-        put?: never;
+        get: operations["get_scan"];
         /**
-         * Connect a storage node.
-         * @description The caller sends the connect code its node printed. The hub checks, in
-         *     this order:
+         * Report an uploaded video or file of sound.
+         * @description The app calls this once the original is at the hosted provider, and then
+         *     reads the scan until it ends. Only then it signs the manifest, so that a
+         *     story's 300 seconds hold no slow work. The hub checks the file in the background as
+         *     a clean copy, and stores what a player streams, which counts to the account
+         *     for the six hours of an upload and then with the manifest.
          *
-         *     1. The code: the node's signature, that it names the caller's account
-         *        and this hub, that it is at most an hour old, and that the hub took
-         *        no newer one of this node. The code the account is connected by gets
-         *        the first answer again, without another check, while it is that young.
-         *     2. That no other node is connected.
-         *     3. The address: HTTPS, a public DNS name, port 443.
-         *     4. The limits: one connect an hour after hosted storage, one attempt at
-         *        a time, and 3 failed attempts a day.
-         *     5. The node itself: that it answers as the provider that signed, takes a
-         *        small random object under a grant for the account, keeps it under a
-         *        lease and returns it. This takes at most 20 seconds.
-         *
-         *     A newer code of the connected node changes its address, for every
-         *     account on it. Uploads still go to hosted storage: `POST /media/grants`
-         *     names where.
+         *     Reporting again changes nothing while a scan waits or has a verdict, and
+         *     starts a stopped one again. Any account but one that holds the object at
+         *     the provider gets the answer for an object nobody uploaded.
          */
-        post: operations["post_node"];
-        /**
-         * Disconnect the caller's storage node.
-         * @description New uploads go to hosted storage from then on. This deletes nothing and
-         *     moves nothing: media the node holds for the caller's posts stays there
-         *     and loads from there while the node serves it, and the hub goes on
-         *     renewing its leases while a post names it. When the node is switched
-         *     off, those posts show their placeholder. Idempotent: 204 also when no
-         *     node is connected.
-         */
-        delete: operations["delete_node"];
+        put: operations["put_scan"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1778,6 +1772,51 @@ export interface paths {
          *     exists.
          */
         delete: operations["remove_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/payments/onboarding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read whether the caller can receive money.
+         * @description Only the account itself learns it. It is what the provider last said.
+         */
+        get: operations["read"];
+        put?: never;
+        /**
+         * Set up to receive money.
+         * @description Stores the statement, creates the caller's account at the payment provider
+         *     and answers a link to its pages. A repeat keeps the first of both.
+         */
+        post: operations["start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/payments/onboarding/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for a new link to the provider's pages.
+         * @description To go on after a link ran out, or because the provider asks for more.
+         */
+        post: operations["renew_link"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3051,6 +3090,11 @@ export interface components {
             next_cursor?: string | null;
         };
         /**
+         * @description Whether an account at the provider can receive money, or what is missing.
+         * @enum {string}
+         */
+        AccountStatus: "pending" | "in_review" | "enabled" | "disabled";
+        /**
          * @description Where a comment's appeal stands.
          * @enum {string}
          */
@@ -3476,14 +3520,6 @@ export interface components {
              * @description When the hub received it, in seconds since the Unix epoch.
              */
             received_at: number;
-        };
-        /** @description A connect code. */
-        ConnectBody: {
-            /**
-             * @description The text `ws-node --connect` printed: section 6.7 of
-             *     docs/protocol/storage.md. White space in it does not matter.
-             */
-            code: string;
         };
         /** @description The name and email address an `illegal` report gave. */
         Contact: {
@@ -4702,30 +4738,6 @@ export interface components {
              */
             story: string;
         };
-        /** @description The storage node an account connected. */
-        NodeView: {
-            /**
-             * Format: int64
-             * @description When the node last answered a check of the hub. The hub checks once
-             *     a day, and more often after a failure.
-             */
-            answered_at: number;
-            /**
-             * @description Whether the node passed the hub's last check. A node that did not
-             *     stays connected.
-             */
-            answering: boolean;
-            /** @description The node's address. */
-            base_url: string;
-            /**
-             * Format: int64
-             * @description Since when the node is connected, by the hub clock, in seconds since
-             *     the Unix epoch. A new address of the same node does not change it.
-             */
-            connected_at: number;
-            /** @description The node's provider id, 64 lowercase hex digits. */
-            provider_id: string;
-        };
         /** @description One notification of the caller. */
         Notification: {
             /** @description What it points to. */
@@ -4797,6 +4809,16 @@ export interface components {
              *     hub clock reaches that deadline.
              */
             unconfirmed: boolean;
+        };
+        OnboardingLink: {
+            /**
+             * @description The address of the provider's pages for the caller, to open in a
+             *     browser. It works once and for a few minutes: store it nowhere.
+             */
+            url: string;
+        };
+        OnboardingView: {
+            state?: components["schemas"]["AccountStatus"] | null;
         };
         /** @description One invitation from the organisation's side. */
         OrgInvitationEntry: {
@@ -4899,10 +4921,6 @@ export interface components {
             replaces?: string | null;
             /** @description Where the comment is in its review. */
             state: components["schemas"]["CommentState"];
-        };
-        /** @description The caller's storage node. */
-        OwnNodeView: {
-            node: components["schemas"]["NodeView"] | null;
         };
         /** @description A report of a profile the caller sent, with the decision of its case. */
         OwnProfileReport: {
@@ -5665,6 +5683,28 @@ export interface components {
          */
         Rule: "newest_first" | "explore_sample";
         /**
+         * @description Where the scan of a video stands.
+         * @enum {string}
+         */
+        ScanState: "waiting" | "accepted" | "refused" | "stopped";
+        /** @description Where the scan of a video or a file of sound stands. */
+        ScanView: {
+            /**
+             * @description Why the hub refused the file or stopped: a problem code of this
+             *     module. Null for the other states.
+             */
+            code?: string | null;
+            /** @description The content id of the original, 66 lowercase hex digits. */
+            content_id: string;
+            /**
+             * Format: int32
+             * @description The media type code it is scanned as.
+             */
+            media_type: number;
+            /** @description Where the scan stands. */
+            state: components["schemas"]["ScanState"];
+        };
+        /**
          * Format: binary
          * @description The body of a sealed export in the API description: bytes, not text.
          *     The requesting device decrypts the sealed records with its
@@ -5767,6 +5807,20 @@ export interface components {
              *     platform's own check.
              */
             started_by: components["schemas"]["StartedBy"];
+        };
+        /** @description What a person states before they can receive money. */
+        StatementInput: {
+            /** @description The person is 18 or older. Only `true` is taken. */
+            adult: boolean;
+            /** @description Where the person lives, ISO 3166-1 alpha-2, such as `DE`. */
+            country: string;
+            /** @description They know that the law can ask for a legal notice. Only `true` is taken. */
+            legal_notice_read: boolean;
+            /**
+             * Format: int32
+             * @description The version of the words the person read for both: 1.
+             */
+            words: number;
         };
         /** @description A page of the caller's statements. */
         StatementList: {
@@ -8422,7 +8476,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `wrong_signer`: the hub has no record of the manifest's signing key, the key acts for another account than the manifest names, or its revocation is recorded at or before the receipt time. `bad_signature`: the signature does not verify. `wrong_account`: the manifest names another account than the request. */
+            /** @description `wrong_signer`: the hub has no record of the manifest's signing key, the key acts for another account than the manifest names, or its revocation is recorded at or before the receipt time. `bad_signature`: the signature does not verify. `wrong_account`: the manifest names another account than the request. `delisted`: the hub delisted a video or a file of sound in it. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8431,9 +8485,11 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `objects_missing`: the hosted provider does not hold the objects in `objects`; upload them again under new grants. `storage_full`: the hosted provider refused a lease because the account's holds would pass its byte limit; delete media to free space. `manifest_deleted`: the manifest id was deleted and is never accepted again. */
+            /** @description `objects_missing`: the hosted provider does not hold the objects in `objects`; upload them again under new grants. `storage_full`: the hosted provider refused a lease because the account's holds would pass its byte limit; delete media to free space. `manifest_deleted`: the manifest id was deleted and is never accepted again. `scan_pending`: the hub has not finished the videos in `objects`; wait, upload nothing again and send the manifest again. */
             409: {
                 headers: {
+                    /** @description With `scan_pending`: seconds to wait before asking again. */
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -8458,7 +8514,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: a story whose expiry time has passed, or whose created at lies 300 seconds or more before the hub clock. `unsupported_location`: the entries in `objects` list another provider. `size_mismatch`, `hash_mismatch`: the hosted provider serves other bytes for the objects in `objects`. `media_type_not_supported`: the entries in `objects` have a type the hub does not scan yet; it scans JPEG, PNG and WebP. The scan refused the objects in `objects`: `image_type_mismatch`, they are not images of their declared type; `image_over_limit`, above a limit of the scanner or animated; `image_truncated`; `image_trailing_data`; `image_malformed`, such as a progressive JPEG; `image_unsupported_orientation`, a PNG or WebP with an EXIF orientation; `image_location_metadata`; `image_personal_metadata`. */
+            /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: a story whose expiry time has passed, or whose created at lies 300 seconds or more before the hub clock. `unsupported_location`: the entries in `objects` list another provider. `size_mismatch`, `hash_mismatch`: the hosted provider serves other bytes for the objects in `objects`. `media_type_not_supported`: the entries in `objects` have a type the hub does not scan yet; it scans JPEG, PNG and WebP, and MP4 and audio MP4 originals. `video_too_long`, `video_too_large`, `video_quality_too_high`, `video_unsupported_format`, `video_type_mismatch`, `video_malformed`, `video_not_clean_copy`: the scan of a video or a file of sound. The scan refused the objects in `objects`: `image_type_mismatch`, they are not images of their declared type; `image_over_limit`, above a limit of the scanner or animated; `image_truncated`; `image_trailing_data`; `image_malformed`, such as a progressive JPEG; `image_unsupported_orientation`, a PNG or WebP with an EXIF orientation; `image_location_metadata`; `image_personal_metadata`. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -8476,7 +8532,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. */
+            /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. `scan_failed`: the hub gave up the scan of the videos in `objects`; send the manifest again for a new one. */
             503: {
                 headers: {
                     /** @description With `unavailable`: seconds to wait before asking again. */
@@ -8582,25 +8638,30 @@ export interface operations {
             };
         };
     };
-    get_node: {
+    get_scan: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                /** @description The media type code of the report. */
+                media_type: number;
+                /** @description The content id of the original, 66 lowercase hex digits. */
+                content_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description The node, or null. */
+            /** @description Where the scan stands. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OwnNodeView"];
+                    "application/json": components["schemas"]["ScanView"];
                 };
             };
-            /** @description `malformed`: the request has a query or a body. Or the signature header does not parse. */
+            /** @description `malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8611,6 +8672,15 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `scan_not_found`: the account holds no such object, or nobody reported it, or what stopped the scan was another account's. Report it. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8627,6 +8697,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `media_type_not_supported`: another media type than 16 and 20. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
@@ -8636,32 +8715,41 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
-    post_node: {
+    put_scan: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                /** @description The media type code the manifest will give: 16 for a video, 20 for a file of sound. */
+                media_type: number;
+                /** @description The content id of the original, 66 lowercase hex digits. */
+                content_id: string;
+            };
             cookie?: never;
         };
-        /** @description The connect code. */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConnectBody"];
-            };
-        };
+        requestBody?: never;
         responses: {
-            /** @description The node is connected. */
+            /** @description Where the scan stands. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NodeView"];
+                    "application/json": components["schemas"]["ScanView"];
                 };
             };
-            /** @description `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the body or the code does not parse, as after an incomplete paste. Or the request has a query, or the signature header does not parse. */
+            /** @description `malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8679,16 +8767,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `wrong_account`: the code is for another account. `wrong_audience`: it is for another hub. `wrong_signer`, `bad_signature`: the node's signature does not verify. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `node_conflict`: another node is connected, or the account's node changed while this one was checked. Disconnect it first. */
+            /** @description `objects_missing`: the account holds no such object at the hosted provider. Upload it first. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8715,75 +8794,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `expired`: the code is older than an hour, or the hub took it or a newer one of this node before. `not_yet_valid`: the node's clock is more than 300 seconds ahead. `address_not_allowed`: the address is not HTTPS with a public DNS name on port 443. `node_unreachable`: nothing the hub can use answers there; the answer does not say why. `node_mismatch`: what answers is not the node that signed. `node_refused`: the node does not serve this account for this hub. `node_check_failed`: the test upload, lease or read failed. */
+            /** @description `media_type_not_supported`: another media type than 16 and 20. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `rate_limited`: an attempt of the account still runs, 3 attempts failed within a day, or the account connected a node less than an hour ago. `Retry-After` says when the next attempt may start. Or `rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
-            429: {
-                headers: {
-                    /** @description Seconds to wait before asking again. */
-                    "Retry-After"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `hosted_storage_off`: the hub runs without hosted storage, and so without the key it signs grants with. `unavailable`: the hub cannot check a node now, with `Retry-After`; this counts as no attempt. */
-            503: {
-                headers: {
-                    /** @description With `unavailable`: seconds to wait before asking again. */
-                    "Retry-After"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    delete_node: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description No node is connected any more. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description `malformed`: the request has a query or a body. Or the signature header does not parse. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description The request is not signed, or the signature was refused. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description The body is larger than any body this module reads. */
-            413: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8793,6 +8805,15 @@ export interface operations {
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11721,6 +11742,265 @@ export interface operations {
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingView"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatementInput"];
+            };
+        };
+        responses: {
+            /** @description The statement is stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingLink"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `words_outdated`: the hub asks for other words. `country_fixed`: the account is for another country. Nothing was stored. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `country_not_supported`. Nothing was stored. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `payment_setup`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `payments_off`: the hub has no payment provider. `provider_unavailable`:
+             *     it answered no link. A statement is stored: ask for a link later.
+             */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    renew_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingLink"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_started`: the caller has made no statement. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `payment_setup`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `payments_off`: the hub has no payment provider. `provider_unavailable`:
+             *     it answered no link. A statement is stored: ask for a link later.
+             */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
