@@ -167,6 +167,7 @@
   "case.closed": "Abgeschlossen. Geöffnet {opened}.",
   "case.reports": "Meldungen",
   "case.report": "Eingegangen {received}. Kategorie: {category}. Grund: {ground}.",
+  "case.without_account": "Ohne Konto gesendet.",
   "case.explanation": "Begründung",
   "case.name": "Name",
   "case.email": "E-Mail-Adresse",
