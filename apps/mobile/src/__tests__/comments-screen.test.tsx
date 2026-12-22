@@ -81,8 +81,8 @@ async function renderComments(memory: Memory, post = P, author?: string) {
 }
 
 it.each([
-  ["the feed", "/", true, P, {}],
-  ["the account's page", "/u/aurelia", false, P, {}],
+  ["the feed", "/", true, P, { author: B }],
+  ["the account's page", "/u/aurelia", false, P, { author: B }],
   ["the own profile", "/", false, OWN_POST, { author: OWN }],
 ])("leads from the post on %s to its comments", async (_, url, feed, post, author) => {
   const { api } = memoryApi(world());
