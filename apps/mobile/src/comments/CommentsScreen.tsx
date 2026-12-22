@@ -84,12 +84,10 @@ export function commentList(
     const { comments, failed, nextCursor, closed } = answer.value;
     // A next page names a writer the list already shows without a request.
     const known = new Map<string, Byline>();
-    const kept = list.getSnapshot().meta?.above;
     if (cursor !== null) {
       for (const entry of list.getSnapshot().items) {
         if (entry.kind === "comment") known.set(entry.comment.writer, entry.byline);
       }
-      if (kept?.post.kind === "text") known.set(kept.post.author, kept.byline);
     }
     const shown = above?.value;
     const author = shown === undefined ? null : authorOf(shown);
@@ -100,7 +98,7 @@ export function commentList(
     );
     const entry: FeedEntry | undefined =
       shown === undefined
-        ? kept
+        ? list.getSnapshot().meta?.above
         : { id: shown.id, post: shown, byline: bylines.get(author ?? "") ?? { kind: "unknown" } };
     const items = comments.map(
       (comment): Entry => ({

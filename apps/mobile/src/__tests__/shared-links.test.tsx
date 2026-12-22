@@ -128,9 +128,12 @@ it("leads back to the page a visitor read once they have an account, and never s
   // The next start, slow to read what this device holds, asks for the phrase first.
   const held = deferred<void>();
   const { store } = device;
+  const before = hub.requests.length;
+  let reads = 0;
   await open(PAGE, hub, device, {
     store: {
       get: async (key) => {
+        reads += 1;
         await held.promise;
         return store.get(key);
       },
@@ -140,7 +143,10 @@ it("leads back to the page a visitor read once they have an account, and never s
     },
   });
   expect(await screen.findByTestId("session-loading")).toBeOnTheScreen();
-  expect(screen.queryByTestId("visitor-line", { includeHiddenElements: true })).toBeNull();
+  // Drawn again with the core there and the store still silent, the page reads nothing.
+  await waitFor(() => expect(reads).toBeGreaterThan(0));
+  await act(async () => router.setParams({ account: AUTHOR }));
+  expect(hub.requests).toHaveLength(before);
   await act(async () => held.resolve());
   await putPhraseOff(en);
   expect(await screen.findByText(TEXT)).toBeOnTheScreen();
