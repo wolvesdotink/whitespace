@@ -648,6 +648,162 @@ fn a_text_story_matches_the_vector_and_only_a_publishable_one_is_signed() {
 }
 
 #[test]
+fn an_image_story_signs_and_verifies_through_the_client_core() {
+    let v = json(STORIES);
+    let pv = json(POSTS);
+    let account = account(&v, "account");
+    let device = session(&pv, "creator", &account, POSTS_HUB);
+    let created_at: u64 = 1_800_000_000;
+    let original = crate::content_id(b"test-image-bytes-for-story");
+    let draft = PostDraft {
+        blocks: vec![crate::DraftBlock::Image {
+            image: crate::DraftImage {
+                content_id: original.clone(),
+                size: 1024,
+                media_type: 1,
+                width: 1080,
+                height: 1920,
+                aspect_ratio: 4,
+                alt_text: "A lake at dawn".to_owned(),
+            },
+        }],
+        language: None,
+    };
+    let provider = [0xaa; 32];
+    let manifest = device
+        .sign_story_manifest(&draft, &provider, created_at)
+        .unwrap();
+    // The manifest expires at created_at plus 86400 seconds.
+    let device_vk = VerifyingKey::from_bytes(&verifying_key(&pv, "creator")).unwrap();
+    let manifest_verified = ws_protocol::SignedManifest::from_bytes(&manifest.envelope)
+        .unwrap()
+        .verify(&device_vk, UnixTime::from_secs(created_at))
+        .unwrap();
+    assert_eq!(
+        manifest_verified.contents().expires_at(),
+        Some(UnixTime::from_secs(created_at + 86_400))
+    );
+    let story = device
+        .sign_image_story(
+            &draft,
+            &manifest.envelope,
+            Some("en".to_owned()),
+            false,
+            created_at,
+        )
+        .unwrap();
+    assert_eq!(story.story_id_text, crate::content_id_text(&story.envelope));
+    // Verify through the reference verifier with a publication record.
+    let hub_media_key =
+        ws_crypto::SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &seed(&v, "hub-media"));
+    let account_id = AccountId::from_bytes(account.try_into().unwrap());
+    let pub_time = UnixTime::from_secs(created_at);
+    let manifest_id = ws_protocol::ContentId::from_bytes(&manifest.manifest_id).unwrap();
+    let receipts = Receipts::new(pub_time, Some((manifest_id, pub_time)));
+    let record = ws_protocol::post::Publication::new(
+        ws_protocol::ContentId::from_bytes(&story.story_id).unwrap(),
+        account_id,
+        receipts,
+        pub_time,
+    )
+    .unwrap()
+    .sign(&hub_media_key)
+    .unwrap();
+    let directory = DirectoryAnswers::from_hub_records()
+        .with_device_key(&device_vk, account_id, KeyStatus::Active)
+        .with_hub_media_key(hub_media_key.verifying_key(), KeyStatus::Active);
+    let published = ws_protocol::story::PublishedStory::verify_bytes(
+        record.as_bytes(),
+        story.envelope.as_slice(),
+        Some(&manifest.envelope),
+        &directory,
+        None,
+        Some(&account_id),
+        pub_time,
+    )
+    .unwrap();
+    assert!(published.manifest().is_some());
+    assert_eq!(
+        published.expires_at(),
+        pub_time.saturating_add(86_400)
+    );
+}
+
+#[test]
+fn image_story_signing_refuses_wrong_drafts() {
+    let pv = json(POSTS);
+    let account = [0xac; 16];
+    let device = session(&pv, "creator", &account, POSTS_HUB);
+    let created_at: u64 = 1_800_000_000;
+    let original = crate::content_id(b"test-image-bytes");
+    let draft = PostDraft {
+        blocks: vec![crate::DraftBlock::Image {
+            image: crate::DraftImage {
+                content_id: original.clone(),
+                size: 1024,
+                media_type: 1,
+                width: 1080,
+                height: 1920,
+                aspect_ratio: 4,
+                alt_text: String::new(),
+            },
+        }],
+        language: None,
+    };
+    let provider = [0xaa; 32];
+    let manifest = device
+        .sign_story_manifest(&draft, &provider, created_at)
+        .unwrap();
+    // A manifest without an expiry time (from sign_manifest, not sign_story_manifest).
+    let lasting_manifest = device
+        .sign_manifest(&draft, &provider, created_at)
+        .unwrap();
+    assert_eq!(
+        code(device.sign_image_story(&draft, &lasting_manifest.envelope, None, false, created_at)),
+        ErrorCode::LastingManifest
+    );
+    // A manifest of another original.
+    let other_original = crate::content_id(b"other-image-bytes");
+    let other_draft = PostDraft {
+        blocks: vec![crate::DraftBlock::Image {
+            image: crate::DraftImage {
+                content_id: other_original,
+                size: 512,
+                media_type: 1,
+                width: 1080,
+                height: 1920,
+                aspect_ratio: 4,
+                alt_text: String::new(),
+            },
+        }],
+        language: None,
+    };
+    assert_eq!(
+        code(device.sign_image_story(&other_draft, &manifest.envelope, None, false, created_at)),
+        ErrorCode::ManifestMismatch
+    );
+    // An aspect ratio other than 9:16.
+    let wrong_ratio = PostDraft {
+        blocks: vec![crate::DraftBlock::Image {
+            image: crate::DraftImage {
+                content_id: original,
+                size: 1024,
+                media_type: 1,
+                width: 1000,
+                height: 1000,
+                aspect_ratio: 1,
+                alt_text: String::new(),
+            },
+        }],
+        language: None,
+    };
+    assert_eq!(
+        code(device.sign_image_story(&wrong_ratio, &manifest.envelope, None, false, created_at)),
+        ErrorCode::Malformed
+    );
+}
+
+#[test]
 fn text_vectors_decide_what_a_post_may_say() {
     let v = json(POSTS);
     let account = [0xac; 16];

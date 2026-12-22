@@ -539,6 +539,37 @@ impl Session {
         .map(SignedComment)
     }
 
+    /// Signs the media manifest of one original for an image story.
+    #[wasm_bindgen(js_name = signStoryManifest)]
+    pub fn sign_story_manifest(
+        &self,
+        draft: &PostDraft,
+        provider: &[u8],
+        created_at: f64,
+    ) -> JsResult<SignedManifest> {
+        wrap(self.0.sign_story_manifest(&draft.0, provider, time(created_at)?)).map(SignedManifest)
+    }
+
+    /// Signs an image story that names the manifest and its original.
+    #[wasm_bindgen(js_name = signImageStory)]
+    pub fn sign_image_story(
+        &self,
+        draft: &PostDraft,
+        manifest: &[u8],
+        language: Option<String>,
+        paid_partnership: bool,
+        created_at: f64,
+    ) -> JsResult<SignedStory> {
+        wrap(self.0.sign_image_story(
+            &draft.0,
+            manifest,
+            language,
+            paid_partnership,
+            time(created_at)?,
+        ))
+        .map(SignedStory)
+    }
+
     /// Signs a text story.
     #[wasm_bindgen(js_name = signStory)]
     pub fn sign_story(
@@ -773,12 +804,13 @@ impl ViewerState {
         ))?)
     }
 
-    /// Verifies one text story of an account's list.
+    /// Verifies one story of an account's list.
     #[wasm_bindgen(js_name = verifyStory)]
     pub fn verify_story(
         &self,
         record: &[u8],
         story: &[u8],
+        manifest: Option<Vec<u8>>,
         standings: Vec<Uint8Array>,
         requested_account: &[u8],
         system_time: f64,
@@ -787,6 +819,7 @@ impl ViewerState {
         VerifiedStory::new(wrap(self.0.verify_story(
             record,
             story,
+            manifest,
             standings,
             requested_account,
             time(system_time)?,
@@ -1168,7 +1201,7 @@ impl SignedStory {
     }
 }
 
-/// A verified text story, with its times checked by [`number`].
+/// A verified story, with its times checked by [`number`].
 #[wasm_bindgen]
 pub struct VerifiedStory {
     story: crate::VerifiedStory,
@@ -1240,9 +1273,84 @@ impl VerifiedStory {
         self.story.paid_partnership
     }
 
-    /// The text.
+    /// `"text"` or `"image"`.
+    #[wasm_bindgen(getter)]
+    pub fn kind(&self) -> String {
+        match &self.story.content {
+            crate::VerifiedStoryContent::Text { .. } => "text".to_owned(),
+            crate::VerifiedStoryContent::Image { .. } => "image".to_owned(),
+        }
+    }
+
+    /// The text of a text story, empty for an image story.
     #[wasm_bindgen(getter)]
     pub fn text(&self) -> String {
-        self.story.text.clone()
+        match &self.story.content {
+            crate::VerifiedStoryContent::Text { text } => text.clone(),
+            crate::VerifiedStoryContent::Image { .. } => String::new(),
+        }
+    }
+
+    /// The manifest id of an image story, hex.
+    #[wasm_bindgen(getter, js_name = manifestIdText)]
+    pub fn manifest_id_text(&self) -> Option<String> {
+        match &self.story.content {
+            crate::VerifiedStoryContent::Text { .. } => None,
+            crate::VerifiedStoryContent::Image { manifest_id_text, .. } => Some(manifest_id_text.clone()),
+        }
+    }
+
+    /// The content id of an image story's original, hex.
+    #[wasm_bindgen(getter, js_name = imageOriginal)]
+    pub fn image_original(&self) -> Option<String> {
+        match &self.story.content {
+            crate::VerifiedStoryContent::Text { .. } => None,
+            crate::VerifiedStoryContent::Image { image_original, .. } => Some(image_original.clone()),
+        }
+    }
+
+    /// The aspect ratio code of an image story.
+    #[wasm_bindgen(getter, js_name = aspectRatio)]
+    pub fn aspect_ratio(&self) -> Option<u8> {
+        match &self.story.content {
+            crate::VerifiedStoryContent::Text { .. } => None,
+            crate::VerifiedStoryContent::Image { aspect_ratio, .. } => Some(*aspect_ratio),
+        }
+    }
+
+    /// The alt text of an image story.
+    #[wasm_bindgen(getter, js_name = altText)]
+    pub fn alt_text(&self) -> Option<String> {
+        match &self.story.content {
+            crate::VerifiedStoryContent::Text { .. } => None,
+            crate::VerifiedStoryContent::Image { alt_text, .. } => alt_text.clone(),
+        }
+    }
+
+    /// The size in bytes of an image story's original.
+    #[wasm_bindgen(getter, js_name = imageSize)]
+    pub fn image_size(&self) -> Option<f64> {
+        match &self.story.content {
+            crate::VerifiedStoryContent::Text { .. } => None,
+            crate::VerifiedStoryContent::Image { image_size, .. } => Some(byte_number(*image_size)),
+        }
+    }
+
+    /// The media type code of an image story's original.
+    #[wasm_bindgen(getter, js_name = imageMediaType)]
+    pub fn image_media_type(&self) -> Option<u16> {
+        match &self.story.content {
+            crate::VerifiedStoryContent::Text { .. } => None,
+            crate::VerifiedStoryContent::Image { image_media_type, .. } => Some(*image_media_type),
+        }
+    }
+
+    /// The provider ids of an image story's original, hex.
+    #[wasm_bindgen(getter, js_name = imageLocations)]
+    pub fn image_locations(&self) -> Vec<String> {
+        match &self.story.content {
+            crate::VerifiedStoryContent::Text { .. } => Vec::new(),
+            crate::VerifiedStoryContent::Image { image_locations, .. } => image_locations.clone(),
+        }
     }
 }

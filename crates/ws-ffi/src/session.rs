@@ -9,6 +9,7 @@ use ws_protocol::identity::{
     Audience, DEVICE_KEY_ALGORITHM, HttpRequest, RequestSignature, SignOut, SignedDeviceCertificate,
 };
 use ws_protocol::post::{DirectoryAnswers, KeyStatus, LanguageTag, TextBlock};
+use ws_protocol::post::ImageBlock;
 use ws_protocol::story::{Story, StoryContent};
 use ws_protocol::{AccountId, ContentId, KeyId, Manifest, ProviderId, UnixTime, VerifiedManifest};
 
@@ -500,6 +501,123 @@ impl Session {
         let language = language.as_deref().map(LanguageTag::parse).transpose()?;
         let content = StoryContent::Text(TextBlock::new(text)?);
         let story = Story::new(self.account, UnixTime::from_secs(created_at), content)?
+            .with_language(language)
+            .with_paid_partnership(paid_partnership);
+        story.check_publishable()?;
+        let signed = self.with_key(|key| Ok(story.sign(key)?))?;
+        let envelope = signed.as_bytes().to_vec();
+        let id = signed.content_id();
+        Ok(SignedStory {
+            story_id: id.to_bytes().to_vec(),
+            story_id_text: id.to_text(),
+            body: format!("{{\"story\":\"{}\"}}", base64url(&envelope)),
+            envelope,
+        })
+    }
+
+    /// Signs the media manifest of one original for an image story at the
+    /// provider `provider`, 32 bytes: the hub's hosted provider, from the
+    /// grant. The manifest expires at `created_at` plus 86400 seconds
+    /// (stories section 7.3), so the story's media end with the story.
+    ///
+    /// `draft` names the one original. Sign once per story attempt, keep
+    /// the envelope, and pass it to
+    /// [`sign_image_story`](Self::sign_image_story). After an `expired`
+    /// refusal, sign a new manifest and a new story.
+    ///
+    /// # Errors
+    ///
+    /// [`SignedOut`](ErrorCode::SignedOut), the first fault of
+    /// [`check_post_draft`](crate::check_post_draft),
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for a draft without
+    /// images or a provider id that is not 32 bytes, and the signing
+    /// errors.
+    pub fn sign_story_manifest(
+        &self,
+        draft: &PostDraft,
+        provider: &[u8],
+        created_at: u64,
+    ) -> Result<SignedManifest> {
+        let provider = ProviderId::from_bytes(encoding::array(provider)?);
+        let created_at = UnixTime::from_secs(created_at);
+        let built = media::build(draft, self.account, created_at, None)?;
+        if built.originals.is_empty() {
+            return Err(ErrorCode::InvalidInput.into());
+        }
+        let expires_at = created_at.saturating_add(ws_protocol::limits::STORY_LIFETIME_SECS);
+        let manifest = Manifest::new(
+            self.account,
+            created_at,
+            media::at_provider(built.originals, provider)?,
+        )?
+        .with_expiry(expires_at)?;
+        let signed = self.with_key(|key| Ok(manifest.sign(key)?))?;
+        let envelope = signed.as_bytes().to_vec();
+        let id = signed.content_id();
+        Ok(SignedManifest {
+            manifest_id: id.to_bytes().to_vec(),
+            manifest_id_text: id.to_text(),
+            body: format!("{{\"manifest\":\"{}\"}}", base64url(&envelope)),
+            envelope,
+        })
+    }
+
+    /// Builds and signs an image story (stories protocol, section 7) and
+    /// returns the envelope, the story id and the JSON body of
+    /// `PUT /stories/{story_id}`.
+    ///
+    /// `manifest` is the envelope that
+    /// [`sign_story_manifest`](Self::sign_story_manifest) of this session
+    /// returned for the same original. It must have an expiry time and
+    /// list exactly one original whose content id matches the draft's
+    /// image. `created_at` is the device's clock.
+    ///
+    /// # Errors
+    ///
+    /// [`SignedOut`](ErrorCode::SignedOut),
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for a draft that is not
+    /// one image block or for a manifest given or missing against the
+    /// draft, the envelope and verification errors of the manifest,
+    /// [`ManifestMismatch`](ErrorCode::ManifestMismatch) for a manifest
+    /// that does not list the draft's original,
+    /// [`LastingManifest`](ErrorCode::LastingManifest) for a manifest
+    /// without an expiry time,
+    /// [`Malformed`](ErrorCode::Malformed) for an aspect ratio other than
+    /// 9:16, and the signing errors.
+    pub fn sign_image_story(
+        &self,
+        draft: &PostDraft,
+        manifest: &[u8],
+        language: Option<String>,
+        paid_partnership: bool,
+        created_at: u64,
+    ) -> Result<SignedStory> {
+        let created_at = UnixTime::from_secs(created_at);
+        let checked = media::build(draft, self.account, created_at, None)?;
+        if checked.originals.len() != 1 {
+            return Err(ErrorCode::InvalidInput.into());
+        }
+        let verified = self.own_manifest(manifest, created_at)?;
+        if verified.contents().expires_at().is_none() {
+            return Err(ErrorCode::LastingManifest.into());
+        }
+        if !media::lists_exactly(verified.contents(), &checked.originals) {
+            return Err(ErrorCode::ManifestMismatch.into());
+        }
+        let image = match &checked.post.blocks()[0] {
+            ws_protocol::post::Block::Image(image) => image.clone(),
+            _ => return Err(ErrorCode::InvalidInput.into()),
+        };
+        let language = language.as_deref().map(LanguageTag::parse).transpose()?;
+        let content = StoryContent::Image {
+            manifest: verified.id(),
+            image: ImageBlock::new(
+                image.original(),
+                image.aspect_ratio(),
+                image.alt_text().unwrap_or(""),
+            )?,
+        };
+        let story = Story::new(self.account, created_at, content)?
             .with_language(language)
             .with_paid_partnership(paid_partnership);
         story.check_publishable()?;
