@@ -4137,7 +4137,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications.",
-        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. Today two kinds,\n`post_removed` and `report_decided`. Pass `cursor` from the last page\nfor the next. Pass `newer_than`, the highest `id` the device has shown, to get only the\nnewer ones. The hub keeps no record of what the caller read, and\nreading writes nothing.",
+        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. Today three kinds,\n`post_removed`, `report_decided` and `comment_removed`. Pass `cursor` from the last page\nfor the next. Pass `newer_than`, the highest `id` the device has shown, to get only the\nnewer ones. The hub keeps no record of what the caller read, and\nreading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -7530,6 +7530,26 @@
               "report_id": {
                 "type": "string",
                 "description": "The report id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A moderator's decision removed one of the caller's comments. Its\nstatement of reasons is the one with this `case_id` at\n`GET /moderation/statements`.",
+            "required": [
+              "case_id",
+              "kind"
+            ],
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "description": "The case id, 32 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "comment_removed"
+                ]
               }
             }
           }

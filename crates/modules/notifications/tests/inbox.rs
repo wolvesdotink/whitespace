@@ -1,5 +1,5 @@
 //! The notifications of an account on a real database: the events of a
-//! removal and of a decided report through the outbox, the account's read, the bound, and the deletion.
+//! removal of a post or a comment and of a decided report through the outbox, the account's read, the bound, and the deletion.
 //!
 //! This crate may not depend on the identity or moderation module, so a
 //! request signed `test <account>` is that account's, and the deleted
@@ -14,9 +14,9 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use ws_core::{
-    AccountDeleted, AccountStanding, AppState, Caller, Dispatcher, DispatcherConfig, Event,
-    LookupFuture, ModuleRegistry, PostRemoved, Problem, ReportDecided, RequestVerifier, Standing,
-    UnverifiedRequest, VerifyFuture,
+    AccountDeleted, AccountStanding, AppState, Caller, CommentRemoved, Dispatcher,
+    DispatcherConfig, Event, LookupFuture, ModuleRegistry, PostRemoved, Problem, ReportDecided,
+    RequestVerifier, Standing, UnverifiedRequest, VerifyFuture,
 };
 use ws_notifications::Notifications;
 use ws_protocol::{AccountId, KeyId};
@@ -120,6 +120,16 @@ fn decided(seed: u8, n: u32) -> ReportDecided {
     ReportDecided {
         report_id: removal.case_id,
         reporter: removal.account,
+    }
+}
+
+/// The removal of a comment of the account `seed` in the case that
+/// `removal` builds for `n`.
+fn comment_removal(seed: u8, n: u32) -> CommentRemoved {
+    let removal = removal(seed, n);
+    CommentRemoved {
+        case_id: removal.case_id,
+        writer: removal.account,
     }
 }
 
@@ -236,8 +246,9 @@ impl Site {
 async fn a_removal_and_a_decided_report_notify_their_account_once_and_nobody_else(pool: PgPool) {
     let site = Site::start(pool).await;
     // The removal of a post of account 1, and the decision of its case with
-    // the reports of accounts 4 and 5.
+    // the reports of accounts 4 and 5; the removal of a comment of account 6.
     site.publish([removal(1, 7)]).await;
+    site.publish([comment_removal(6, 10)]).await;
     site.deliver([decided(4, 8), decided(5, 9)]).await;
     let (status, page) = site.read(1, "").await;
     let made_at = &page["notifications"][0]["made_at"];
@@ -258,11 +269,24 @@ async fn a_removal_and_a_decided_report_notify_their_account_once_and_nobody_els
         .fetch_all(&site.pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(ran, [1; 3], "the events were delivered again");
+    assert_eq!(ran, [1; 4], "the events were delivered again");
     assert_eq!(site.read(1, "").await, (StatusCode::OK, expected));
-    for (seed, n) in [(4, 8), (5, 9)] {
+    for (seed, about) in [
+        (
+            4,
+            json!({"kind": "report_decided", "report_id": decided(4, 8).report_id}),
+        ),
+        (
+            5,
+            json!({"kind": "report_decided", "report_id": decided(5, 9).report_id}),
+        ),
+        (
+            6,
+            json!({"kind": "comment_removed", "case_id": removal(6, 10).case_id}),
+        ),
+    ] {
         let (_, page) = site.read(seed, "").await;
-        let about = json!([{"kind": "report_decided", "report_id": decided(seed, n).report_id}]);
+        let about = json!([about]);
         let got: Vec<Value> = page["notifications"]
             .as_array()
             .cloned()

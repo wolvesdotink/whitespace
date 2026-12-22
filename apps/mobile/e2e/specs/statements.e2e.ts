@@ -6,8 +6,9 @@
 // withheld post; another account's page holds no statement. The account
 // page marks the link to the notifications after the removal, the
 // notifications page leads to the statements, and then the mark is gone.
-// The writer of a comment a moderator removed reads the statement with the
-// comment's text and complains, and its reporter reads the removal.
+// The writer of a comment a moderator removed follows its notification to
+// the statement with the comment's text and complains, and its reporter
+// reads the removal.
 
 import { createApiClient } from "@whitespace/api-client";
 import {
@@ -364,10 +365,22 @@ test("the writer of a removed comment reads the statement with the comment and c
       { date: new Date(decidedAt * 1000), content: "comment" },
     );
 
+  // The handler writes the writer's notification after the decision commits.
+  await expect
+    .poll(async () => {
+      const answer = await writer.client.get("/notifications/mine");
+      return answer.ok ? answer.data.notifications.length : answer.error.message;
+    })
+    .toBe(1);
   await openApp(page, "/profile");
   await openAccount(page);
+  await page.getByRole("link", { name: text("notifications.linkNew"), exact: true }).click();
+  const notice = page.getByTestId("notification");
+  await expect(
+    notice.getByText(text("notifications.commentRemoved"), { exact: true }),
+  ).toBeVisible();
   const sent = recordHubRequests(page);
-  await page.getByRole("button", { name: text("statements.link") }).click();
+  await notice.getByRole("link", { name: text("statements.link") }).click();
   const statement = page.getByTestId("statement");
   await expect(statement.getByTestId("statement-comment-text")).toHaveText(words);
   for (const sentence of [
