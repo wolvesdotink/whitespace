@@ -199,3 +199,94 @@ export function matches(width: number, height: number, aspect: AspectRatioCode):
   const [a, b] = ASPECTS[aspect];
   return 2 * Math.abs(width * b - height * a) <= Math.max(a, b);
 }
+
+/** Whether a viewer needs this application segment: the ones the hub accepts, apart from Exif. */
+function drawsWith(marker: number, body: Uint8Array): boolean {
+  switch (marker) {
+    // A header without a thumbnail: its last two bytes are the thumbnail's size.
+    case 0xe0:
+      return ascii(body, 0, "JFIF\0") && body.length === 14 && body[12] === 0 && body[13] === 0;
+    case 0xe2:
+      return ascii(body, 0, "ICC_PROFILE\0");
+    case 0xee:
+      return ascii(body, 0, "Adobe") && body.length === 12;
+    default:
+      return false;
+  }
+}
+
+/**
+ * Whether the last part of an image file is there, so a download that broke
+ * off is refused and not published half grey: some decoders fill what is
+ * missing without a word. What follows the picture, such as the video of a
+ * motion photo, does not count.
+ */
+export function complete(bytes: Uint8Array, mediaType: DecodedType): boolean {
+  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  switch (mediaType) {
+    case "image/jpeg": {
+      // The preview inside a photo's Exif block has an end of its own, so
+      // only the end after the start of the scan counts.
+      let scan = 2;
+      while (bytes[scan + 1] !== 0xda) {
+        if (scan + 4 > bytes.length) return false;
+        const marker = bytes[scan + 1] ?? 0;
+        // A fill byte, or a marker without a length, as in `headerSize`.
+        const alone = marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7);
+        scan += marker === 0xff ? 1 : alone ? 2 : 2 + data.getUint16(scan + 2);
+      }
+      let end = bytes.lastIndexOf(0xd9);
+      while (end > scan && bytes[end - 1] !== 0xff) end = bytes.lastIndexOf(0xd9, end - 1);
+      return end > scan;
+    }
+    case "image/png": {
+      let at = 8;
+      while (at + 12 <= bytes.length && !ascii(bytes, at + 4, "IEND"))
+        at += 12 + data.getUint32(at);
+      return at + 12 <= bytes.length;
+    }
+    case "image/webp":
+      return data.getUint32(4, true) + 8 <= bytes.length;
+  }
+}
+
+/**
+ * `jpeg` without what an encoder wrote beside the picture, or `null` for
+ * bytes that are no JPEG, also when a segment is cut off. iOS adds an Exif
+ * and a Photoshop segment to every JPEG, and the hub takes no file with the
+ * second one. Of the application segments and comments only what a viewer
+ * needs stays: the JFIF header, the colour profile and the colour
+ * transform, so also a platform that copied a photo's place, camera or
+ * thumbnail into the new file would not get it out of the app.
+ */
+export function withoutMetadata(jpeg: Uint8Array): Uint8Array | null {
+  if (!startsWith(jpeg, 0, [0xff, 0xd8])) return null;
+  const kept = [jpeg.subarray(0, 2)];
+  let at = 2;
+  while (at + 4 <= jpeg.length && jpeg[at] === 0xff) {
+    const marker = jpeg[at + 1] ?? 0;
+    // A fill byte before the marker.
+    if (marker === 0xff) {
+      at += 1;
+      continue;
+    }
+    const length = ((jpeg[at + 2] ?? 0) << 8) | (jpeg[at + 3] ?? 0);
+    const end = at + 2 + length;
+    if (length < 2 || end > jpeg.length) return null;
+    // From the start of the scan on there is only the picture.
+    if (marker === 0xda) {
+      kept.push(jpeg.subarray(at));
+      const copy = new Uint8Array(kept.reduce((sum, part) => sum + part.length, 0));
+      let to = 0;
+      for (const part of kept) {
+        copy.set(part, to);
+        to += part.length;
+      }
+      return copy;
+    }
+    const beside = marker === 0xfe || (marker >= 0xe0 && marker <= 0xef);
+    if (!beside || drawsWith(marker, jpeg.subarray(at + 4, end))) kept.push(jpeg.subarray(at, end));
+    at = end;
+  }
+  return null;
+}

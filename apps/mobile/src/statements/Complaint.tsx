@@ -96,8 +96,6 @@ export function Complaint({
       move("gone", { kind: "gone" });
       return;
     }
-    const { id, values } = messageOf(problem);
-    announcer.say(id, values);
     move(problem.kind === "complaint_text" ? "field" : "send", { kind: "open", problem });
   };
 

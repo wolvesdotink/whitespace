@@ -46,9 +46,12 @@ import { ratioOf } from "@whitespace/crypto/image-ratio";
 import { problemOfImageStory } from "../compose/refusals";
 import type { Device } from "../devices/devices";
 import { type ImageRead, type PostImage, readImage } from "../images/read";
+import { MINIMUM_AGE } from "../legal/routes";
+import type { LegalText } from "../legal/useLegalText";
 import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
 import {
+  type FileBytes,
   type PhotoEncoder,
   type PhotoPrep,
   type PickedPhoto,
@@ -431,7 +434,7 @@ export type PhotoKit = {
   /** The platform's picker, for one file with `multiple` false: the files chosen, in their order, or none. */
   pick(multiple?: boolean): Promise<readonly PickedPhoto[]>;
   /** The copy of a picked file in the frame `aspect`, or in the nearest one (`preparePhoto`). */
-  prepare(source: Blob, aspect: AspectRatioCode | null): Promise<PhotoPrep>;
+  prepare(source: FileBytes, aspect: AspectRatioCode | null): Promise<PhotoPrep>;
 };
 
 export type Outcome<T> =
@@ -727,7 +730,7 @@ export interface AccountApi {
   setReaders(readers: Readers): Promise<Outcome<Readers>>;
   /** One page of the account's usage per finished UTC day, newest first. Signed. */
   readUsage(before: string | null): Promise<Outcome<components["schemas"]["UsagePage"]>>;
-  exportAccount(signal?: AbortSignal): Promise<Outcome<ExportSummary>>;
+  exportAccount(signal?: AbortSignal): Promise<Outcome<ExportSummary | null>>;
   /**
    * Downloads an image of a verified post from the providers its signed
    * manifest names and decodes it on this platform, only once its bytes
@@ -1041,13 +1044,20 @@ export class SessionController {
     });
   }
 
-  /** Creates an account: the root key, the device key and the registration with the hub. */
-  create(): Promise<void> {
+  /**
+   * Creates an account: the root key, the device key and the registration
+   * with the hub. `terms` is the text the person accepted, and is missing
+   * only when the hub publishes none.
+   */
+  create(terms?: LegalText): Promise<void> {
     return this.#action("none", async (env, crypto) => {
       this.#set({ status: "none", busy: true, problem: null });
       let result: CreateAccountResult;
       try {
-        result = await env.core.createAccount(crypto, this.#options(env));
+        result = await env.core.createAccount(crypto, {
+          ...this.#options(env),
+          ...(terms && { terms: { text: terms, minimumAge: MINIMUM_AGE } }),
+        });
       } catch (error: unknown) {
         // Another tab created a record first, or the store failed. The
         // record on disk decides what comes next.
@@ -1665,6 +1675,21 @@ export class SessionController {
                     ? "creation"
                     : "sign_in",
               );
+      // The hub's refusal closed the reservation, so these keys can never
+      // have an account, and the person reads the terms again. If another tab
+      // got the account first, the app goes on with it.
+      if (problem.kind === "terms_changed" && result.step === "account") {
+        if (result.record.state !== "pending") {
+          await this.#settle({ resumePending: false });
+          return;
+        }
+        try {
+          await env.core.discardPendingAccount(env.store, result.record);
+        } catch (error: unknown) {
+          await this.#settle({ problem: problemOfThrown(error), resumePending: false });
+          return;
+        }
+      }
       await this.#settle({ problem, resumePending: false });
       return;
     }
@@ -2777,9 +2802,13 @@ export class SessionController {
             hub: env.core.toHex(crypto.hubAudience(env.hub.hubRootKey)),
           });
           if (checked === null) return { ok: false, problem: { kind: "export_failed" } };
+          // The person can have left the screen or the account meanwhile.
+          if (!live() || signal?.aborted === true) {
+            return { ok: false, problem: { kind: "unexpected" } };
+          }
           const name = exportFileName(account, checked.exportedAt);
-          await save({ name, mediaType: EXPORT_MEDIA_TYPE, bytes: bundle });
-          return { ok: true, value: { name, ...checked } };
+          const saved = await save({ name, mediaType: EXPORT_MEDIA_TYPE, bytes: bundle });
+          return { ok: true, value: saved === false ? null : { name, ...checked } };
         } catch (error: unknown) {
           return { ok: false, problem: problemOfThrown(error) };
         } finally {
