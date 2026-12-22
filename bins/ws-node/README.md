@@ -1,6 +1,6 @@
 # ws-node
 
-A self-hostable Whitespace storage provider: one binary that serves the [storage protocol's HTTP binding](../../docs/protocol/storage-http.md) for one hub, over a directory and a Postgres database of its own. It holds no hub key that signs anything: it only verifies.
+A self-hostable Whitespace storage provider: one binary that serves the [storage protocol's HTTP binding](../../docs/protocol/storage-http.md) for one hub, over a directory and a Postgres database of its own. It holds no hub key that signs anything: it only verifies, with keys it learns from the hub itself.
 
 ## Running
 
@@ -20,7 +20,7 @@ cargo run -p ws-node
 | `ws-node --connect <hub root key id> <account id> <https base URL>` | Records that the node serves this account, and prints the connect code. See "Serving an account". Needs only `DATABASE_URL` |
 | `ws-node --adopt-storage` | Binds a database and a directory that hold objects but record no owner. Refuses unless each has a match of the right size in the other. The node then serves the accounts the database names |
 
-The node serves the endpoints of the binding and nothing else: no route reads settings, health or metrics. [Section 11](../../docs/protocol/storage-http.md#11-what-a-provider-operator-sees) lists what its operator sees of the people who load media. A proxy in front terminates TLS, and a local proxy reaches a hub behind TLS for the delist poll: delist pages are signed, so no security property depends on it ([section 13](../../docs/protocol/storage-http.md#13-the-reference-provider)).
+The node serves the endpoints of the binding and nothing else: no route reads settings, health or metrics. [Section 11](../../docs/protocol/storage-http.md#11-what-a-provider-operator-sees) lists what its operator sees of the people who load media. A proxy in front terminates TLS. The node reaches its hub over HTTPS itself; delist pages and key certificates are signed, so no security property depends on it ([section 13](../../docs/protocol/storage-http.md#13-the-reference-provider)).
 
 ## Settings
 
@@ -54,6 +54,16 @@ ws-node --connect <hub root key id> <account id> https://node.example.org
 - The first run fixes the hub root key id for good. A node serves one hub, so a later run with another id is refused. Copy the id, do not type it.
 - After an upgrade from a version without this command, restart the node before you run it. The first start or command of the new version records every account the node holds objects, leases or uploads for at that moment, so their renewals go on.
 
+## The hub's keys
+
+Before the first `--connect`, the node knows no hub key. It serves nobody and refuses every grant and lease with `wrong_signer`. Within seconds of the command it does the rest by itself:
+
+1. It reads the hub root key from `GET /directory/hub-root-key` and takes it only if its key id is the one given to `--connect`.
+2. It reads `GET /directory/hub-keys`, checks each certificate with that root key and stores those that verify. They name the hub grant keys, and say when a retired one stops counting and which are revoked ([directory section 6](../../docs/protocol/directory.md#6-hub-keys)).
+3. It reads the certificates again every hour, and within a minute when a grant or lease names a signer it does not know. After a rotation the first request under the new key can therefore get `wrong_signer`, and a repeat works.
+
+A read that fails changes nothing: the node keeps the keys it verified last, also over a restart, and tries again after a minute. The log says `could not read the hub's keys` and why. If it names another root key id, check `WS_NODE_HUB_BASE` and the id. A node that reaches no hub for long stops taking grants and leases when the last certificates end, at most 90 days after they were signed.
+
 ## The identity key
 
 The first start makes an ML-DSA-65 key and stores its seed in the table `node.identity_key`. The provider id is the key id of its verifying key.
@@ -66,9 +76,11 @@ The first start makes an ML-DSA-65 key and stores its seed in the table `node.id
 
 - **A binary of its own.** An operator runs it without the hub's keys, secrets or configuration. Rejected: a mode of `ws-api`, which would link the hub's modules and keys into every node.
 - **Postgres holds the state.** `ws-storage` has one state store, `PgStateStore`. Rejected for now: an embedded store, which would make the node one binary to run, but needs a second implementation with its migrations and tests.
-- **The hub's grant keys come from settings.** Rejected for now: the hub's key certificates, which need a client for the directory endpoint and a cache, and change what every provider does.
+- **The hub's grant keys come from its certificates, under the root key id the operator gave.** Rejected: settings, which an operator must change at each rotation of the hub's key, and a node whose operator does not loses all its media within seven days.
+- **A certificate that does not verify holds up no other.** Each is signed on its own, so the rest of the answer still counts. Rejected: refusing the whole answer, with which one certificate of a later version would keep a revocation out.
+- **A request never waits for a read of the keys.** The provider asks for a key under its locks. Rejected: holding a request with an unknown signer until the hub answered, which would let a stranger's junk hold requests open.
+- **No setting trusts a further key.** `ws-conformance` plays a hub for a node of its own ([its README](../ws-conformance/README.md)). Rejected: a setting for the suite's key, which a real node could be left with.
 - **The identity key's table belongs to this binary.** Rejected: `ws-storage`, where the hosted provider, whose id comes from settings, would carry a table it ignores.
 - **The served accounts too, and the node asks on every request.** `ws-storage` asks through a trait, and the hub's own provider, which serves every account, sets none. Rejected: a table in `ws-storage`, which the hub would carry and ignore, and a set read at start, which needs a restart for each account.
 - **An upgraded node keeps serving the accounts it holds something for.** Rejected: an empty table, with which the node would refuse their renewals and delete their media.
 - **The rule for the address comes from `ws-fetch`,** where the hub applies it. Rejected: a second copy, which could accept an address the hub refuses.
-- **Not in `HOSTILE_CRATES`.** The binary hands each byte from a stranger to `ws-storage-http`, which is in the list. Rejected: adding it, which would put the panic lints on code that reads only settings.
