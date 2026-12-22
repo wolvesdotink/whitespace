@@ -6021,6 +6021,320 @@
         "x-whitespace-limit-class": "handle_lookup"
       }
     },
+    "/projects": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Your projects.",
+        "description": "The projects the caller is a member of, newest membership first,\nin pages.",
+        "operationId": "list_my_projects",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A position, as the `next_cursor` of the page before gives it. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many entries a page holds at most: 1 to 100, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the caller's projects, newest membership first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_cursor`: the cursor is malformed. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Create a project.",
+        "description": "The caller creates a project with a name and a description, and\nbecomes its owner. A retry with the same `creation_key` returns the\nexisting project and compares nothing of the body: the answer\nshows the stored name, so it claims nothing false. An account creates\nno project while it owns 25 or more.",
+        "operationId": "create_project",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The creation key was used before. The existing project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectViewResponse"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The project was created. The caller is its owner.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The path of this project."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectViewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body does not parse, the creation key is not 32 lowercase hex digits, or the request has a query. `name_too_short`, `name_too_long`, `name_bad_characters`: the name is invalid. `description_too_long`, `description_bad_characters`, `too_many_line_breaks`: the description is invalid.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`project_limit_reached`: the caller already owns 25 or more projects.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `project_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "project_write"
+      }
+    },
+    "/projects/{id}": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Read one project.",
+        "description": "Returns the project if the caller is a member. For anyone else,\nand for an id that does not exist, the same 404 with the same body\nand headers, so the route tells nobody whether a project exists.",
+        "operationId": "get_project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project, as the caller's membership sees it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectViewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the id is not 32 lowercase hex digits, or the request has a query.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: the project does not exist, or the caller is not a member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/readyz": {
       "get": {
         "tags": [
@@ -11684,6 +11998,93 @@
             "type": "string",
             "description": "The handle, in lowercase.",
             "example": "quill.fern"
+          }
+        }
+      },
+      "ProjectEntry": {
+        "type": "object",
+        "description": "One project in a list.",
+        "required": [
+          "id",
+          "name",
+          "role"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The id, 32 lowercase hex digits.",
+            "example": "8f14e45fceea167a5a36dedd4bea2543"
+          },
+          "name": {
+            "type": "string",
+            "description": "The name."
+          },
+          "role": {
+            "type": "string",
+            "description": "The caller's role."
+          }
+        }
+      },
+      "ProjectPage": {
+        "type": "object",
+        "description": "One page of the caller's projects.",
+        "required": [
+          "projects"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page."
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectEntry"
+            },
+            "description": "The projects of this page, newest membership first."
+          }
+        }
+      },
+      "ProjectViewResponse": {
+        "type": "object",
+        "description": "One project as a member sees it.",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "created_at",
+          "is_private",
+          "role"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds since the Unix epoch."
+          },
+          "description": {
+            "type": "string",
+            "description": "The description."
+          },
+          "id": {
+            "type": "string",
+            "description": "The id, 32 lowercase hex digits.",
+            "example": "8f14e45fceea167a5a36dedd4bea2543"
+          },
+          "is_private": {
+            "type": "boolean",
+            "description": "Whether the project is private."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name."
+          },
+          "role": {
+            "type": "string",
+            "description": "The caller's role: `owner`, `admin` or `contributor`."
           }
         }
       },

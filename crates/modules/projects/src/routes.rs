@@ -41,10 +41,10 @@ pub const READ_BODY_LIMIT: usize = 0;
 /// The routes.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
     let writes = OpenApiRouter::default()
-        .routes(limited(LimitClass::ProjectWrite, routes!(create)))
+        .routes(limited(LimitClass::ProjectWrite, routes!(create_project)))
         .layer(DefaultBodyLimit::max(CREATE_BODY_LIMIT));
     let reads = OpenApiRouter::default()
-        .routes(limited(LimitClass::AccountRead, routes!(get_one)))
+        .routes(limited(LimitClass::AccountRead, routes!(get_project)))
         .routes(limited(LimitClass::AccountRead, routes!(list_my_projects)))
         .layer(DefaultBodyLimit::max(READ_BODY_LIMIT));
     writes.merge(reads).layer(map_response(no_store))
@@ -269,7 +269,10 @@ fn no_query(signed: &SignedRequest) -> Result<(), Failure> {
         ),
     ),
 )]
-async fn create(State(state): State<AppState>, signed: SignedRequest) -> Result<Response, Failure> {
+async fn create_project(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Response, Failure> {
     no_query(&signed)?;
     let input: CreateInput = serde_json::from_slice(signed.body()).map_err(|_| {
         malformed("The body is not a valid JSON object with name, description and creation_key.")
@@ -382,7 +385,7 @@ async fn create(State(state): State<AppState>, signed: SignedRequest) -> Result<
         ),
     ),
 )]
-async fn get_one(
+async fn get_project(
     State(state): State<AppState>,
     proj_id: ProjPath,
     signed: SignedRequest,

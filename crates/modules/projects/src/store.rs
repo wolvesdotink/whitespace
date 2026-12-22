@@ -337,38 +337,37 @@ pub(crate) async fn list(
 
     let fetch = i64::from(limit).saturating_add(1);
 
-    let rows: Vec<(Vec<u8>, String, i16, time::OffsetDateTime)> = if let Some((ts, proj_id)) =
-        before
-    {
-        sqlx::query_as(
-            "SELECT p.id, p.name, m.role, m.joined_at
+    let rows: Vec<(Vec<u8>, String, i16, time::OffsetDateTime)> =
+        if let Some((ts, proj_id)) = before {
+            sqlx::query_as(
+                "SELECT p.id, p.name, m.role, m.joined_at
                  FROM projects.members m
                  JOIN projects.projects p ON p.id = m.project
                  WHERE m.account = $1
                    AND (m.joined_at, m.project) < ($2, $3)
                  ORDER BY m.joined_at DESC, m.project DESC
                  LIMIT $4",
-        )
-        .bind(id(caller))
-        .bind(ts)
-        .bind(&proj_id[..])
-        .bind(fetch)
-        .fetch_all(&mut *tx)
-        .await?
-    } else {
-        sqlx::query_as(
-            "SELECT p.id, p.name, m.role, m.joined_at
+            )
+            .bind(id(caller))
+            .bind(ts)
+            .bind(&proj_id[..])
+            .bind(fetch)
+            .fetch_all(&mut *tx)
+            .await?
+        } else {
+            sqlx::query_as(
+                "SELECT p.id, p.name, m.role, m.joined_at
                  FROM projects.members m
                  JOIN projects.projects p ON p.id = m.project
                  WHERE m.account = $1
                  ORDER BY m.joined_at DESC, m.project DESC
                  LIMIT $2",
-        )
-        .bind(id(caller))
-        .bind(fetch)
-        .fetch_all(&mut *tx)
-        .await?
-    };
+            )
+            .bind(id(caller))
+            .bind(fetch)
+            .fetch_all(&mut *tx)
+            .await?
+        };
 
     tx.commit().await?;
     let more = i64::try_from(rows.len()).unwrap_or(i64::MAX) > i64::from(limit);
