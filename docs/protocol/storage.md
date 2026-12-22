@@ -100,7 +100,7 @@ The hub is not trusted to alter a creator's originals, the creator's list of obj
 
 ### Storage provider
 
-A server that stores objects by content id and serves them. It has an identity key whose key id is its provider id. In this version the identity key signs nothing. It names the provider in grants and manifests, and the directory maps it to the provider's current addresses.
+A server that stores objects by content id and serves them. It has an identity key whose key id is its provider id. The identity key signs connection statements (section 6.7). It names the provider in grants and manifests, and the directory maps it to the provider's current addresses.
 
 A storage provider is untrusted for integrity: viewers check every byte against a content id, so a provider cannot change content without being caught. It is partly trusted for availability: it can refuse to store or serve, and viewers then fall back to other locations or to the hub's preview. It is trusted to delete: it keeps each object only as long as leases and the upload hold say, and nothing can check that it deleted (section 10.4). It is trusted to answer leases truthfully: the hub publishes a post only when the providers say they hold its objects (section 10.5), and nothing can check that answer either. It sees who fetches what, see section 4.
 
@@ -309,7 +309,7 @@ Verifying an envelope. The verifier knows which structure type it expects from t
 
 ### 6.3 Parameter sets
 
-Every signer of a storage structure uses ML-DSA-65: creator device keys, the hub grant key and the hub media key. Verifiers MUST reject any other parameter set, for the key and for the signature, with `unsupported_algorithm`.
+Every signer of a storage structure uses ML-DSA-65: creator device keys, the hub grant key, the hub media key and provider identity keys. Verifiers MUST reject any other parameter set, for the key and for the signature, with `unsupported_algorithm`.
 
 Each structure type fixes the one parameter set of its signer, in the table of section 6.5. ML-DSA-87 is for account root keys, which sign the device certificates and revocations of the identity protocol and never sign storage structures. ML-DSA-65 gives NIST security category 3, the level the plan sets for signatures, with signatures of 3310 bytes instead of 4628.
 
@@ -334,8 +334,9 @@ Each structure type has its own type code and its own ML-DSA context string. The
 | 3         | derivation      | hub media key    | ML-DSA-65     | `whitespace/storage/v1/derivation`       |
 | 4         | lease           | hub grant key    | ML-DSA-65     | `whitespace/storage/v1/lease`            |
 | 5         | delist page     | hub grant key    | ML-DSA-65     | `whitespace/storage/v1/delist-page`      |
+| 6         | connection statement | provider identity key | ML-DSA-65 | `whitespace/storage/v1/connection-statement` |
 
-The identity protocol assigns codes 16 to 19, 21 and 22, reserves its remaining codes through 31, and lists the parameter sets and contexts in section 7.3. The posts protocol, `docs/protocol/posts.md`, assigns codes 32 and 33, reserves codes up to 47, and lists them in its section 6.2. The directory protocol, `docs/protocol/directory.md`, assigns codes 48 to 51, reserves codes up to 63, and lists them in its section 5.2. The comments protocol, `docs/protocol/comments.md`, assigns codes 64 and 65, reserves codes up to 79, and lists them in its section 6.2. Codes 0, 6 to 15 and 80 to 255 are not assigned. No other protocol may use a context string that starts with `whitespace/storage/`.
+The identity protocol assigns codes 16 to 19, 21 and 22, reserves its remaining codes through 31, and lists the parameter sets and contexts in section 7.3. The posts protocol, `docs/protocol/posts.md`, assigns codes 32 and 33, reserves codes up to 47, and lists them in its section 6.2. The directory protocol, `docs/protocol/directory.md`, assigns codes 48 to 51, reserves codes up to 63, and lists them in its section 5.2. The comments protocol, `docs/protocol/comments.md`, assigns codes 64 and 65, reserves codes up to 79, and lists them in its section 6.2. Codes 0, 7 to 15 and 80 to 255 are not assigned. No other protocol may use a context string that starts with `whitespace/storage/`.
 
 ### 6.6 Shared payload elements
 
@@ -369,6 +370,41 @@ Payload rules for every structure:
 - Fields are read in the order of the tables below. The first check that fails decides the error code.
 - Running out of bytes in the middle of a field is `malformed`.
 - Bytes left after the final extension list are `malformed`.
+
+### 6.7 Connection statement
+
+A connection statement is the node's proof that its operator agrees to serve an account on a hub. Structure type 6, signed by the provider's identity key (ML-DSA-65), whose key id is the provider id.
+
+| Field          | Type        | Rule                                             |
+|----------------|-------------|--------------------------------------------------|
+| version        | `u8`        | 1                                                |
+| hub root key id| `bytes[32]` | the key id of the hub root key                   |
+| account        | `bytes[16]` | the account the node serves                      |
+| url length     | `u8`        | 1 to 255                                         |
+| base url       | `bytes[url length]` | the node's base URL                      |
+| issued at      | `u64`       | seconds since the Unix epoch, node's clock        |
+| extensions     | extension list | section 6.6                                    |
+
+The base URL is 1 to 255 bytes and must satisfy the base URL syntax of directory section 9.3 (`https://` or `http://`, a DNS name or IP address, an optional port and an optional path). The hub's fetcher rules (HTTPS only, a DNS name, port 443, global addresses) are applied separately before any request.
+
+Parsing, in this order:
+
+1. Version other than 1: `unknown_version`.
+2. URL length 0: `malformed`.
+3. The base URL does not satisfy the base URL syntax of directory section 9.3: `malformed`.
+4. The extension list, then no trailing bytes.
+
+Checks after parsing. The verifier knows the expected account, the expected hub root key id, its current time and the issued at of the last statement it accepted for this provider id, if any. It MUST, in this order:
+
+1. The account differs from the expected account: `wrong_account`.
+2. The hub root key id differs from the expected one: `wrong_audience`.
+3. Issued at more than 300 seconds after the verifier's time: `not_yet_valid`.
+4. Issued at more than 3,600 seconds before the verifier's time: `expired`.
+5. Issued at not strictly after the last accepted issued at for this provider id: `expired`.
+
+Steps 3 and 4 together give the acceptance window `[now - 3600, now + 300]`. Step 5 refuses a replay after a disconnect and an older statement that would roll an address back.
+
+**The connect code.** A signed connection statement with the identity verifying key appended, in a form a person can paste. The layout is the envelope bytes followed by the 1953-byte ML-DSA-65 verifying key. The key is always 1953 bytes, so the split is unambiguous from the end. The text form is base64url without padding (RFC 4648 section 5). A decoder bounds the raw text first, then strips ASCII space, tab, carriage return and line feed, then decodes. With a 24-byte URL the code is 5388 bytes (7184 characters). It does not fit a QR code (at most 2953 bytes), so the code is pasted, not scanned.
 
 ## 7. Object entries
 
@@ -967,6 +1003,8 @@ A parser MUST check each limit as soon as it has read the value the limit applie
 | content ids in a delist page      | 0 to 1024                 |
 | age of a delist page              | 600 seconds after issued at |
 | clock skew                        | 300 seconds               |
+| base URL in a connection statement | 1 to 255 bytes            |
+| age of a connection statement     | 3600 seconds after issued at |
 
 Everything else in the formats has a fixed length. The upload hold, the completion deadline and the age of a story are not parser limits. Sections 10.3, 10.4 and 8 use them.
 
@@ -1198,8 +1236,10 @@ Implementations report failures with these codes. The test vectors use them. An 
 | `wrong_signer`               | the envelope names another key than the expected one      |
 | `bad_signature`              | the signature does not verify                             |
 | `not_yet_valid`              | a time lies more than the allowed skew in the future      |
-| `expired`                    | a grant or a manifest has expired, a derivation's manifest has expired, a lease's delivery window or retain until has passed, or a delist page is older than its age bound, each after the allowed skew; or, for the hub, a story is too old to publish (section 8) |
+| `expired`                    | a grant or a manifest has expired, a derivation's manifest has expired, a lease's delivery window or retain until has passed, or a delist page is older than its age bound, each after the allowed skew; a connection statement is older than 3,600 seconds or not strictly newer than the last accepted (no skew); or, for the hub, a story is too old to publish (section 8) |
 | `wrong_provider`             | a grant, a lease or a delist page names another provider  |
+| `wrong_account`              | a connection statement names another account than the verifier expects |
+| `wrong_audience`             | a connection statement names another hub root key id than the verifier's own |
 | `manifest_mismatch`          | a derivation names another manifest                       |
 | `unknown_source`             | a derivation's source is not an original of its manifest  |
 | `lease_mismatch`             | a lease acknowledgement names another lease, or has another number of states than the lease has objects |
@@ -1241,6 +1281,8 @@ The file is JSON with these members:
 
 The cases for delist pages, structure type 5, are in the test vectors of the HTTP binding, `crates/ws-protocol/tests/vectors/storage-http-v1.json`, member `delist_pages`, because each needs the cursor of a request. They use the key `hub-grant` of this file. Section 12 of the HTTP binding describes them.
 
+The cases for connection statements, structure type 6, are in `crates/ws-protocol/tests/vectors/connection-v1.json`. Each envelope case has the `envelope` in hex, the `key`, `account`, `hub_root` and `now` for verification, an optional `last_accepted`, and `expected`. The `connect_code` case has the base64url text, the `account`, `hub_root` and `now` for verification, and `expected`.
+
 To test an implementation, run every case and compare the outcome with `expected`. The signatures were made in the deterministic mode of FIPS 204, with the context strings of section 6.5, so an implementation can also reproduce every envelope byte for byte from the seeds.
 
 The command that regenerates the file is in its `regenerate` member:
@@ -1261,7 +1303,7 @@ These are undecided. None of them blocks version 1 of the formats.
 4. Deleting a post, removing a highlight, and turning the archive off. A manifest without an expiry time has no revocation, and a lease cannot be ended early, apart from the ending of a deleted account at a provider that ends accounts (section 10.4). Ending a lease needs a hub-signed release that names the lease, which a provider acts on only if no other lease keeps the object. That changes the provider's state from one time per content id to one record per lease. The delivery window of section 10.4 already bounds how long a provider must remember a released lease to refuse a replay of it. If the hub gives these leases an end and stops renewing them at deletion, the last such lease ends at the greatest deadline of the applied leases. Other leases and upload holds can retain the same bytes, and provider skew and cleanup still apply.
 5. Access control for retained stories. The archive and collaboration records do not meet the plan's access rules against former viewers, section 17.3. Encrypted retained copies, signed download authorisation or a phone-only archive close the gap.
 6. Signed creator consent for archive and collaboration leases. Today the hub's records of the archive setting and of a collaboration explain such a lease, and an auditor has to trust them. A creator-signed statement that names the story and the reason would make every lease traceable to the creator.
-7. Provider receipts. A provider could sign a receipt for each completed upload, and its lease acknowledgements, with its identity key, so that a lost object can be shown to be the provider's fault. The identity key exists for this, but nothing signs with it yet. Section 10.5 says why the acknowledgement of version 1 is not signed.
+7. Provider receipts. A provider could sign a receipt for each completed upload, and its lease acknowledgements, with its identity key, so that a lost object can be shown to be the provider's fault. The identity key signs connection statements (section 6.7); receipts would be its second use. Section 10.5 says why the acknowledgement of version 1 is not signed.
 8. Derivations made by providers. Version 1 has only the hub sign derivations. If `ws-node` transcodes, the hub fetches and checks its output and signs. Whether providers should ever sign derived media themselves.
 9. Spot checks of derivations. Whether the app should sometimes compare a rendition with the original to detect a hub that alters derived media.
 10. Signed post metadata. The posts protocol, `docs/protocol/posts.md`, settles this for posts: the creator signs the text, the aspect ratio and alt text of each image, and the paid-partnership label in the post, Blurhash and dominant colour are hub data, and a preview is creator-signed when it is an entry in the creator's manifest (its section 10.4). The manifest stays as it is. For stories, the stories protocol settles it the same way: the creator signs the text card, the alt text and the label in the story (its section 7). A mention over an image, and how a brand approves a story, stay open there (its section 14).
