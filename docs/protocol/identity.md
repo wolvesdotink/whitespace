@@ -109,7 +109,7 @@ The device that created the account is the exception until the account holder ha
 
 ### A stolen recovery phrase
 
-Whoever holds the phrase holds the account: they can sign in on a device of their own, revoke every device of the holder and delete the account. They need the account's handle or id as well, which is public. A revocation ends one device key, and the phrase certifies the next one. The holder takes the account back by replacing the phrase, if they do it in time: section 6.4 says who wins when. Until that is built, all the holder can do is delete the account. The holder sees the thief's device in the hub's list of the account's keys, unless the hub hides it.
+Whoever holds the phrase holds the account: they can sign in on a device of their own, revoke every device of the holder and delete the account. The phrase alone says which account it is (section 6.3). A revocation ends one device key, and the phrase certifies the next one. The holder takes the account back by replacing the phrase, if they do it in time: section 6.4 says who wins when. Until that is built, all the holder can do is delete the account. The holder sees the thief's device in the hub's list of the account's keys, unless the hub hides it.
 
 ### A malicious hub
 
@@ -168,6 +168,7 @@ None to the formats. `AccountId` stays 16 bytes. Storage section 12 now refers t
 Rules:
 
 - An account has exactly one root key at a time. The hub records it when it creates the account, and a new one with a root key change (section 9.6).
+- A root key belongs to at most one account of a hub at a time. The hub MUST refuse to create an account with the root key of another one, or with one that a root key change replaced (section 9.6), and it MUST refuse a change to such a root key. Only the holder of the root key can try, because the first certificate is signed by it. So a recovery phrase never leaves a choice between accounts (section 6.3), and nobody can take a root key away from its holder. Rejected alternative: several accounts for one root key, which the app would have to list for a person who only meant to sign in.
 - A root key MUST NOT sign anything but the identity structures in its row. It never signs a storage structure, a post or a request. The envelope enforces this: each structure type allows one parameter set (section 7.3).
 - A device MUST generate its own device key and MUST NOT export it. A device MUST use a separate device key for each account it is signed in to.
 - The hub MUST refuse a certificate for a device key whose key id it has already certified for another account, and a certificate for any key id whose revocation it has recorded (section 9.4). The same holds for every device key of an account the hub deleted (section 9.5). So a key id names at most one account, and a revoked key never acts again.
@@ -199,7 +200,7 @@ The word list is `bip-0039/english.txt` of https://github.com/bitcoin/bips: 2048
 
 Version. The count of words is the version: 24 words of this list are version 1, for good, so a phrase written down today reads the same later. A later format MUST use another count, and a reader that knows both decides by the count.
 
-A phrase made for a wallet. Phrases of 12, 15, 18 or 21 words have a wrong count here. A wallet's English phrase of 24 words is well formed here, because the format is the same, and gives a root key that no account has. Signing in with it ends at the check of section 6.3, before anything about it leaves the device. The other way round, a wallet accepts a Whitespace phrase and shows an empty wallet. Because the same words would then open both, an app MUST generate the seed of a root key itself, from a secure random source, and MUST NOT create an account from a phrase a person brings.
+A phrase made for a wallet. Phrases of 12, 15, 18 or 21 words have a wrong count here. A wallet's English phrase of 24 words is well formed here, because the format is the same, and gives a root key that no account has. Signing in with it ends at step 2 of section 6.3: the hub sees a public key that no wallet uses and that no account has. The other way round, a wallet accepts a Whitespace phrase and shows an empty wallet. Because the same words would then open both, an app MUST generate the seed of a root key itself, from a secure random source, and MUST NOT create an account from a phrase a person brings.
 
 A checksum of 8 bits lets one in 256 texts of 24 wrong list words through. Section 6.3 catches those.
 
@@ -228,19 +229,28 @@ Rejected alternative: every device that signs in keeps the root key, and could t
 
 ### 6.3 Signing in with the phrase
 
-The new device has the phrase and the account's handle, from the account holder, and the hub root key, from the app. It MUST do this in order:
+The new device has the phrase, from the account holder, and the hub root key, from the app. It MUST do this in order:
 
 1. Read the phrase (section 6.1). On an error it sends nothing.
-2. Ask the hub for the account id of the handle, and for the account's root key statement with the hub key certificates.
-3. Verify the statement for that account id with the hub root key, as directory section 11.4 says, and compare the root key it names with the phrase's root key. If the statement does not verify, or names another key, the device stops. Until here it has sent nothing that depends on the phrase.
+2. Send the hub the phrase's root key, the public half alone, and ask which account it belongs to. If none, the device stops. Then ask for that account's root key statement with the hub key certificates.
+3. Verify the statement for that account id with the hub root key, as directory section 11.4 says, and compare the root key it names with the phrase's root key. If the statement does not verify, or names another key, the device stops. Until here it has sent nothing that depends on the phrase but that public key.
 4. Make a device key, certify it with the root key (section 8), store the device key with the certificate, and wipe the root key (section 6.2).
 5. Send the enrolment request (section 10.8). If no answer comes, it sends the same certificate again under a new signature, so that one sign-in never leaves two device keys at the hub.
 
-Step 3 is what tells a person that the phrase is not this account's: a phrase with a typo that passes the checksum, the phrase of another account, of an account at another hub, or of a wallet.
+Step 2 is what tells a person that the phrase opens nothing here: a phrase with a typo that passes the checksum, the phrase of an account at another hub, or of a wallet. The hub answers for every account it has, also one without a profile, one whose profile a moderator removed and a suspended one, so each of these people gets in and can read and contest a decision. For the root key of a deleted account it MUST give the answer it gives for one that nobody ever had, and it answers nothing for a reservation, which proves nothing about who holds the key.
 
-An account without a public handle cannot be found this way. A handle of a deleted account is answered like one that nobody ever had.
+What the answer tells. A root key is public: whoever knows the id of any of these accounts reads its root key from the directory, without a signature, and the statement there names both. So who holds a root key and asks for its account learns what the statement already says, and nothing about a profile, a suspension or a deletion. Nobody can go through root keys: finding one means guessing 256 bits. The public key of a wallet's phrase, or of one with a typo, tells the hub nothing it could use: no wallet uses this key, and the phrase does not follow from it.
 
-Rejected alternative: ask the hub for the account of a root key. It would need a route that tells anyone which account a root key belongs to, and an app that sends the public key of whatever phrase a person typed, a wallet's included.
+What a hub that lies about the account can do:
+
+- It names no account, or refuses. The person cannot sign in, which a hub can always bring about.
+- It names an account with another root key. That account's true statement names the other key, and the device stops in step 3.
+- It names an account of its choice and signs a false statement, that this account has the phrase's root key. The device then enrols for that account id, with a certificate that the phrase's root key signed. The hub gains no key: the device key stays on the device, and the certificate holds for no verifier that knows that account's real root key (section 4). The person does not get into anybody's account. They see what the hub shows them, as after any false statement at first contact (directory section 8.4).
+
+Rejected alternatives:
+
+- Asking for the account's handle beside the phrase. A person whose account has no profile, or whose profile was removed, would be locked out for good, and one who mistypes or forgot the handle until they find it.
+- Asking with the root key's key id instead of the key. The hub would have to keep the id beside the key only for this, and learns as much from it.
 
 ### 6.4 Decision: the phrase and an older device together outrank either alone
 
@@ -583,7 +593,7 @@ Verifying, with the root key the verifier expects to be replaced, the account an
 **What the hub does.** It takes the change in a request signed by a device key of the account, also a paused one, in the body of `POST /identity/accounts/{account}/root-key-changes`. If it has recorded the same envelope for the account, it answers 200 with the time it recorded it and changes nothing, and it looks for that again in the atomic step. Otherwise it verifies the change with the account's root key, and then, in one atomic step that excludes every enrolment, revocation, deletion and accepted request of the account, and in which a key whose waiting revocation is due counts as revoked (section 9.7):
 
 1. The account's root key is not the old root key any more: `wrong_signer`. So of two changes that replace the same key, only the first is recorded.
-2. The previous change is not the last one it recorded, or the new root key is one the account had before: `broken_chain`. The account has 32 changes: `over_limit`.
+2. The previous change is not the last one it recorded: `broken_chain`. The new root key is the root key of another account, or one that a recorded change replaced, of any account: `root_key_in_use`. The person then makes a new phrase, because this one can never open the account. The account has 32 changes: `over_limit`.
 3. The device key that signed the request is revoked or not listed as going on: `wrong_signer`. It is new: `device_too_new` (section 9.7).
 4. A listed key id is not a device key of the account: `wrong_account`. One listed as going on is revoked: `revoked`. Section 6.5 says what the device does then.
 5. The hub clock is more than 86400 seconds plus the skew after signed at: `expired`. So an envelope that a device kept and the person gave up cannot take effect later. It is more than 300 seconds before signed at: `not_yet_valid`. A change dated after C would verify for nobody.
@@ -797,6 +807,8 @@ The hub checks an enrolment request in this order:
 3. Perform steps 1 to 7 of section 10.6, with the device key from the certificate in place of a key the hub looked up. A block that names another key fails with `wrong_signer` at step 2 of section 10.6, a block that names another account with `wrong_account` at step 3.
 4. Perform the atomic step below.
 
+A hub may ask for more in the body of the request that creates an account, such as the acceptance of its terms, and refuse the request without it. It asks in the atomic step below, only while no account was created from the reservation, and after the checks of that step, so a retry passes whatever the hub asks for by then. If it refuses, it MUST close the reservation in the same step, so that no other copy of the request creates the account and the client can drop the keys.
+
 The atomic step depends on whether the hub has a record of the device key:
 
 - No record. In one atomic step, the hub records the device key and its certificate, reads the replay clock, refuses the request with `expired` if the replay clock is after the request's time plus 300 seconds, and creates the request's replay record. If it refuses the request, for this or any other reason, the request leaves nothing behind: no account, no certificate, no record of the device key and no replay record. The replay clock reading it used stays stored, as section 11 requires for every reading the server acts on. So a key has no replay records before the hub records it, and the request that enrols a key is the first request of that key the hub accepts.
@@ -910,6 +922,7 @@ A reference implementation of the per-request part is `VerifiedRequest::check_no
 The directory protocol, `docs/protocol/directory.md`, defines the signed answers built from these records, and its section 13 adds what the hub records for them. This section states what the hub must keep so that those answers can be built and so that sections 8 to 11 work:
 
 - For each account: its account id, its current root key, and when the hub recorded that root key.
+- For each account whose creation accepted the hub's terms: the text and its version, when the hub recorded the acceptance, and the body and the signature header of the request, exactly as received. The device certificate of that request verifies the signature (section 10.3).
 - For each device key: its certificate envelope, exactly as received, and when the hub recorded it. The hub records it only together with the enrolment request of section 10.8 that brought it.
 - For each revoked device key: the envelope of the revocation or sign-out that revoked it, exactly as received, and R, the time the hub recorded it. Later ones for the same key need not be kept (section 9.4).
 - For each account: its root key changes, exactly as received, with their times (section 9.6), and the waiting revocations of its device keys and when each is due (section 9.7).

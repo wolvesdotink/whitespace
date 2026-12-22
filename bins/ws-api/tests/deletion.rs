@@ -840,6 +840,9 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         .unwrap_or_else(|err| panic!("{err}"));
     tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
     run_outbox(&pool).await;
+    let readers = r#"{"readers":"signed_in"}"#;
+    let put = setup.signed(gone, "PUT", "/identity/readers", readers);
+    assert_status(&setup.send(put).await, StatusCode::OK);
     let (reply, bundle) = setup.export(gone).await;
     assert_status(&reply, StatusCode::OK);
     assert_eq!(
@@ -922,6 +925,11 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     .map(|(section, kind)| (section.to_owned(), kind.to_owned()))
     .collect();
     assert_eq!(kinds, expected);
+    let account = records.iter().find(|r| r["kind"] == "account");
+    assert_eq!(
+        account.unwrap_or(&Value::Null)["data"]["signed_in_only"],
+        json!(true)
+    );
     // Each handler delivers on its own, so in either order.
     let notifications: BTreeSet<String> = records
         .iter()

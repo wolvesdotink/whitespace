@@ -7,6 +7,7 @@ import { Linking, Platform, View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useLeave } from "../people/useLeave";
+import { OpenReportLink } from "./LegalLinks";
 import type { LegalDocument } from "./routes";
 import { type LegalText, useLegalText } from "./useLegalText";
 
@@ -36,6 +37,7 @@ export function LegalScreen({ document, title }: { document: LegalDocument; titl
           />
         )}
         {state.kind === "ready" && <Body text={state.text} />}
+        {document === "contact" && <OpenReportLink />}
       </Panel>
     </ActionScreen>
   );

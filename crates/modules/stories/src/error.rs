@@ -159,6 +159,9 @@ impl Code {
 pub(crate) enum Failure {
     /// The request breaks a rule. The client gets the code and the detail.
     Refused { code: Code, detail: &'static str },
+    /// The account shows its content only to people who are signed in, and
+    /// the request carries no reading pass.
+    SignInRequired,
     /// The database failed.
     Database(sqlx::Error),
     /// A hub key cannot sign or be supplied for verification, or this
@@ -222,7 +225,9 @@ impl From<Failure> for LookupError {
             Failure::HubKeyUnusable(why) => Self::HubKeyUnusable(why),
             Failure::Busy => Self::Busy,
             Failure::Internal(what) => Self::Internal(what),
-            Failure::Refused { .. } => Self::Internal("a lookup of stories was refused"),
+            Failure::Refused { .. } | Failure::SignInRequired => {
+                Self::Internal("a lookup of stories was refused")
+            }
         }
     }
 }
@@ -235,6 +240,7 @@ pub(crate) fn loggable(failure: &Failure) -> String {
         Failure::Refused { code, .. } => code.as_str().to_owned(),
         Failure::Database(err) => ws_core::loggable_database_error(err).to_string(),
         Failure::HubKeyUnusable(_) => "a hub key unusable".to_owned(),
+        Failure::SignInRequired => "sign in required".to_owned(),
         Failure::Busy => "busy".to_owned(),
         Failure::Internal(what) => (*what).to_owned(),
     }
@@ -247,6 +253,7 @@ impl IntoResponse for Failure {
                 .with_code(code.as_str())
                 .with_detail(detail)
                 .into_response(),
+            Self::SignInRequired => ws_core::sign_in_required(),
             Self::Database(err) => {
                 error!(error = %ws_core::loggable_database_error(&err), "stories: database error");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)

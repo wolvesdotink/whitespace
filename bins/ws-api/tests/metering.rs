@@ -757,7 +757,7 @@ async fn a_step_that_charges_the_tested_number_of_accounts_fits_its_limit(pool: 
                     SELECT account, 0 FROM n), \
               b AS (INSERT INTO identity.accounts \
                         (account, root_key, recorded_at, creation_key_id) \
-                    SELECT account, '\\x00'::bytea, 0, key_id FROM n) \
+                    SELECT account, key_id, 0, key_id FROM n) \
          INSERT INTO identity.device_keys \
              (key_id, account, device_key, certificate, recorded_at) \
          SELECT key_id, account, '\\x00'::bytea, '\\x00'::bytea, 0 FROM n",
