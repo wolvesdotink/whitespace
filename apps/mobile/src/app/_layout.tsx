@@ -227,7 +227,7 @@ function Navigation() {
   return (
     <NavigationThemeProvider value={theme}>
       <StatusBar style={STATUS_BAR_STYLE} />
-      {signedIn && <AccountNotices key={state.account} api={state.api} />}
+      {signedIn && <AccountNotices key={state.record} api={state.api} />}
       <View
         ref={covered}
         style={{ flex: 1 }}

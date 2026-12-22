@@ -6,6 +6,10 @@ import { act, fireEvent, screen } from "expo-router/testing-library";
 import { AppState } from "react-native";
 import { AccountNotices } from "../devices/AccountNotices";
 import { type Device, noticeOf } from "../devices/devices";
+import { PushControl } from "../push/PushControl";
+import { NO_PUSH, type PushMessage } from "../push/push";
+import type { AccountApi } from "../session/controller";
+import { storesFor } from "../state/accountStores";
 import { memoryApi } from "../testing/memoryApi";
 import { memoryStorage } from "../testing/memoryStorage";
 import { renderScreens } from "../testing/screens";
@@ -39,8 +43,13 @@ it.each<[string, Device[], string[], string[]]>([
   expect(noticeOf(devices, dismissed)?.ids ?? []).toEqual(ids);
 });
 
+/** Brings the app to the front. The Jest preset records who listens for it. */
+const toFront = () =>
+  act(async () => {
+    for (const [, changed] of jest.mocked(AppState.addEventListener).mock.calls) changed("active");
+  });
+
 it("tells of a sign-in found when the app comes to the front, until it is dismissed for good", async () => {
-  const listen = jest.spyOn(AppState, "addEventListener");
   const storage = memoryStorage();
   const memory = memoryApi({ devices: [own] }, { storage });
   const routes = {
@@ -50,9 +59,7 @@ it("tells of a sign-in found when the app comes to the front, until it is dismis
   const { unmount } = await renderScreens(memory.api, routes);
   expect(screen.queryByTestId("account-notice")).toBeNull();
   memory.world.devices.push(device("a", AT + DAY));
-  await act(async () => {
-    for (const [, changed] of listen.mock.calls) changed("active");
-  });
+  await toFront();
   expect(
     screen.getByText(
       "Someone signed in to your account with your recovery words on January 16, 2027.",
@@ -69,5 +76,43 @@ it("tells of a sign-in found when the app comes to the front, until it is dismis
   expect(await screen.findByText(/recovery words on January 17, 2027\.$/)).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("link", { name: en["devices.title"] }));
   expect(screen).toHavePathname("/signed-in-devices");
-  listen.mockRestore();
+});
+
+it("follows the browser's settings when the app comes to the front", async () => {
+  let permission: NotificationPermission = "denied";
+  const api: AccountApi = {
+    ...memoryApi({ devices: [own] }).api,
+    readPush: async () => ({ ok: true, value: { kinds: [], application_server_key: "k" } }),
+    push: { ...NO_PUSH, permission: () => permission },
+  };
+  const index = () => (
+    <>
+      <AccountNotices api={api} />
+      <PushControl push={storesFor(api).push} />
+    </>
+  );
+  await renderScreens(api, { index });
+  expect(await screen.findByText(en["push.denied"])).toBeOnTheScreen();
+  permission = "default";
+  await toFront();
+  expect(screen.queryByText(en["push.denied"])).toBeNull();
+  expect(screen.getAllByRole("button", { name: en["push.turnOn"] })).not.toHaveLength(0);
+});
+
+it("reads an open list again when the person presses the notification", async () => {
+  let press: (message: PushMessage) => void = () => {};
+  const memory = memoryApi({ devices: [own] });
+  const push = {
+    ...NO_PUSH,
+    listen: (onMessage: typeof press) => {
+      press = onMessage;
+      return () => {};
+    },
+  };
+  const api = { ...memory.api, push };
+  const list = () => <AccountNotices api={api} />;
+  await renderScreens(api, { "signed-in-devices": list }, "/signed-in-devices");
+  memory.world.devices.push(device("a", AT + 1));
+  await act(async () => press("open_devices"));
+  expect(await screen.findByTestId("account-notice")).toBeOnTheScreen();
 });

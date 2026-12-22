@@ -16,9 +16,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Above every screen: who signed in to the account, until the person
- * dismisses it, and otherwise the offer of a push. It reads the devices
- * when the app starts, when it comes to the front and once a day, and
- * checks the push at the start, once a day and when the worker says so.
+ * dismisses it, and otherwise the offer of a push. It reads the devices and
+ * checks the push when the app starts, when it comes to the front, once a
+ * day and when the worker says so.
  */
 export function AccountNotices({ api }: { api: AccountApi }) {
   const theme = useTheme();
@@ -39,15 +39,20 @@ export function AccountNotices({ api }: { api: AccountApi }) {
     look();
     check();
     const front = AppState.addEventListener("change", (state) => {
-      if (state === "active") look();
+      if (state !== "active") return;
+      look();
+      // The person may come from the browser's settings.
+      check();
     });
     const daily = setInterval(() => {
       look();
       check();
     }, DAY_MS);
     const stop = api.push.listen((message) => {
-      if (message === "open_devices") router.navigate(DEVICES_PATH);
-      else check();
+      if (message === "subscription_changed") return check();
+      router.navigate(DEVICES_PATH);
+      // A page that is open already reads nothing by itself.
+      look();
     });
     return () => {
       front.remove();
@@ -57,8 +62,9 @@ export function AccountNotices({ api }: { api: AccountApi }) {
   }, [api, devices, push, router, title, body]);
   if (notice === null && !offered) return null;
   const dismiss = (ids: readonly string[]) => {
-    storage.write([...dismissed, ...ids]);
-    setHere([...dismissed, ...ids]);
+    const all = [...new Set([...dismissed, ...ids])];
+    storage.write(all);
+    setHere(all);
   };
   return (
     <SurfaceProvider surface="frame">
