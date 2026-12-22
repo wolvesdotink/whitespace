@@ -11,7 +11,7 @@ Every route is signed. The account that acts or reads is always the signer, and 
 | Route | Does | Answers |
 |---|---|---|
 | `POST /organisations` | The caller creates an organisation and becomes its owner. A retry with the same `creation_key` returns the existing one with the caller's current role and compares nothing of the body. A caller who is no longer a member gets 404 | 201 created, 200 already exists, 400, 401, 404, 409, 410, 413 |
-| `GET /organisations/{id}` | One organisation the caller is a member of, or the public page of a verified one | 200, 400, 401, 404, 410, 413 |
+| `GET /organisations/{id}` | One organisation the caller is a member of, or the public page of a verified one that no moderator removed | 200, 400, 401, 404, 410, 413 |
 | `GET /organisations` | The organisations the caller is a member of, newest membership first, in pages | 200, 400, 401, 410, 413 |
 | `POST /organisations/{id}/invitations` | An admin or owner invites an account with a role up to their own. A repeat while the invitation is open returns it unchanged | 201 created, 200 already open, 400, 401, 403, 404, 409, 410, 413, 422 |
 | `GET /organisations/{id}/invitations` | The open invitations of the organisation (admin or owner) | 200, 400, 401, 403, 404, 410, 413 |
@@ -69,7 +69,7 @@ Stored as an integer: 0 = member, 1 = editor, 2 = admin, 3 = owner. Each include
 
 1. An owner sets the legal notice and names the website, in any order. The hub draws a code for this organisation and this website.
 2. The owner puts the code, and nothing else, into the file `/.well-known/whitespace-verification.txt` of the website. Spaces and line breaks around it do not count.
-3. The owner asks for a check. The hub fetches the file through `ws-fetch`. If it holds the code, the organisation is verified and its page is public.
+3. The owner asks for a check. The hub fetches the file through `ws-fetch`. If it holds the code, the organisation is verified and its page is public, unless a moderator removed it.
 
 The hub opens no transaction and holds no lock while it fetches. Afterwards the caller must still be an owner, and the code still the current one. A failed check changes nothing and says what to correct: `website_unreachable`, `website_redirects`, `website_file_missing`, `website_file_too_large` or `website_file_wrong`. `website_check_busy` (503) means that the hub has no slot free.
 
@@ -116,7 +116,7 @@ The `organisations` section of the account export lists the account's membership
 - **One code, `website_unreachable`, for every failure on the way to the website.** A name that leads into the hub's network answers like one that does not exist. The sentence lists what a website needs. Rejected: a code for each cause, which tells a stranger how a name looks from inside.
 - **One check a minute for one organisation, counted from the start of the last one,** also after a change of website, on top of the budget per account. An owner with many accounts gets no more through one organisation. Rejected: a limit per website, which lets a stranger who names the website keep its owner from checking.
 - **A check of a verified organisation fetches nothing.** A repeat after a lost answer converges. Rejected: fetching again, where an outage of the website would have to end the verification or mean nothing.
-- **An admin who follows the last owner starts without the legal notice and the verification.** The notice can hold the name and address of a person whose account is gone, and the new owner vouched for neither. The website and its code stay, so a new notice and a check bring the page back. Rejected: keeping both, which shows a deleted person's address on a public page.
+- **An admin who follows the last owner starts without the legal notice and the verification.** The notice can hold the name and address of a person whose account is gone, and the new owner vouched for neither. The website and its code stay, so a new notice and a check bring the page back, unless a moderator removed it. Rejected: keeping both, which shows a deleted person's address on a public page.
 - **Only an owner's export holds the website and the legal notice.** An owner answers for them, and a sole trader's notice is the owner's own data. Rejected: every member's export, which puts that address into the files of others; leaving them out, which would miss data about the owner.
 - **The module takes its way to a website as a value (`Organisations::with_reader`).** `ws-fetch` allows no test network from outside. Rejected: a setting that lets the hub fetch from a loopback address.
 - **A removal stands on the organisation's own row, one entry per case.** So no change of the words, the website, the proof or the owners ends it, and lifting one leaves another. Rejected: a mark on the verified website, which a new proof replaces; one case id, with which the reversal of the second decision would show what the first removed.

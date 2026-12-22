@@ -23,7 +23,7 @@
 //! | Route | What it does |
 //! |---|---|
 //! | `POST /organisations` | The caller creates an organisation and becomes its owner |
-//! | `GET /organisations/{id}` | One organisation the caller is a member of, or the page of a verified one |
+//! | `GET /organisations/{id}` | One organisation the caller is a member of, or the page of a verified one that no moderator removed |
 //! | `GET /organisations` | The organisations the caller is a member of, in pages |
 //! | `POST /organisations/{id}/invitations` | An admin or owner invites an account with a role |
 //! | `GET /organisations/{id}/invitations` | The open invitations (admin or owner) |
@@ -41,7 +41,7 @@
 //! # Who sees what
 //!
 //! A member sees the organisations it belongs to, and everyone the page of
-//! a verified one: its name, description, website and legal notice. For
+//! a verified one that no moderator removed: its name, description, website and legal notice. For
 //! anyone else before that, and for an id that does not exist, the same
 //! 404, so the route tells nobody whether an unverified organisation
 //! exists. No count of members anywhere.

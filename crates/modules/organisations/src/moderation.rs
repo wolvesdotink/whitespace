@@ -40,8 +40,9 @@ impl PublishedOrganisations for OrganisationRecords {
         organisation: &'a [u8; 16],
     ) -> LookupFuture<'a, Option<OrganisationWords>> {
         Box::pin(async move {
-            // Every write of the page locks this row first.
-            sqlx::query(
+            // Every write of the page locks this row first. Without the lock
+            // there are no words, also when the page became public since.
+            let locked = sqlx::query(
                 "SELECT 1 FROM organisations.organisations o
                  WHERE o.id = $1 AND o.removed_by = '{}' AND EXISTS (
                      SELECT 1 FROM organisations.verified_websites v WHERE v.organisation = o.id)
@@ -50,6 +51,9 @@ impl PublishedOrganisations for OrganisationRecords {
             .bind(&organisation[..])
             .execute(&mut *conn)
             .await?;
+            if locked.rows_affected() == 0 {
+                return Ok(None);
+            }
             let found = load(conn, None, organisation).await.map_err(lookup_error)?;
             Ok(found.filter(Organisation::shown).map(words))
         })

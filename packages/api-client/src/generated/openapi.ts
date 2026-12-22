@@ -1821,8 +1821,9 @@ export interface paths {
         /**
          * Read one organisation.
          * @description Returns the organisation if the caller is a member, and its public page
-         *     to anyone else once it is verified. For anyone else before that, and for
-         *     an id that does not exist, the same 404.
+         *     to anyone else once it is verified, unless a moderator removed it. For
+         *     anyone else without a public page, and for an id that does not exist, the
+         *     same 404.
          */
         get: operations["get_one"];
         put?: never;
@@ -2031,7 +2032,8 @@ export interface paths {
         /**
          * Check the website now.
          * @description The hub fetches the file from the website of the organisation. If it
-         *     holds the code, the organisation is verified and its page is public. An
+         *     holds the code, the organisation is verified and its page is public, unless
+         *     a moderator removed it. An
          *     organisation that is verified already is not checked again.
          */
         post: operations["check_website"];
@@ -11906,7 +11908,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one and one that never was. */
+            /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one, one whose page a moderator removed, one that closed and one that never was. */
             404: {
                 headers: {
                     [name: string]: unknown;

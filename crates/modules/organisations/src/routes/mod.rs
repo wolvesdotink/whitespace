@@ -208,8 +208,9 @@ async fn create(State(state): State<AppState>, signed: SignedRequest) -> Result<
 /// Read one organisation.
 ///
 /// Returns the organisation if the caller is a member, and its public page
-/// to anyone else once it is verified. For anyone else before that, and for
-/// an id that does not exist, the same 404.
+/// to anyone else once it is verified, unless a moderator removed it. For
+/// anyone else without a public page, and for an id that does not exist, the
+/// same 404.
 #[utoipa::path(
     get, path = "/{id}", tag = "organisations",
     params(("id" = String, Path, description = "The organisation, 32 hex digits.")),

@@ -109,7 +109,8 @@ pub(super) async fn set_website(
 /// Check the website now.
 ///
 /// The hub fetches the file from the website of the organisation. If it
-/// holds the code, the organisation is verified and its page is public. An
+/// holds the code, the organisation is verified and its page is public, unless
+/// a moderator removed it. An
 /// organisation that is verified already is not checked again.
 #[utoipa::path(
     post, path = "/{id}/website/check", tag = "organisations",

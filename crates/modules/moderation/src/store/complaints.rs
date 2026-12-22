@@ -80,30 +80,31 @@ pub(crate) async fn complain(
 ) -> Result<Written<Lodged>, Failure> {
     let mut tx = begin(pool).await?;
     lock_active(&mut tx, standing, Some(complainant), &[]).await?;
-    let owned = owned(&mut tx, organisations, complainant).await?;
-    let (party, id, sql) = match contested {
+    let (party, query) = match &contested {
         Contested::Case(case_id) => (
             Party::Author,
-            case_id,
-            "SELECT d.case_id
-             FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
-             WHERE d.case_id = $1 AND (c.author = $2 OR c.organisation = ANY($3))
-               AND (d.withheld OR d.suspended_until IS NOT NULL)",
+            sqlx::query_scalar(
+                "SELECT d.case_id
+                 FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
+                 WHERE d.case_id = $1 AND (c.author = $2 OR c.organisation = ANY($3))
+                   AND (d.withheld OR d.suspended_until IS NOT NULL)",
+            )
+            .bind(&case_id[..])
+            .bind(&complainant.as_bytes()[..])
+            .bind(owned(&mut tx, organisations, complainant).await?),
         ),
         Contested::Report(report_id) => (
             Party::Reporter,
-            report_id,
-            "SELECT d.case_id
-             FROM moderation.reports r JOIN moderation.decisions d USING (case_id)
-             WHERE r.report_id = $1 AND r.reporter = $2 AND $3::bytea[] IS NOT NULL",
+            sqlx::query_scalar(
+                "SELECT d.case_id
+                 FROM moderation.reports r JOIN moderation.decisions d USING (case_id)
+                 WHERE r.report_id = $1 AND r.reporter = $2",
+            )
+            .bind(&report_id[..])
+            .bind(&complainant.as_bytes()[..]),
         ),
     };
-    let found: Option<Vec<u8>> = sqlx::query_scalar(sql)
-        .bind(&id[..])
-        .bind(&complainant.as_bytes()[..])
-        .bind(owned)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let found: Option<Vec<u8>> = query.fetch_optional(&mut *tx).await?;
     let Some(case_id) = found else {
         return Err(Failure::refuse(
             Code::DecisionNotFound,

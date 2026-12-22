@@ -81,7 +81,7 @@ The words stay with the case until the account is deleted. Staff with `moderate`
 
 ### Reports of organisations
 
-A report names an organisation by `organisation_id` alone. The hub takes it for one with a public page. An unverified organisation and an unknown id get the same 404 `organisation_not_found`, and the report waits for no lock of an unverified one, so neither the answer nor its time tells that it exists.
+A report names an organisation by `organisation_id` alone. The hub takes it for one with a public page. An unverified organisation, one whose page a moderator removed and an unknown id get the same 404 `organisation_not_found`, and the report waits for no lock of an unverified one, so neither the answer nor its time tells that it exists.
 
 As for a profile, the case keeps the name, the description, the website and the legal notice as they stood at its first report, and changed words open another case. `GET /moderation/cases/{case_id}/organisation` shows staff with `moderate` these words beside what the page says now, `shown`, `unverified`, `withheld` or `gone`. The case names no author, and this module learns who owns the organisation, never who else belongs to it.
 

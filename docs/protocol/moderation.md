@@ -1,6 +1,6 @@
 # Whitespace moderation requests, version 1
 
-What a client sends to report content, what staff who moderate read and decide, what the author of removed content reads, what the reporter reads of the decision, how either complains about it, and how a moderator decides the complaint. A report, a read of the statements, a read of one's own reports and a complaint are an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report, case complaint and organisation ids 32 digits, post, comment and story ids 66. Times are seconds since the Unix epoch.
+What a client sends to report content, what staff who moderate read and decide, what the author of removed content reads, what the reporter reads of the decision, how either complains about it, and how a moderator decides the complaint. A report, a read of the statements, a read of one's own reports and a complaint are an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report, case, complaint and organisation ids 32 digits, post, comment and story ids 66. Times are seconds since the Unix epoch.
 
 ## 1. Reporting a post, a comment, a story, a profile or an organisation
 
@@ -47,7 +47,7 @@ A person without an account sends the same body to `POST /moderation/open-report
 | `comment_not_found` | 404 | For a report of a comment: no comment that the hub takes a report of (see above) has this id under this post. A comment the hub never received, one that waits for review, was sent back or held, one the post's author hid, one its writer deleted, one under another post, under a post the hub does not serve, or of a deleted account all get this same answer |
 | `story_not_found` | 404 | For a report of a story: no live story has this id. One that ended, was deleted, is withheld, or is of a deleted account all get this same answer |
 | `profile_not_found` | 404 | For a report of a profile: the hub shows no profile of this account. An account without a profile, one whose profile a moderator removed, a deleted account and an id no account has all get this same answer |
-| `organisation_not_found` | 404 | For a report of an organisation: no organisation with this id has a public page. An unverified one, one that closed and an id no organisation has all get this same answer |
+| `organisation_not_found` | 404 | For a report of an organisation: no organisation with this id has a public page. An unverified one, one whose page a moderator removed, one that closed and an id no organisation has all get this same answer |
 | `account_deleted` | 410 | The hub deleted the reporter's account |
 | `invalid_report` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/good_faith`, `/name` or `/email` |
 
@@ -323,7 +323,7 @@ The reports of stories are listed apart for the same reason, in `story_reports`,
 
 The reports of profiles are listed apart too, in `profile_reports`, each with `account`, the account the report named, in place of `post_id`, and null once the hub deleted that account. They count in the same 50. No entry holds the words of the profile: they are the case's, and the reporter does not read the case.
 
-The reports of organisations are listed apart too, in `organisation_reports`, each with `organisation_id` in place of `post_id`, by the same rules.
+The reports of organisations are listed apart too, in `organisation_reports`, each with `organisation_id` in place of `post_id`, which stays when the organisation closes. They count in the same 50. No entry holds the words of the page.
 
 `report_id` and `received_at` are what the confirmation of section 1 gave, `post_id` the post the report named. `decision` is null while the report's case is open. Once a moderator decides it: `decided_at`, `outcome` and `automated` as section 4 answers them; `ground`, for `removed`, whether the post was removed as illegal or as against the guideline, and null for `no_action`; `complaint` where the signer's own complaint against the decision stands (section 8.2); `reversed_at` when a moderator reversed the decision on a complaint, or null while it stands. It never says who complained. A client that shows a decision whose `reversed_at` is not null MUST say that the decision was reversed on that day and no longer applies, and MUST NOT show it as a decision that stands.
 
