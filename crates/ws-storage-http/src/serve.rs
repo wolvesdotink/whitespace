@@ -972,13 +972,19 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let router = Router::new().route("/ok", axum::routing::get(|| async { "ok" }));
         let stop = Arc::new(Notify::new());
+        // Only the drain may close the connection: the time a connection
+        // gets for its next request's headers is as long as the drain's.
+        let limits = Limits {
+            header_read_timeout: Duration::from_secs(3600),
+            ..Limits::default()
+        };
         let server = tokio::spawn({
             let stop = Arc::clone(&stop);
             let shutdown = async move { stop.notified().await };
             serve_draining(
                 listener,
                 router,
-                Limits::default(),
+                limits,
                 shutdown,
                 Duration::from_secs(3600),
             )
