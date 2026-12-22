@@ -68,7 +68,8 @@ export const SUBJECT_WORDS: Readonly<
   profile: {
     title: "report.profileTitle",
     intro: "report.profileIntro",
-    repeat: "report.profileRepeat",
+    // Only a report with an account can repeat, and none is about a profile.
+    repeat: "report.received",
     gone: "report.profileGone",
   },
 };

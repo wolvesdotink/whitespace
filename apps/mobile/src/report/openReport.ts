@@ -16,9 +16,11 @@ import type { Subject } from "./report";
 
 export const OPEN_REPORT_PATH = "/report-content" satisfies Href;
 
-/** A read that found nothing, by a 404 of the hub's own, or that failed. */
+const NOTHING = ["post_not_found", "profile_not_found", "report_not_found"];
+
+/** A read that found nothing, as the hub's code says, or that failed. */
 function nothing(error: ApiError): Outcome<null> {
-  return error.kind === "problem" && error.status === 404
+  return error.kind === "problem" && NOTHING.some((code) => error.is(code))
     ? { ok: true, value: null }
     : { ok: false, problem: problemOf(error) };
 }
@@ -45,14 +47,15 @@ export function namedBy(
   }
   // An installed app does not know the address its hub's website has.
   if (Platform.OS === "web" && url.host !== location.host) return null;
-  const [, page, id = ""] = url.pathname.split("/");
+  const [, page, id = "", ...more] = url.pathname.split("/");
+  const [comment, ...others] = url.searchParams.getAll("comment");
+  if (!/^https?:$/.test(url.protocol) || more.join("") !== "" || others.length > 0) return null;
   if (page === "u") {
     const handle = handleOf(id);
     return checkHandle(handle) === null ? { kind: "handle", handle } : null;
   }
   if (!["post-comments", "likes", "report"].includes(page ?? "") || !isPostId(id)) return null;
-  const comment = url.searchParams.get("comment");
-  if (comment === null) return { kind: "post", post: id };
+  if (comment === undefined) return { kind: "post", post: id };
   return isPostId(comment) ? { kind: "comment", post: id, comment } : null;
 }
 

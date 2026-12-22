@@ -23,7 +23,7 @@ export type ReportEntry = {
 /** What `report` names. */
 export function subjectOf(report: OwnReport): Subject {
   if ("story_id" in report) return { kind: "story", story: report.story_id };
-  // Without its account once the hub deleted it.
+  // Without its account once the hub deleted it, which "" stands for.
   if (!("post_id" in report)) return { kind: "profile", account: report.account ?? "" };
   const comment = report.comment_id ?? null;
   return comment === null

@@ -41,7 +41,7 @@ test("a stranger reports a post by its address and reads its state with the code
 
   const sent = recordHubRequests(page);
   const address = page.getByLabel(text("openReport.address"));
-  const next = page.getByRole("button", { name: text("openReport.next") });
+  const next = page.getByRole("button", { name: text("openReport.addressSend") });
   await address.fill(`https://elsewhere.example/post-comments/${post}`);
   await next.click();
   await expect(page.getByText(text("openReport.addressNothing"))).toBeVisible();
@@ -66,8 +66,9 @@ test("a stranger reports a post by its address and reads its state with the code
   ]);
 
   await form.getByRole("button", { name: text("common.back") }).click();
+  await expect(page.locator(":focus")).toHaveText(text("openReport.title"));
   await page.getByLabel(text("openReport.code")).fill(code);
-  await page.getByRole("button", { name: text("openReport.read") }).click();
+  await page.getByRole("button", { name: text("openReport.codeSend") }).click();
   await expect(page.getByText(text("reports.open"))).toBeVisible();
   await look("state of a report");
   const kept = JSON.stringify(await stored(page));

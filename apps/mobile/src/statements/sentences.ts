@@ -117,6 +117,8 @@ export function complaintText(complaint: ComplaintState): ComplaintText | null {
       return only({ id: "statements.complaintNotAvailable" });
     case "possible":
       return only({ id: "statements.complaintPossible" });
+    case "by_contact":
+      return only({ id: "statements.complaintByContact" });
     case "lodged":
       return only({
         id: "statements.complaintLodged",

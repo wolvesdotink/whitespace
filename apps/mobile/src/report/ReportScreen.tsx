@@ -1,3 +1,4 @@
+import type { MessageId } from "@whitespace/i18n";
 import { Checkbox, Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
@@ -43,10 +44,13 @@ const GROUNDS: readonly Ground[] = ["illegal", "guideline"];
 export function ReportScreen({
   api,
   subject,
+  lostWords = "report.lost",
   onLeave,
 }: {
   api: Pick<AccountApi, "reportPost">;
   subject: Subject;
+  /** What to know once an answer got lost, until the hub took the report. */
+  lostWords?: MessageId;
   /** Where "Back" and "Cancel" go, if not back to the page before. */
   onLeave?: () => void;
 }) {
@@ -57,6 +61,7 @@ export function ReportScreen({
   const leave = onLeave ?? back;
   const [draft, setDraft] = useState<ReportDraft>(EMPTY_DRAFT);
   const [form, setForm] = useState<ReportForm>({ kind: "open", problem: null });
+  const [lost, setLost] = useState(false);
   const views = useRef<Partial<Record<Landing, FocusTarget | null>>>({});
   const keep = (target: Landing) => (view: FocusTarget | null) => {
     views.current[target] = view;
@@ -83,6 +88,7 @@ export function ReportScreen({
     // the person entered has done its work.
     if (next.kind !== "open") setDraft(EMPTY_DRAFT);
     const problem = next.kind === "open" ? next.problem : null;
+    if (problem !== null && mayHaveArrived(problem)) setLost(true);
     landing.current =
       next.kind !== "open" ? "result" : problem?.kind === "report_field" ? problem.field : "send";
     setForm(next);
@@ -129,7 +135,7 @@ export function ReportScreen({
                   <CopyButton
                     text={grouped(form.receipt.code)}
                     copy="organisation.copyCode"
-                    share="organisation.shareCode"
+                    share="openReport.shareCode"
                   />
                 </>
               )}
@@ -152,7 +158,6 @@ export function ReportScreen({
     problem?.kind === "report_field" && problem.field === field
       ? intl.formatMessage(messageOf(problem))
       : undefined;
-  const lost = problem !== null && mayHaveArrived(problem);
   const room = complaintRoomOf(draft.explanation);
   const explanationError =
     refused("explanation") ??
@@ -288,7 +293,7 @@ export function ReportScreen({
         {problem !== null && problem.kind !== "report_field" && (
           <ProblemNotice problem={problem} testID="report-problem" />
         )}
-        {lost && <Text>{intl.formatMessage({ id: "report.lost" })}</Text>}
+        {lost && <Text>{intl.formatMessage({ id: lostWords })}</Text>}
         <Text variant="caption" tone="muted">
           {intl.formatMessage({ id: "report.memory" })}
         </Text>

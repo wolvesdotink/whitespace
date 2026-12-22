@@ -1,8 +1,9 @@
 import type { MessageId } from "@whitespace/i18n";
-import { Panel, Text } from "@whitespace/ui";
-import type { ReactNode } from "react";
+import { Panel, PillButton, Text } from "@whitespace/ui";
 import { useIntl } from "react-intl";
 import { NAMED_LABELS } from "../i18n/namedLabels";
+import { legalHref } from "../legal/routes";
+import { useLinkTo } from "../navigation/useLinkTo";
 import type { Subject } from "../report/report";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
@@ -41,7 +42,9 @@ function namedBy(subject: Subject): readonly Line[] {
     case "story":
       return [{ id: "reports.story", values: { storyId: subject.story } }];
     case "profile":
-      return [{ id: "reports.profile", values: { account: subject.account } }];
+      return subject.account === ""
+        ? []
+        : [{ id: "reports.profile", values: { account: subject.account } }];
   }
 }
 
@@ -57,21 +60,20 @@ export function ReportsScreen({ api }: { api: AccountApi }) {
 
 /**
  * One report, once decided with the form to complain about the decision on
- * one of the account's `own`, or with `children` in its place. It names what
- * was reported by id and reads nothing of it: the hub sends no more, the app
- * has no page for one post, and the person reported it as harmful (app
- * README, "Decisions").
+ * one of the account's `own`, or with the way to the contact page. It names
+ * what was reported by id and reads nothing of it: the hub sends no more,
+ * the app has no page for one post, and the person reported it as harmful
+ * (app README, "Decisions").
  */
 export function ReportPanel({
   own,
   entry,
-  children,
 }: {
   own?: { api: AccountApi; list: PagedList<ReportEntry> };
   entry: ReportEntry;
-  children?: ReactNode;
 }) {
   const intl = useIntl();
+  const linkTo = useLinkTo();
   const { report } = entry;
   const text = reportText(report);
   const decision = report.decision ?? null;
@@ -90,7 +92,17 @@ export function ReportPanel({
           <Text variant="label" level={3}>
             {intl.formatMessage({ id: "statements.redressTitle" })}
           </Text>
-          {children}
+          {decision.complaint.state === "by_contact" && (
+            <>
+              {text.complaint?.lines.map((line) => (
+                <Text key={line.id}>{say(intl, line)}</Text>
+              ))}
+              <PillButton
+                label={intl.formatMessage({ id: "legal.contact" })}
+                {...linkTo(legalHref("contact"))}
+              />
+            </>
+          )}
           {own !== undefined && (
             <Complaint
               api={own.api}

@@ -1,20 +1,15 @@
-import type { MessageId } from "@whitespace/i18n";
-import { IconButton, Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
-import { useRouter } from "expo-router";
-import { useState } from "react";
+import { IconButton, Panel, PillButton, Text, TextField } from "@whitespace/ui";
+import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
+import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
-import { legalHref } from "../legal/routes";
-import { useLinkTo } from "../navigation/useLinkTo";
-import { reportHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { ReportPanel } from "../reports/ReportsScreen";
 import type { ReportEntry } from "../reports/reports";
 import type { Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
-import { useAccountApi } from "../session/SessionProvider";
 import {
   type Addressed,
   findContent,
@@ -31,40 +26,37 @@ import { ReportScreen } from "./ReportScreen";
  */
 export function OpenReportScreen() {
   const intl = useIntl();
-  const router = useRouter();
   const leave = useLeave();
-  const linkTo = useLinkTo();
-  const signedIn = useAccountApi() !== null;
   const [form, setForm] = useState<{ subject: Addressed; requestId: string } | null>(null);
   const [entry, setEntry] = useState<ReportEntry | null>(null);
+  const heading = useRef<FocusTarget>(null);
+  const opened = useRef(false);
+  useEffect(() => {
+    if (form !== null) opened.current = true;
+    else if (opened.current) focus(heading.current);
+  }, [form]);
   if (form !== null) {
     return (
       <ReportScreen
         api={{ reportPost: (report) => sendOpenReport(report, form.requestId) }}
         subject={form.subject}
+        lostWords="openReport.lost"
         onLeave={() => setForm(null)}
       />
     );
   }
-  const report = (subject: Addressed) => setForm({ subject, requestId: newRequestId() });
-  const reportSigned = (subject: Addressed) => {
-    if (subject.kind === "profile") report(subject);
-    else router.push(reportHref(subject.post, "comment" in subject ? subject.comment : undefined));
-  };
   return (
     <ActionScreen testID="open-report">
       <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
-      <Text variant="title" level={1}>
-        {intl.formatMessage({ id: "openReport.title" })}
-      </Text>
+      <View ref={heading} tabIndex={-1}>
+        <Text variant="title" level={1}>
+          {intl.formatMessage({ id: "openReport.title" })}
+        </Text>
+      </View>
       <Ask
         words="address"
         ask={findContent}
-        answers={[
-          ...(signedIn ? [["openReport.signed", reportSigned] as const] : []),
-          ["openReport.next", report],
-        ]}
-        note={signedIn ? "openReport.signedIn" : "openReport.intro"}
+        onFound={(subject) => setForm({ subject, requestId: newRequestId() })}
       />
       <Ask
         words="code"
@@ -72,50 +64,42 @@ export function OpenReportScreen() {
           setEntry(null);
           return readOpenReport(code);
         }}
-        answers={[["openReport.read", setEntry]]}
-        note="openReport.codeIntro"
+        onFound={setEntry}
       />
-      <View aria-live="polite">
-        {entry !== null && (
-          <ReportPanel entry={entry}>
-            <Text>{intl.formatMessage({ id: "openReport.complain" })}</Text>
-            <PillButton
-              label={intl.formatMessage({ id: "legal.contact" })}
-              {...linkTo(legalHref("contact"))}
-            />
-          </ReportPanel>
-        )}
-      </View>
+      <View aria-live="polite">{entry !== null && <ReportPanel entry={entry} />}</View>
     </ActionScreen>
   );
 }
 
-/** One field whose text the hub is asked about, with a button for each thing to do with the answer. */
+/** One field whose text the hub is asked about, with the button that asks. */
 function Ask<T>({
   words,
   ask,
-  answers,
-  note,
+  onFound,
 }: {
   words: "address" | "code";
   ask: (text: string) => Promise<Outcome<T | null>>;
-  answers: readonly (readonly [MessageId, (found: T) => void])[];
-  note: MessageId;
+  onFound: (found: T) => void;
 }) {
   const intl = useIntl();
-  const theme = useTheme();
   const [text, setText] = useState("");
   const [state, setState] = useState<"open" | "asking" | "nothing" | Problem>("open");
-  const send = async (found: (value: T) => void) => {
-    if (state === "asking") return;
+  const button = useRef<FocusTarget>(null);
+  const asked = useRef(false);
+  useEffect(() => {
+    // The button turns off while it asks, so focus may have fallen to the page.
+    if (asked.current && state !== "asking") refocus(button.current);
+  }, [state]);
+  const send = async () => {
+    asked.current = true;
     setState("asking");
     const answer = await ask(text);
     setState(!answer.ok ? answer.problem : answer.value === null ? "nothing" : "open");
-    if (answer.ok && answer.value !== null) found(answer.value);
+    if (answer.ok && answer.value !== null) onFound(answer.value);
   };
   return (
     <Panel gap="lg">
-      <Text>{intl.formatMessage({ id: note })}</Text>
+      <Text>{intl.formatMessage({ id: `openReport.${words}Intro` })}</Text>
       <TextField
         testID={`open-report-${words}`}
         label={intl.formatMessage({ id: `openReport.${words}` })}
@@ -135,15 +119,13 @@ function Ask<T>({
         disabled={state === "asking"}
       />
       {typeof state === "object" && <ProblemNotice problem={state} />}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
-        {answers.map(([label, found]) => (
-          <PillButton
-            key={label}
-            label={intl.formatMessage({ id: label })}
-            disabled={text.trim() === ""}
-            onPress={() => void send(found)}
-          />
-        ))}
+      <View style={{ flexDirection: "row" }}>
+        <PillButton
+          ref={button}
+          label={intl.formatMessage({ id: `openReport.${words}Send` })}
+          disabled={text.trim() === "" || state === "asking"}
+          onPress={() => void send()}
+        />
       </View>
     </Panel>
   );
