@@ -315,13 +315,18 @@ pub fn inspect(
 /// form of storage section 5.1; the playlists name the objects by its text
 /// form. An error of `store` ends the call as [`Refusal::Io`], and the caller
 /// gives up the objects it stored.
+///
+/// `original` is the content id of `input` itself, which the caller answers
+/// for. Every segment holds it, so no two originals share an object, and the
+/// hub can delist one with all that was made of it.
 pub fn repackage<I: VideoInput + ?Sized>(
     input: &I,
+    original: &[u8; 33],
     max_duration_secs: u32,
     store: impl FnMut(&Object<'_, I>) -> std::io::Result<[u8; 33]>,
 ) -> Result<VideoDesc, Refusal> {
     let judged = judge(input, max_duration_secs)?;
-    segments::write(input, &judged.movie, &judged.cut, store)?;
+    segments::write(input, original, &judged.movie, &judged.cut, store)?;
     Ok(judged.desc)
 }
 

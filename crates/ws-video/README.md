@@ -53,9 +53,11 @@ An SEI unit loses its emulation prevention bytes before its payloads are read an
 
 `repackage` copies the samples as they are into new boxes. The objects come in this order: the initialisation segment, the media segments, the media playlist, the multivariant playlist, which names the media playlist and is where a player starts. The same file gives the same objects.
 
+**Every object belongs to one original.** The caller states the content id of the file, and each segment holds its 33 bytes in a box `free`, which players pass over. The playlists name segments, so they differ too. The hub delists an original with all that was made of it, by content id. Two videos of one phone model would else share an initialisation segment, and delisting one would take it from the other.
+
 **How the caller names an object.** The playlists name each object by its content id, which only its bytes give. So `repackage` calls `store` with an `Object` and gets the 33 bytes of the id back, which it writes in their text form. An `Object` knows its size and its kind, and `write_to` writes its bytes as often as the caller asks: a caller can hash it first and upload it then, without the segment in memory. If `store` fails, the call ends with `io_error`.
 
-**A media segment** is one `moof` and one `mdat`, with the video samples first and then the sound that starts while these pictures are shown. It starts at a sync sample. It takes as many groups of pictures as fit into 6 seconds, rounded as a target duration is, and into 32 MiB. A group that is longer than that is a segment of its own, and the target duration follows the longest segment.
+**A media segment** is that `free`, one `moof` and one `mdat`, with the video samples first and then the sound that starts while these pictures are shown. It starts at a sync sample. It takes as many groups of pictures as fit into 6 seconds, rounded as a target duration is, and into 32 MiB. A group that is longer than that is a segment of its own, and the target duration follows the longest segment.
 
 **Time.** The initialisation segment has no edit list. Instead each track starts so much earlier or later that sound and picture are in step. Both are moved by the same number of whole seconds where a track would else start before 0.
 
@@ -225,6 +227,10 @@ The test fixtures under `tests/fixtures/` are committed. The script `make_fixtur
 
 34. **No `FRAME-RATE`.** Phones write pictures of varying durations, so the highest rate says little, and there is no other rendition to choose. Rejected: the average, which is not what the attribute means.
 
+35. **Each segment names its original.** Rejected: letting an object stay while the manifest of another original names it, which needs a count that every delisting and every upload must agree on.
+
+36. **It does so in `free`, before `moof` and after the `ftyp` of the initialisation segment.** ISO base media lets the box stand anywhere and says that its content means nothing. Rejected: `uuid`, whose type some players look up; a field of `styp` or `mvhd`, which would claim something else; and a box after `mdat`, which the bytes would have to follow the samples for.
+
 ## Rules taken from memory of a standard
 
 These rules come from memory of ISO/IEC 14496-12, 14496-15, 14496-3 and the H.264 specification. They could not be checked against the standard's text:
@@ -249,6 +255,7 @@ These rules come from memory of ISO/IEC 14496-12, 14496-15, 14496-3 and the H.26
 - The language code: three letters of 5 bits each, `und` for none
 - Decoding: nothing after an instantaneous refresh picture refers to one before it, and an AAC-LC frame needs only the frame before it
 - `dref` structure: full box, entry count, entries with self-contained flag
+- That a reader passes over `free` wherever it stands, before a `moof` too
 - Fragments: the fields and flags of `trex`, `mfhd`, `tfhd`, `tfdt` and `trun`, the flags of a sample, and the brand `iso6`
 - HLS (RFC 8216): version 6 for `EXT-X-MAP`, a target duration of at least each duration rounded to the nearest second, the peak bit rate, `TIME-OFFSET` counted from the start of the first segment, and `CLOSED-CAPTIONS=NONE`
 - That AVPlayer, ExoPlayer and hls.js play sound and picture from one segment, and tracks that start above 0. ffmpeg, Media Source Extensions in Chromium and hls.js there were tried; AVPlayer and ExoPlayer were not

@@ -10,6 +10,9 @@ use ws_video::{
 
 type Edit = fn(&mut Node);
 
+/// Stands for the content id of the file that is repackaged.
+const ORIGINAL: [u8; 33] = [1; 33];
+
 /// An id that differs with the bytes: FNV-1a stands in for BLAKE3.
 fn id(bytes: &[u8]) -> [u8; 33] {
     let hash = bytes.iter().fold(0xCBF2_9CE4_8422_2325u64, |hash, byte| {
@@ -26,8 +29,12 @@ struct Package(Vec<(String, ObjectKind, Vec<u8>)>);
 
 impl Package {
     fn new(file: &[u8]) -> Self {
+        Self::of(file, &ORIGINAL)
+    }
+
+    fn of(file: &[u8], original: &[u8; 33]) -> Self {
         let mut objects = Vec::new();
-        let desc = repackage(file, POST_MAX_DURATION_SECS, |object| {
+        let desc = repackage(file, original, POST_MAX_DURATION_SECS, |object| {
             let mut bytes = Vec::new();
             object.write_to(&mut bytes)?;
             assert_eq!(bytes.len() as u64, object.size());
@@ -105,11 +112,13 @@ struct Played {
 /// The samples of a track in a media segment, at the times it states itself.
 fn fragment(segment: &[u8], track: u32) -> Vec<Played> {
     let mut found = Vec::new();
+    // Offsets count from the `moof`, after the box that names the original.
+    let (_, segment) = segment.split_at(41);
     for traf in Node::file(segment).at("moof").kids.iter_mut().skip(1) {
         if word(&traf.at("tfhd").data, 4) != track {
             continue;
         }
-        // Offsets count from the `moof`, times have 64 bits, and each sample
+        // Times have 64 bits, and each sample
         // states its duration, size, flags and shift.
         assert_eq!(word(&traf.at("tfhd").data, 0), 0x2_0000);
         assert_eq!(word(&traf.at("tfdt").data, 0), 0x0100_0000);
@@ -283,8 +292,8 @@ fn the_playlists_and_through_their_ids_every_byte_stay_the_same() {
 #EXTM3U
 #EXT-X-VERSION:6
 #EXT-X-INDEPENDENT-SEGMENTS
-#EXT-X-STREAM-INF:BANDWIDTH=13586,AVERAGE-BANDWIDTH=12268,CODECS=\"avc1.64000d,mp4a.40.2\",RESOLUTION=320x360,CLOSED-CAPTIONS=NONE
-01000000000000000000000000000000000000000000000000a2f746e5631f9608
+#EXT-X-STREAM-INF:BANDWIDTH=13640,AVERAGE-BANDWIDTH=12334,CODECS=\"avc1.64000d,mp4a.40.2\",RESOLUTION=320x360,CLOSED-CAPTIONS=NONE
+01000000000000000000000000000000000000000000000000bd97c2a9578c293e
 ";
     assert_eq!(turned.text(ObjectKind::MultivariantPlaylist), expected);
     let expected = "\
@@ -293,22 +302,22 @@ fn the_playlists_and_through_their_ids_every_byte_stay_the_same() {
 #EXT-X-INDEPENDENT-SEGMENTS
 #EXT-X-TARGETDURATION:6
 #EXT-X-PLAYLIST-TYPE:VOD
-#EXT-X-MAP:URI=\"0100000000000000000000000000000000000000000000000099d30aa4b69765e2\"
+#EXT-X-MAP:URI=\"01000000000000000000000000000000000000000000000000d29a912f54985896\"
 #EXTINF:6.000000,
-0100000000000000000000000000000000000000000000000048c0b4baccc5ced4
+0100000000000000000000000000000000000000000000000055cd798ec27d1ab2
 #EXTINF:4.000000,
-01000000000000000000000000000000000000000000000000289c08c59bef9e22
+01000000000000000000000000000000000000000000000000ac8c784cdf9d6ab0
 #EXT-X-ENDLIST
 ";
     assert_eq!(turned.text(ObjectKind::MediaPlaylist), expected);
     // The last segment is large and too short to be the peak alone. With the
     // one before it, it lasts within one and a half target durations, or longer.
     let cases: [(usize, Edit, &str); 2] = [
-        (29, |_| (), "BANDWIDTH=8869,AVERAGE-BANDWIDTH=8869,"),
+        (29, |_| (), "BANDWIDTH=8935,AVERAGE-BANDWIDTH=8935,"),
         (
             21,
             |f| f.at("mdhd").put(12, 1678),
-            "BANDWIDTH=9525,AVERAGE-BANDWIDTH=9525,",
+            "BANDWIDTH=9597,AVERAGE-BANDWIDTH=9597,",
         ),
     ];
     for (step, edit, rates) in cases {
@@ -325,11 +334,20 @@ fn the_playlists_and_through_their_ids_every_byte_stay_the_same() {
     }
 }
 
+#[test]
+fn two_originals_share_no_object() {
+    let file = slow("good.mp4", 3, |_| ());
+    let [one, other] = [[1; 33], [2; 33]].map(|original| Package::of(&file, &original));
+    for (id, kind, _) in &one.0 {
+        assert!(other.0.iter().all(|object| object.0 != *id), "{kind:?}");
+    }
+}
+
 /// Repackages a file and says how many objects came of it, and the size of the
 /// largest.
 fn counted(file: &[u8], seconds: u32) -> (Result<(), Refusal>, usize, u64) {
     let (mut count, mut largest) = (0, 0);
-    let result = repackage(file, seconds, |object| {
+    let result = repackage(file, &ORIGINAL, seconds, |object| {
         (count, largest) = (count + 1, object.size().max(largest));
         Ok([1; 33])
     });
@@ -346,7 +364,7 @@ fn a_file_that_does_not_fit_is_refused_before_the_first_object() {
     });
     // The first three pictures and their boxes fill a segment, so the next
     // three do not join them.
-    let room = MAX_SEGMENT_BYTES as usize - (96 + 3 * 16);
+    let room = MAX_SEGMENT_BYTES as usize - (137 + 3 * 16);
     let rest: usize = samples(&base, "trak")[1..3].iter().map(Vec::len).sum();
     let sized = |more: usize| {
         resampled(&base, |number, sample| match number {
@@ -394,7 +412,7 @@ fn a_file_that_does_not_fit_is_refused_before_the_first_object() {
 fn an_error_of_the_store_ends_the_call() {
     let file = slow("good.mp4", 3, |_| ());
     let mut calls = 0;
-    let result = repackage(&file, POST_MAX_DURATION_SECS, |_| {
+    let result = repackage(&file, &ORIGINAL, POST_MAX_DURATION_SECS, |_| {
         calls += 1;
         Err(std::io::Error::other("the storage is full"))
     });

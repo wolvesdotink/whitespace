@@ -8,7 +8,7 @@ use std::io::{self, Write};
 
 use crate::copy::{copy_bytes, rescale};
 use crate::error::{Limit, Refusal};
-use crate::moov::{boxed, initialisation, leaf, words};
+use crate::moov::{boxed, initialisation, leaf, owner, words};
 use crate::parse::{Movie, Sample, Track};
 use crate::{MAX_OBJECTS, MAX_SEGMENT_BYTES, VideoInput, playlist};
 
@@ -19,6 +19,9 @@ const AIM_SECS: u64 = 6;
 /// The objects that are no media segment: the initialisation segment and the
 /// two playlists.
 const OTHER_OBJECTS: usize = 3;
+
+/// The bytes of the box that names the original.
+const OWNER_BYTES: u64 = 41;
 
 /// The bytes of `moof` with `mfhd` and of the header of `mdat`.
 const BOX_BYTES: u64 = 32;
@@ -43,8 +46,8 @@ pub(crate) struct Segment {
 }
 
 impl Segment {
-    /// How many bytes come before the samples.
-    fn head(&self) -> u64 {
+    /// How many bytes lie from the start of `moof` to the samples.
+    fn fragment_head(&self) -> u64 {
         self.counts.iter().fold(BOX_BYTES, |bytes, count| {
             let rows = u64::try_from(*count).unwrap_or(u64::MAX);
             let track = if *count > 0 { TRACK_BYTES } else { 0 };
@@ -54,7 +57,8 @@ impl Segment {
     }
 
     pub fn bytes(&self) -> u64 {
-        self.head().saturating_add(self.payload)
+        let head = OWNER_BYTES.saturating_add(self.fragment_head());
+        head.saturating_add(self.payload)
     }
 
     /// This segment and the next one in one, unless that is too much.
@@ -228,6 +232,7 @@ impl<I: VideoInput + ?Sized> Object<'_, I> {
 /// Gives `store` every object of the file `cut` was made of.
 pub(crate) fn write<I: VideoInput + ?Sized>(
     input: &I,
+    original: &[u8; 33],
     movie: &Movie,
     cut: &Cut,
     mut store: impl FnMut(&Object<'_, I>) -> io::Result<[u8; 33]>,
@@ -241,7 +246,7 @@ pub(crate) fn write<I: VideoInput + ?Sized>(
         samples: [&[], &[]],
         input,
     };
-    let start = initialisation(movie)?;
+    let start = initialisation(movie, original)?;
     let start = give(whole(ObjectKind::InitialisationSegment, start))?;
     let mut left = [
         &movie.video.0.samples[..],
@@ -258,7 +263,7 @@ pub(crate) fn write<I: VideoInput + ?Sized>(
         }
         ids.push(give(Object {
             kind: ObjectKind::MediaSegment,
-            head: head(number, segment, samples, cut.zeros)?,
+            head: head(original, number, segment, samples, cut.zeros)?,
             samples,
             size: segment.bytes(),
             input,
@@ -271,9 +276,10 @@ pub(crate) fn write<I: VideoInput + ?Sized>(
     Ok(())
 }
 
-/// The bytes of a media segment before its samples: `moof` and the header of
-/// `mdat`. The video lies before the sound.
+/// The bytes of a media segment before its samples: the box that names the
+/// original, `moof` and the header of `mdat`. The video lies before the sound.
 fn head(
+    original: &[u8; 33],
     number: u32,
     segment: &Segment,
     samples: [&[Sample]; 2],
@@ -281,7 +287,7 @@ fn head(
 ) -> Result<Vec<u8>, Refusal> {
     let word = |n: u64| u32::try_from(n).map_err(|_| Refusal::OverLimit(Limit::SyncGap));
     let mut trafs = Vec::new();
-    let mut offset = segment.head();
+    let mut offset = segment.fragment_head();
     for ((track, samples), zero) in (1..).zip(samples).zip(zeros) {
         let Some(first) = samples.first() else {
             continue;
@@ -314,5 +320,5 @@ fn head(
     }
     let moof = boxed(b"moof", &[&leaf(b"mfhd", &[0, number])?, &trafs])?;
     let mdat = word(segment.payload.saturating_add(8))?;
-    Ok([&moof[..], &mdat.to_be_bytes(), b"mdat"].concat())
+    Ok([&owner(original)?[..], &moof, &mdat.to_be_bytes(), b"mdat"].concat())
 }

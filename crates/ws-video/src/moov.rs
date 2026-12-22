@@ -62,8 +62,15 @@ pub(crate) fn head(
 
 /// The initialisation segment: the tracks without samples, durations and
 /// edits. The segments state their times so that no edit is needed.
-pub(crate) fn initialisation(movie: &Movie) -> Result<Vec<u8>, Refusal> {
-    Ok([boxed(b"ftyp", &[FTYP_FRAGMENTS])?, moov(movie, None)?].concat())
+pub(crate) fn initialisation(movie: &Movie, original: &[u8; 33]) -> Result<Vec<u8>, Refusal> {
+    let ftyp = boxed(b"ftyp", &[FTYP_FRAGMENTS])?;
+    Ok([ftyp, owner(original)?, moov(movie, None)?].concat())
+}
+
+/// The box that ties a segment to the one original it was made of. Every
+/// reader of ISO base media passes over `free`, whatever it holds.
+pub(crate) fn owner(original: &[u8; 33]) -> Result<Vec<u8>, Refusal> {
+    boxed(b"free", &[original])
 }
 
 fn moov(movie: &Movie, places: Option<Places<'_>>) -> Result<Vec<u8>, Refusal> {

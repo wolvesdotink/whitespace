@@ -579,7 +579,7 @@ proptest! {
         let described = describe(&file);
         if let Ok(accepted) = inspect(&file, POST_MAX_DURATION_SECS) {
             prop_assert_eq!(&described, &Ok(accepted));
-            let repackaged = repackage(&file, POST_MAX_DURATION_SECS, |object| {
+            let repackaged = repackage(&file, &[1; 33], POST_MAX_DURATION_SECS, |object| {
                 let mut bytes = Vec::new();
                 object.write_to(&mut bytes)?;
                 assert_eq!(bytes.len() as u64, object.size());
