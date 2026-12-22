@@ -84,8 +84,8 @@ export interface AccountRecord {
    * The initial write sets it to zero, and each replacement that updates the
    * record increments it. A write must leave enough revision increments
    * through `2^32 - 1` for the remaining transitions. Those are
-   * acknowledge, finalize and sign out, and a write that would not leave
-   * them throws a `RangeError`.
+   * acknowledge, finalize, and sign out or forget the root key, and a write
+   * that would not leave them throws a `RangeError`.
    */
   readonly revision: number;
   /**
@@ -541,8 +541,7 @@ export async function resumeAccount(
 }
 
 /**
- * Returns the record's ID, revision, attempts, state, root key's place and account, or
- * `null` if the slot is empty. It checks the record's structure and checksum. It loads no
+ * Returns the record without its keys, or `null` if the slot is empty. It checks the record's structure and checksum. It loads no
  * key, so a record whose keys do not load still reads here.
  */
 export async function readAccountRecord(store: SecretStore): Promise<AccountRecord | null> {

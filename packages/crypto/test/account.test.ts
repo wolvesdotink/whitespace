@@ -1538,12 +1538,20 @@ function withRevision(bytes: Uint8Array, revision: number): Uint8Array {
 describe("the revision limit", () => {
   const max = 0xffff_ffff;
 
-  test("an attempt leaves room to acknowledge, finalize and sign out", async () => {
+  test("an attempt leaves room to acknowledge, finalize, and sign out or forget the root key", async () => {
     const { bytes, hub } = await lostRecord(["ack"]);
     const store = new MemorySecretStore();
     await store.set("account", withRevision(bytes, max - 4));
     const created = acknowledged(await resumeAccount(crypto, options(store, hub.fetch)));
     expect(created.record).toMatchObject({ state: "acknowledged", revision: max - 2 });
+    // The other way to use the last one is to forget the root key.
+    const other = new MemorySecretStore();
+    await other.set("account", (await store.get("account")) ?? bytes);
+    const forgotten = await forgetRootKey(crypto, other, created.record);
+    if (forgotten === null || forgotten === "removed") throw new Error("not forgotten");
+    expect(await finalizeAccount(crypto, other, f.hubRootKey, forgotten)).toMatchObject({
+      revision: max,
+    });
     const finalized = await finalizeAccount(crypto, store, f.hubRootKey, created.record);
     expect(finalized).toMatchObject({ state: "finalized", revision: max - 1 });
     if (finalized === null) throw new Error("not finalized");
