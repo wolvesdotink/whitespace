@@ -135,6 +135,7 @@ async fn signed_routes_refuse_unsigned_and_foreign_signatures(pool: PgPool) {
         ("GET", "/social/me".to_owned()),
         ("PUT", format!("/social/blocks/{moss_id}")),
         ("DELETE", format!("/social/blocks/{moss_id}")),
+        ("GET", format!("/social/blocks/{moss_id}")),
         ("GET", "/social/blocks".to_owned()),
     ];
     for (method, target) in &targets {
@@ -201,6 +202,13 @@ async fn signed_blocks_end_follows_and_prevent_new_ones(pool: PgPool) {
     assert_eq!(reply.json(), json!({"account": moss_id, "blocked": true}));
     assert_eq!(reply.header("cache-control"), "no-store");
 
+    // The block read shows the block.
+    let reply = setup
+        .call(&quill, "GET", &format!("/social/blocks/{moss_id}"))
+        .await;
+    assert_eq!(reply.json(), json!({"account": moss_id, "blocked": true}));
+    assert_eq!(reply.header("cache-control"), "no-store");
+
     // Both follows are gone.
     let reply = setup.call(&quill, "GET", "/social/me").await;
     assert_eq!(reply.json()["following_count"], 0);
@@ -243,6 +251,7 @@ async fn a_path_that_is_not_utf8_is_malformed_after_the_signature_check(pool: Pg
         ("DELETE", "/social/followers"),
         ("PUT", "/social/blocks"),
         ("DELETE", "/social/blocks"),
+        ("GET", "/social/blocks"),
     ] {
         for bad in ["%FF", "%C3%28", &format!("{}%FF", "a".repeat(30))] {
             let target = format!("{prefix}/{bad}");

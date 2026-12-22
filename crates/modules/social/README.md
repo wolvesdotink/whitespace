@@ -19,18 +19,19 @@ Every route is signed. The account that acts or reads is always the signer, and 
 | `GET /social/me` | The caller's two counts | 200, 400, 401, 410, 413 |
 | `PUT /social/blocks/{account}` | The caller blocks the account | 201 began, 200 already blocked, 400, 401, 409, 410, 413, 422 |
 | `DELETE /social/blocks/{account}` | The caller lifts the block | 204, 400, 401, 410, 413 |
+| `GET /social/blocks/{account}` | Whether the caller blocks the account | 200, 400, 401, 410, 413 |
 | `GET /social/blocks` | The accounts the caller blocks, in pages | 200, 400, 401, 410, 413 |
 | `PUT /social/post-likes/{post_id}` | The caller likes the post | 200, 400, 401, 404, 410, 413 |
 | `DELETE /social/post-likes/{post_id}` | The caller takes back its like | 204, 400, 401, 410, 413 |
 | `GET /social/post-likes` | Whether the caller likes each post of `post_ids` | 200, 400, 401, 410, 413 |
 | `GET /social/post-likes/{post_id}/likers` | For the post's author: the total and the accounts that like it, in pages | 200, 400, 401, 404, 410, 413 |
 
-Rate limit classes of `ws-api`: the five routes that change the graph (`PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}`, `PUT` and `DELETE /social/blocks/{account}`) are `follow`, the two that change likes (`PUT` and `DELETE /social/post-likes/{post_id}`) are `like`, and the seven reads are `account_read`. All are limited per client and per account. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: the five routes that change the graph (`PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}`, `PUT` and `DELETE /social/blocks/{account}`) are `follow`, the two that change likes (`PUT` and `DELETE /social/post-likes/{post_id}`) are `like`, and the eight reads are `account_read`. All are limited per client and per account. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 Bodies:
 
 - `PUT` and `GET /social/following/{account}`: `{"account": "<32 hex digits>", "following": true|false}`. A 201 also has `Location: /social/following/{account}`.
-- `PUT /social/blocks/{account}`: `{"account": "<32 hex digits>", "blocked": true}`. A 201 also has `Location: /social/blocks/{account}`.
+- `PUT` and `GET /social/blocks/{account}`: `{"account": "<32 hex digits>", "blocked": true|false}`. A 201 also has `Location: /social/blocks/{account}`.
 - The three lists: `{"accounts": [{"account": "<32 hex digits>"}, ...], "next_cursor": "<opaque>"|null}`.
 - `GET /social/me`: `{"following_count": n, "follower_count": n, "following_limit": 5000}`.
 - `PUT /social/post-likes/{post_id}`: `{"post_id": "<66 hex digits>", "liked": true}`, the same for a new like and a retry.
@@ -169,7 +170,7 @@ The module subscribes to two events, and neither handler publishes anything:
 
 ## Account deletion
 
-From the moment the hub accepts a deletion, every route leaves the deleted account out: lists skip it and `GET /social/following/{account}` answers `false` for it. Requests signed by a deleted account's former devices normally receive 401 `wrong_signer`; a request already authenticated can receive 410 `account_deleted` from a subsequent standing check. The page size and continuation cursor are determined by follows whose other account is visible in the read snapshot. Until the handler below has run, the counts of other accounts still include their follows with the deleted account.
+From the moment the hub accepts a deletion, every route leaves the deleted account out: lists skip it, and `GET /social/following/{account}` and `GET /social/blocks/{account}` answer `false` for it. Requests signed by a deleted account's former devices normally receive 401 `wrong_signer`; a request already authenticated can receive 410 `account_deleted` from a subsequent standing check. The page size and continuation cursor are determined by follows whose other account is visible in the read snapshot. Until the handler below has run, the counts of other accounts still include their follows with the deleted account.
 
 The handler `social.erase_account` first removes every block of and naming the deleted account, in batches, taking the block count from the other end. Then it removes every follow of and to the deleted account, takes each from the counts at its other end, and then removes the account's row. Blocks go first because the foreign keys from blocks to accounts must be gone before the account row is deleted. It works in batches of 100 accounts at the other end, each batch its own transaction, so a large graph never holds many locks for long. A batch that finds the account's row gone ends at once, so the handler is idempotent, and after a crash the next delivery goes on where the last committed batch stopped.
 
