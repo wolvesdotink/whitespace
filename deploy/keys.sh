@@ -4,10 +4,14 @@
 # encrypted disk and a second one elsewhere.
 #
 #   keys.sh new <folder>              the root key, the seeds, the passwords
+#   keys.sh web-push <folder>         the key of web push alone, for a folder
+#                                     that an earlier `new` made without it
 #   keys.sh certify <folder>          30-day certificates of the hub's keys
 #   keys.sh pack <folder> <site.env>  hub/ and database/, each server's /etc/whitespace;
 #                                     needs <folder>/backup.known_hosts and
-#                                     the texts in <folder>/legal-texts
+#                                     the texts in <folder>/legal-texts, and
+#                                     takes apple.p8, google.json and
+#                                     reviewer.token from <folder>/secrets
 #
 # Running `certify` and `pack` again is the renewal. WS_ROOTKEY names the
 # tool; by default it is the release's.
@@ -16,12 +20,14 @@ umask 077
 command=${1:-} dir=${2:?folder}
 rootkey=${WS_ROOTKEY:-$(realpath "$(dirname "$0")")/../bin/ws-rootkey}
 secret() { cat "$dir/secrets/$1"; }
+has() { [ -f "$dir/secrets/$1" ]; }
+stop() { echo "keys.sh: $*" >&2; exit 1; }
 
 case $command in
 new)
   mkdir "$dir" "$dir/secrets" "$dir/certificates"
   "$rootkey" generate "$dir/root"
-  for name in media.seed directory.seed grant.seed provider.seed franking.key database.password files.password wal.password; do
+  for name in media.seed directory.seed grant.seed provider.seed franking.key database.password files.password wal.password web-push.key; do
     openssl rand -hex 32 >"$dir/secrets/$name"
   done
   for role in media directory grant provider; do
@@ -30,6 +36,11 @@ new)
   for server in hub database; do
     ssh-keygen -q -t ed25519 -N '' -C "whitespace-$server-backup" -f "$dir/secrets/$server.ssh"
   done
+  ;;
+web-push)
+  # Another key would end the push of every browser.
+  ! has web-push.key || stop "there is one already"
+  openssl rand -hex 32 >"$dir/secrets/web-push.key"
   ;;
 certify)
   now=$(date +%s)
@@ -43,6 +54,38 @@ pack)
   site=$(realpath "${3:?site.env}")
   # shellcheck source=site.example.env
   . "$site"
+  # Both servers get the site file.
+  ! grep -qE '^WS_(WEB_PUSH_KEY|APPLE_PUSH_KEY|GOOGLE_PUSH_SERVICE_ACCOUNT|REVIEWER_TOKEN)=' "$site" ||
+    stop "the site file holds a secret, which belongs in a file in $dir/secrets: see docs/deploy.md"
+  # What is not there is off, and the operator reads so at every renewal. A
+  # part of a setting would keep the hub from starting, so it stops here.
+  push=
+  if ! has web-push.key; then
+    echo "off: web push. This makes its key: keys.sh web-push $dir"
+  elif [ -z "${WS_WEB_PUSH_CONTACT:-}" ]; then
+    echo "off: web push. The site file has no WS_WEB_PUSH_CONTACT"
+  else
+    push="WS_WEB_PUSH_KEY=$(secret web-push.key)"$'\n'"WS_WEB_PUSH_CONTACT=$WS_WEB_PUSH_CONTACT"
+  fi
+  if has apple.p8; then
+    : "${WS_APPLE_PUSH_KEY_ID:?is not in the site file}" "${WS_APPLE_PUSH_TEAM_ID:?is not in the site file}" \
+      "${WS_APPLE_PUSH_TOPIC:?is not in the site file}"
+    push+=$'\n'"WS_APPLE_PUSH_KEY=$(base64 -w0 "$dir/secrets/apple.p8")"
+  elif grep -q '^WS_APPLE_PUSH_' "$site"; then
+    stop "the site file has WS_APPLE_PUSH settings, and $dir/secrets/apple.p8 is not there"
+  else
+    echo "off: pushes to iPhones. There is no $dir/secrets/apple.p8"
+  fi
+  if has google.json; then
+    push+=$'\n'"WS_GOOGLE_PUSH_SERVICE_ACCOUNT=$(base64 -w0 "$dir/secrets/google.json")"
+  else
+    echo "off: pushes to Android phones. There is no $dir/secrets/google.json"
+  fi
+  if [ -n "${WS_REVIEWER_URL:-}" ]; then
+    : "${WS_REVIEWER_MODEL:?is not in the site file}"
+  else
+    echo "off: the comment reviewer. Comments wait until the site file has WS_REVIEWER_URL"
+  fi
   newest=$(find "$dir/certificates" -mindepth 1 -maxdepth 1 | sort -V | tail -1)
   rm -rf "$dir/hub" "$dir/database"
   mkdir "$dir/hub" "$dir/database"
@@ -70,11 +113,17 @@ WS_API_LEGAL_TEXTS_DIR=/etc/whitespace/legal-texts
 WS_STORAGE_DIR=/srv/whitespace/files
 WS_STORAGE_PROVIDER_ID=$provider_id
 WS_STORAGE_BASE_URL=https://$HUB_HOST/hosted-storage
-$(grep '^WS_' "$site" || true)
+$(grep -P '^WS_(?!REVIEWER_|WEB_PUSH_)' "$site" || true)
+$push
 EOF
   printf '{"providers": [{"identity_key": "%s", "addresses": ["https://%s/hosted-storage"]}]}\n' \
     "$(basenc --base64url -w0 "$dir/provider.public" | tr -d =)" "$HUB_HOST" >"$dir/hub/providers.json"
-  echo "$database_url" >"$dir/hub/worker.env"
+  cat >"$dir/hub/worker.env" <<EOF
+$database_url
+$(grep -E '^WS_(REVIEWER|APPLE_PUSH|DATABASE|LOG)_' "$site" || true)
+WS_REVIEWER_TOKEN=$(! has reviewer.token || secret reviewer.token)
+$push
+EOF
   secret files.password >"$dir/hub/restic.password"
   secret database.password >"$dir/database/database.password"
   cat >"$dir/database/pgbackrest.conf" <<EOF
@@ -104,7 +153,7 @@ pg1-path=/srv/whitespace/postgres
 EOF
   ;;
 *)
-  echo "usage: keys.sh new|certify <folder> | keys.sh pack <folder> <site.env>" >&2
+  echo "usage: keys.sh new|web-push|certify <folder> | keys.sh pack <folder> <site.env>" >&2
   exit 2
   ;;
 esac

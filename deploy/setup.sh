@@ -186,6 +186,7 @@ if [ ${#services[@]} -gt 0 ]; then
   # The new hub migrates the database, so nothing older may run beside it.
   ! has worker || systemctl stop ws@worker
   ln -sfn "$target" /opt/whitespace/current
+  started=$(date +%s)
   for service in "${services[@]}"; do systemctl enable -q "ws@$service"; systemctl restart "ws@$service"; done
 fi
 if has hub; then
@@ -201,4 +202,11 @@ if has hub; then
   systemctl enable -q --now whitespace-files-backup.timer
 fi
 systemctl enable -q --now whitespace-check.timer
+# Each process says at its start what it can do with its settings, for the
+# operator to read here. One that refuses a setting never gets there.
+for service in "${services[@]}"; do
+  timeout 60 sh -c "until journalctl -q -u ws@$service --since @$started | grep -q 'which devices'; do sleep 1; done" ||
+    { journalctl -n 20 --no-pager -u "ws@$service" >&2; exit 1; }
+  journalctl -q --no-pager -o cat -u "ws@$service" --since "@$started" | grep -E 'which devices|no reviewer'
+done
 echo "done: $roles, release $(cat "$release/VERSION")"
