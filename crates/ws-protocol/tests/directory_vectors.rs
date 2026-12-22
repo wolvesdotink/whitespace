@@ -703,19 +703,24 @@ fn change_cases() -> Vec<(&'static str, &'static str, Vec<u8>)> {
     let devices = [("device", 1), ("other-device", 2)];
     let later = [("device", 2), ("new-device", 1)];
     let one = |old, hub, signed| root_key_change([old, "second-root"], None, signed, hub, &devices);
-    let next = |old, new, previous: Option<&[u8]>| {
-        root_key_change([old, new], previous, CHANGED + 1000, "hub-root", &later)
+    let next = |old, new, previous: &[u8]| {
+        root_key_change(
+            [old, new],
+            Some(previous),
+            CHANGED + 1000,
+            "hub-root",
+            &later,
+        )
     };
     let first = one("root", "hub-root", CHANGED);
     let again = one("root", "hub-root", CHANGED + 1);
     #[rustfmt::skip]
     let cases = vec![
         ("second", "From second-root to third-root, after first. device ended, new-device goes on.",
-         next("second-root", "third-root", Some(&first))),
-        ("second-after-again", "As second, after first-again.", next("second-root", "third-root", Some(&again))),
-        ("second-after-none", "As second, but it names no change before it.", next("second-root", "third-root", None)),
-        ("second-of-other-root", "From other-root to third-root, after first.", next("other-root", "third-root", Some(&first))),
-        ("back-to-root", "From second-root back to root, after first.", next("second-root", "root", Some(&first))),
+         next("second-root", "third-root", &first)),
+        ("second-after-again", "As second, after first-again.", next("second-root", "third-root", &again)),
+        ("second-of-other-root", "From other-root to third-root, after first.", next("other-root", "third-root", &first)),
+        ("back-to-root", "From second-root back to root, after first.", next("second-root", "root", &first)),
         ("first", "From root to second-root. device goes on, other-device ended, new-device is not listed.", first),
         ("first-again", "As first, signed a second later.", again),
         ("first-of-other-root", "From other-root to second-root, made without the key root.", one("other-root", "hub-root", CHANGED)),
@@ -811,7 +816,7 @@ fn chain_cases() -> Vec<Case> {
         ("chain-over-limit", "33 changes.", "second-root", ("root", &[]), &["first"; 33], Some(OverLimit)),
         ("chain-other-hub", "A change for another hub.", "second-root", ("root", &[]), &["first-at-other-hub"], Some(WrongAudience)),
         ("chain-without-its-start", "The first change served names one before it.", "third-root", ("second-root", &[]), &["second"], Some(BrokenChain)),
-        ("chain-wrong-previous", "The second change does not name the first.", "third-root", ("root", &[]), &["first", "second-after-none"], Some(BrokenChain)),
+        ("chain-wrong-previous", "The second change names another first change, of the same keys.", "third-root", ("root", &[]), &["first-again", "second"], Some(BrokenChain)),
         ("chain-wrong-old-key", "The second change replaces another key than the first one led to.",
          "third-root", ("root", &[]), &["first", "second-of-other-root"], Some(BrokenChain)),
         ("chain-other-end", "The last change does not lead to the statement's root key.", "third-root", ("root", &[]), &["first"], Some(BrokenChain)),
