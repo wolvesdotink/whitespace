@@ -5,7 +5,9 @@ mod support;
 use openmls::prelude::{
     Capabilities, CredentialType, ExtensionType, KeyPackage, Lifetime, ProposalType,
 };
-use support::{CertifiedClient, serialize_key_package};
+use support::{
+    CertifiedClient, ENCRYPTION_KEY_AT, INIT_KEY_AT, serialize_key_package, with_broken_key,
+};
 use ws_mls::KeyPackageCheckError as Refused;
 use ws_mls::{CERTIFICATE_EXTENSION_TYPE, CIPHERSUITE, Error, verify_key_package};
 use ws_protocol::{AccountId, UnixTime};
@@ -45,7 +47,7 @@ fn more(extensions: &[ExtensionType], proposals: &[ProposalType]) -> Capabilitie
     )
 }
 
-/// Each package against the seven checks, published by Bob's phone.
+/// Each package against the checks of section 6.1, published by Bob's phone.
 #[test]
 fn the_hub_accepts_only_sound_key_packages_of_the_publishing_device() {
     let bob = AccountId::from_bytes([2; 16]);
@@ -68,6 +70,9 @@ fn the_hub_accepts_only_sound_key_packages_of_the_publishing_device() {
     let proposal = package(&phone, more(&[], &[ProposalType::ExternalInit]), end);
     let mut forged = good.clone();
     *forged.last_mut().expect("bytes") ^= 1;
+    let init_key = with_broken_key(&good, INIT_KEY_AT, &phone.identity.signer);
+    let leaf_key = with_broken_key(&good, ENCRYPTION_KEY_AT, &phone.identity.signer);
+    let leaf_refused = Refused::Leaf(Error::BadEncryptionKey(0));
     let over = package(&phone, usual(), NOW);
     let longer = [&good[..], &[0]].concat();
     let signer = Error::CertificateInvalid(0, ws_protocol::Error::WrongSigner);
@@ -80,6 +85,8 @@ fn the_hub_accepts_only_sound_key_packages_of_the_publishing_device() {
         ("extension", extension, Err(Refused::WrongCapabilities)),
         ("proposal", proposal, Err(Refused::WrongCapabilities)),
         ("signature", forged, Err(Refused::BadSignature)),
+        ("init key", init_key, Err(Refused::Malformed)),
+        ("encryption key", leaf_key, Err(leaf_refused)),
         ("lifetime", over, Err(Refused::Lifetime)),
         ("one byte more", longer, Err(Refused::Malformed)),
     ];

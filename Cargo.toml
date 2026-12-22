@@ -107,6 +107,7 @@ ws-costs = { path = "crates/modules/costs" }
 # Without default features, so no crate turns on ML-KEM-768 (see
 # crates/ws-crypto/Cargo.toml).
 ws-crypto = { path = "crates/ws-crypto", default-features = false }
+ws-fetch = { path = "crates/ws-fetch" }
 ws-ffi = { path = "crates/ws-ffi" }
 ws-hetzner = { path = "crates/ws-hetzner" }
 ws-identity = { path = "crates/modules/identity" }

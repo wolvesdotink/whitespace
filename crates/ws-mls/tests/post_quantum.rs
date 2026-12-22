@@ -6,48 +6,23 @@
 mod support;
 
 use openmls::prelude::*;
-use openmls_traits::{
-    OpenMlsProvider,
-    crypto::OpenMlsCrypto,
-    signatures::{Signer, SignerError},
-};
-use support::Client;
+use support::{CertifiedClient, account};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_mls::{CIPHERSUITE, DeviceSigner, Error, ensure_post_quantum, is_post_quantum};
-
-/// Every cipher suite OpenMLS knows, by code point.
-fn known_suites() -> Vec<Ciphersuite> {
-    (0..=u16::MAX)
-        .filter_map(|value| Ciphersuite::try_from(value).ok())
-        .collect()
-}
+use ws_mls::{
+    CERTIFICATE_EXTENSION_TYPE, CIPHERSUITE, DeviceSigner, Error, ensure_post_quantum,
+    is_post_quantum,
+};
 
 #[test]
 fn only_pure_post_quantum_suites_pass() {
-    let passing: Vec<u16> = known_suites()
-        .into_iter()
-        .filter(|suite| is_post_quantum(*suite))
-        .map(u16::from)
+    let passing: Vec<u16> = (0..=u16::MAX)
+        .filter(|value| Ciphersuite::try_from(*value).is_ok_and(is_post_quantum))
         .collect();
     // 0x0021 and 0x0022 are the pure suites of the draft. 0x0906 is an
     // OpenMLS-only code point for ML-KEM-1024, SHA-512 and ML-DSA-87.
     // Everything else has a classical or hybrid part.
     assert_eq!(passing, vec![0x0021, 0x0022, 0x0906]);
-    assert!(is_post_quantum(CIPHERSUITE));
     assert_eq!(u16::from(CIPHERSUITE), 0x0022);
-}
-
-#[test]
-fn hybrid_suites_fail() {
-    for suite in [
-        Ciphersuite::MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519,
-        Ciphersuite::MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519,
-        Ciphersuite::MLS_128_MLKEM768X25519_CHACHA20POLY1305_SHA384_MLDSA44,
-        Ciphersuite::MLS_192_MLKEM1024P384_AES256GCM_SHA384_P384,
-        Ciphersuite::MLS_192_MLKEM1024_AES256GCM_SHA384_P384,
-    ] {
-        assert!(!is_post_quantum(suite), "{suite} passed");
-    }
 }
 
 #[test]
@@ -59,195 +34,75 @@ fn device_signer_needs_ml_dsa_87() {
     ));
 }
 
-/// A signer whose key lives in the provider, for suites `ws-crypto` cannot
-/// sign for, such as Ed25519.
-struct ProviderSigner {
-    scheme: SignatureScheme,
-    private: Vec<u8>,
-    public: Vec<u8>,
-    provider: ws_mls::Provider,
-}
-
-impl ProviderSigner {
-    fn new(scheme: SignatureScheme) -> Self {
-        let provider = ws_mls::provider().expect("provider");
-        let (private, public) = provider
-            .crypto()
-            .signature_key_gen(scheme)
-            .expect("key generation");
-        Self {
-            scheme,
-            private,
-            public,
-            provider,
-        }
-    }
-}
-
-impl Signer for ProviderSigner {
-    fn sign(&self, payload: &[u8]) -> Result<Vec<u8>, SignerError> {
-        self.provider
-            .crypto()
-            .sign(self.scheme, payload, &self.private)
-            .map_err(SignerError::CryptoError)
-    }
-
-    fn signature_scheme(&self) -> SignatureScheme {
-        self.scheme
-    }
-}
-
-fn group_with(suite: Ciphersuite) -> MlsGroup {
-    let signer = ProviderSigner::new(suite.signature_algorithm());
-    let credential = CredentialWithKey {
-        credential: BasicCredential::new(b"someone".to_vec()).into(),
-        signature_key: signer.public.clone().into(),
+/// Each group has one bad value in the creator's own leaf or in the group
+/// context. OpenMLS does not check that leaf's key against the signer.
+#[test]
+fn the_guard_refuses_what_is_not_our_suite() {
+    let client = CertifiedClient::new(account(1));
+    let signer = &client.identity.signer;
+    let guard = |suite, credential, capabilities, context| {
+        let config = MlsGroupCreateConfig::builder()
+            .ciphersuite(suite)
+            .capabilities(capabilities)
+            .with_group_context_extensions(context)
+            .build();
+        let group = MlsGroup::new(&client.provider, signer, &config, credential);
+        ensure_post_quantum(&group.expect("create group"))
     };
-    let config = MlsGroupCreateConfig::builder().ciphersuite(suite).build();
-    MlsGroup::new(&signer.provider, &signer, &config, credential).expect("create group")
-}
-
-#[test]
-fn classical_group_fails() {
-    let group = group_with(Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519);
-    assert!(matches!(
-        ensure_post_quantum(&group),
-        Err(Error::NotPostQuantum(why)) if why.starts_with("group cipher suite")
-    ));
-}
-
-#[test]
-fn hybrid_group_fails() {
-    let group = group_with(Ciphersuite::MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519);
-    assert!(matches!(
-        ensure_post_quantum(&group),
-        Err(Error::NotPostQuantum(why)) if why.starts_with("group cipher suite")
-    ));
-}
-
-#[test]
-fn hybrid_kem_with_ml_dsa_fails() {
-    let group = group_with(Ciphersuite::MLS_128_MLKEM768X25519_CHACHA20POLY1305_SHA384_MLDSA44);
-    assert!(matches!(
-        ensure_post_quantum(&group),
-        Err(Error::NotPostQuantum(why)) if why.starts_with("group cipher suite")
-    ));
-}
-
-#[test]
-fn pure_suite_with_other_code_point_fails() {
-    // ML-KEM-768 with ML-DSA-65 is post-quantum, but it is not our suite.
-    let group = group_with(Ciphersuite::MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65);
-    assert!(matches!(
-        ensure_post_quantum(&group),
-        Err(Error::NotPostQuantum(why)) if why.starts_with("group cipher suite")
-    ));
-}
-
-#[test]
-fn member_advertising_a_classical_suite_fails() {
-    let mut a = Client::new(b"alice/phone");
-    a.create_group();
-    ensure_post_quantum(a.group()).expect("post-quantum group");
-
-    // B's key package also advertises the default classical suite.
-    let b = Client::new(b"bob/phone");
-    let key_package = KeyPackage::builder()
-        .leaf_node_capabilities(Capabilities::new(
+    let capabilities = |suites: &[Ciphersuite], extensions: &[ExtensionType]| {
+        let credentials = [CredentialType::Basic, CredentialType::X509];
+        Capabilities::new(
             None,
-            Some(&[
-                CIPHERSUITE,
-                Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519,
-            ]),
-            Some(&[ws_mls::CERTIFICATE_EXTENSION_TYPE]),
+            Some(suites),
+            Some(extensions),
             None,
-            Some(&[CredentialType::Basic]),
-        ))
-        .build(CIPHERSUITE, &b.provider, &b.signer, b.credential())
-        .expect("key package")
-        .key_package()
-        .clone();
-    a.add(&[key_package]);
+            Some(&credentials),
+        )
+    };
+    let ours = || capabilities(&[CIPHERSUITE], &[CERTIFICATE_EXTENSION_TYPE]);
+    let credential = || client.identity.credential.clone();
+    let none = Extensions::empty;
 
-    let err = ensure_post_quantum(a.group()).expect_err("classical capability passed");
-    assert!(matches!(err, Error::NotPostQuantum(ref why) if why.contains("0x0001")));
-}
+    assert_eq!(guard(CIPHERSUITE, credential(), ours(), none()), Ok(()));
 
-/// Creates a group with our suite. `client` signs, but the creator's leaf
-/// carries `credential`, whose key need not be the client's.
-fn our_group_with(
-    client: &Client,
-    credential: CredentialWithKey,
-    capabilities: Capabilities,
-    extensions: Extensions<GroupContext>,
-) -> MlsGroup {
-    let config = MlsGroupCreateConfig::builder()
-        .ciphersuite(CIPHERSUITE)
-        .capabilities(capabilities)
-        .with_group_context_extensions(extensions)
-        .build();
-    MlsGroup::new(&client.provider, &client.signer, &config, credential).expect("create group")
-}
-
-#[test]
-fn external_sender_fails() {
-    // The external sender has an Ed25519 key. No member check sees it.
-    let sender = ProviderSigner::new(SignatureScheme::ED25519);
-    let external = ExternalSender::new(
-        sender.public.clone().into(),
-        BasicCredential::new(b"server".to_vec()).into(),
+    let sender = ExternalSender::new(signer.public_key(), credential().credential);
+    let senders = Extensions::single(Extension::ExternalSenders(vec![sender]));
+    let senders = senders.expect("extensions");
+    assert_eq!(
+        guard(CIPHERSUITE, credential(), ours(), senders),
+        Err(Error::ExternalSenders)
     );
-    let client = Client::new(b"alice/phone");
-    let group = our_group_with(
-        &client,
-        client.credential(),
-        ws_mls::capabilities(),
-        Extensions::single(Extension::ExternalSenders(vec![external])).expect("extensions"),
-    );
-    assert_eq!(ensure_post_quantum(&group), Err(Error::ExternalSenders));
-}
 
-#[test]
-fn x509_credential_fails() {
-    let client = Client::new(b"alice/phone");
-    let credential = CredentialWithKey {
+    // Pure and post-quantum too, but not the one suite we allow.
+    let other = Ciphersuite::try_from(0x0906).expect("known suite");
+    let both = capabilities(&[CIPHERSUITE, other], &[CERTIFICATE_EXTENSION_TYPE]);
+    let classical = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+    let weak = capabilities(&[CIPHERSUITE, classical], &[CERTIFICATE_EXTENSION_TYPE]);
+    let x509 = CredentialWithKey {
         credential: Credential::new(CredentialType::X509, b"certificate chain".to_vec()),
-        signature_key: client.signer.public_key(),
+        signature_key: signer.public_key(),
     };
-    let capabilities = Capabilities::new(
-        None,
-        Some(&[CIPHERSUITE]),
-        None,
-        None,
-        Some(&[CredentialType::Basic, CredentialType::X509]),
-    );
-    let group = our_group_with(&client, credential, capabilities, Extensions::empty());
-    let err = ensure_post_quantum(&group).expect_err("X.509 credential passed");
-    assert!(
-        matches!(err, Error::NotPostQuantum(ref why) if why.contains("not a basic credential")),
-        "wrong check: {err}"
-    );
-}
-
-/// OpenMLS does not check that the creator's leaf key matches the signer,
-/// so the creator's leaf can carry an ML-DSA-65 key in an ML-DSA-87 group.
-#[test]
-fn ml_dsa_65_member_key_fails() {
-    let client = Client::new(b"alice/phone");
-    let other = SigningKey::generate(SignatureAlgorithm::MlDsa65).expect("random source");
-    let credential = CredentialWithKey {
-        credential: BasicCredential::new(b"alice/phone".to_vec()).into(),
-        signature_key: other.verifying_key().as_bytes()[1..].to_vec().into(),
+    let small = CredentialWithKey {
+        signature_key: client.device_key.verifying_key().as_bytes()[1..].into(),
+        ..credential()
     };
-    let group = our_group_with(
-        &client,
-        credential,
-        ws_mls::capabilities(),
-        Extensions::empty(),
-    );
-    let err = ensure_post_quantum(&group).expect_err("ML-DSA-65 key passed");
-    assert!(
-        matches!(err, Error::NotPostQuantum(ref why) if why.contains("is not ML-DSA-87")),
-        "wrong check: {err}"
-    );
+    let cases = [
+        (other, credential(), both, "group cipher suite"),
+        (CIPHERSUITE, small, ours(), "is not ML-DSA-87"),
+        (CIPHERSUITE, x509, ours(), "not a basic credential"),
+        (CIPHERSUITE, credential(), weak, "cipher suite 0x0001"),
+        (
+            CIPHERSUITE,
+            credential(),
+            capabilities(&[CIPHERSUITE], &[]),
+            "extension 0xF001",
+        ),
+    ];
+    for (suite, credential, capabilities, expected) in cases {
+        let found = guard(suite, credential, capabilities, none());
+        assert!(
+            matches!(&found, Err(Error::NotPostQuantum(why)) if why.contains(expected)),
+            "{expected}: {found:?}"
+        );
+    }
 }

@@ -489,9 +489,17 @@ async fn a_moderator_reads_the_comment_of_a_deleted_account_as_gone_before_it_is
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(rows, 1);
     let (status, answer) = staff_call(&setup, by_owner, "GET", &path, None).await;
-    let gone = json!({"writer": account, "state": "gone", "comment": null, "record": null,
+    let mut gone = json!({"writer": account, "state": "gone", "comment": null, "record": null,
                       "published_at": null,
                       "directory": {"key_standings": [], "hub_key_certificates": []}});
+    assert_eq!((status, &answer), (StatusCode::OK, &gone));
+    // The same once this module's handler ran and that of the comments did not.
+    sqlx::query("UPDATE moderation.cases SET author = NULL")
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    gone["writer"] = Value::Null;
+    let (status, answer) = staff_call(&setup, by_owner, "GET", &path, None).await;
     assert_eq!((status, answer), (StatusCode::OK, gone));
 }
 

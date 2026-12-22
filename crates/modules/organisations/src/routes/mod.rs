@@ -1,0 +1,261 @@
+//! The HTTP routes of the organisations module, mounted under `/organisations`.
+//!
+//! Every route is signed. Someone who may not know that an organisation exists
+//! gets the answer for an id that does not exist.
+
+mod bodies;
+mod invitations;
+mod members;
+
+use axum::Json;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{HeaderValue, header};
+use axum::middleware::map_response;
+use axum::response::{IntoResponse, Response};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use ws_core::{
+    AccountStanding, AppState, BlockCheck, LimitClass, PathId, Problem, SignedRequest, created,
+    hex, limited, no_query, page_query, parse_hex, path_id,
+};
+
+pub use bodies::*;
+
+use crate::error::{Code, Failure};
+use crate::{store, text};
+
+/// The largest body a route that takes one reads: above a name of 60 and a
+/// description of 300 grapheme clusters of 16 characters of 4 bytes, with
+/// the creation key.
+const BODY_LIMIT: usize = 24_000;
+
+/// The routes.
+pub(crate) fn router() -> OpenApiRouter<AppState> {
+    let with_body = OpenApiRouter::default()
+        .routes(limited(LimitClass::OrganisationWrite, routes!(create)))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(invitations::invite),
+        ))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(members::set_role),
+        ))
+        .layer(DefaultBodyLimit::max(BODY_LIMIT));
+    // A body of one byte or more gets 413 before the signature is checked.
+    let without_body = OpenApiRouter::default()
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(invitations::accept_invitation),
+        ))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(invitations::remove_invitation),
+        ))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(members::remove_member),
+        ))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(members::leave_organisation),
+        ))
+        .routes(limited(LimitClass::AccountRead, routes!(get_one)))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(list_my_organisations),
+        ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(invitations::list_my_invitations),
+        ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(members::list_members),
+        ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(invitations::list_org_invitations),
+        ))
+        .layer(DefaultBodyLimit::max(0));
+    with_body.merge(without_body).layer(map_response(no_store))
+}
+
+fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
+    state
+        .account_standing()
+        .ok_or(Failure::Internal("the app has no account standing"))
+}
+
+fn block_check(state: &AppState) -> Result<&dyn BlockCheck, Failure> {
+    state
+        .block_check()
+        .ok_or(Failure::Internal("the app has no block check"))
+}
+
+async fn no_store(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn malformed(detail: &'static str) -> Failure {
+    Failure::refuse(Code::Malformed, detail)
+}
+
+/// The organisation id of a path.
+fn org_id(path: PathId) -> Result<[u8; 16], Failure> {
+    path_id(path, "An organisation id is 32 lowercase hex digits.")
+}
+
+/// The role of a body.
+fn role(name: &str) -> Result<i16, Failure> {
+    store::parse_role(name).ok_or_else(|| {
+        Failure::refuse(Code::InvalidRole, "role is member, editor, admin or owner.")
+    })
+}
+
+fn view(org: store::Organisation) -> OrganisationView {
+    OrganisationView {
+        id: hex(&org.id),
+        name: org.name,
+        description: org.description,
+        created_at: org.created_at.unix_timestamp(),
+        verified: false,
+        role: store::role_name(org.role).to_owned(),
+    }
+}
+
+/// Create an organisation.
+///
+/// The caller creates an organisation with a name and a description, and
+/// becomes its owner. A retry with the same `creation_key` returns the
+/// existing organisation.
+#[utoipa::path(
+    post, path = "", tag = "organisations",
+    request_body = CreateInput,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 201, description = "The organisation was created.", body = OrganisationView,
+         headers(("Location" = String, description = "The path."))),
+        (status = 200, description = "The creation key was used before.", body = OrganisationView),
+        (status = 400, description = "`malformed`, `name_too_short`, `name_too_long`, \
+            `name_bad_characters`, `description_too_long`, `description_bad_characters`, \
+            `too_many_line_breaks`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`organisation_limit_reached`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn create(State(state): State<AppState>, signed: SignedRequest) -> Result<Response, Failure> {
+    no_query::<Code>(&signed)?;
+    let input: CreateInput = serde_json::from_slice(signed.body()).map_err(|_| {
+        malformed("The body is not a valid JSON object with name, description and creation_key.")
+    })?;
+    let name = text::name(&input.name)?;
+    let description = text::description(&input.description)?;
+    let client_key = parse_hex(input.creation_key.as_bytes()).ok_or_else(|| {
+        malformed("creation_key is 32 lowercase hex digits the client drew at random.")
+    })?;
+    let (stored, new) = store::create(
+        state.pool(),
+        standing(&state)?,
+        &signed.caller().account(),
+        &client_key,
+        &name,
+        &description,
+    )
+    .await?;
+    let view = view(stored);
+    if new {
+        created(&format!("/organisations/{}", view.id), view)
+    } else {
+        Ok(Json(view).into_response())
+    }
+}
+
+/// Read one organisation.
+///
+/// Returns the organisation if the caller is a member. For anyone else,
+/// and for an id that does not exist, the same 404.
+#[utoipa::path(
+    get, path = "/{id}", tag = "organisations",
+    params(("id" = String, Path, description = "The organisation, 32 hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The organisation.", body = OrganisationView),
+        (status = 400, description = "`malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn get_one(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<Json<OrganisationView>, Failure> {
+    let id = org_id(path)?;
+    no_query::<Code>(&signed)?;
+    let caller = signed.caller().account();
+    let found = store::get(state.pool(), standing(&state)?, &caller, &id).await?;
+    Ok(Json(view(found)))
+}
+
+/// Your organisations.
+///
+/// The organisations the caller is a member of, newest membership first,
+/// in pages.
+#[utoipa::path(
+    get, path = "", tag = "organisations",
+    params(
+        ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before."),
+        ("limit" = Option<u32>, Query, description = "1 to 100, by default 50.", minimum = 1, maximum = 100),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "One page.", body = OrganisationPage),
+        (status = 400, description = "`invalid_cursor`, `invalid_limit` or `malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn list_my_organisations(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Json<OrganisationPage>, Failure> {
+    let (after, limit) = page_query::<Code>(&signed, store::CURSOR_MINE)?;
+    let caller = signed.caller().account();
+    let page = store::list(state.pool(), standing(&state)?, &caller, after, limit).await?;
+    Ok(Json(OrganisationPage {
+        organisations: page
+            .items
+            .into_iter()
+            .map(|(id, name, role, _)| OrganisationEntry {
+                id: hex(&id),
+                name,
+                role: store::role_name(role).to_owned(),
+            })
+            .collect(),
+        next_cursor: page.next,
+    }))
+}
