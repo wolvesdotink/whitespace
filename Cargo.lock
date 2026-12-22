@@ -4381,6 +4381,7 @@ dependencies = [
  "sqlx",
  "tokio",
  "ws-crypto",
+ "ws-fetch",
  "ws-protocol",
  "ws-storage",
  "ws-storage-http",
@@ -4481,9 +4482,11 @@ dependencies = [
  "rcgen",
  "rustls",
  "rustls-native-certs",
+ "serde_json",
  "thiserror",
  "tokio",
  "tokio-rustls",
+ "ws-crypto",
  "ws-protocol",
 ]
 

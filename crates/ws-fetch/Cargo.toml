@@ -12,18 +12,23 @@ publish.workspace = true
 # The same HTTP and TLS stack as ws-hetzner, in the same versions: one
 # HTTPS connection per request, closed after it.
 bytes = "1.12.2"
-# Address syntax of directory section 9.3: one owner for the rules.
-ws-protocol.workspace = true
 http-body-util = "0.1.5"
 hyper = { version = "1.13.1", default-features = false, features = ["client", "http1"] }
 hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 rustls-native-certs = "0.8.5"
+# The problem code of a node's refusal.
+serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
 tokio-rustls = { version = "0.26.6", default-features = false }
+ws-crypto.workspace = true
+# Address syntax of directory section 9.3: one owner for the rules.
+ws-protocol.workspace = true
 
 [dev-dependencies]
+# The fake node of the check.
+hyper = { version = "1.13.1", default-features = false, features = ["server"] }
 # A certificate for the test's own HTTPS hub.
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util", "time"] }
