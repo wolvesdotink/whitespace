@@ -87,6 +87,15 @@ export const operationTable = {
       }
     }
   },
+  "/costs/entries": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
   "/costs/months": {
     "get": {
       "signed": false,
