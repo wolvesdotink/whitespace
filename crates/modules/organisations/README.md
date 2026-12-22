@@ -6,7 +6,7 @@ The crate docs (`cargo doc -p ws-organisations --open`) hold the full rules. Thi
 
 ## Routes
 
-Every route is signed. The account that acts or reads is always the signer, and every answer carries `Cache-Control: no-store`.
+Every route but the search is signed, and the account that acts or reads is always the signer. Every answer carries `Cache-Control: no-store`.
 
 | Route | Does | Answers |
 |---|---|---|
@@ -14,6 +14,7 @@ Every route is signed. The account that acts or reads is always the signer, and 
 | `GET /organisations/{id}` | One organisation the caller is a member of, or the public page of a verified one that no moderator removed | 200, 400, 401, 404, 410, 413 |
 | `PUT /organisations/{id}` | An owner changes the name and the description | 200, 400, 401, 403, 404, 410, 413 |
 | `DELETE /organisations/{id}` | An owner closes the organisation, for its other owners and members too. A non-member always gets 204, a member below owner 403 | 204, 400, 401, 403, 410, 413 |
+| `GET /organisations/search` | The public pages whose name matches, in pages, for anyone with a reading pass | 200, 400, 401 |
 | `GET /organisations` | The organisations the caller is a member of, newest membership first, in pages | 200, 400, 401, 410, 413 |
 | `POST /organisations/{id}/invitations` | An admin or owner invites an account with a role up to their own. A repeat while the invitation is open returns it unchanged | 201 created, 200 already open, 400, 401, 403, 404, 409, 410, 413, 422 |
 | `GET /organisations/{id}/invitations` | The open invitations of the organisation (admin or owner) | 200, 400, 401, 403, 404, 410, 413 |
@@ -28,7 +29,7 @@ Every route is signed. The account that acts or reads is always the signer, and 
 | `PUT /organisations/{id}/website` | An owner names the website and gets the code that proves it. The website it has already returns its code and changes nothing | 200, 400, 401, 403, 404, 410, 413 |
 | `POST /organisations/{id}/website/check` | The hub fetches the code from the website and verifies the organisation if it is there (owner). A verified organisation is returned without a fetch | 200, 400, 401, 403, 404, 409, 410, 413, 422, 503 |
 
-Rate limit classes of `ws-api`: `POST /organisations`, `PUT` and `DELETE /organisations/{id}`, `PUT .../legal-notice` and `PUT .../website` are `organisation_write` (10 per account per 10 minutes). `POST .../website/check` is `website_check` (10 per account per 10 minutes), and the module starts at most one check a minute for one organisation, with the same 429 `rate_limited`. `POST .../invitations` (invite), `DELETE .../invitations/...` (decline or withdraw), `POST .../accept`, `PUT .../members/...` (set role), `DELETE .../members/...` (remove) and `POST .../leave` are `invitation_write` (60 per account per 10 minutes). All reads are `account_read`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: `POST /organisations`, `PUT` and `DELETE /organisations/{id}`, `PUT .../legal-notice` and `PUT .../website` are `organisation_write` (10 per account per 10 minutes). `POST .../website/check` is `website_check` (10 per account per 10 minutes), and the module starts at most one check a minute for one organisation, with the same 429 `rate_limited`. `POST .../invitations` (invite), `DELETE .../invitations/...` (decline or withdraw), `POST .../accept`, `PUT .../members/...` (set role), `DELETE .../members/...` (remove) and `POST .../leave` are `invitation_write` (60 per account per 10 minutes). The search is `profile_search`, one budget with the search for people, since the app asks both at once. All other reads are `account_read`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 Bodies:
 
@@ -36,6 +37,7 @@ Bodies:
 - `GET /organisations/{id}`: `{"id": "<32 hex digits>", "name": "...", "description": "...", "verified": true, "verified_at": <epoch>|null, "website": "https://example.org"|null, "legal_notice": {"entity", "address", "contact"}|null, "created_at": <epoch>, "role": "owner"}`. The public page leaves out `created_at` and `role`. While a moderator's decision removes the page, a member also gets `removed_by_cases`, the case ids; an owner reads the reasons in the statement of each case.
 - `PUT /organisations/{id}`: `{"name": "...", "description": "..."}`, both by the rules of a new organisation. Answers as `GET /organisations/{id}`.
 - `DELETE /organisations/{id}`: no body. Answers 204.
+- `GET /organisations/search?q=<query>`: `{"organisations": [{"id", "name", "website"}], "next_cursor": "..."|null}`, with `cursor` and `limit` as below.
 - `GET /organisations`: `{"organisations": [{"id": "...", "name": "...", "role": "..."}], "next_cursor": "..."|null}`. Pages take a `cursor` and a `limit` of 1 to 100, 50 by default.
 - `POST /organisations/{id}/invitations`: `{"account": "<32 hex digits>", "role": "member"|"editor"|"admin"|"owner"}`. Answers `{"id", "organisation", "name", "role", "invited_by"|null, "invited_at"}`.
 - `GET /organisations/{id}/invitations`: `{"invitations": [{"id", "account", "role", "invited_by"|null, "invited_at"}], "next_cursor": "..."|null}`.
@@ -83,6 +85,12 @@ Five tables in the `organisations` schema: `organisations` with the id, name, de
 
 Locks are taken in this order: account standings (shared), organisation rows (`FOR UPDATE` to invite, to change or end a membership, to set the name and description, the legal notice, the website or a verification, to remove the page or lift that, to delete it, and to erase, `FOR SHARE` to accept and to report a public page), invitation rows, rows of verified websites. A write reads the caller's role after it holds the organisation's lock. An erasure takes organisation rows in ascending id order, so two never deadlock.
 
+## Search
+
+A page that everyone who is signed in can read is found by its name: every word of the query starts a word of the name, without regard to case, by the same rules as the [search for people](../profiles/README.md#search), which `ws-core` holds for both. An organisation that is not verified, that a moderator removed or that closed is never found. The newest verification comes first. No answer says how many match.
+
+The search first reads every name that matches through an index on the words of the names, then the verifications of those, and sorts them. So its work grows with the names that match, not with all organisations. Rejected: walking the verifications in order until a page is full, which Postgres chooses by itself and which reads all of them for a name that nobody has.
+
 ## Deleting an organisation
 
 An owner closes the organisation at once and for good, and so does the erasure of the last owner's account when no admin follows: `store::close` deletes the row, and every other row of this module about the organisation goes with it. What stays is outside this module: a [moderation case](../moderation/README.md) keeps the reported page with its legal notice, and its reporter still reads the id. The payments and costs modules hold nothing about an organisation; one that comes to hold a record that must stay has to refuse the deletion here. An owner reads the statement about a removed page, and contests it, only while the organisation exists.
@@ -119,6 +127,8 @@ The `organisations` section of the account export lists the account's membership
 - **A new legal notice does not end the verification.** The mark says that the website was verified, and the hub never checked the text of the notice. Rejected: ending it, which takes the page down over a corrected address and makes an owner leave an outdated one.
 - **A new name does not end the verification either, for the owner to confirm.** The mark speaks of the website alone, and the public page says that nobody checked the name: an owner can choose any name before the first check too, and the same file would pass the next one. A name that misleads is for a report, whose case keeps the words it was made about. Rejected: ending the verification, which takes the page down over a corrected typo and stops nobody.
 - **Any owner deletes the organisation, also while it has others, for the owner to confirm.** The plan gives each owner every right, closing included. Rejected: refusing while another owner remains, which the same owner gets around by removing the others first.
+- **The search is unsigned and needs a reading pass.** The hub does not learn who searched, and a visitor finds no more than they can open. Rejected: signing it, which would link a person to what they look for; answering without a pass, which would list pages to people who may not read them.
+- **A search does not look into the description.** A name beside its website is what a person can judge; a description could hold the names of others. Rejected: matching both.
 - **The hub asks nothing back before a deletion.** The app has the person type the name. Rejected: the name in the request, which checks nothing that the signature of an owner does not; a waiting period, in which the address of a legal notice stays on the hub after its owner took it back.
 - **A deletion takes the creation keys with it.** A creation request sent again after it makes a new organisation. Rejected: keeping the keys, which hold the id of an account beside an organisation that is gone.
 - **The code sits in a file of a fixed path, and the whole file is the code.** A site that repeats the path of a request, or shows texts of its visitors, then proves nothing. Rejected: a path that holds the code; looking for the code anywhere in the answer.

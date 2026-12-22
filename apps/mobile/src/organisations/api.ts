@@ -10,7 +10,8 @@ import {
   type Words,
 } from "../members/api";
 import type { Outcome } from "../session/controller";
-import { type Problem, problemOf } from "../session/problems";
+import { type Problem, problemOf, searchProblemOf } from "../session/problems";
+import type { Page } from "../state/pagedList";
 
 /** The roles, each with the rights of the ones before it. */
 export const ROLES = ["member", "editor", "admin", "owner"] as const;
@@ -46,9 +47,20 @@ export type PublicPage = {
   readonly website: string;
   readonly verifiedAt: number;
 };
+/** A match of the search: an organisation everyone who is signed in can open. */
+export type FoundOrganisation = {
+  readonly id: string;
+  readonly name: string;
+  readonly website: string;
+};
 export interface OrganisationsApi extends PagesApi<Role, OrganisationEntry, Organisation> {
   /** Reads the public page. One that is not public is gone, also for a member. */
   readPublicPage(id: string): Promise<Outcome<PublicPage>>;
+  /**
+   * One page of the public pages whose name matches `query`, the newest
+   * verification first. Unsigned: the hub does not learn who searched.
+   */
+  search(query: string, cursor: string | null): Promise<Outcome<Page<FoundOrganisation>>>;
   /** Replaces the name and the description. A public page stays public. */
   setWords(id: string, words: Words): Promise<Outcome<Organisation>>;
   /** Ends the organisation for everyone. Doing it twice is safe. */
@@ -97,6 +109,14 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
         legalNotice: legal_notice,
       };
       return { ok: true, value: page };
+    },
+    search: async (query, cursor) => {
+      const answer = await hub.get("/organisations/search", {
+        query: { q: query, ...(cursor !== null && { cursor }) },
+      });
+      if (!answer.ok) return failed(searchProblemOf(answer.error));
+      const { organisations: items, next_cursor } = answer.data;
+      return { ok: true, value: { items, nextCursor: next_cursor ?? null } };
     },
     setWords: async (id, { name, description }) =>
       changed(await hub.put("/organisations/{id}", { path: { id }, body: { name, description } })),

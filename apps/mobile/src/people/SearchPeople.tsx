@@ -14,6 +14,7 @@ import { View } from "react-native";
 import type { FocusTarget } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { FoundOrganisations } from "../organisations/FoundOrganisations";
 import { BylineView } from "../page/Timeline";
 import { useShowMore } from "../page/useShowMore";
 import type { AccountApi, PublicProfile } from "../session/controller";
@@ -47,7 +48,8 @@ type Search = {
 const NO_RESULTS = new PagedList<Found>(() => Promise.reject(new Error("no search runs")));
 
 /**
- * Searches for people by name or handle. The search runs when the person
+ * Searches for people by name or handle, and under them for organisations by
+ * name. The search runs when the person
  * presses Enter or the button, never per keystroke. The request is
  * unsigned: the hub does not learn who searched. A search that another one
  * replaces is aborted, and nothing shows its list any more.
@@ -227,6 +229,8 @@ export function SearchPeople({
           )}
         </View>
       )}
+
+      {active && <FoundOrganisations key={search.query} api={api} query={search.query} />}
 
       {!active && idle}
     </View>

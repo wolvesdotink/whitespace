@@ -2,7 +2,7 @@
 //! matches and what each branch of the query reads.
 
 use sqlx::{PgConnection, PgPool};
-use ws_core::{AccountStanding, Reader};
+use ws_core::{AccountStanding, Reader, SearchTextError, name_tsquery};
 use ws_protocol::AccountId;
 
 use super::{Profile, ProfileRow, lookup_failure, profile_from_row, shown, to_db};
@@ -15,16 +15,6 @@ pub(crate) const MAX_SEARCH_PAGE: u32 = 50;
 
 /// The default page size.
 pub(crate) const DEFAULT_SEARCH_PAGE: u32 = 20;
-
-/// The shortest query the search accepts, in characters.
-pub(crate) const MIN_QUERY_LEN: usize = 2;
-
-/// The longest query the search accepts, in characters.
-pub(crate) const MAX_QUERY_LEN: usize = 100;
-
-/// The most lexemes the search accepts. One word without spaces, such as
-/// a URL, can give many, so the length alone does not bound the tsquery.
-const MAX_LEXEMES: i64 = 8;
 
 /// The most rows one batch of [`search`] reads.
 const MAX_SEARCH_BATCH: i64 = 1024;
@@ -115,6 +105,16 @@ impl SearchCursor {
     }
 }
 
+/// What the search answers for a text it refuses.
+pub(crate) fn refused_query(error: SearchTextError) -> Failure {
+    let code = if error.too_short {
+        Code::QueryTooShort
+    } else {
+        Code::Malformed
+    };
+    Failure::refuse(code, error.detail)
+}
+
 /// Whether `query` can start a handle: ASCII only, starts with a
 /// letter or digit, and every character is in the handle alphabet.
 fn can_be_handle_prefix(query: &str) -> bool {
@@ -152,7 +152,9 @@ pub(crate) async fn search(
     if !can_be_handle_prefix(&prefix) {
         prefix.clear();
     }
-    let words = name_tsquery(&mut conn, query).await?;
+    let words = name_tsquery(&mut conn, query)
+        .await?
+        .map_err(refused_query)?;
 
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut batch = i64::from(limit) + 1;
@@ -271,30 +273,4 @@ async fn matches(
     };
     let rows: Vec<ProfileRow> = query.persistent(false).fetch_all(conn).await?;
     rows.into_iter().map(profile_from_row).collect()
-}
-
-/// The tsquery that matches a name with every word of `query` as a word
-/// prefix, from the lexemes the `simple` parser finds, without those of
-/// one character. Empty if none is left. `quote_literal` keeps every
-/// character of a lexeme out of the tsquery syntax. Refuses more than
-/// [`MAX_LEXEMES`].
-async fn name_tsquery(conn: &mut PgConnection, query: &str) -> Result<String, Failure> {
-    let (tsquery, lexemes): (Option<String>, i64) = sqlx::query_as(
-        // internal count: how many lexemes the parser found, to bound the
-        // tsquery size; never leaves the module.
-        "SELECT string_agg(quote_literal(lexeme) || ':*', ' & ')
-                    FILTER (WHERE length(lexeme) >= 2),
-                count(*)
-         FROM unnest(to_tsvector('simple', $1))",
-    )
-    .bind(query)
-    .fetch_one(conn)
-    .await?;
-    if lexemes > MAX_LEXEMES {
-        return Err(Failure::refuse(
-            Code::Malformed,
-            format!("The query must have at most {MAX_LEXEMES} terms."),
-        ));
-    }
-    Ok(tsquery.unwrap_or_default())
 }

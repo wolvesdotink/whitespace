@@ -6,6 +6,7 @@
 mod bodies;
 mod invitations;
 mod members;
+mod search;
 mod verification;
 
 use std::sync::Arc;
@@ -78,6 +79,10 @@ pub(crate) fn router(reader: Arc<dyn WebsiteReader>) -> OpenApiRouter<AppState> 
             routes!(members::leave_organisation),
         ))
         .routes(limited(LimitClass::AccountRead, routes!(get_one)))
+        .routes(limited(
+            LimitClass::ProfileSearch,
+            routes!(search::search_organisations),
+        ))
         .routes(limited(
             LimitClass::OrganisationWrite,
             routes!(delete_organisation),

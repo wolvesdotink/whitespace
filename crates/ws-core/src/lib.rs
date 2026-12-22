@@ -169,6 +169,7 @@ mod records;
 mod request;
 mod review;
 mod revocation;
+mod search;
 mod staff;
 mod task;
 pub mod text;
@@ -203,7 +204,9 @@ pub use moderation::{
 };
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
-pub use page::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, page_query};
+pub use page::{
+    DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, page_query, search_page_query,
+};
 pub use posts::PostDeleted;
 pub use problem::{PROBLEM_JSON, Problem};
 pub use push::{PushError, PushKind, PushProvider, Wake, WakeFuture};
@@ -225,6 +228,7 @@ pub use records::{
 pub use request::{PathId, PathIds, created, no_query, path_id, path_ids};
 pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};
 pub use revocation::{AccountKeysChanged, DeviceRevoked};
+pub use search::{SearchTextError, name_tsquery, search_text};
 pub use staff::{
     Permission, Requirement, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
     StaffLogFuture, StaffRequest, StaffRequestVerifier, StaffResource, StaffVerifyFuture, require,

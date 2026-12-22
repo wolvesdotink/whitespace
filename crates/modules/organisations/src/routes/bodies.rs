@@ -208,3 +208,23 @@ pub struct OrgInvitationPage {
     /// The cursor of the next page, or null on the last page.
     pub next_cursor: Option<String>,
 }
+
+/// One match of `GET /organisations/search`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct FoundOrganisation {
+    /// The organisation, 32 hex digits.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// The website it verified.
+    pub website: String,
+}
+
+/// The response of `GET /organisations/search`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct FoundPage {
+    /// The matches, the newest verification first.
+    pub organisations: Vec<FoundOrganisation>,
+    /// The cursor of the next page, or null on the last page.
+    pub next_cursor: Option<String>,
+}

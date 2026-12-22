@@ -20,7 +20,10 @@ pub use site::*;
 
 impl Site {
     pub async fn start(pool: PgPool) -> Self {
-        Self::with(pool, Organisations::new()).await
+        Self::with_state(pool, Organisations::new(), |state| {
+            state.with_reading_access(ws_core::ReadableByAll)
+        })
+        .await
     }
 
     /// `POST /organisations` as `caller`, with the creation key of `key`.
