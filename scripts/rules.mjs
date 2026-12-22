@@ -855,6 +855,7 @@ export const HOSTILE_CRATES = [
   "crates/modules/notifications",
   "crates/modules/organisations",
   "crates/modules/projects",
+  "crates/modules/messaging",
   "crates/ws-mls",
   "bins/ws-ops",
   "bins/ws-conformance",

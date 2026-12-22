@@ -2,7 +2,7 @@
 
 Reads which servers and volumes a Hetzner Cloud project has, asks the provider to reboot a server, and reads such a reboot again. It is the first part of the service `ws-ops` that "Infrastructure in the admin app" in [docs/PLAN.md](../../docs/PLAN.md) describes: `ws-ops` holds the project's API token, and neither the hub nor a browser sees it. [bins/ws-ops](../../bins/ws-ops/README.md) uses it.
 
-`Hetzner::new(Token::new(secret)?)?.servers().await` returns the project's servers by rising id, or an `Error`, never part of a list. `volumes()` does the same for volumes. Both go through `GET /v1/{resource}?sort=id:asc&page=N&per_page=50` on `https://api.hetzner.cloud`, on a new connection per page, and follow `meta.pagination.next_page` until it is null. A next page that is not the page after, or more than `MAX_PAGES` pages, stops the call with an error, so a provider that answers "next" for ever cannot keep it in a loop. The paging, the continuity checks and the bounds are shared between the two reads.
+`Hetzner::new(Token::new(secret)?)?.servers().await` returns the project's servers by rising id, or an `Error`, never part of a list; `volumes()` does the same for volumes. Both read `GET /v1/{servers,volumes}?sort=id:asc&page=N&per_page=50` on `https://api.hetzner.cloud`, on a new connection per page, until `meta.pagination.next_page` is null. A next page that is not the page after, or more than `MAX_PAGES` pages, is an error, so a provider that answers "next" for ever cannot keep the call in a loop.
 
 ## A reboot
 
@@ -30,15 +30,11 @@ What still slips through, with more than one page: a server deleted and another 
 
 ## What a volume holds
 
-The provider's id, the name, the status, the size in GB, the location's name and country, when it was created, the server it is attached to if it is attached to one, whether it is protected against deletion, and the labels. Nothing else is parsed: no device path, no file system format. The status is a closed set with `Unrecognised` for a status this version does not know, as for servers.
+The provider's id, the name, the status, the size in GB, the location's name and country, when it was created, the server it is attached to, if any, whether it is protected against deletion, and the labels. Nothing else is parsed. A status this version does not know is `Unrecognised`, as for servers.
 
-The attachment comes from the `assignee` field, where the type is `server`. An assignee of a type the code does not know, such as a future resource, is treated as not attached. The deprecated `server` field is not read: `assignee` is its replacement, as the reference states.
+The attachment is the `assignee` whose type is `server`; an assignee of another type counts as not attached. An answer without the member `assignee` is `Malformed`, as one without `next_page` is for either list: read as null, it would show every volume as detached, or end a list early.
 
-What the code assumes of `GET /v1/volumes`, from the API reference (`cloud.spec.json`, `info.version` 1.0.0, read on 2026-12-21), that no test against the provider shows:
-
-- `GET /v1/volumes` takes `sort` (`id`, `id:asc`, `id:desc`, `name`, `created`), `page` (from 1) and `per_page` (default 25, maximum 50), and optional filters `status`, `name` and `label_selector`. It answers 200 with `{"volumes": [...], "meta": {"pagination": {...}}}`, the same pagination structure as the servers' list.
-- A volume has these required members: `id` (integer), `created` (RFC 3339), `name` (string), `assignee` (null or `{"id", "type"}`), `location` (with `name` and `country`), `size` (a number, in GB), `protection` (`{"delete": bool}`), `labels` (object of strings), `status` (`available` or `creating`), plus `server` (deprecated), `linux_device`, and `format`, which the code does not read.
-- The reference states no permission a token needs beyond the API token, and no rate limit of its own: the project's 3600 requests an hour hold.
+What the code assumes of `GET /v1/volumes`, from the API reference (`cloud.spec.json`, `info.version` 1.0.0, read on 2026-12-21), that no test against the provider shows: it sorts and pages as the servers' list does, and every volume has `id`, `name`, `status`, `size` (a number, in GB), `created` (RFC 3339), `location`, `assignee` (null or `{"id", "type"}`), `protection` (`{"delete": bool}`) and `labels`.
 
 ## What a server holds
 
@@ -82,9 +78,9 @@ Building aws-lc-sys compiles C with the system's C compiler; it needs no cmake o
 | A read of an action | Must be a `reboot_server` of one server, or it is `NotFound` | Handing on any action: the provider answers every action of the project, of any resource and command. `Malformed` for another action: the provider kept its API, it is the action that is not one the crate reads |
 | A failed action's code | Handed on if it has the form of a code; the message never | The message: it is text from strangers. Any code: a provider's long or odd string would reach a screen |
 | Connections | One per page; a project of the size `infra/` declares fits on one page | Keeping the connection for the next page: less code to get wrong for a gain only large projects see |
-| Read `assignee`, not the deprecated `server` | The API reference says `server` is deprecated and to use `assignee` instead. The code reads `assignee` where the type is `server` | The deprecated `server` field: it carries the same id but is marked for removal |
-| A non-server assignee is not attached | The code does not model other resource types. An assignee of an unknown type is treated as null | Failing with `Malformed`: a future resource type would break every read |
-| No device path, no format | An operator sees that the volume exists, its size, where it is and what it is attached to. The device path and the file system are for the server's operating system | Handing them on: the operator cannot act on them from the admin app |
+| A volume's server | From `assignee` | From `server`: it carries the same id, but the reference deprecates it for `assignee` |
+| A volume assigned to something other than a server | Not attached | `Malformed`: a type the provider adds later would break every read |
+| A volume's device path and file system | Not read | Handing them on: they are for the server's operating system, and an operator cannot act on them from the admin app |
 
 ## Not here
 

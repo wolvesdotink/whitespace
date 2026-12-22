@@ -1,443 +1,269 @@
 //! Image stories with the real identity, directory and media modules on
-//! hub clocks the tests set: a story with a fresh expiring 9:16 manifest
-//! is published and served, and each media refusal (expired, lasting
-//! manifest, wrong account, unknown source, aspect mismatch, unused media)
-//! tested at its exact edge, with refusal order.
+//! hub clocks the tests set: published and served with their manifest, and
+//! refused for each media check of docs/protocol/stories.md, section 10, at
+//! its exact edge.
 
 mod common;
 
 use std::sync::Arc;
 
 use axum::http::StatusCode;
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use common::devices::{Device, Setup, hex};
-use common::hub::{Viewer, certificates, list as list_b64, settings};
+use common::devices::{Device, Setup};
+use common::hub::settings_with_grant;
 use common::images::png;
-use common::storage::{self, PROVIDER, TempDir};
-use common::{Reply, get};
-use serde_json::{Value, json};
+use common::storage::{self, TempDir};
+use common::stories::{DAY, follow, id, ids, live, put, signed, verified};
 use sqlx::PgPool;
 use ws_identity::ManualClock;
-use ws_protocol::directory::{HubKeyRole, HubKeyState};
 use ws_protocol::post::{AspectRatio, ImageBlock};
-use ws_protocol::story::{Story, StoryContent};
-use ws_protocol::{ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId, UnixTime};
+use ws_protocol::story::StoryContent;
+use ws_protocol::{ContentId, UnixTime};
 
-const DAY: u64 = 86_400;
+/// The length at which [`png`] gives a photo of 9:16.
+const PORTRAIT: usize = 22_090;
 
-fn unb64(v: &Value) -> Vec<u8> {
-    URL_SAFE_NO_PAD
-        .decode(v.as_str().unwrap_or_default())
-        .unwrap_or_else(|e| panic!("{e}"))
+/// A hub with hosted storage, both on the clock of the test.
+struct Hub {
+    setup: Setup,
+    clock: Arc<ManualClock>,
+    provider_clock: ws_storage::ManualClock,
+    _hosted: ws_api::hosted::Hosted,
+    _dir: TempDir,
 }
 
-async fn start(
-    pool: &PgPool,
-    at: u64,
-) -> (
-    Setup,
-    Arc<ManualClock>,
-    ws_storage::ManualClock,
-    ws_api::hosted::Hosted,
-    TempDir,
-) {
-    let clock = Arc::new(ManualClock::new(at));
-    let sclock = ws_storage::ManualClock::new(UnixTime::from_secs(at));
-    let dir = TempDir::new();
-    let config = ws_api::config::HostedConfig {
-        dir: dir.0.clone(),
-        provider_id: ProviderId::from_bytes(PROVIDER),
-        base_url: "https://hub.example/hosted-storage".to_owned(),
-        grant_key: ws_media::GrantKey::from_seed(&storage::GRANT_SEED),
-        retired_grant_key: None,
-        limits: ws_media::Limits::default(),
-        sweep_interval: std::time::Duration::from_secs(600),
-        meter_interval: std::time::Duration::from_secs(3600),
-        meter_lock_timeout: ws_api::config::DEFAULT_METER_LOCK_TIMEOUT,
-        meter_read_timeout: ws_storage::DEFAULT_METER_READ_TIMEOUT,
-    };
-    let gk = config.grant_key.verifying_key();
-    let mut hs = settings(certificates(at));
-    hs.certificates.push(ws_directory::CertificateFile {
-        name: "grant.cert".to_owned(),
-        bytes: common::hub::key_certificate(
-            gk,
-            HubKeyRole::Grant,
-            at - 60,
-            at + 30 * DAY,
-            HubKeyState::Active,
-        ),
-    });
-    hs.grant_key = Some(gk.clone());
-    let (s, hosted) =
-        Setup::start_manual_hosted(pool.clone(), clock.clone(), hs, &config, sclock.clone())
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-    (s, clock, sclock, hosted, dir)
-}
-
-fn icontent(mid: ContentId, pid: ContentId) -> StoryContent {
-    StoryContent::Image {
-        manifest: mid,
-        image: ImageBlock::new(pid, AspectRatio::Portrait9x16, "A lake at dawn.")
-            .unwrap_or_else(|e| panic!("{e}")),
-    }
-}
-
-fn sign(dev: &Device, at: u64, c: StoryContent) -> Vec<u8> {
-    Story::new(dev.account, UnixTime::from_secs(at), c)
-        .and_then(|s| s.sign(&dev.key))
-        .unwrap_or_else(|e| panic!("{e}"))
-        .as_bytes()
-        .to_vec()
-}
-
-fn sid(e: &[u8]) -> String {
-    ContentId::of(e).to_text()
-}
-
-async fn put(s: &Setup, d: &Device, e: &[u8]) -> Reply {
-    let body = json!({ "story": URL_SAFE_NO_PAD.encode(e) }).to_string();
-    s.send(s.signed(d, "PUT", &format!("/stories/{}", sid(e)), &body))
+impl Hub {
+    async fn start(pool: PgPool, at: u64) -> Self {
+        let clock = Arc::new(ManualClock::new(at));
+        let provider_clock = ws_storage::ManualClock::new(UnixTime::from_secs(at));
+        let dir = TempDir::new();
+        let config = storage::config(&dir);
+        let settings = settings_with_grant(at, config.grant_key.verifying_key());
+        let (setup, hosted) = Setup::start_manual_hosted(
+            pool,
+            clock.clone(),
+            settings,
+            &config,
+            provider_clock.clone(),
+        )
         .await
-}
-
-async fn live(s: &Setup, d: &Device) -> Value {
-    let r = s
-        .send(get(&format!(
-            "/stories/by-account/{}",
-            hex(d.account.as_bytes())
-        )))
-        .await;
-    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
-    r.json()
-}
-
-/// Uploads `photos`, registers a manifest at `at` with the given
-/// `expiry`, or without expiry when `expiry` is `None`.
-async fn mfst_opts(
-    s: &Setup,
-    d: &Device,
-    photos: &[&[u8]],
-    at: UnixTime,
-    expiry: Option<UnixTime>,
-) -> (ContentId, ContentId) {
-    use axum::body::Body;
-    use axum::http::{Request, header};
-    use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
-    for photo in photos {
-        let (g, _) = storage::grant(s, d, photo).await;
-        let env = URL_SAFE_NO_PAD.decode(&g).unwrap_or_else(|e| panic!("{e}"));
-        let up = Request::post(format!("{}/v1/uploads", ws_api::config::STORAGE_PATH))
-            .header(
-                GRANT_HEADER,
-                encode_grant_header(&env).unwrap_or_else(|e| panic!("{e}")),
-            )
-            .header(header::CONTENT_TYPE, "application/octet-stream")
-            .header(header::CONTENT_LENGTH, photo.len())
-            .body(Body::from(photo.to_vec()))
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(s.send(up).await.status, StatusCode::NO_CONTENT);
+        .unwrap_or_else(|err| panic!("{err}"));
+        Self {
+            setup,
+            clock,
+            provider_clock,
+            _hosted: hosted,
+            _dir: dir,
+        }
     }
-    let entries: Vec<ObjectEntry> = photos
-        .iter()
-        .map(|p| {
-            ObjectEntry::new(
-                ContentId::of(p),
-                u64::try_from(p.len()).unwrap_or(0),
-                MediaType::Png,
-                ObjectRole::Original,
-                vec![ProviderId::from_bytes(PROVIDER)],
-            )
-            .unwrap_or_else(|e| panic!("{e}"))
-        })
-        .collect();
-    let pid = ContentId::of(photos[0]);
-    let built = Manifest::new(d.account, at, entries).unwrap_or_else(|e| panic!("{e}"));
-    let built = match expiry {
-        Some(exp) => built.with_expiry(exp).unwrap_or_else(|e| panic!("{e}")),
-        None => built,
-    };
-    let m = built.sign(&d.key).unwrap_or_else(|e| panic!("{e}"));
-    let mid = ContentId::of(m.as_bytes());
-    let body = json!({ "manifest": URL_SAFE_NO_PAD.encode(m.as_bytes()) }).to_string();
-    let r = s
-        .send(s.signed(
-            d,
-            "PUT",
-            &format!("/media/manifests/{}", mid.to_text()),
-            &body,
-        ))
-        .await;
-    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
-    (mid, pid)
+
+    fn set(&self, at: u64) {
+        self.clock.set(at);
+        self.provider_clock.set(UnixTime::from_secs(at));
+    }
+
+    /// Uploads `photos` and registers a manifest that lists them, made at
+    /// the hub's time and expiring at `expiry`, if given. Returns the
+    /// content of an image story that shows the first photo.
+    async fn photo_story(
+        &self,
+        device: &Device,
+        photos: &[&[u8]],
+        expiry: Option<u64>,
+    ) -> StoryContent {
+        for photo in photos {
+            let (grant, _) = storage::grant(&self.setup, device, photo).await;
+            storage::upload(&self.setup, &grant, photo).await;
+        }
+        let expiry = expiry.map(UnixTime::from_secs);
+        let now = self.setup.now();
+        let manifest = storage::register(&self.setup, device, photos, now, expiry).await;
+        image_of(manifest, ContentId::of(photos[0]), "A lake at dawn.")
+    }
+
+    async fn delete_manifest(&self, device: &Device, content: &StoryContent) -> common::Reply {
+        let path = format!("/media/manifests/{}", manifest_of(content).to_text());
+        self.setup.call(device, "DELETE", &path).await
+    }
+
+    /// The newest story of the first account of `reader`'s row.
+    async fn row_head(&self, reader: &Device) -> serde_json::Value {
+        let row = self.setup.call(reader, "GET", "/stories/following").await;
+        assert_eq!(row.status, StatusCode::OK, "{:?}", row.body);
+        row.json()["accounts"][0]["newest_story_id"].clone()
+    }
 }
 
-async fn mfst(s: &Setup, d: &Device, photos: &[&[u8]], at: UnixTime) -> (ContentId, ContentId) {
-    mfst_opts(
-        s,
-        d,
-        photos,
-        at,
-        Some(UnixTime::from_secs(at.as_secs() + DAY)),
-    )
-    .await
+fn image_of(manifest: ContentId, original: ContentId, alt: &str) -> StoryContent {
+    let image = ImageBlock::new(original, AspectRatio::Portrait9x16, alt)
+        .unwrap_or_else(|err| panic!("{err}"));
+    StoryContent::Image { manifest, image }
 }
 
-fn photo9x16() -> Vec<u8> {
-    png(22090, 1)
-}
-fn square() -> Vec<u8> {
-    png(12440, 2)
+fn manifest_of(content: &StoryContent) -> ContentId {
+    match content {
+        StoryContent::Image { manifest, .. } => *manifest,
+        StoryContent::Text(_) => panic!("a text story names no manifest"),
+    }
 }
 
 #[sqlx::test(migrations = false)]
 async fn an_image_story_is_published_and_served_with_its_manifest(pool: PgPool) {
-    let p = 1_700_100_000;
-    let (s, clock, sclock, _hosted, _d) = start(&pool, p).await;
-    let quill = s.device().await;
-    let brush = s.second_device(&quill).await;
-    let reader = s.device().await;
-    let (mid, pid) = mfst(&s, &brush, &[&photo9x16()], UnixTime::from_secs(p)).await;
-    let env = sign(&quill, p, icontent(mid, pid));
-    assert_eq!(put(&s, &quill, &env).await.status, StatusCode::CREATED);
+    let at = 1_700_100_000;
+    let hub = Hub::start(pool, at).await;
+    let setup = &hub.setup;
+    let quill = setup.device().await;
+    let brush = setup.second_device(&quill).await;
+    let reader = setup.device().await;
+    // One device registers the manifest, another signs the story: the read
+    // serves the standings of both keys, or it would not verify.
+    let photo = png(PORTRAIT, 1);
+    let content = hub.photo_story(&brush, &[&photo], Some(at + DAY)).await;
+    let story = signed(&quill, at, content.clone());
+    assert_eq!(put(setup, &quill, &story).await.status, StatusCode::CREATED);
+    assert_eq!(put(setup, &quill, &story).await.status, StatusCode::OK);
 
-    let page = live(&s, &quill).await;
-    let stories = page["stories"]
-        .as_array()
-        .unwrap_or_else(|| panic!("array"));
-    assert_eq!(stories.len(), 1);
-    let st = &stories[0];
-    assert!(st["manifest"].is_string(), "manifest is served");
-    assert_eq!(st["display_hints"].as_array().map(|a| a.len()), Some(1));
-    assert_eq!(st["display_hints"][0]["original"], pid.to_text());
-    let standings = page["directory"]["key_standings"]
-        .as_array()
-        .unwrap_or_else(|| panic!("arr"));
-    assert!(standings.len() >= 2, "both signers' standings");
+    let page = live(setup, &quill).await;
+    assert_eq!(ids(&page), [id(&story)]);
+    let hints = &page["stories"][0]["display_hints"];
+    assert_eq!(hints.as_array().map(Vec::len), Some(1));
+    assert_eq!(hints[0]["original"], ContentId::of(&photo).to_text());
+    verified(setup, &quill, &page, 0).await;
+    follow(setup, &reader, "PUT", &quill).await;
+    assert_eq!(hub.row_head(&reader).await, id(&story));
 
-    // The client core's verifier passes.
-    let mut v = Viewer::of_test_root();
-    v.learn(&s.send(get("/directory/hub-keys")).await.json(), s.now())
-        .unwrap_or_else(|e| panic!("{e}"));
-    let rp = format!(
-        "/directory/accounts/{}/root-key",
-        hex(quill.account.as_bytes())
-    );
-    v.pin(&quill.account, &s.send(get(&rp)).await.json(), s.now())
-        .unwrap_or_else(|e| panic!("{e}"));
-    for c in list_b64(&page["directory"]["hub_key_certificates"]) {
-        v.state
-            .keyring_mut()
-            .add(&c, s.now())
-            .unwrap_or_else(|e| panic!("{e}"));
-    }
-    v.state
-        .verify_published_story(
-            &unb64(&st["publication"]),
-            &unb64(&st["story"]),
-            Some(&unb64(&st["manifest"])),
-            list_b64(&page["directory"]["key_standings"])
-                .iter()
-                .map(Vec::as_slice),
-            None,
-            Some(&quill.account),
-            s.now(),
-        )
-        .unwrap_or_else(|e| panic!("verify failed: {e}"));
-
-    // Manifest deletion while the story is live is refused.
-    let mp = format!("/media/manifests/{}", mid.to_text());
+    // The story holds its manifest until it ends.
+    let refused = hub.delete_manifest(&quill, &content).await;
     assert_eq!(
-        s.send(s.signed(&quill, "DELETE", &mp, ""))
-            .await
-            .assert_problem(StatusCode::CONFLICT)["code"],
+        refused.assert_problem(StatusCode::CONFLICT)["code"],
         "manifest_in_use"
     );
-
-    // A retry answers 200.
-    assert_eq!(put(&s, &quill, &env).await.status, StatusCode::OK);
-
-    // The image story appears in GET /stories/following.
-    s.send(s.signed(
-        &reader,
-        "PUT",
-        &format!("/social/following/{}", hex(quill.account.as_bytes())),
-        "",
-    ))
-    .await;
-    let fw = s.call(&reader, "GET", "/stories/following").await;
-    assert_eq!(fw.status, StatusCode::OK);
-    assert_eq!(fw.json()["accounts"][0]["newest_story_id"], sid(&env));
-
-    // After the story ends, the manifest deletion succeeds.
-    clock.set(p + DAY);
-    sclock.set(UnixTime::from_secs(p + DAY));
-    assert!(
-        live(&s, &quill).await["stories"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(
-        s.send(s.signed(&quill, "DELETE", &mp, "")).await.status,
-        StatusCode::NO_CONTENT
-    );
+    hub.set(at + DAY);
+    assert_eq!(ids(&live(setup, &quill).await), Vec::<String>::new());
+    let deleted = hub.delete_manifest(&quill, &content).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{:?}", deleted.body);
 }
 
 #[sqlx::test(migrations = false)]
 async fn an_image_story_is_refused_for_each_media_check(pool: PgPool) {
-    let p = 1_700_200_000;
-    let (s, clock, sclock, _hosted, _d) = start(&pool, p - 300).await;
-    let q = s.device().await;
-    let other = s.device().await;
-    let ut = |t: u64| UnixTime::from_secs(t);
-    let set = |t: u64| {
-        clock.set(t);
-        sclock.set(ut(t));
-    };
-    set(p - 300);
-    let (old_id, old_pid) = mfst(&s, &q, &[&png(22090, 6)], ut(p - 300)).await;
-    set(p - 299);
-    let (fresh_id, fresh_pid) = mfst(&s, &q, &[&png(22090, 7)], ut(p - 299)).await;
-    set(p - 1);
-    let (exp_p_id, exp_p_pid) = mfst_opts(&s, &q, &[&png(22090, 8)], ut(p - 1), Some(ut(p))).await;
-    let (exp_p1_id, exp_p1_pid) =
-        mfst_opts(&s, &q, &[&png(22090, 9)], ut(p - 1), Some(ut(p + 1))).await;
-    set(p);
-    let (good_id, good_pid) = mfst(&s, &q, &[&photo9x16()], ut(p)).await;
-    let (lid, lpid) = mfst_opts(&s, &q, &[&png(22090, 3)], ut(p), None).await;
-    let (oid, opid) = mfst(&s, &other, &[&photo9x16()], ut(p)).await;
-    let (sqid, sqpid) = mfst(&s, &q, &[&square()], ut(p)).await;
-    let (twoid, twopid) = mfst(&s, &q, &[&png(22090, 4), &png(22090, 5)], ut(p)).await;
+    let at = 1_700_200_000;
+    let hub = Hub::start(pool, at - 300).await;
+    let setup = &hub.setup;
+    let quill = setup.device().await;
+    let other = setup.device().await;
+    let photo = |seed| png(PORTRAIT, seed);
+    let day = Some(at + DAY);
+    let old = hub
+        .photo_story(&quill, &[&photo(6)], Some(at - 300 + DAY))
+        .await;
+    hub.set(at - 299);
+    let fresh = hub
+        .photo_story(&quill, &[&photo(7)], Some(at - 299 + DAY))
+        .await;
+    hub.set(at - 1);
+    let ended = hub.photo_story(&quill, &[&photo(8)], Some(at)).await;
+    let ending = hub.photo_story(&quill, &[&photo(9)], Some(at + 1)).await;
+    hub.set(at);
+    let good = hub.photo_story(&quill, &[&photo(1)], day).await;
+    let lasting = hub.photo_story(&quill, &[&photo(3)], None).await;
+    let theirs = hub.photo_story(&other, &[&photo(1)], day).await;
+    let square = hub.photo_story(&quill, &[&png(12_440, 2)], day).await;
+    let two = hub.photo_story(&quill, &[&photo(4), &photo(5)], day).await;
+    let elsewhere = image_of(manifest_of(&square), ContentId::of(&photo(1)), "");
+    // The media are checked before the text of the story.
+    let ended_not_nfc = image_of(manifest_of(&ended), ContentId::of(&photo(8)), "Cafe\u{301}");
 
-    let cases: &[(&str, StoryContent, StatusCode, &str)] = &[
+    let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
+    for (label, content, status, code) in [
+        ("a manifest 300 s old", old, unprocessable, "expired"),
         (
-            "created_at = P - 300",
-            icontent(old_id, old_pid),
-            StatusCode::UNPROCESSABLE_ENTITY,
+            "a manifest that expires now",
+            ended,
+            unprocessable,
             "expired",
         ),
         (
-            "expires_at = P",
-            icontent(exp_p_id, exp_p_pid),
-            StatusCode::UNPROCESSABLE_ENTITY,
+            "the same, text not in NFC",
+            ended_not_nfc,
+            unprocessable,
             "expired",
         ),
+        ("no expiry", lasting, unprocessable, "lasting_manifest"),
         (
-            "lasting manifest",
-            icontent(lid, lpid),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "lasting_manifest",
-        ),
-        (
-            "wrong account",
-            icontent(oid, opid),
+            "another account",
+            theirs,
             StatusCode::FORBIDDEN,
             "wrong_account",
         ),
         (
-            "unknown source",
-            icontent(sqid, good_pid),
-            StatusCode::UNPROCESSABLE_ENTITY,
+            "not in the manifest",
+            elsewhere,
+            unprocessable,
             "unknown_source",
         ),
         (
-            "square original",
-            icontent(sqid, sqpid),
-            StatusCode::UNPROCESSABLE_ENTITY,
+            "a square original",
+            square,
+            unprocessable,
             "aspect_mismatch",
         ),
-        (
-            "two originals",
-            icontent(twoid, twopid),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "unused_media",
-        ),
-    ];
-    for (label, content, status, code) in cases {
-        let e = sign(&q, p, content.clone());
+        ("two originals", two, unprocessable, "unused_media"),
+    ] {
+        let reply = put(setup, &quill, &signed(&quill, at, content)).await;
+        assert_eq!(reply.assert_problem(status)["code"], code, "{label}");
+    }
+    for (label, content) in [
+        ("a manifest 299 s old", fresh),
+        ("a manifest that expires in 1 s", ending),
+    ] {
+        let reply = put(setup, &quill, &signed(&quill, at, content)).await;
         assert_eq!(
-            put(&s, &q, &e).await.assert_problem(*status)["code"],
-            *code,
-            "{label}"
+            reply.status,
+            StatusCode::CREATED,
+            "{label}: {:?}",
+            reply.body
         );
     }
-    // Exact bounds that pass.
-    assert_eq!(
-        put(&s, &q, &sign(&q, p, icontent(fresh_id, fresh_pid)))
-            .await
-            .status,
-        StatusCode::CREATED,
-        "P - 299"
-    );
-    assert_eq!(
-        put(&s, &q, &sign(&q, p, icontent(exp_p1_id, exp_p1_pid)))
-            .await
-            .status,
-        StatusCode::CREATED,
-        "exp P+1"
-    );
 
-    // Bad signature beside a missing manifest -> bad_signature.
-    let mut bad = sign(&q, p, icontent(ContentId::of(b"a"), ContentId::of(b"b")));
-    if let Some(b) = bad.last_mut() {
-        *b ^= 0xff;
+    // The signature is checked before the manifest is looked up.
+    let missing = image_of(ContentId::of(b"a"), ContentId::of(b"b"), "");
+    let mut forged = signed(&quill, at, missing);
+    if let Some(byte) = forged.last_mut() {
+        *byte ^= 0xff;
     }
+    let reply = put(setup, &quill, &forged).await;
     assert_eq!(
-        put(&s, &q, &bad)
-            .await
-            .assert_problem(StatusCode::FORBIDDEN)["code"],
+        reply.assert_problem(StatusCode::FORBIDDEN)["code"],
         "bad_signature"
     );
 
-    // Expired manifest before not_normalized.
-    let im = ImageBlock::new(exp_p_pid, AspectRatio::Portrait9x16, "caf\u{0065}\u{0301}")
-        .unwrap_or_else(|e| panic!("{e}"));
-    let e = sign(
-        &q,
-        p,
-        StoryContent::Image {
-            manifest: exp_p_id,
-            image: im,
-        },
-    );
+    // A deleted story lets its manifest go, and a retry names the deletion,
+    // not the missing manifest.
+    let story = signed(&quill, at, good.clone());
+    assert_eq!(put(setup, &quill, &story).await.status, StatusCode::CREATED);
+    let path = format!("/stories/{}", id(&story));
+    let deleted = setup.call(&quill, "DELETE", &path).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let deleted = hub.delete_manifest(&quill, &good).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let reply = put(setup, &quill, &story).await;
     assert_eq!(
-        put(&s, &q, &e)
-            .await
-            .assert_problem(StatusCode::UNPROCESSABLE_ENTITY)["code"],
-        "expired"
-    );
-
-    // Retry after DELETE story + DELETE manifest -> story_deleted.
-    let good = sign(&q, p, icontent(good_id, good_pid));
-    assert_eq!(put(&s, &q, &good).await.status, StatusCode::CREATED);
-    let sp = format!("/stories/{}", sid(&good));
-    assert_eq!(
-        s.send(s.signed(&q, "DELETE", &sp, "")).await.status,
-        StatusCode::NO_CONTENT
-    );
-    let gmp = format!("/media/manifests/{}", good_id.to_text());
-    assert_eq!(
-        s.send(s.signed(&q, "DELETE", &gmp, "")).await.status,
-        StatusCode::NO_CONTENT
-    );
-    assert_eq!(
-        put(&s, &q, &good)
-            .await
-            .assert_problem(StatusCode::CONFLICT)["code"],
+        reply.assert_problem(StatusCode::CONFLICT)["code"],
         "story_deleted"
     );
 
-    // Live story whose manifest expired at retry time -> 200.
-    let (rid, rpid) = mfst_opts(&s, &q, &[&png(22090, 11)], ut(p), Some(ut(p + 100))).await;
-    let re = sign(&q, p, icontent(rid, rpid));
-    assert_eq!(put(&s, &q, &re).await.status, StatusCode::CREATED);
-    set(p + 200);
-    assert_eq!(
-        put(&s, &q, &re).await.status,
-        StatusCode::OK,
-        "retry after manifest expired"
-    );
+    // A manifest that expires before the story's day is over ends the
+    // story for both reads at its expiry time. A retry still gets the
+    // record.
+    follow(setup, &other, "PUT", &quill).await;
+    hub.set(at + 1);
+    let content = hub.photo_story(&quill, &[&photo(11)], Some(at + 100)).await;
+    let short = signed(&quill, at + 1, content);
+    assert_eq!(put(setup, &quill, &short).await.status, StatusCode::CREATED);
+    for (time, shown) in [(at + 99, true), (at + 100, false)] {
+        hub.set(time);
+        let served = ids(&live(setup, &quill).await);
+        assert_eq!(served.contains(&id(&short)), shown, "at + {}", time - at);
+        assert_eq!(hub.row_head(&other).await, served[0]);
+    }
+    assert_eq!(put(setup, &quill, &short).await.status, StatusCode::OK);
 }

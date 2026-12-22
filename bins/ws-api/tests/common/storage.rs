@@ -14,7 +14,7 @@ use ws_api::config::{HostedConfig, Limits, STORAGE_PATH};
 use ws_api::hosted::Hosted;
 use ws_media::GrantKey;
 use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
-use ws_protocol::{ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId};
+use ws_protocol::{ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId, UnixTime};
 
 use super::devices::{Device, Setup, hex, now};
 
@@ -41,15 +41,9 @@ impl Drop for TempDir {
     }
 }
 
-/// The app with hosted storage on, its state on a pool of its own, as
-/// `run` starts it, and with `WS_STAFF_FIRST_OWNER_KEY` set to `owner`,
-/// if given.
-pub async fn start_hosted(
-    pool: &PgPool,
-    owner: Option<&ws_crypto::VerifyingKey>,
-) -> (Setup, Hosted, TempDir) {
-    let dir = TempDir::new();
-    let config = HostedConfig {
+/// The hosted provider the tests run, with its objects in `dir`.
+pub fn config(dir: &TempDir) -> HostedConfig {
+    HostedConfig {
         dir: dir.0.clone(),
         provider_id: ProviderId::from_bytes(PROVIDER),
         base_url: "https://hub.example/hosted-storage".to_owned(),
@@ -60,7 +54,18 @@ pub async fn start_hosted(
         meter_interval: std::time::Duration::from_secs(3600),
         meter_lock_timeout: ws_api::config::DEFAULT_METER_LOCK_TIMEOUT,
         meter_read_timeout: ws_storage::DEFAULT_METER_READ_TIMEOUT,
-    };
+    }
+}
+
+/// The app with hosted storage on, its state on a pool of its own, as
+/// `run` starts it, and with `WS_STAFF_FIRST_OWNER_KEY` set to `owner`,
+/// if given.
+pub async fn start_hosted(
+    pool: &PgPool,
+    owner: Option<&ws_crypto::VerifyingKey>,
+) -> (Setup, Hosted, TempDir) {
+    let dir = TempDir::new();
+    let config = config(&dir);
     let provider_pool = PgPoolOptions::new()
         .max_connections(2)
         .connect_with((*pool.connect_options()).clone())
@@ -104,6 +109,14 @@ pub async fn upload_and_register(
     grant: &str,
     bytes: &[u8],
 ) -> String {
+    upload(setup, grant, bytes).await;
+    register(setup, device, &[bytes], now(), None)
+        .await
+        .to_text()
+}
+
+/// Uploads `bytes` under `grant`.
+pub async fn upload(setup: &Setup, grant: &str, bytes: &[u8]) {
     let envelope = URL_SAFE_NO_PAD
         .decode(grant)
         .unwrap_or_else(|err| panic!("{err}"));
@@ -118,22 +131,38 @@ pub async fn upload_and_register(
         .unwrap_or_else(|err| panic!("{err}"));
     let reply = setup.send(upload).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
-    let entry = ObjectEntry::new(
-        ContentId::of(bytes),
-        u64::try_from(bytes.len()).unwrap_or(0),
-        MediaType::Png,
-        ObjectRole::Original,
-        vec![ProviderId::from_bytes(PROVIDER)],
-    )
-    .unwrap_or_else(|err| panic!("{err}"));
-    let manifest = Manifest::new(device.account, now(), vec![entry])
+}
+
+/// Registers a manifest of `device`'s account, made at `created_at`, that
+/// lists `originals` and expires at `expiry`, if given.
+pub async fn register(
+    setup: &Setup,
+    device: &Device,
+    originals: &[&[u8]],
+    created_at: UnixTime,
+    expiry: Option<UnixTime>,
+) -> ContentId {
+    let entries = originals.iter().map(|bytes| {
+        ObjectEntry::new(
+            ContentId::of(bytes),
+            u64::try_from(bytes.len()).unwrap_or(0),
+            MediaType::Png,
+            ObjectRole::Original,
+            vec![ProviderId::from_bytes(PROVIDER)],
+        )
+        .unwrap_or_else(|err| panic!("{err}"))
+    });
+    let manifest = Manifest::new(device.account, created_at, entries.collect())
+        .and_then(|manifest| match expiry {
+            Some(at) => manifest.with_expiry(at),
+            None => Ok(manifest),
+        })
         .and_then(|manifest| manifest.sign(&device.key))
         .unwrap_or_else(|err| panic!("{err}"));
-    let id = ContentId::of(manifest.as_bytes()).to_text();
+    let id = ContentId::of(manifest.as_bytes());
     let body = json!({ "manifest": URL_SAFE_NO_PAD.encode(manifest.as_bytes()) }).to_string();
-    let reply = setup
-        .send(setup.signed(device, "PUT", &format!("/media/manifests/{id}"), &body))
-        .await;
+    let path = format!("/media/manifests/{}", id.to_text());
+    let reply = setup.send(setup.signed(device, "PUT", &path, &body)).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
     id
 }

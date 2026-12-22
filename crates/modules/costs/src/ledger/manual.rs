@@ -19,12 +19,7 @@
 //! and `category`, and any other member is refused. The crate README
 //! lists the categories and the rules.
 
-use serde::Deserialize;
-
-use super::{
-    Category, CostSource, Currency, Entry, EntryId, Month, Note, Refusal, Source, SourceFuture,
-    Sourced, parse_amount,
-};
+use super::{CostSource, Entry, MAX_REFUSALS, NewEntry, Refusal, Source, SourceFuture, Sourced};
 
 /// The largest file, in bytes: 4 MiB. A line is about 150 bytes, so this
 /// holds years of a hub's invoices; anything larger is a wrong file.
@@ -37,10 +32,6 @@ pub(crate) const MAX_LINES: usize = 10_000;
 /// a file. JSON does not allow it, so the file is refused with a message
 /// that names it, not with a parse error at line 1.
 const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
-
-/// The most refusals one take-in lists. The rest of the file is still
-/// checked, but an operator who sees 50 needs to look at the file anyway.
-const MAX_REFUSALS: usize = 50;
 
 /// A file of manual entries, read into memory.
 #[derive(Debug, Clone)]
@@ -117,60 +108,20 @@ impl CostSource for ManualFile {
     }
 }
 
-/// One line as JSON, before its values are checked.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Line {
-    id: String,
-    month: Option<String>,
-    category: Option<String>,
-    amount: String,
-    currency: String,
-    corrects: Option<String>,
-    note: Option<String>,
-}
-
 fn entry(line: &[u8]) -> Result<Entry, String> {
-    let line: Line = serde_json::from_slice(line).map_err(|err| {
+    let line: NewEntry = serde_json::from_slice(line).map_err(|err| {
         format!(
             "it is not an entry: {err}. Write one JSON object per line with id, month, \
              category, amount and currency, and an optional note"
         )
     })?;
-    let id = EntryId::parse(&line.id).ok_or(
-        "id is 1 to 64 letters, digits, dots, underscores, colons or hyphens, with no spaces",
-    )?;
-    let currency = Currency::parse(&line.currency).ok_or_else(|| {
-        let known: Vec<&str> = Currency::ALL.iter().map(|c| c.code()).collect();
-        format!("currency is one of {}", known.join(", "))
-    })?;
-    let amount = parse_amount(&line.amount, currency.digits())?;
-    let note = Note::parse(line.note.as_deref().unwrap_or_default())
-        .ok_or("note is at most 500 characters, without line breaks or other control characters")?;
-    match (line.corrects, line.month, line.category) {
-        (Some(corrects), None, None) => {
-            let corrects = EntryId::parse(&corrects).ok_or("corrects names an entry by its id")?;
-            Ok(Entry::correction(id, currency, corrects, amount, note)?)
-        }
-        (Some(_), _, _) => Err("a correction takes the month and category of the entry it \
-                                corrects: leave out month and category"
-            .to_owned()),
-        (None, Some(month), Some(category)) => {
-            let month = Month::parse(&month).ok_or("month is written YYYY-MM, such as 2026-11")?;
-            let category = Category::parse(&category).ok_or_else(|| {
-                let known: Vec<&str> = Category::ALL.iter().map(|c| c.as_str()).collect();
-                format!("category is one of {}", known.join(", "))
-            })?;
-            Ok(Entry::cost(id, currency, month, category, amount, note)?)
-        }
-        (None, _, _) => Err("a cost names its month and category".to_owned()),
-    }
+    line.check().map_err(|broken| broken.reason)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ledger::Change;
+    use crate::ledger::{Category, Change};
 
     fn parse(text: &str) -> Result<Vec<Sourced>, Vec<Refusal>> {
         ManualFile::new(text.as_bytes().to_vec()).parse()

@@ -101,6 +101,21 @@ impl From<sqlx::Error> for Failure {
     }
 }
 
+/// For the callers outside a route, who refuse nothing: whatever did not
+/// come from the database is a fault of the module.
+impl From<Failure> for sqlx::Error {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Database(err) => err,
+            Failure::Internal(what) | Failure::Refused { detail: what, .. } => {
+                Self::Protocol(what.to_owned())
+            }
+            Failure::RefusedEntry { detail, .. } => Self::Protocol(detail),
+            Failure::Problem(_) => Self::Protocol("a problem".to_owned()),
+        }
+    }
+}
+
 impl From<Problem> for Failure {
     fn from(problem: Problem) -> Self {
         Self::Problem(problem)

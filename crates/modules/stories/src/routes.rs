@@ -16,18 +16,20 @@ use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AnsweredStanding, AppState, FollowGraph, HubDirectory, HubRecordSigner,
-    KeyDirectory, LimitClass, ManifestRecords, Problem, SignedRequest, limited,
+    AccountStanding, AppState, FollowGraph, HubDirectory, HubRecordSigner, KeyDirectory,
+    LimitClass, ManifestRecords, ObjectHints, Problem, SignedRequest, limited,
 };
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::story::SignedStory;
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
+use crate::bodies::{
+    DisplayHints, FollowedStories, FollowedStory, NewStory, StoryDirectory, StoryOrder, StoryPage,
+    StoryPublished, StoryView,
+};
 use crate::error::{Code, Failure};
 use crate::store::{self, Outcome, Served};
 
@@ -64,129 +66,6 @@ async fn no_store(mut response: Response) -> Response {
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
-}
-
-/// A story to publish.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct NewStory {
-    /// The story envelope the creator's device key signed, structure type
-    /// 34 of docs/protocol/stories.md, in base64url without padding.
-    pub story: String,
-}
-
-/// A published story's id and its publication record.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct StoryPublished {
-    /// The story id, the content id of the envelope: 66 lowercase hex
-    /// digits.
-    pub story_id: String,
-    /// The publication record the hub media key signed, structure type 33,
-    /// in base64url without padding. It states when the hub received and
-    /// published the story; the story ends 86400 seconds after the
-    /// publication time. A retry of the same story gets the same record.
-    pub publication: String,
-}
-
-/// One live story as a viewer verifies it, exactly as the hub stores it.
-/// For an image story the answer includes the manifest envelope, the
-/// display hints of the original and the delisted objects, as the reads
-/// of posts do for a post with images.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct StoryView {
-    /// The story id, 66 lowercase hex digits.
-    pub story_id: String,
-    /// The story envelope, in base64url without padding.
-    pub story: String,
-    /// The publication record, in base64url without padding.
-    pub publication: String,
-    /// The media manifest envelope the story names, in base64url without
-    /// padding, or null for a text story.
-    pub manifest: Option<String>,
-    /// The display hints of the original, as for posts (section 10.4 of
-    /// docs/protocol/posts.md). Empty for a text story.
-    pub display_hints: Vec<DisplayHints>,
-    /// The content ids, 66 lowercase hex digits each, of the manifest's
-    /// objects the hub delisted. Empty for a text story.
-    pub delisted: Vec<String>,
-}
-
-/// The hub's display hints for one image (section 10.4 of
-/// docs/protocol/posts.md). Hub data: the creator did not sign them.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct DisplayHints {
-    /// The content id of the original, 66 lowercase hex digits.
-    pub original: String,
-    /// Width in pixels as the image is shown, after its EXIF orientation.
-    #[schema(minimum = 1)]
-    pub width: u32,
-    /// Height in pixels as the image is shown, after its EXIF orientation.
-    #[schema(minimum = 1)]
-    pub height: u32,
-    /// The blurhash of the image.
-    pub blurhash: String,
-    /// The dominant colour, `#rrggbb` in lowercase hex.
-    pub dominant_colour: String,
-    /// The mean relative luminance in thousandths: 0 is black, 1000 white.
-    #[schema(minimum = 0, maximum = 1000)]
-    pub luminance: u16,
-}
-
-/// The key directory's answers a viewer needs to verify the stories of an
-/// answer (section 9 of docs/protocol/stories.md), each once.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
-pub struct StoryDirectory {
-    /// A key standing envelope (structure type 49 of
-    /// docs/protocol/directory.md), signed by the hub directory key, for
-    /// each device key that signed one of the stories or one of their
-    /// manifests, in base64url without padding.
-    pub key_standings: Vec<String>,
-    /// The hub key certificate envelopes (structure type 48) of each hub
-    /// media key that signed one of the records and of the hub directory
-    /// key, in base64url without padding.
-    pub hub_key_certificates: Vec<String>,
-}
-
-/// How the stories of an answer, or the accounts by their newest story,
-/// are sorted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum StoryOrder {
-    /// Newest first by the hub's publication time, and among stories of
-    /// the same second by story id, highest first. A list of accounts
-    /// sorts each account by its newest live story. Nothing else counts.
-    NewestFirst,
-}
-
-/// An account's live stories.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct StoryPage {
-    /// The live stories, in the order of `rule`, at most 50.
-    pub stories: Vec<StoryView>,
-    /// The directory answers for every story of the answer.
-    pub directory: StoryDirectory,
-    /// How the list is sorted.
-    pub rule: StoryOrder,
-}
-
-/// A followed account with a live story.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct FollowedStory {
-    /// The account, 32 lowercase hex digits.
-    pub account: String,
-    /// The story id of the account's newest live story, 66 lowercase hex
-    /// digits, for the app to tell whether the person has opened it.
-    pub newest_story_id: String,
-}
-
-/// The accounts the caller follows that have a live story.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct FollowedStories {
-    /// The accounts, in the order of `rule` by their newest live story, at
-    /// most 500.
-    pub accounts: Vec<FollowedStory>,
-    /// How the list is sorted.
-    pub rule: StoryOrder,
 }
 
 fn malformed(detail: &'static str) -> Failure {
@@ -282,7 +161,8 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
 /// expiry time, must be as fresh as the story, and its original must
 /// match 9:16 with no other original in the manifest. Then the hub signs
 /// the publication record with P and stores it with the story. The story
-/// is served until P plus 86400 seconds.
+/// is served until P plus 86400 seconds, an image story no longer than
+/// until its manifest expires.
 ///
 /// A retry of a live story gets the record of its first publication, a
 /// retry of an ended one `expired`. A deleted story id is never published
@@ -489,36 +369,25 @@ async fn directory_answers(
     if stories.is_empty() {
         return Ok(Some(StoryDirectory::default()));
     }
-    let mut signers: Vec<KeyId> = stories.iter().map(|s| s.signer_key_id).collect();
-    // Include the manifest's signing key so a viewer can verify it.
-    signers.extend(
-        stories
-            .iter()
-            .filter_map(|s| s.manifest.as_ref().map(|m| m.signer_key_id)),
-    );
+    // Each signature a viewer checks: its key, its account and when the
+    // hub received what it signs.
+    let mut signatures: Vec<(KeyId, AccountId, UnixTime)> = Vec::new();
+    for Served { story, .. } in stories {
+        signatures.push((story.signer_key_id, story.account, story.published_at));
+        if let Some(manifest) = &story.manifest {
+            signatures.push((manifest.signer_key_id, story.account, manifest.received_at));
+        }
+    }
+    let mut signers: Vec<KeyId> = signatures.iter().map(|(key, ..)| *key).collect();
     signers.sort_unstable();
     signers.dedup();
     let mut media: Vec<KeyId> = stories.iter().map(|s| s.media_key_id).collect();
     media.sort_unstable();
     media.dedup();
     let answers = hub(state)?.answers(state, &signers, &media).await?;
-    let key_of = |key_id: KeyId, account: &AccountId, at: UnixTime| {
-        answers
-            .standings
-            .iter()
-            .find(|standing: &&AnsweredStanding| standing.key_id == key_id)
-            .map(|standing| (&standing.account, standing.revoked_at))
-            .is_some_and(|(key_account, revoked_at)| {
-                key_account == account && revoked_at.is_none_or(|r| r > at)
-            })
-    };
-    for story in stories {
-        if !key_of(story.signer_key_id, &story.account, story.published_at) {
-            return Ok(None);
-        }
-        if let Some(ref manifest) = story.manifest
-            && !key_of(manifest.signer_key_id, &story.account, manifest.received_at)
-        {
+    for (key, account, at) in &signatures {
+        let standing = answers.standings.iter().find(|s| s.key_id == *key);
+        if !store::may_serve(standing.map(|s| (&s.account, s.revoked_at)), account, *at) {
             return Ok(None);
         }
     }
@@ -606,28 +475,29 @@ async fn account_stories(
     Err(Failure::Busy)
 }
 
-fn story_view(story: &Served) -> StoryView {
+fn story_view(served: &Served) -> StoryView {
     StoryView {
-        story_id: story.story_id.to_text(),
-        story: b64(&story.envelope),
-        publication: b64(&story.record),
-        manifest: story.manifest.as_ref().map(|m| b64(&m.envelope)),
-        display_hints: story
+        story_id: served.story.story_id.to_text(),
+        story: b64(&served.envelope),
+        publication: b64(&served.record),
+        manifest: served.story.manifest.as_ref().map(|m| b64(&m.envelope)),
+        display_hints: served
             .hints
             .iter()
-            .map(|(content_id, hints)| DisplayHints {
-                original: content_id.to_text(),
-                width: hints.width,
-                height: hints.height,
-                blurhash: hints.blurhash.clone(),
-                dominant_colour: format!(
-                    "#{:02x}{:02x}{:02x}",
-                    hints.dominant_colour[0], hints.dominant_colour[1], hints.dominant_colour[2]
-                ),
-                luminance: hints.luminance,
-            })
+            .map(
+                |ObjectHints {
+                     content_id, hints, ..
+                 }| DisplayHints {
+                    original: content_id.to_text(),
+                    width: hints.width,
+                    height: hints.height,
+                    blurhash: hints.blurhash.clone(),
+                    dominant_colour: format!("#{}", hex(&hints.dominant_colour)),
+                    luminance: hints.luminance,
+                },
+            )
             .collect(),
-        delisted: story.delisted.iter().map(|id| id.to_text()).collect(),
+        delisted: served.delisted.iter().map(|id| id.to_text()).collect(),
     }
 }
 
