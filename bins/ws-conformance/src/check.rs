@@ -1,13 +1,9 @@
 //! The checks and their runner.
 
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_protocol::http::{
-    LeaseBatch, LeaseBatchAnswer, LeaseResult, ProviderDescription, encode_grant_header,
-};
-use ws_protocol::{
-    AccountId, ContentId, GrantId, KeyId, Lease, MediaType, ObjectState, ProviderId, UnixTime,
-    UploadGrant, UploadGrantFields,
-};
+use ws_fetch::{Trial, lease_result};
+use ws_protocol::http::{LeaseResult, ProviderDescription};
+use ws_protocol::{AccountId, ContentId, ObjectState, ProviderId, UnixTime};
 
 use crate::client::{Client, Response};
 use crate::expect::{self, Checked, differs};
@@ -47,9 +43,6 @@ pub(crate) struct Suite<'a> {
 
 /// The account of every grant and lease.
 const ACCOUNT: AccountId = AccountId::from_bytes([1; 16]);
-
-/// How long a grant is valid, in seconds: longer than a run takes.
-const GRANT_LIFE: u64 = 900;
 
 /// An error that says nothing about the provider, such as one of signing.
 fn text(error: impl std::fmt::Display) -> String {
@@ -362,28 +355,32 @@ struct Refused<'a> {
 }
 
 impl Suite<'_> {
-    fn grant(&self, upload: &Refused<'_>) -> Result<String, String> {
-        let issued_at = UnixTime::from_secs(self.now.as_secs().saturating_sub(upload.age));
-        let grant = UploadGrant::new(UploadGrantFields {
-            id: GrantId::from_bytes(ws_crypto::random_bytes().map_err(text)?),
+    fn trial(&self) -> Trial<'_> {
+        Trial {
+            grant_key: self.grant_key,
+            provider: self.provider,
             account: ACCOUNT,
-            device_key: KeyId::from_bytes([2; 32]),
-            provider: upload.provider,
-            object: ContentId::of(upload.granted),
-            size: u64::try_from(upload.granted.len()).map_err(text)?,
-            media_type: MediaType::Jpeg,
-            issued_at,
-            expires_at: issued_at.saturating_add(GRANT_LIFE),
-        })
-        .map_err(text)?;
-        let grant = if upload.wrong_signer {
-            let stranger = SigningKey::generate(SignatureAlgorithm::MlDsa65).map_err(text)?;
-            grant.sign(&stranger)
-        } else {
-            grant.sign(self.grant_key)
+            now: self.now,
         }
-        .map_err(text)?;
-        encode_grant_header(grant.as_bytes()).map_err(text)
+    }
+
+    fn grant(&self, upload: &Refused<'_>) -> Result<String, String> {
+        let trial = Trial {
+            provider: upload.provider,
+            now: UnixTime::from_secs(self.now.as_secs().saturating_sub(upload.age)),
+            ..self.trial()
+        };
+        if upload.wrong_signer {
+            let stranger = SigningKey::generate(SignatureAlgorithm::MlDsa65).map_err(text)?;
+            Trial {
+                grant_key: &stranger,
+                ..trial
+            }
+            .grant(upload.granted)
+        } else {
+            trial.grant(upload.granted)
+        }
+        .map_err(text)
     }
 
     async fn send(&self, grant: String, bytes: &[u8]) -> Result<Response, String> {
@@ -398,13 +395,7 @@ impl Suite<'_> {
 
     /// An upload the provider takes.
     async fn upload(&self, bytes: &[u8]) -> Checked {
-        let grant = self.grant(&Refused {
-            granted: bytes,
-            wrong_signer: false,
-            provider: self.provider,
-            age: 0,
-            sent: bytes,
-        })?;
+        let grant = self.trial().grant(bytes).map_err(text)?;
         let r = self.send(grant, bytes).await?;
         expect::status(&r, 204)?;
         expect::upload_cors(&r)
@@ -412,36 +403,22 @@ impl Suite<'_> {
 
     /// A batch of one lease on `object`, acknowledged with `expected`.
     async fn lease(&self, object: ContentId, expected: ObjectState) -> Checked {
-        let lease = Lease::new(
-            ACCOUNT,
-            self.provider,
-            ContentId::of(b"conformance-manifest"),
-            self.now,
-            self.now.saturating_add(3600),
-            vec![object],
-        )
-        .and_then(|lease| lease.sign(self.grant_key))
-        .map_err(text)?;
-        let batch = LeaseBatch::new(vec![lease.as_bytes().to_vec()]).map_err(text)?;
+        let batch = self.trial().lease(object).map_err(text)?;
         let headers = [("Content-Type", "application/vnd.whitespace.lease-batch")];
         let body = batch.to_bytes().map_err(text)?;
         let r = self.client.post("/v1/leases", body, &headers).await?;
         expect::status(&r, 200)?;
         expect::media_type(&r, "application/vnd.whitespace.lease-batch-answer")?;
-        let answer = LeaseBatchAnswer::from_bytes(&r.body).map_err(text)?;
-        // One result per lease, each for the lease at its position.
-        answer.check_answers(&batch).map_err(text)?;
-        match answer.results() {
-            [LeaseResult::Acknowledged(ack)] if ack.states() == [expected] => Ok(()),
-            [LeaseResult::Acknowledged(ack)] => Err(differs(
+        match lease_result(&r.body, &batch).map_err(text)? {
+            LeaseResult::Acknowledged(ack) if ack.states() == [expected] => Ok(()),
+            LeaseResult::Acknowledged(ack) => Err(differs(
                 format!("{expected:?}"),
                 format!("{:?}", ack.states()),
             )),
-            [LeaseResult::Refused(code)] => Err(differs(
+            LeaseResult::Refused(code) => Err(differs(
                 format!("{expected:?}"),
                 format!("refused: {}", code.as_str()),
             )),
-            results => Err(differs("1 result", results.len())),
         }
     }
 }

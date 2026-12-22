@@ -1,0 +1,28 @@
+// What a role may do, as the projects module states it ("Roles" and
+// "Archiving" in crates/modules/projects/README.md). It decides only what
+// the app offers: the hub checks each request again and has the last word.
+
+import type { Offers, RoleWords } from "../members/roles";
+import { type ProjectEntry, ROLES, type Role } from "./api";
+
+export const ROLE_WORDS: RoleWords<Role> = {
+  name: (role, intl) => intl.formatMessage({ id: `projects.role.${role}` }),
+  means: (role, intl) => intl.formatMessage({ id: `projects.roleMeans.${role}` }),
+};
+
+/** The roles a person may invite with. Nobody is invited as the owner, or to an archived project. */
+export function invites({ role, archived }: ProjectEntry): readonly Role[] {
+  return archived || role === "contributor" ? [] : ["contributor", "admin"];
+}
+
+/**
+ * What a person may do to a member with the role `member`. Nobody changes
+ * or removes the owner, who alone may give that role away. An admin may
+ * lower their own role, and leaves instead of removing themselves.
+ */
+export function offers(own: ProjectEntry, member: Role, self: boolean): Offers<Role> {
+  if (invites(own).length === 0 || member === "owner") return { roles: [], remove: false };
+  if (self) return { roles: ["contributor"], remove: false };
+  const given = own.role === "owner" ? ROLES : invites(own);
+  return { roles: given.filter((role) => role !== member), remove: true };
+}

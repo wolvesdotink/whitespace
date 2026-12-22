@@ -28,6 +28,7 @@
 //! | `DELETE /media/manifests/{manifest_id}` | yes | Deletes a manifest of the caller |
 //! | `PUT /media/scans/{media_type}/{content_id}` | yes | Reports an uploaded video or file of sound to be scanned |
 //! | `GET /media/scans/{media_type}/{content_id}` | yes | Reads where that scan stands |
+//! | `GET /storage/v1/providers/{provider_id}/delistings` | no | A signed page of a storage provider's delist list |
 //!
 //! The hub authorizes `GET /media/manifests/{manifest_id}` only for the
 //! creating account. An observer who can read the application messages
@@ -39,7 +40,8 @@
 //!
 //! # Hosted storage off
 //!
-//! Without a [`HostedMedia`] in the app state, all routes answer
+//! Without a [`HostedMedia`] in the app state, which holds the hub grant
+//! key too, every route answers
 //! `hosted_storage_off` (503) for otherwise valid requests, and the renewal
 //! renews nothing. The background task periodically removes grants that
 //! have expired by the hub clock plus the allowed skew, including while
@@ -253,14 +255,23 @@ impl Module for Media {
             ),
             Migration::new(
                 8,
+                "the delist list of each provider",
+                include_str!("../migrations/0008_delist_feeds.sql"),
+            ),
+            Migration::new(
+                9,
                 "scans of videos",
-                include_str!("../migrations/0008_video_scans.sql"),
+                include_str!("../migrations/0009_video_scans.sql"),
             ),
         ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
         routes::router(self.env.clone())
+    }
+
+    fn fixed_routes(&self) -> OpenApiRouter<AppState> {
+        routes::delist_router()
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {

@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
 import { type NotificationEntry, readNotificationsPage } from "../notifications/notifications";
 import { NewNotifications } from "../notifications/seen";
 import type { OrganisationEntry } from "../organisations/api";
+import type { ProjectEntry } from "../projects/api";
 import { type ReportEntry, readReportsPage } from "../reports/reports";
 import type { AccountApi, Outcome, Post, PostsPage, PublicProfile } from "../session/controller";
 import { readStatementsPage, type StatementEntry } from "../statements/read";
@@ -58,7 +59,7 @@ export type AccountStores = {
   readonly storyRow: StoryRowStore;
   /** The stories this account opened on this device, which draw the row's ring. */
   readonly opened: OpenedStories;
-  /** The statements of reasons about this account's posts and comments, each with its post or comment. */
+  /** The statements of reasons about this account's content, each with the content it is about, if the hub still serves it. */
   readonly statements: PagedList<StatementEntry>;
   /** The account's reports with the decision of each. */
   readonly reports: PagedList<ReportEntry>;
@@ -69,6 +70,8 @@ export type AccountStores = {
    * Leaving one, or lowering the own role, changes it without a read.
    */
   readonly organisations: PagedList<OrganisationEntry>;
+  /** The same for projects, and whether each is archived. */
+  readonly projects: PagedList<ProjectEntry>;
   /** Whether the hub holds a notification newer than the highest this device showed. */
   readonly newNotifications: NewNotifications;
 };
@@ -164,7 +167,8 @@ export function storesFor(api: AccountApi): AccountStores {
     notifications: new PagedList((cursor) =>
       readNotificationsPage(api, cursor, (id) => newNotifications.shown(id)),
     ),
-    organisations: new PagedList((cursor) => api.readOrganisations(cursor)),
+    organisations: new PagedList((cursor) => api.organisations.list(cursor)),
+    projects: new PagedList((cursor) => api.projects.list(cursor)),
     newNotifications,
   };
   stores.set(api, made);

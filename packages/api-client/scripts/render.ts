@@ -7,7 +7,7 @@
 
 import { readFileSync } from "node:fs";
 import openapiTS, { astToString } from "openapi-typescript";
-import { type JsonObject, operationTable } from "./operations.ts";
+import { forApps, type JsonObject, operationTable } from "./operations.ts";
 
 export const specUrl = new URL("../../../api/openapi.json", import.meta.url);
 const opsSpecUrl = new URL("../../../api/ops.openapi.json", import.meta.url);
@@ -37,7 +37,7 @@ function renderTable(spec: JsonObject, name = "operationTable"): string {
 
 /** The spec at `url` and the types openapi-typescript renders from it. */
 async function read(url: URL): Promise<{ spec: JsonObject; types: string }> {
-  const spec = JSON.parse(readFileSync(url, "utf8")) as JsonObject;
+  const spec = forApps(JSON.parse(readFileSync(url, "utf8")) as JsonObject);
   return { spec, types: astToString(await openapiTS(spec as never)) };
 }
 

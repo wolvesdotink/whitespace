@@ -13,43 +13,55 @@ import { nameOf } from "../people/PeopleList";
 import { handleOf } from "../people/resolvePage";
 import { checkHandle } from "../profile/rules";
 import type { AccountApi, Outcome } from "../session/controller";
+import type { PageKind } from "../session/problems";
 import { type Byline, storesFor } from "../state/accountStores";
 import type { PagedList } from "../state/pagedList";
-import type { Organisation, Role, SentInvitation } from "./api";
-import { roleName, upTo } from "./roles";
+import type { PagesApi, SentInvitation } from "./api";
+import type { RoleWords } from "./roles";
 import { Section } from "./Section";
 import { type Change, HANDLE_REFUSALS, useRefusedField } from "./useChange";
 
 /** An invited account, or a member under its account id, with what names it. */
-export type Named = SentInvitation & { readonly byline: Byline };
+export type Named<R extends string> = SentInvitation<R> & { readonly byline: Byline };
 
-const WORDS = {
+/** What a list of invitations says, sent or received. */
+export const INVITATION_WORDS = {
   loading: "organisations.loadingInvitations",
   empty: "organisations.noInvitations",
   more: "organisations.moreInvitations",
   loadingMore: "organisations.loadingInvitations",
 } as const;
 
-/** What an admin or owner sees of the open invitations: the way to send one, and to withdraw each. */
-export function InvitationsPart({
+/** What who may invite sees of the open invitations: the way to send one, and to withdraw each. */
+export function InvitationsPart<R extends string>({
   api,
-  organisation,
+  requests,
+  kind,
+  id,
+  offered,
+  words,
   invitations,
   change,
   byline,
 }: {
   api: AccountApi;
-  organisation: Organisation;
-  invitations: PagedList<Named>;
+  requests: PagesApi<R, unknown, unknown>;
+  kind: PageKind;
+  /** What the invitations are to. */
+  id: string;
+  /** The roles the person may invite with, lowest first. */
+  offered: readonly R[];
+  words: RoleWords<R>;
+  invitations: PagedList<Named<R>>;
   change: Change;
-  byline: (named: Named) => TimelineByline;
+  byline: (named: Named<R>) => TimelineByline;
 }) {
   const intl = useIntl();
   const { announcer } = storesFor(api);
   const start = useRef<FocusTarget>(null);
   // The form takes the place of its button, as a question does.
   const { confirming: inviting, ask, cancel, trigger } = useConfirmation();
-  const invite = (typed: string, role: Role) =>
+  const invite = (typed: string, role: R) =>
     change.run(
       async (): Promise<Outcome<string>> => {
         const handle = handleOf(typed);
@@ -60,9 +72,9 @@ export function InvitationsPart({
         if (!found.ok) return found;
         const profile = found.value;
         if (profile === null) {
-          return { ok: false, problem: { kind: "organisation", code: "unknown_handle" } };
+          return { ok: false, problem: { kind, code: "unknown_handle" } };
         }
-        const sent = await api.invite(organisation.id, profile.account, role);
+        const sent = await requests.invite(id, profile.account, role);
         return sent.ok ? { ok: true, value: nameOf({ kind: "profile", profile }, intl) } : sent;
       },
       (name) => {
@@ -71,9 +83,9 @@ export function InvitationsPart({
         announcer.say("organisation.invited", { name: isolate(name) });
       },
     );
-  const withdraw = (invitation: Named, name: string) =>
+  const withdraw = (invitation: Named<R>, name: string) =>
     change.run(
-      () => api.endInvitation(organisation.id, invitation.id),
+      () => requests.endInvitation(id, invitation.id),
       () => {
         invitations.filter((item) => item.id !== invitation.id);
         focus(start.current);
@@ -84,7 +96,8 @@ export function InvitationsPart({
     <Section title={intl.formatMessage({ id: "organisations.invitations" })} start={start}>
       {inviting ? (
         <InviteForm
-          own={organisation.role}
+          offered={offered}
+          words={words}
           change={change}
           send={(handle, role) => void invite(handle, role)}
           cancel={() => {
@@ -102,7 +115,7 @@ export function InvitationsPart({
           />
         </View>
       )}
-      <PagedEntries list={invitations} words={WORDS} testID="sent-invitations">
+      <PagedEntries list={invitations} words={INVITATION_WORDS} testID="sent-invitations">
         {(invitation) => {
           const line = byline(invitation);
           return (
@@ -111,7 +124,7 @@ export function InvitationsPart({
               <Text>
                 {intl.formatMessage(
                   { id: "organisations.invitedAs" },
-                  { role: roleName(invitation.role, intl) },
+                  { role: words.name(invitation.role, intl) },
                 )}
               </Text>
               <View style={{ flexDirection: "row" }}>
@@ -133,28 +146,29 @@ export function InvitationsPart({
   );
 }
 
-function InviteForm({
-  own,
+function InviteForm<R extends string>({
+  offered,
+  words,
   change,
   send,
   cancel,
 }: {
-  /** The person's own role: the highest they may offer. */
-  own: Role;
+  offered: readonly R[];
+  words: RoleWords<R>;
   change: Change;
-  send: (handle: string, role: Role) => void;
+  send: (handle: string, role: R) => void;
   cancel: () => void;
 }) {
   const intl = useIntl();
   const theme = useTheme();
   const [handle, setHandle] = useState("");
-  const [chosen, setChosen] = useState<Role>("member");
+  const [chosen, setChosen] = useState(offered[0]);
   const { ref, ...field } = useRefusedField(change, HANDLE_REFUSALS);
   useEffect(() => focus(ref.current), [ref]);
-  const offered = upTo(own);
-  // The own role can shrink while the form is open.
-  const role = offered.includes(chosen) ? chosen : own;
+  // What the own role may offer can shrink while the form is open.
+  const role = offered.find((option) => option === chosen) ?? offered.at(-1);
   const { busy } = change;
+  if (role === undefined) return null;
   return (
     <Panel gap="lg" testID="invite-form">
       <TextField
@@ -174,14 +188,14 @@ function InviteForm({
       <Choices
         testID="invite-role"
         question={intl.formatMessage({ id: "organisation.inviteRole" })}
-        description={[intl.formatMessage({ id: `organisations.roleMeans.${role}` })]}
+        description={[words.means(role, intl)]}
       >
         {offered.map((option) => (
           <PillButton
             key={option}
             variant={option === role ? "primary" : "outline"}
             active={option === role}
-            label={roleName(option, intl)}
+            label={words.name(option, intl)}
             onPress={() => setChosen(option)}
             disabled={busy}
           />

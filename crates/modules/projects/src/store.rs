@@ -369,9 +369,15 @@ pub(crate) async fn get(
         .ok_or_else(not_a_member)
 }
 
-/// One membership of an account: the project's id and name, the role and
-/// when the account joined.
-pub(crate) type Membership = ([u8; 16], String, i16, OffsetDateTime);
+/// One membership of an account: the project's id and name, the role, when
+/// the account joined and when the project was archived.
+pub(crate) type Membership = (
+    [u8; 16],
+    String,
+    i16,
+    OffsetDateTime,
+    Option<OffsetDateTime>,
+);
 
 /// The projects the caller is a member of, newest membership first.
 pub(crate) async fn list(
@@ -383,7 +389,7 @@ pub(crate) async fn list(
 ) -> Result<Page<Membership>, Failure> {
     let mut tx = begin_read_as::<Code>(pool, standing, caller).await?;
     let rows: Vec<Membership> = sqlx::query_as(
-        "SELECT p.id, p.name, m.role, m.joined_at
+        "SELECT p.id, p.name, m.role, m.joined_at, p.archived_at
          FROM projects.members m
          JOIN projects.projects p ON p.id = m.project
          WHERE m.member = $1 AND m.member_kind = 0
@@ -402,7 +408,7 @@ pub(crate) async fn list(
         rows,
         limit,
         CURSOR_MINE,
-        |&(project, _, _, at)| (at, project),
+        |&(project, _, _, at, _)| (at, project),
     ))
 }
 

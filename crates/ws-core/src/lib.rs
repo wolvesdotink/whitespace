@@ -31,7 +31,8 @@
 //!   how the media module gets its derivation records signed.
 //! - [`erase_account`] and [`AccountDeleted`]: account deletion through
 //!   the outbox. Every module removes its data about a deleted account in
-//!   a handler. [`PostDeleted`] tells the modules that keep records about
+//!   a handler. [`DeviceRevoked`] tells the messaging module that a device
+//!   key was revoked. [`PostDeleted`] tells the modules that keep records about
 //!   a post that its account deleted it, [`PostRemoved`] tells the
 //!   media module that a moderator withheld a post, [`CommentRemoved`]
 //!   tells the notifications module that a moderator withheld a comment,
@@ -153,6 +154,7 @@ mod record_signer;
 mod records;
 mod request;
 mod review;
+mod revocation;
 mod staff;
 mod task;
 pub mod text;
@@ -197,6 +199,7 @@ pub use records::{
 };
 pub use request::{PathId, PathIds, created, no_query, path_id, path_ids};
 pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};
+pub use revocation::DeviceRevoked;
 pub use staff::{
     Permission, Requirement, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
     StaffLogFuture, StaffRequest, StaffRequestVerifier, StaffResource, StaffVerifyFuture, require,

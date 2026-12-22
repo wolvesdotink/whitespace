@@ -286,6 +286,30 @@ export const operationTable = {
       }
     }
   },
+  "/messaging/groups": {
+    "post": {
+      "signed": true,
+      "success": {
+        "201": "json"
+      }
+    }
+  },
+  "/messaging/groups/{group}/commits": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/messaging/groups/{group}/leave": {
+    "post": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/messaging/key-packages": {
     "get": {
       "signed": true,
@@ -307,6 +331,30 @@ export const operationTable = {
     }
   },
   "/messaging/key-packages/{account}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/messaging/queue": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/messaging/queue/{number}": {
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/messaging/queue/{number}/tree": {
     "get": {
       "signed": true,
       "success": {
@@ -506,6 +554,14 @@ export const operationTable = {
     },
     "delete": {
       "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/payments/webhook": {
+    "post": {
+      "signed": false,
       "success": {
         "204": "none"
       }

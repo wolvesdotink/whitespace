@@ -4307,6 +4307,7 @@ dependencies = [
  "ws-identity",
  "ws-imaging",
  "ws-media",
+ "ws-messaging",
  "ws-moderation",
  "ws-posts",
  "ws-profiles",
@@ -4380,6 +4381,7 @@ dependencies = [
  "sqlx",
  "tokio",
  "ws-crypto",
+ "ws-fetch",
  "ws-protocol",
  "ws-storage",
  "ws-storage-http",
@@ -4480,9 +4482,11 @@ dependencies = [
  "rcgen",
  "rustls",
  "rustls-native-certs",
+ "serde_json",
  "thiserror",
  "tokio",
  "tokio-rustls",
+ "ws-crypto",
  "ws-protocol",
 ]
 
@@ -4581,6 +4585,7 @@ dependencies = [
  "axum",
  "base64",
  "openmls",
+ "openmls_traits",
  "serde",
  "serde_json",
  "sqlx",
@@ -4722,10 +4727,16 @@ dependencies = [
 name = "ws-payments"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "serde",
+ "serde_json",
  "sqlx",
  "thiserror",
  "tokio",
+ "tower",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
  "uuid",
  "ws-core",
  "ws-protocol",

@@ -6,8 +6,10 @@
 
 import * as core from "@whitespace/crypto";
 import { loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
+import { readReportsPage } from "../reports/reports";
 import { type AccountApi, OWN_COMMENTS_PAGES, type SessionState } from "../session/controller";
 import { storesFor } from "../state/accountStores";
+import { readStatementsPage } from "../statements/read";
 import { type FakeHub, fakeHub } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
 import {
@@ -493,6 +495,13 @@ describe("searchProfiles", () => {
       problem: { kind: "unexpected" },
     });
   });
+});
+
+it("reads the reports and the statements of a hub from before reports of stories", async () => {
+  const { api } = await signedIn();
+  for (const read of [readReportsPage, readStatementsPage]) {
+    expect(await read(api, null)).toEqual({ ok: true, value: { items: [], nextCursor: null } });
+  }
 });
 
 describe("a malformed answer", () => {

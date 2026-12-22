@@ -176,9 +176,12 @@ async function axNodes(page: Page): Promise<AxNode[]> {
  * - focus shows at every stop: a drawn outline or a box shadow that the
  *   element does not have unfocused.
  *
+ * `limit` only ends a walk that never comes back. Explore holds the posts of
+ * every spec that ran before, so it is far above the stops of any screen.
+ *
  * Returns the labels of the stops in order.
  */
-export async function walkScreen(page: Page, screen: string, limit = 60): Promise<string[]> {
+export async function walkScreen(page: Page, screen: string, limit = 300): Promise<string[]> {
   const controls = (await axNodes(page)).filter((node) => node.control);
   const key = (node: AxNode) => (node.role === "tab" ? "tablist" : String(node.id));
   const expected = new Map(controls.map((node) => [key(node), node.label]));
