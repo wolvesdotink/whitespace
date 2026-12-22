@@ -724,6 +724,7 @@ fn change_cases() -> Vec<(&'static str, &'static str, Vec<u8>)> {
         ("first", "From root to second-root. device goes on, other-device ended, new-device is not listed.", first),
         ("first-again", "As first, signed a second later.", again),
         ("first-of-other-root", "From other-root to second-root, made without the key root.", one("other-root", "hub-root", CHANGED)),
+        ("by-a-device-key", "One byte of payload, signed by device with ML-DSA-65.", envelope(StructureType::RootKeyChange, vec![1], "device")),
         ("first-at-other-hub", "As first, for the hub with the root key other-hub-root.", one("root", "other-hub-root", CHANGED)),
     ];
     cases
@@ -814,6 +815,8 @@ fn chain_cases() -> Vec<Case> {
          "third-root", ("third-root", &[]), &["first"], None),
         ("chain-old-statement", "A statement and a change from before the last change the verifier took.", "second-root", ("third-root", both), &["first"], Some(Expired)),
         ("chain-over-limit", "33 changes.", "second-root", ("root", &[]), &["first"; 33], Some(OverLimit)),
+        ("chain-wrong-algorithm", "A change with a broken payload under an ML-DSA-65 signature: the algorithm comes first.",
+         "second-root", ("root", &[]), &["by-a-device-key"], Some(UnsupportedAlgorithm)),
         ("chain-other-hub", "A change for another hub.", "second-root", ("root", &[]), &["first-at-other-hub"], Some(WrongAudience)),
         ("chain-without-its-start", "The first change served names one before it.", "third-root", ("second-root", &[]), &["second"], Some(BrokenChain)),
         ("chain-wrong-previous", "The second change names another first change, of the same keys.", "third-root", ("root", &[]), &["first-again", "second"], Some(BrokenChain)),

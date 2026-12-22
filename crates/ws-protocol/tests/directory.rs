@@ -809,12 +809,13 @@ fn root_key_pin_on_first_use_then_refuse_a_change() {
 /// It ends nothing else, and the state is the same after a restart.
 #[test]
 fn a_followed_change_checks_the_evidence_again() {
-    // The hub signed two revocations for new-device. The one that a change
-    // can end is the proof, because the other answer is longer.
+    // The hub signed two revocations for new-device. The answer with the
+    // sign-out is older and longer, so it is no candidate for R and has not
+    // the smallest bytes. It is the proof, because no change can end it.
     let padding = [1, 3].map(|kind| Extension::new(kind, &[0; 1024]).unwrap());
     let signed_out = KeyStanding::new(
         account(),
-        t(NOW - 50),
+        t(NOW - 70),
         t(CERTIFIED_AT),
         device_certificate("new-device"),
         Some((t(R), sign_out("new-device"))),

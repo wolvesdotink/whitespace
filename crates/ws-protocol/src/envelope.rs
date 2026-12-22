@@ -480,8 +480,8 @@ pub(crate) fn open_parsed<T: Structure + Codec, E: From<Error>>(
     parse(signed.payload()?)
 }
 
-/// Checks the structure type of `signed` and parses its payload without
-/// checking the signature. Only for stored evidence whose meaning rests on
+/// Checks the structure type and the algorithm of `signed`, as [`open`] does
+/// first, and parses its payload without checking the signature. Only for stored evidence whose meaning rests on
 /// other signatures inside the payload, which the caller verifies: the
 /// device certificate and revocation inside a key standing answer that a
 /// verifier kept as proof of a revocation. The old root key of a root key
@@ -491,6 +491,9 @@ pub(crate) fn open_parsed<T: Structure + Codec, E: From<Error>>(
 pub(crate) fn read_unverified<T: Structure + Codec>(signed: &Signed<T>) -> Result<T, Error> {
     if signed.structure_type_code() != T::STRUCTURE_TYPE.code() {
         return Err(Error::WrongStructureType);
+    }
+    if signed.signature.algorithm() != T::STRUCTURE_TYPE.signature_algorithm() {
+        return Err(Error::UnsupportedAlgorithm);
     }
     T::read_payload(signed.payload()?)
 }

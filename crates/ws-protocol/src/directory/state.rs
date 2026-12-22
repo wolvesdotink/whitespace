@@ -115,8 +115,8 @@ use crate::{
     AccountId, ContentId, Error, KeyId, UnixTime,
     comment::PublishedComment,
     directory::{
-        HubKeyring, RootKeyPins, SignedKeyStanding, SignedRootKeyStatement, VerifiedKeyStanding,
-        VerifiedRootKeyStatement,
+        HubKeyring, Revocation, RootKeyPins, SignedKeyStanding, SignedRootKeyStatement,
+        VerifiedKeyStanding, VerifiedRootKeyStatement,
         answers::{best_standings, media_keys},
         fresh_until,
         standing::check_embedded,
@@ -282,8 +282,8 @@ impl<'a> EvidenceRecord<'a> {
 #[derive(Debug, Clone)]
 struct Revoked {
     /// Of the answers whose embedded envelopes proved the revocation, the
-    /// one with the smallest envelope bytes. Its hub signature and age do
-    /// not matter for the fact.
+    /// first by [`proof_order`]. Its hub signature and age do not matter for
+    /// the fact.
     proof: SignedKeyStanding,
     /// Answers with a revocation that passed section 11.3 when the state
     /// took them, or failed only because the validity of their signer's
@@ -310,6 +310,15 @@ impl Dropped {
             until: self.until.max(other.until),
         }
     }
+}
+
+/// Which of several proofs of one revocation the state keeps: the smallest.
+/// One with a device revocation comes last, because a root key change can end
+/// what it proves; then the envelope bytes decide.
+fn proof_order(answer: &SignedKeyStanding) -> (bool, &[u8]) {
+    let by_root_key = envelope::read_unverified(answer)
+        .is_ok_and(|s| matches!(s.revocation(), Some((_, Revocation::Device(_)))));
+    (by_root_key, answer.as_bytes())
 }
 
 /// The R of an answer with a revocation; the largest time for one without,
@@ -361,31 +370,24 @@ impl Revoked {
         }
     }
 
-    /// Keeps `answer` as the proof if its envelope bytes are smaller than
-    /// those of the proof held. Every answer offered proves the same
-    /// revocation, so this changes no outcome; it makes the proof the
-    /// same whatever order the answers came in.
+    /// Keeps `answer` as the proof if it comes before the one held by
+    /// [`proof_order`], so the proof is the same whatever order the answers
+    /// came in.
     fn offer_proof(&mut self, answer: &SignedKeyStanding) {
-        if answer.as_bytes() < self.proof.as_bytes() {
+        if proof_order(answer) < proof_order(&self.proof) {
             self.proof = answer.clone();
         }
     }
 
-    /// Checks the evidence again after the account's pin changed (step 7 of
-    /// section 8.6), and drops what fails. Returns whether an answer still
-    /// proves the revocation.
+    /// Drops what no longer counts after the account's pin changed (step 7
+    /// of section 8.6). Returns whether the proof still holds. If it fails,
+    /// so does every other answer: a sign-out or a root key change would be
+    /// the proof, and a change ends every device revocation for the key.
     fn recheck(&mut self, keyring: &HubKeyring, pins: &RootKeyPins, now: UnixTime) -> bool {
         self.prune(keyring, pins, now);
-        let proof = envelope::read_unverified(&self.proof);
-        if proof.is_ok_and(|standing| check_embedded(&standing, pins, now).is_ok()) {
-            return true;
-        }
-        let candidates = self.candidates.iter().map(VerifiedKeyStanding::signed);
-        let Some(next) = candidates.min_by_key(|c| c.as_bytes()) else {
-            return false;
-        };
-        self.proof = next.clone();
-        true
+        envelope::read_unverified(&self.proof)
+            .and_then(|standing| check_embedded(&standing, pins, now))
+            .is_ok()
     }
 
     /// Drops what can never count again at `now` or later: gone
@@ -590,8 +592,8 @@ impl DirectoryState {
 
     /// Pins the root key that `statement` names for `account`, or follows
     /// `changes` to it, against the state's keyring at `now`. See
-    /// [`RootKeyPins::pin`]. Then checks the revocation evidence for the
-    /// account against the pin and drops what fails. Store the pin and the
+    /// [`RootKeyPins::pin`]. If that changed the pin, checks the revocation
+    /// evidence for the account against it and drops what fails. Store the pin and the
     /// evidence in one write before using the new root key.
     ///
     /// # Errors
@@ -612,8 +614,15 @@ impl DirectoryState {
             revocations,
             ..
         } = self;
+        // A pin only ever gains changes, so their number tells whether it
+        // is another one.
+        let known = |pins: &RootKeyPins| pins.chain(account).map(|c| c.changes().len());
+        let before = known(pins);
         let verified = pins.pin(account, statement, changes, keyring, now)?;
-        revocations.retain(|(of, _), revoked| of != account || revoked.recheck(keyring, pins, now));
+        if known(pins) != before {
+            revocations
+                .retain(|(of, _), revoked| of != account || revoked.recheck(keyring, pins, now));
+        }
         Ok(verified)
     }
 
@@ -673,9 +682,8 @@ impl DirectoryState {
 
     /// The revocation evidence to store durably, as records: for each
     /// account and device key the state knows as revoked, one record for
-    /// the answer it keeps as proof of the revocation, which is the one
-    /// with the smallest envelope bytes, and one record for each other
-    /// answer it keeps as a candidate for R.
+    /// the answer it keeps as proof of the revocation (section 10.4), and
+    /// one record for each other answer it keeps as a candidate for R.
     ///
     /// A record is local storage, not a protocol structure:
     ///
