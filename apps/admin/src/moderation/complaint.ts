@@ -32,8 +32,8 @@ export type ComplaintField = Field | "reasons";
 
 /**
  * What `reversed` does on a complaint, read from the case, by the same
- * rules for a post, a comment and a story: `lift` serves the removed content again
- * (the author's or the writer's complaint); `remove` removes it, with the
+ * rules for every kind: `lift` serves the removed content again
+ * (the complaint of its author, its writer or the profile's owner); `remove` removes it, with the
  * members of a removal (a reporter's complaint against no action that no
  * complaint reversed yet); `repeat` removes nothing more, since an earlier
  * complaint reversed the same decision and removed the content;

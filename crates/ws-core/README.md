@@ -33,7 +33,7 @@ Three traits for money, from steps 1 to 3 of `docs/decisions/0006-money.md`. The
 
 ### PaymentProvider
 
-What the hub asks of the payment provider: connected accounts with their onboarding link, Checkout sessions, charges, transfers and their reversals, refunds, disputes, payouts, balances, and the verification of webhooks. Reversals and refunds are always of the whole amount.
+What the hub asks of the payment provider: connected accounts with their onboarding link, how to find one again whose answer got lost, Checkout sessions, charges, transfers and their reversals, refunds, disputes, payouts, balances, and the verification of webhooks. Reversals and refunds are always of the whole amount.
 
 Provider object ids are newtypes per kind (`ChargeId`, `TransferId`, ...), so a charge id cannot be passed where a transfer id belongs. A `ProviderError` tells a caller what it must tell apart: `Transient` (the call may have taken effect), `Refused` (it did not), `IdempotencyConflict` (the key was used for another call) and `NotFound`. Its strings are for the hub's logs only and are never shown to a person.
 

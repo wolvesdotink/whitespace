@@ -131,6 +131,11 @@ pub enum Error {
     #[error("hash mismatch")]
     HashMismatch,
 
+    /// A message whose franking commitment does not open (section 12.2 of
+    /// `docs/protocol/messaging.md`).
+    #[error("commitment mismatch")]
+    CommitmentMismatch,
+
     /// An identity structure, a signed request or a post names another
     /// account than the one the verifier expects, or a post's manifest
     /// names another account than the post.
@@ -210,6 +215,7 @@ impl Error {
             Self::CursorMismatch => "cursor_mismatch",
             Self::SizeMismatch => "size_mismatch",
             Self::HashMismatch => "hash_mismatch",
+            Self::CommitmentMismatch => "commitment_mismatch",
             Self::WrongAccount => "wrong_account",
             Self::RevocationMismatch => "revocation_mismatch",
             Self::RootKeyChanged => "root_key_changed",
@@ -253,6 +259,7 @@ mod tests {
             Error::CursorMismatch,
             Error::SizeMismatch,
             Error::HashMismatch,
+            Error::CommitmentMismatch,
             Error::WrongAccount,
             Error::RevocationMismatch,
             Error::RootKeyChanged,

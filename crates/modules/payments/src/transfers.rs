@@ -45,7 +45,7 @@ const DAY: i64 = 24 * 60 * 60;
 const POLL_INTERVAL: Duration = Duration::from_secs(10);
 
 /// Waits for the provider. No answer in time is an unknown outcome.
-async fn ask<T>(call: ProviderFuture<'_, T>) -> Result<T, ProviderError> {
+pub(crate) async fn ask<T>(call: ProviderFuture<'_, T>) -> Result<T, ProviderError> {
     let late = |_| ProviderError::Transient("no answer in time".to_owned());
     let answer = tokio::time::timeout(CALL_TIMEOUT, call).await;
     answer.map_err(late).flatten()

@@ -244,6 +244,15 @@ async fn fill(setup: &Setup) -> Filled {
     .execute(setup.state.pool())
     .await
     .unwrap_or_else(|err| panic!("{err}"));
+    // It set up to receive money. This hub has no payment provider.
+    sqlx::query(
+        "INSERT INTO payments.payees (account, stated_at, words, country, connected_account) \
+         VALUES ($1, 0, 1, 'DE', 'acct_1')",
+    )
+    .bind(&gone.account.as_bytes()[..])
+    .execute(setup.state.pool())
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
     // The directory signs and stores answers about the account: its root
     // key statement and the key standing of each of its device keys.
     for what in ["root-key", "key-standings"] {
@@ -869,7 +878,8 @@ async fn the_export_bundles_every_module(pool: PgPool) {
             "notifications",
             "organisations",
             "projects",
-            "messaging"
+            "messaging",
+            "payments"
         ])
     );
     let end = &lines[lines.len() - 1];
@@ -905,6 +915,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         ("stories", "deleted_story"),
         ("moderation", "report"),
         ("notifications", "notification"),
+        ("payments", "recipient"),
         ("messaging", "group"),
     ]
     .into_iter()
@@ -949,6 +960,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
             "moderation",
             "notifications",
             "messaging",
+            "payments",
         ]
         .iter()
         .position(|s| *s == section)
