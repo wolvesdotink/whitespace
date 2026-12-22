@@ -92,7 +92,7 @@ From the decision's commit on, a withheld post answers as a deleted one on every
 
 A removal of content that was gone before the decision stands as the decision of the case, made on what the moderator saw, and says `withheld: false`: nothing is withheld or listed, the author gets no event and no statement, and the staff log gets `case_decide` alone. The content of a deleted account that its module has not erased yet is still there, and the decision withholds it, delists its media if it says so, and tells its author nothing.
 
-An upheld appeal publishes the comment as a pass of the review does. When the comment, its post or an account is gone, or comments are closed for the post, it is refused with 409 `cannot_publish`, the case stays open, and the moderator rejects the appeal.
+An upheld appeal publishes the comment as a pass of the review does. When the comment, its post or an account is gone, a block stands between the writer and the post's author, or comments are closed for the post, it is refused with 409 `cannot_publish`, the case stays open, and the moderator rejects the appeal. The refusal does not name a block, because only the account that made a block may know of it; a detail that names it would show a moderator who blocked whom.
 
 What a withheld post's neighbours do:
 

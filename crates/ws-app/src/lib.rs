@@ -69,7 +69,9 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
 /// the modules' tasks with: the pool and the identity module's account
 /// standing, which a handler that writes data about an account locks first
 /// (see `ws_core::erase_account`), and for the review of comments the
-/// identity module's hub clock and the posts module's published posts,
+/// identity module's hub clock, the social module's block check, which the
+/// comments module's handler of a block asks too, and the posts module's
+/// published posts,
 /// and for the delisting of a removed post's media the posts module's
 /// answer which manifest a post names, and for the removal of ended stories
 /// the moderation module's answer which of them a case needs.
@@ -84,6 +86,7 @@ pub fn handler_state(pool: PgPool) -> AppState {
     AppState::new(pool)
         .with_account_standing(ws_identity::IdentityDirectory::new())
         .with_key_directory(ws_identity::IdentityDirectory::new())
+        .with_block_check(ws_social::SocialBlockCheck::new())
         .with_published_posts(ws_posts::PostsRecords)
         .with_manifest_users(ws_posts::PostsManifests)
         .with_story_cases(ws_moderation::Cases)
