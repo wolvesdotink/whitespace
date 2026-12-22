@@ -203,22 +203,24 @@ fn a_crash_loses_no_message_and_shows_none_twice() {
 
 #[test]
 fn a_failure_of_the_store_is_not_blamed_on_the_entry() {
-    let mut world = World::pair();
-    let sent = world.send(0, 1).expect("encrypt");
-    let disk = world.0[1].disk.clone();
-    let names: Vec<_> = disk.0.borrow().keys().copied().collect();
-    let mut errors = Vec::new();
-    for name in names {
-        let record = disk.0.borrow()[&name].clone();
-        errors.extend(world.run(1, |messenger, basis| {
-            disk.0.borrow_mut().insert(name, vec![0; 64]);
-            messenger.process(2, &world.1, &sent, basis).err()
-        }));
-        disk.0.borrow_mut().insert(name, record);
+    let mut world = World::new([1, 2]);
+    let welcome = world.start(&[world.package(1, false, NOW)]);
+    let (disk, joined) = (world.0[1].disk.clone(), Outcome::Joined(account(1)));
+    let records = disk.0.borrow().clone();
+    let right = [Ok(true), Err(MessengerError::State(StateError::Refused))];
+    let mut failures = 0;
+    for name in records.keys() {
+        world.run(1, |messenger, basis| {
+            disk.0.borrow_mut().insert(*name, vec![0; 64]);
+            let read = messenger.process(1, &world.1, &welcome, basis);
+            let read = read.map(|read| *read.outcome() == joined);
+            failures += usize::from(read.is_err());
+            assert!(right.contains(&read));
+        });
+        disk.0.borrow_mut().clone_from(&records);
     }
-    let failure = MessengerError::State(StateError::Refused);
-    assert!(errors.len() > 5 && errors.iter().all(|error| *error == failure));
-    assert_eq!(world.get(1, &sent), hello(1));
+    assert!(failures > 0);
+    assert_eq!(world.get(1, &welcome), joined);
 }
 
 #[test]
@@ -313,8 +315,7 @@ fn nothing_is_encrypted_for_a_device_the_directory_revoked() {
     let mut world = World::pair();
     world.0[1].listed = Some(KeyStatus::RevokedAt(NOW));
     let revoked = Error::CertificateInvalid(1, Invalid::WrongSigner);
-    let error = world.send(0, 1).err();
-    assert_eq!(error, Some(MessengerError::Group(revoked)));
+    assert_eq!(world.send(0, 1).err(), Some(MessengerError::Group(revoked)));
 }
 
 #[test]
