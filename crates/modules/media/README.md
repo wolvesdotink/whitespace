@@ -6,7 +6,7 @@ The crate docs (`cargo doc -p ws-media --open`) hold the full rules, and the sto
 
 ## Routes
 
-Every answer carries `Cache-Control: no-store`, so a deleted manifest stops being served at once.
+Every answer carries `Cache-Control: no-store`, so a deleted manifest stops being served at once and a storage provider never polls an old page.
 
 | Route | Signed | Does | Answers |
 |---|---|---|---|
@@ -14,6 +14,7 @@ Every answer carries `Cache-Control: no-store`, so a deleted manifest stops bein
 | `PUT /media/manifests/{manifest_id}` | yes | Registers a manifest of the caller | 201 accepted, 200 accepted before, 400, 401, 403, 409, 410, 413, 422, 503 |
 | `GET /media/manifests/{manifest_id}` | yes | A manifest of the caller, its receipt and its objects | 200, 400, 401, 404, 413, 503 |
 | `DELETE /media/manifests/{manifest_id}` | yes | Deletes a manifest of the caller | 204, 400, 401, 404, 409, 410, 413, 503 |
+| `GET /storage/v1/providers/{provider_id}/delistings` | no | A page of a storage provider's delist list, signed by the hub grant key (see "The list of each provider") | 200, 400, 404, 503 |
 
 The hub authorizes `GET` and `DELETE` only for the creating account. Any other account gets the same 404 as for a manifest id the hub never accepted, from the same lookup, and an unsigned request gets 401. DELETE checks ownership before acquiring the manifest's advisory lock. A foreign or unknown manifest ID returns `manifest_not_found` without acquiring that lock.
 
@@ -25,7 +26,7 @@ Bodies. Envelopes are base64url without padding, content ids and manifest ids 66
 - `PUT /media/manifests/{manifest_id}` takes `{"manifest": "<envelope>"}` and answers `{"manifest_id", "received_at", "expires_at"}`, with `expires_at` null for a manifest that does not expire. A 201 also has `Location: /media/manifests/{manifest_id}`.
 - `GET /media/manifests/{manifest_id}`: `{"manifest_id", "account", "manifest", "received_at", "expires_at", "objects": [{"content_id", "size", "media_type", "role", "locations": [{"provider_id", "base_url"}], "lost", "unconfirmed", "delisted"}]}`, and `derivations` for a manifest the hub derived objects for (see "Derived objects"). `lost` means the latest recorded acknowledgement reported the object absent. When the latest acknowledgement reports it present, the hub uses the greatest acknowledged retention deadline recorded for the manifest. The object is `unconfirmed` and has no location once the hub clock reaches that deadline. A lost object has no location either, and neither has a `delisted` one, which the hub delisted (see "Delisting"). The JSON receipt is for creator workflow. A viewer must obtain a hub-signed or directory-signed receipt before checking the signer's standing.
 
-Rate limit classes of `ws-api`: `POST /media/grants` is `media_grant`, limited per client and per account: the limit of 64 unexpired grants per account, each at least 900 seconds long, bounds the grants issued, and the account budget also bounds the requests the module refuses. `PUT` and `DELETE /media/manifests/{manifest_id}` are `media_manifest` and `GET` is `account_read`, limited per client and per account. The routes of the hosted provider under `/hosted-storage` are outside the layer and keep the provider's own limits. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: `POST /media/grants` is `media_grant`, limited per client and per account: the limit of 64 unexpired grants per account, each at least 900 seconds long, bounds the grants issued, and the account budget also bounds the requests the module refuses. `PUT` and `DELETE /media/manifests/{manifest_id}` are `media_manifest` and `GET` is `account_read`, limited per client and per account. The delist list is `key_directory`, limited per client: like the directory, it serves signed answers to anyone. The routes of the hosted provider under `/hosted-storage` are outside the layer and keep the provider's own limits. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 ## Refusals
 
@@ -35,14 +36,14 @@ Every refusal is an RFC 9457 problem with a stable `code`. Missing-object, size-
 |---|---|
 | 400 | `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`, `unknown_media_type`, `manifest_id_mismatch` |
 | 403 | `wrong_signer`, `bad_signature`, `wrong_account`, and `delisted` for a grant of a content id the hub delisted |
-| 404 | `manifest_not_found` |
+| 404 | `manifest_not_found`, and `not_found` for a delist list the hub does not keep or a cursor the list does not have |
 | 409 | `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_in_use`. `manifest_in_use` answers the deletion of a manifest that a post names which the hub published and the account has not deleted. `storage_full` answers a grant whose object would pass the account's byte limit (an object a live hold of the account already charges adds nothing), and a registration whose lease the provider refused for that limit |
 | 410 | `account_deleted`: the caller's account was deleted while the request ran. A request signed after the deletion fails earlier, at the signature check, because the account's device keys are gone |
 | 422 | `not_yet_valid`, `expired`, `unsupported_location`, `size_mismatch`, `hash_mismatch`, `media_type_not_supported`, and the refusals of the scan: `image_type_mismatch`, `image_over_limit`, `image_truncated`, `image_trailing_data`, `image_malformed`, `image_unsupported_orientation`, `image_location_metadata`, `image_personal_metadata` (see "Scanning") |
 | 429 | `rate_limited`: the account is at its concurrent-upload limit or its unexpired-grant limit. The response includes `Retry-After`. |
 | 503 | `hosted_storage_off`, `unavailable` with `Retry-After: 5` |
 
-The codes of section 18 of the storage protocol keep their names, `delisted` among them, and so do `rate_limited` of the binding and `wrong_account` of the post protocol. `manifest_id_mismatch`, `unsupported_location`, `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_in_use`, `manifest_not_found`, `account_deleted`, `hosted_storage_off`, `media_type_not_supported` and the `image_` codes are the module's own.
+The codes of section 18 of the storage protocol keep their names, `delisted` among them, and so do `rate_limited` and `not_found` of the binding and `wrong_account` of the post protocol. `manifest_id_mismatch`, `unsupported_location`, `objects_missing`, `storage_full`, `manifest_deleted`, `manifest_in_use`, `manifest_not_found`, `account_deleted`, `hosted_storage_off`, `media_type_not_supported` and the `image_` codes are the module's own.
 
 ## Registering a manifest
 
@@ -103,7 +104,7 @@ Decisions:
 
 ## Account deletion
 
-The module handles `identity.account_deleted`. Its handler removes every row that names the account: the account's manifests in `media.manifests`, each with its `media.manifest_objects` and `media.leases` rows, and its grants in `media.grants`. `media.scanned_objects` and `media.derived_objects` name no account and stay, because other manifests may name the same bytes. The events the module published name the account, and the outbox removes them when the erasure finishes.
+The module handles `identity.account_deleted`. Its handler removes every row that names the account: the account's manifests in `media.manifests`, each with its `media.manifest_objects` and `media.leases` rows, and its grants in `media.grants`. `media.scanned_objects`, `media.derived_objects` and `media.provider_objects` name no account and stay, because other manifests may name the same bytes; "The list of each provider" says more about the last. The events the module published name the account, and the outbox removes them when the erasure finishes.
 
 Before it removes the grant rows, the handler ends the account at the hosted provider (`ws_storage::end_account`, rule 6 in the docs of `ws_storage::state::postgres`):
 
@@ -122,7 +123,7 @@ The hub runs only its own provider. A provider the hub does not run learns nothi
 
 ## Delisting
 
-The module keeps the hub's delist list of section 16 of the storage protocol, `media.delisted`: the content ids the hub delisted and, for each, whether the hub told its hosted provider yet (`provider_told`), nothing else, no account, manifest or case. That column is the one record of "listed, and the provider not told". An entry stays, since version 1 has no relisting. For each entry the hub issues no grant (403 `delisted`), and every answer that serves a manifest names the delisted objects of it: `delisted` on each object of `GET /media/manifests/{manifest_id}`, which then names no location, and the posts module's `delisted` on each post, which it reads through `ManifestRecords::delisted` of ws-core. A delisted object's display hints are no longer served either. No route lists the entries otherwise.
+The module keeps the hub's delist list of section 16 of the storage protocol, `media.delisted`: the content ids the hub delisted and, for each, whether the hub told its hosted provider yet (`provider_told`), nothing else, no account, manifest or case. That column is the one record of "listed, and the provider not told". An entry stays, since version 1 has no relisting. For each entry the hub issues no grant (403 `delisted`), and every answer that serves a manifest names the delisted objects of it: `delisted` on each object of `GET /media/manifests/{manifest_id}`, which then names no location, and the posts module's `delisted` on each post, which it reads through `ManifestRecords::delisted` of ws-core. A delisted object's display hints are no longer served either. The one route that lists entries is the feed of a storage provider, see "The list of each provider".
 
 Today one thing delists: a moderator's removal of a post or a story as illegal with `delist_media` (see the moderation module's README). The decision calls `MediaDelisting::delist_media` on its own transaction; `Delister` asks the posts and stories modules through `ManifestUsers::content_manifest` which manifest the post or the story names and puts every object of that manifest on the list, untold, in the order of the content ids. So the list holds them from the decision's commit on, and a grant and every manifest read see them at once; a decision that does not commit lists nothing. The handlers `media.delist_removed_media` of `moderation.post_removed` and `media.delist_removed_story_media` of `moderation.story_removed` do nothing for a removal without `delist_media`. Otherwise it delists every untold entry at the hosted provider with `ws_storage::delist_content` and then marks it told: the atomic step of section 16 on the provider's rows, which detaches the object's bytes, lists them for deletion and puts the content id on the provider's own delist list. From that commit on the provider serves no new download of the object, refuses every upload of it and reports it absent to every lease, whatever its leases, and its sweep deletes the bytes. Every manifest that lists the bytes loses them, of any account: a renewal finds them absent and marks them lost, and the creator cannot upload them again. A download that started before the commit stops at its next chunk, when it asks the state store again: at most the chunk it is reading, 256 KiB, and what the transport has buffered still go out. The handler runs in the worker and cannot end the provider's open downloads at once, as `Provider::delist` in the provider's own process does.
 
@@ -133,6 +134,21 @@ It converges. A post without media names no manifest and lists nothing. A second
 Delisting an original reaches every object the hub ever derived from it: what any manifest names, what a newer derivation replaced and leases still keep, and what no derivation names yet. `media.derived_objects` holds each such object with its original, written before the upload and never deleted. It names no account and no manifest. Every read and grant counts an object as delisted when its content id or its original is on the list, so the answers are right from the decision on, and the hub derives nothing more from that original. The handler and each renewal pass put the objects on the list before they tell the provider, which until then serves them to anyone who knows the content id. An object whose record commits while the handler runs waits for the next pass, up to ten minutes, and no manifest names it. Rejected: finding the objects by the manifests that name them, which misses what a newer derivation replaced; and a lock for each original that a derivation and a decision both take, which would make a moderator's decision wait for a lease at the provider.
 
 The hub's list and the provider's list are two pieces of state with two owners, as the protocol has them: the hub decides, a provider records what it was told. Rejected: reading the provider's list for grants and reads, which would make every post read depend on the provider's rows, and leave a hub without provider state with no list at all.
+
+### The list of each provider
+
+A provider the hub does not run polls `GET /storage/v1/providers/{provider_id}/delistings` (section 7.1 of the HTTP binding, section 16.2 of the storage protocol). The hub keeps for it, for good:
+
+- `media.delist_feeds`: a row for each provider that has a list. The row comes before the first grant for the provider. A provider without one reads 404 `not_found`, and so does the hosted provider, which learns delistings inside the hub. Nothing adds a row yet: `POST /media/nodes` will.
+- `media.provider_objects`: every object for which the hub gave a grant for such a provider, also one it derived itself, and every object of a manifest it leased there, whether or not it granted them, since a provider can hold bytes the hub never granted. The row is written in the transaction of the grant or the registration, and gets the sequence number of its entry once the object is delisted.
+
+**No page skips an entry.** The handler of a removal gives the entries their numbers right after it listed what was derived from the media, from what is committed at that moment, in one transaction at a time per provider. Each renewal pass does the same. So a decision that began first and committed last gets the later number, and a grant that crosses a decision is on the list after the next pass, up to ten minutes later. A poll only reads, so what it costs does not grow with the lists. Rejected: a number given by the poll that first finds the entry, for which every poll, which anyone may send, would compare everything the provider holds with everything the hub delisted. Rejected: a number given in the decision's transaction, for which every decision would wait on a lock per provider, and which would miss that grant; and one list of all delistings for every provider, which would tell each provider, and anyone who asks, about content it never held.
+
+**What the feed shows, and to whom.** Anyone who knows a provider id can read, without a signature, whether the hub keeps a list for that provider, and which objects granted to it or leased there the hub delisted, uploaded or not, published or not. Provider ids are public. A page names no account, post, reason or time of a delisting, but whoever holds the content id can ask the provider for the bytes until it applies the page, or for good if it ignores it. [Section 7.4](../../../docs/protocol/storage-http.md#74-who-may-read-a-providers-list) decides this, and why version 1 does not authenticate the poll.
+
+**After a restore from a backup** the list must hold every entry and number it held before, or a provider with a later cursor reads 404, or skips an entry once other content takes the number. The hub cannot tell that a restore lost some, so restore to the last commit. A way to go on after a restore that lost commits is open work.
+
+The rows of `media.provider_objects` name no account, so an account deletion leaves them. Rejected: removing them with the account's grants, because a provider can hold the bytes until its leases end and the hub may still delist them.
 
 ### Object availability as the hub reports it
 
@@ -158,7 +174,7 @@ The envelope lists every object with its content id, size, media type and role, 
 
 ## Settings
 
-The binary reads them, see the top-level README for the whole list. Hosted storage runs when `WS_STORAGE_DIR`, `WS_STORAGE_PROVIDER_ID`, `WS_STORAGE_BASE_URL` and `WS_HUB_GRANT_KEY_SEED` are set. When no setting of this table other than `WS_HUB_GRANT_KEY_SEED` is set, hosted storage is off, and all four media routes return 503 `hosted_storage_off` for otherwise valid requests. When any setting of this table other than `WS_HUB_GRANT_KEY_SEED` is set and one of those four is missing, the hub refuses to start, names the first missing one and lists all four. `WS_HUB_GRANT_KEY_SEED` alone does not turn hosted storage on: the key directory certifies the grant key also without hosted storage.
+The binary reads them, see the top-level README for the whole list. Hosted storage runs when `WS_STORAGE_DIR`, `WS_STORAGE_PROVIDER_ID`, `WS_STORAGE_BASE_URL` and `WS_HUB_GRANT_KEY_SEED` are set. When no setting of this table other than `WS_HUB_GRANT_KEY_SEED` is set, hosted storage is off, and all four routes under `/media` and the delist list of a storage provider return 503 `hosted_storage_off` for otherwise valid requests. When any setting of this table other than `WS_HUB_GRANT_KEY_SEED` is set and one of those four is missing, the hub refuses to start, names the first missing one and lists all four. `WS_HUB_GRANT_KEY_SEED` alone does not turn hosted storage on: the key directory certifies the grant key also without hosted storage.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -302,7 +318,8 @@ The HTTP binding's section 13 says how the hosted provider counts stored bytes: 
 - Repair of lost objects by the hub. The hub has no second copy of an original, so the creator uploads a lost one again. A lost derived object comes back when the job stores it again.
 - Signing the derivations of a retired hub media key again. Until then its certificate must stay valid while the hub serves them (section 9.2).
 - Application-layer confidentiality for unpublished media. An observer who can read the application messages can learn content ids from grant requests and uploads and the signed manifest envelope from registration. A provider serves any available object to a requester who knows its content id. The gate controls what the hub serves. Confidentiality of unpublished media is outside this version's application-layer guarantees. Closing that needs encryption at the application layer, which is an owner decision.
-- Providers other than the hosted one, and the hub delist feed (binding section 7.1). An entry that lists another provider is refused with `unsupported_location`. A delisting reaches only the hosted provider: the list has no sequence numbers or per-provider lists yet.
+- Providers other than the hosted one. An entry that lists another provider is refused with `unsupported_location`, and no provider has a delist list yet.
+- A sweep of `media.provider_objects`: a row of an object that is never delisted stays after the provider dropped the object.
 - Delisting by anything but a moderator's decision: a media scan hit, an authority's order without a case, a hash list shared with other platforms. Relisting, which version 1 of the protocol does not have.
 - Stopping the leases of a manifest whose post a moderator withheld without delisting, so that its objects go when their lease ends. Until then such objects stay served to anyone who knows a content id while the manifest lives.
 - The job that derives objects from a video (step 10 of [decision 0004](../../../docs/decisions/0004-video-and-audio.md)), thumbnails and usage metering.
