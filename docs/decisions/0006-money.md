@@ -1,6 +1,6 @@
 # 0006: How money flows through the platform
 
-Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, step 10, the webhooks, and of step 11 the transfer worker. No live provider exists yet and nothing opens a payment, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
+Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, of step 9 the request that opens a payment to a person, step 10, the webhooks, of step 11 the transfer worker, and step 15 but for what the questions leave open. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
 
 ## Decision
 
@@ -328,13 +328,13 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 6 | The `PaymentCosts` implementation | Steps 3, 4 | Nothing |
 | 7 | The commission rate computed and stored in the costs module | Step 6 | Nothing |
 | 8 | The revenue, support, platform-borne costs and difference lines on the cost page | Steps 6, 7 | Nothing |
-| 9 | The support page on the web build and the signed-request flow for the phone | Steps 4, 5 | The owner's answer on the amount (section 3) |
+| 9 | The support page on the web build and the signed-request flow for the phone (built: the request that opens a payment; missing: reading its state, and every screen) | Steps 4, 5 | The owner's answer on the amount (section 3) |
 | 10 | Webhooks: signature, repeats, the charge into the ledger (built) | Step 4 | Nothing |
 | 11 | The transfer worker, with the reversals (built), and the job that pays the platform's share to its bank | Steps 4, 10 | Nothing |
 | 12 | Refunds and disputes: the staff actions, failed refunds, the rarer paths of section 2 | Steps 4, 10, 11 | Nothing |
 | 13 | Reconciliation | Steps 4, 10, 11 | Nothing |
 | 14 | Receipts, supporter and recipient lists, the terms a supporter agrees to | Steps 4, 10 | Nothing |
-| 15 | Export and deletion (built for what step 5 stores: the export of the statement, and a deletion that takes the name off and lets what was not due wait) | Steps 4, 10, 11 | Nothing |
+| 15 | Export and deletion (built for people and one-off support; what was not due at a deletion waits for the owner's question 10) | Steps 4, 10, 11 | Nothing |
 | 16 | One-off support end to end against the double, with refund and dispute | Steps 9 to 15 | Nothing |
 | 17 | The same against a Stripe test account | Step 16 | A Stripe account (owner) |
 | 18 | One-off support live | Step 17 | Lawyer Q1, Q4 to Q10; Tax Q1 to Q5; owner (store rules) |
