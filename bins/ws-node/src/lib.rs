@@ -67,7 +67,8 @@ pub enum NodeError {
 /// Recovery runs before the first request is served: a failure ends the
 /// start with an error. After recovery, the background tasks (the delist
 /// poller and the sweep) start and the node serves. On shutdown it stops
-/// accepting and waits at most [`DRAIN_TIMEOUT`] for connections in flight.
+/// accepting, closes the connections that wait for a request and gives the
+/// requests in flight at most 30 seconds.
 ///
 /// # Errors
 ///
