@@ -125,11 +125,6 @@ impl StoredTree {
             };
             nodes.push(node.unwrap_or_default());
         }
-        // The MLS form ends at the last node that is not blank. In memory the
-        // tree is full: 2^k leaves and one parent less.
-        let full = leaf_nodes.len().next_power_of_two();
-        leaf_nodes.resize_with(full, StoredNode::default);
-        parent_nodes.resize_with(full.saturating_sub(1), StoredNode::default);
         Ok(Self {
             tree: StoredNodes {
                 leaf_nodes,
