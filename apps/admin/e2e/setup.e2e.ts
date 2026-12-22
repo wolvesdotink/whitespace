@@ -9,7 +9,7 @@
 // log read, a reporter's complaint against no action reversed with a
 // removal, a reported comment removed and its writer's complaint
 // reversed, the servers read from the operations service and one rebooted
-// and its end read,
+// and its end read, a cost entered through the Costs section,
 // and a device forgotten again, leaving nothing of the case behind. Every step is walked with the keyboard and
 // checked by axe in light and dark, and at 360 wide.
 
@@ -904,6 +904,60 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
     [],
     [],
   ]);
+
+  // The first owner enters a cost through the Costs section.
+  const costsLink = page
+    .getByRole("navigation")
+    .getByRole("link", { name: en["costs.title"], exact: true });
+  await costsLink.click();
+  await expect(heading(page, en["costs.title"])).toBeVisible();
+  await expect(page.getByText(en["costs.intro"])).toBeVisible();
+  await expect(page.getByText(en["costs.public_months"])).toBeVisible();
+  const costsId = page.getByRole("textbox", { name: en["costs.field.id"] });
+  const costsMonth = page.getByRole("textbox", { name: en["costs.field.month"] });
+  const costsAmount = page.getByRole("textbox", { name: en["costs.field.amount"] });
+  const costsNote = page.getByRole("textbox", { name: en["costs.field.note"] });
+  await costsId.fill("test-2026-11-servers");
+  await costsMonth.fill("2026-11");
+  await page.getByRole("button", { name: en["costs.cat.infrastructure"] }).click();
+  await costsAmount.fill("182.40");
+  await costsNote.fill("invoice R-4711");
+  await checkStep(page, "costs form", shoot);
+  await page.getByRole("button", { name: en["costs.submit"] }).click();
+  const costsQuestion = page.getByText("Enter a cost of 182.40 EUR for 2026-11", { exact: false });
+  await expect(costsQuestion.locator("..")).toBeFocused();
+  await expect(costsQuestion).toContainText("invoice R-4711");
+  await expect(costsQuestion).toContainText(en["costs.question_once"]);
+  await checkStep(page, "costs question", shoot);
+  let releaseCosts = () => {};
+  const costsHeld = new Promise<void>((resolve) => {
+    releaseCosts = resolve;
+  });
+  await page.route("**/costs/entries", async (route) => {
+    if (route.request().method() === "POST") await costsHeld;
+    await route.continue();
+  });
+  await page.getByRole("button", { name: en["costs.confirm"] }).click();
+  await expect(page.getByRole("button", { name: en["costs.sending"] })).toBeVisible();
+  releaseCosts();
+  await expectAnnounced(page, "announcement", en["costs.added"]);
+  await page.unroute("**/costs/entries");
+  // After an addition the form is empty for the next entry and the id field has focus.
+  await expect(costsId).toHaveValue("");
+  await expect(costsAmount).toHaveValue("");
+  await expect(costsNote).toHaveValue("");
+  // Sending the same entry again answers "already there".
+  await costsId.fill("test-2026-11-servers");
+  await costsMonth.fill("2026-11");
+  await costsAmount.fill("182.40");
+  await page.getByRole("button", { name: en["costs.submit"] }).click();
+  await page.getByRole("button", { name: en["costs.confirm"] }).click();
+  await expectAnnounced(page, "announcement", en["costs.already"]);
+  // The staff log shows the entry.
+  const costsLog = await admin.owner.log();
+  if (!costsLog.ok) throw new Error(costsLog.error.message);
+  const costsEntry = costsLog.data.entries.find(({ action }) => action === "costs_enter");
+  expect(costsEntry).toBeDefined();
 
   // A key the hub no longer accepts leads back to the staff id, with the reason.
   const revoked = await admin.owner.revokeMember(staffId);
