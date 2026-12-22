@@ -4,6 +4,7 @@
 
 import type { MessageId } from "@whitespace/i18n";
 import type { IntlShape } from "react-intl";
+import { wayOut } from "../components/wayOut";
 import type { Post, PostPart } from "../session/controller";
 import { messageOf } from "../session/problems";
 import type { ListSnapshot, PagedList } from "../state/pagedList";
@@ -33,11 +34,15 @@ export function listStatus<T extends { readonly id: string }, M = undefined>(
       return {
         kind: "error",
         message: intl.formatMessage({ id }, values),
-        retry: {
-          label: intl.formatMessage({ id: "common.tryAgain" }),
-          // With posts on screen, trying again is a refresh that keeps them.
-          onPress: () => void (snapshot.items.length > 0 ? list.refresh() : list.retry()),
-        },
+        retry: wayOut(
+          first.problem,
+          {
+            label: intl.formatMessage({ id: "common.tryAgain" }),
+            // With posts on screen, trying again is a refresh that keeps them.
+            onPress: () => void (snapshot.items.length > 0 ? list.refresh() : list.retry()),
+          },
+          intl,
+        ),
       };
     }
     case "ready":
@@ -62,11 +67,15 @@ export function listMore<T extends { readonly id: string }, M = undefined>(
       return {
         kind: "error",
         message: intl.formatMessage({ id }, values),
-        retry: {
-          label: intl.formatMessage({ id: "common.tryAgain" }),
-          onPress: () => void list.loadMore(),
-          disabled: snapshot.refreshing,
-        },
+        retry: wayOut(
+          more.problem,
+          {
+            label: intl.formatMessage({ id: "common.tryAgain" }),
+            onPress: () => void list.loadMore(),
+            disabled: snapshot.refreshing,
+          },
+          intl,
+        ),
       };
     }
     case "idle":

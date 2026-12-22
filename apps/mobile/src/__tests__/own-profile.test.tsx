@@ -110,6 +110,7 @@ async function renderProfile(
       followers: () => <Text>followers screen</Text>,
       following: () => <Text>following screen</Text>,
       create: () => <Text>create screen</Text>,
+      "export-data": () => <Text>export screen</Text>,
     },
     {
       initialUrl: "/",
@@ -281,6 +282,16 @@ describe("the timeline", () => {
     await renderProfile(api);
     expect(await screen.findByText(en["timeline.emptyTitle"])).toBeOnTheScreen();
     expect(screen.getByText(en["timeline.rule.newestFirst"])).toBeOnTheScreen();
+  });
+
+  it("says of a closed account that nobody else sees its posts, and leads to the export", async () => {
+    const { api } = fakeApi({ numbers: [{ ok: false, problem: { kind: "account_closed" } }] });
+    await renderProfile(api);
+    expect(await screen.findByText(en["ownProfile.closedPosts"])).toBeOnTheScreen();
+    expect(screen.queryByText(en["timeline.emptyTitle"])).toBeNull();
+    expect(screen.queryByRole("button", { name: en["timeline.emptyAction"] })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: en["account.export"] }));
+    expect(await screen.findByText("export screen")).toBeOnTheScreen();
   });
 
   it("shows posts in the order the hub gave, with notices for posts it cannot show", async () => {

@@ -275,6 +275,17 @@ async fn deleted_among(
         .map_err(lookup_failure)
 }
 
+/// Whether nobody is shown what `account` publishes: the hub deleted it, or
+/// a moderator's decision closed it. Locks nothing.
+async fn is_hidden(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+) -> Result<bool, Failure> {
+    let hidden = standing.hidden(conn, std::slice::from_ref(account)).await;
+    Ok(!hidden.map_err(lookup_failure)?.is_empty())
+}
+
 /// Refuses a read by a deleted `caller`.
 async fn refuse_deleted_caller(
     conn: &mut PgConnection,
@@ -475,7 +486,8 @@ async fn record<E: Event>(
 /// follows of one account at once never pass it together. A follow that
 /// exists already succeeds even at the limit, and changes nothing.
 ///
-/// Refuses with `account_deleted` if either account is deleted.
+/// Refuses with `account_deleted` if either account is deleted, or if a
+/// decision closed the followee's.
 pub(crate) async fn follow(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -484,7 +496,8 @@ pub(crate) async fn follow(
     env: &Env,
 ) -> Result<Follow, Failure> {
     let mut tx = begin(pool).await?;
-    if lock_standing(&mut tx, standing, follower, followee, env).await? {
+    let gone = lock_standing(&mut tx, standing, follower, followee, env).await?;
+    if gone || is_hidden(&mut tx, standing, followee).await? {
         return Err(deleted());
     }
     let counts = lock_accounts(&mut tx, follower, followee, true, env)
@@ -844,8 +857,8 @@ pub(crate) struct LikesPage {
 /// change only while the row is held.
 ///
 /// Refuses with `post_not_found` if the hub never published the post, or
-/// deleted it, or deleted its account, and with `account_deleted` if the
-/// hub deleted the liker. Publishes nothing.
+/// deleted it, or deleted or closed its account, and with `account_deleted`
+/// if the hub deleted the liker. Publishes nothing.
 pub(crate) async fn like(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -864,7 +877,8 @@ pub(crate) async fn like(
         return Err(post_not_found());
     };
     hook!(env, PostLocked);
-    if lock_standing(&mut tx, standing, liker, &author, env).await? {
+    let gone = lock_standing(&mut tx, standing, liker, &author, env).await?;
+    if gone || is_hidden(&mut tx, standing, &author).await? {
         tx.rollback().await?;
         return Err(post_not_found());
     }

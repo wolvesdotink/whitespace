@@ -169,6 +169,15 @@ fn ok<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
     result.unwrap_or_else(|err| panic!("{err}"))
 }
 
+/// Returns once `n` transactions wait for a lock.
+async fn waiting(pool: &PgPool, n: i64) {
+    let waiting = "SELECT count(*) FROM pg_stat_activity
+                   WHERE datname = current_database() AND wait_event_type = 'Lock'";
+    while ok(sqlx::query_scalar::<_, i64>(waiting).fetch_one(pool).await) < n {
+        tokio::task::yield_now().await;
+    }
+}
+
 fn id(device: &Device) -> String {
     hex(device.account.as_bytes())
 }
@@ -288,11 +297,7 @@ async fn a_publication_under_way_fails_after_the_decision(pool: PgPool) {
     let configuration = sqlx::query("SELECT 1 FROM directory.configuration FOR UPDATE");
     ok(configuration.execute(&mut *held).await);
     let decision = async {
-        let waiting = "SELECT count(*) FROM pg_stat_activity
-                       WHERE datname = current_database() AND wait_event_type = 'Lock'";
-        while ok(sqlx::query_scalar::<_, i64>(waiting).fetch_one(&pool).await) < 2 {
-            tokio::task::yield_now().await;
-        }
+        waiting(&pool, 2).await;
         site.suspend(&pool, Some(DAY)).await;
         ok(held.commit().await);
     };
@@ -431,6 +436,34 @@ async fn an_account_closes_after_a_suspension_or_as_grave_until_its_complaint_is
         ("account_close_grave", fourth.as_str()),
     ];
     assert_eq!(closings, BTreeSet::from(expected));
+}
+
+/// The reversal took its complaint and waits for the staff log, which the
+/// test holds, when the closing looks for the earlier suspension.
+#[sqlx::test(migrations = false)]
+async fn a_closing_does_not_rest_on_a_suspension_whose_reversal_is_under_way(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let until = site.setup.now().as_secs() + 7 * DAY;
+    let (_, second) = site.warned().await;
+    assert_eq!(
+        site.remove(&second, Some(until)).await.0,
+        StatusCode::CREATED
+    );
+    site.clock.set(until);
+    let (_, third) = site.reported("The third call for violence.").await;
+    let mut held = ok(pool.begin().await);
+    let log = sqlx::query("LOCK TABLE staff.log IN EXCLUSIVE MODE");
+    ok(log.execute(&mut *held).await);
+    let closing = async {
+        waiting(&pool, 1).await;
+        site.close(&third, "after_suspension").await
+    };
+    let release = async {
+        waiting(&pool, 2).await;
+        ok(held.commit().await);
+    };
+    let ((), (_, refused), ()) = tokio::join!(site.reverse(&second), closing, release);
+    assert_eq!(refused["code"], "no_prior_suspension", "{refused}");
 }
 
 /// Fails also when a new signed route is open to a closed account.

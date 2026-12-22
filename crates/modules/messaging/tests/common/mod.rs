@@ -43,6 +43,7 @@ pub struct Others(Arc<Mutex<World>>);
 #[derive(Default)]
 pub struct World {
     pub deleted: HashSet<AccountId>,
+    pub closed: HashSet<AccountId>,
     pub suspended: HashMap<AccountId, UnixTime>,
     pub devices: HashMap<KeyId, DeviceKeyRecord>,
     pub blocks: HashSet<(AccountId, AccountId)>,
@@ -127,6 +128,16 @@ impl AccountStanding for Others {
         _: &'a [AccountId],
     ) -> LookupFuture<'a, Vec<AccountId>> {
         not_asked()
+    }
+
+    fn hidden<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        let world = self.world();
+        let hidden = |id: &&_| world.deleted.contains(id) || world.closed.contains(id);
+        answer(accounts.iter().filter(hidden).copied().collect())
     }
 }
 

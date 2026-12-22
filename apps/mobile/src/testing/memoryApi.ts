@@ -6,6 +6,7 @@
 // `abandonPost`. Posts here are already "verified": the flow test against
 // the real hub covers signing and verification.
 
+import type { ApiError } from "@whitespace/api-client";
 import {
   type ImageStoryResumable,
   MemoryPendingStore,
@@ -134,7 +135,8 @@ export type ImageStoryStep = { readonly signed: boolean; readonly stored?: boole
  */
 export type AbandonStep =
   | { readonly kind: "in_flight"; readonly after: number }
-  | { readonly kind: "retry" }
+  /** `error` is what the hub answered; without it no answer came. */
+  | { readonly kind: "retry"; readonly error?: ApiError }
   | { readonly kind: "device_not_accepted" };
 
 export type World = {
@@ -1068,7 +1070,7 @@ export function memoryApi(
         case "in_flight":
           return { kind: "in_flight", pending: value, after: step.after };
         case "retry":
-          return { kind: "retry", pending: value, error: null };
+          return { kind: "retry", pending: value, error: step.error ?? null };
         case "device_not_accepted":
           return { kind: "device_not_accepted", pending: value };
         case undefined:
