@@ -13,7 +13,8 @@ macro_rules! codes {
         /// means what the document says. The publish codes are those of
         /// section 18 of `docs/protocol/posts.md`, and
         /// `media_type_not_supported` is that of the hub's media module,
-        /// `image_story_not_supported` that of its stories module.
+        /// and `image_story_not_supported` is this crate's own refusal of
+        /// an image story the client core does not sign or verify yet.
         /// The rest are this crate's own.
         ///
         /// The set is closed on purpose: a binding generator maps it to one
