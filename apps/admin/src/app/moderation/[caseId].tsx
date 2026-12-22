@@ -29,6 +29,7 @@ import {
   ReportedStory,
   useComment,
   usePost,
+  usePostUnder,
   useProfile,
   useStory,
 } from "../../moderation/content";
@@ -248,28 +249,27 @@ function CaseBody({
   const isAppeal = startedBy === "appeal";
   const postId = view.content.post_id ?? null;
   const author = authorOf(view.content);
-  const { read: post, open: openPost } = usePost(
-    client,
-    hub,
-    kind === "post" || kind === "comment" ? postId : null,
-    kind === "post" ? (view.content.author ?? null) : null,
-    reversed,
-  );
+  const post = usePost(client, hub, kind === "post" ? view : null, reversed);
+  const under = usePostUnder(client, hub, kind === "comment" ? postId : null);
   const decision = view.decision ?? null;
   const comment = useComment(client, hub, kind === "comment" ? view : null, reversed);
   const story = useStory(client, hub, kind === "story" ? view : null, reversed);
   const profile = useProfile(client, hub, kind === "profile" ? view : null, reversed);
   // A case shows the images of a post or of a story, never of both.
-  const pictured = kind === "story" ? story.shown : post;
+  const read = kind === "comment" ? under.shown : (post.shown?.read ?? null);
+  const pictured = kind === "story" ? story.shown : read;
   const delisted = useMemo(() => delistedOf(pictured, decision), [pictured, decision]);
-  const frames = useImageFrames(kind === "story" ? story.open : openPost, delisted);
+  const frames = useImageFrames(
+    (kind === "story" ? story : kind === "comment" ? under : post).open,
+    delisted,
+  );
   const { seen } = frames;
   const shown = ((): Shown | null => {
     switch (kind) {
       case null:
         return null;
       case "post":
-        return { kind, read: post, seen };
+        return { kind, read, seen };
       case "comment":
         return { kind, shown: comment.shown };
       case "story":
@@ -319,17 +319,24 @@ function CaseBody({
         />
       )}
       {kind === "post" && (
-        <ReportedPost view={view} post={post} frames={frames} heading="case.post" author={author} />
+        <ReportedPost
+          post={read}
+          state={post.shown?.state ?? null}
+          frames={frames}
+          heading="case.post"
+          author={author}
+          retry={post.retry}
+        />
       )}
       {kind === "comment" && (
         <>
           <ReportedComment view={view} comment={comment} appeal={isAppeal} />
           <ReportedPost
-            view={view}
-            post={post}
+            post={read}
+            state={null}
             frames={frames}
             heading="case.comment_post"
-            author={post?.kind === "verified" ? post.post.accountText : null}
+            author={read?.kind === "verified" ? read.post.accountText : null}
           />
         </>
       )}

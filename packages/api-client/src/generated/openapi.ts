@@ -1391,8 +1391,7 @@ export interface paths {
          * @description Each report shows its category, ground, explanation and the time the
          *     hub received it, and for an `illegal` report the name and email address
          *     the reporter gave. No report names the reporter's account. The case
-         *     names the content; read the post through the routes that serve it to
-         *     everyone. Every read writes an entry `case_read` to the staff log.
+         *     names the content; the routes below this one read it. Every read writes an entry `case_read` to the staff log.
          */
         get: operations["get_case"];
         put?: never;
@@ -1478,6 +1477,30 @@ export interface paths {
          *     gets the first, unchanged; any other decision of a closed case is refused.
          */
         post: operations["decide_case"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/cases/{case_id}/post": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The post a case is about. Requires `moderate`.
+         * @description The post as the hub holds it now, also while a removal withholds it, with
+         *     its signed bytes and the directory answers to verify them as for `GET
+         *     /posts/{post_id}`, or `gone` with nothing. `state` says what moderation
+         *     decisions left of it. Every read writes an entry `case_read` to the staff
+         *     log before it answers.
+         */
+        get: operations["get_case_post"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3556,8 +3579,9 @@ export interface components {
          */
         CaseCommentState: "published" | "hidden" | "withheld" | "held" | "rephrase" | "gone";
         /**
-         * @description The key directory's answers a moderator needs to verify the comment or
-         *     the story a case names, as the public reads serve them (section 9 of
+         * @description The key directory's answers a moderator needs to verify the post, the
+         *     comment or the story a case names, as the public reads serve them
+         *     (section 11 of docs/protocol/posts.md, section 9 of
          *     docs/protocol/comments.md and of docs/protocol/stories.md).
          */
         CaseDirectory: {
@@ -3586,6 +3610,40 @@ export interface components {
              */
             next_cursor?: string | null;
         };
+        /**
+         * @description The post a case is about, as the hub holds it now. The hub does not vouch
+         *     for it: a client verifies the signatures as for `GET /posts/{post_id}`.
+         */
+        CasePost: {
+            /**
+             * @description The post's author, the `author` of the case, 32 lowercase hex
+             *     digits, or null once the hub deleted that account.
+             */
+            author?: string | null;
+            /**
+             * @description The content ids of the manifest's objects the hub delisted, whose
+             *     bytes its provider no longer serves.
+             */
+            delisted: string[];
+            /** @description The directory answers to verify the post, empty when gone. */
+            directory: components["schemas"]["CaseDirectory"];
+            /**
+             * @description The manifest envelope of a post with images in base64url without
+             *     padding, null for one without and when gone.
+             */
+            manifest?: string | null;
+            /** @description The post envelope in base64url without padding, null when gone. */
+            post?: string | null;
+            /** @description The publication record in base64url without padding, null when gone. */
+            record?: string | null;
+            /** @description What moderation decisions left of the post. */
+            state: components["schemas"]["CasePostState"];
+        };
+        /**
+         * @description What moderation decisions left of the post a case names.
+         * @enum {string}
+         */
+        CasePostState: "published" | "withheld" | "withheld_deleted" | "gone";
         /**
          * @description The profile a case names: the words the case is about, beside what the
          *     profile says now. A profile is not signed, so the hub vouches for both.
@@ -3984,8 +4042,10 @@ export interface components {
             kind: components["schemas"]["ContentKind"];
             /**
              * @description The post id, 66 lowercase hex digits: the post, or the post the
-             *     comment stands under. Read the post through `GET /posts/{post_id}`
-             *     and the comment through `GET /moderation/cases/{case_id}/comment`.
+             *     comment stands under. Read a reported post through
+             *     `GET /moderation/cases/{case_id}/post`, a comment through
+             *     `GET /moderation/cases/{case_id}/comment` and the post above it
+             *     through `GET /posts/{post_id}`.
              *     Absent for a story and a profile, whose words a moderator reads
              *     through `GET /moderation/cases/{case_id}/profile`.
              */
@@ -11432,6 +11492,83 @@ export interface operations {
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_case_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The case id, 32 lowercase hex digits. */
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The post. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CasePost"];
+                };
+            };
+            /** @description `malformed`: the case id does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `case_not_found`: no case has this id. `post_not_found`: the case is about no post, also when it is about a comment under one. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -656,6 +656,33 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         post_id: &'a ContentId,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, ()>;
+
+    /// `post_id` as the hub holds it now, with its manifest from
+    /// `manifests`, for a moderator who reads the case that names it, or
+    /// `None` when its author or the account deletion removed it. Answers a
+    /// post no public read serves too, for whatever reason: the caller
+    /// serves it through the case alone. Locks nothing.
+    fn held_post<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+        manifests: &'a dyn ManifestRecords,
+    ) -> LookupFuture<'a, Option<HeldPost>>;
+}
+
+/// What the moderation decisions about a post left of it, as
+/// [`PublishedPosts::held_post`] answers it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PostStanding {
+    /// No removal withholds the post itself. Whether anyone can read it also
+    /// depends on its account and its keys, which this does not say.
+    Published,
+    /// A moderator's removal withholds it.
+    Withheld,
+    /// A removal withholds it, and its author deleted it since: the hub
+    /// keeps it for a complaint, and
+    /// [`lift`](PublishedPosts::lift) deletes it.
+    WithheldDeleted,
 }
 
 /// A published comment as [`PublishedComments`] answers it.
@@ -840,7 +867,7 @@ pub enum StoryStanding {
     Ended,
 }
 
-/// A manifest a story names, as [`HeldStory`] holds it.
+/// The manifest a post or a story names, as [`HeldContent`] holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldManifest {
     /// The manifest envelope, as received.
@@ -851,14 +878,40 @@ pub struct HeldManifest {
     pub delisted: Vec<ContentId>,
 }
 
-/// A story the hub holds, as [`PublishedStories::held_story`] answers it:
-/// its signed bytes, and the keys a viewer needs directory answers for.
-/// Never the picture of an image story, whose bytes the hub does not hold.
+impl HeldManifest {
+    /// The manifest `manifest_id` as `records` holds it, or `None` once its
+    /// account deleted it or went.
+    pub async fn read(
+        records: &dyn ManifestRecords,
+        conn: &mut PgConnection,
+        manifest_id: ContentId,
+    ) -> Result<Option<Self>, LookupError> {
+        let receipts = records.manifests(conn, &[manifest_id]).await?;
+        let delisted = records.delisted(conn, &[manifest_id]).await?;
+        Ok(receipts.into_iter().find_map(|(_, receipt)| {
+            Some(Self {
+                envelope: receipt.envelope?,
+                signer_key_id: receipt.signer,
+                delisted: delisted.iter().map(|(_, object)| *object).collect(),
+            })
+        }))
+    }
+}
+
+/// A post the hub holds, as [`PublishedPosts::held_post`] answers it.
+pub type HeldPost = HeldContent<PostStanding>;
+
+/// A story the hub holds, as [`PublishedStories::held_story`] answers it.
+pub type HeldStory = HeldContent<StoryStanding>;
+
+/// A post or a story the hub holds, for a moderator: its signed bytes, and
+/// the keys a viewer needs directory answers for. Never the picture, whose
+/// bytes the hub does not hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeldStory {
-    /// Whether the hub serves the story now.
-    pub standing: StoryStanding,
-    /// The story envelope, as received.
+pub struct HeldContent<S> {
+    /// Whether the hub serves it now.
+    pub standing: S,
+    /// The post or story envelope, as received.
     pub envelope: Vec<u8>,
     /// The publication record the hub media key signed.
     pub record: Vec<u8>,
@@ -866,8 +919,8 @@ pub struct HeldStory {
     pub signer_key_id: KeyId,
     /// The hub media key that signed the record.
     pub media_key_id: KeyId,
-    /// The manifest of an image story, `None` for a text story and for a
-    /// manifest its creator deleted after the story ended.
+    /// The manifest of its images, `None` for one without images, and once
+    /// the creator deleted the manifest after a story's end.
     pub manifest: Option<HeldManifest>,
 }
 

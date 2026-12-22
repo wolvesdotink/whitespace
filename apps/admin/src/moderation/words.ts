@@ -119,20 +119,15 @@ function isMessageId(id: string): id is AdminMessageId {
 
 /**
  * The sentence that stands in place of the post, or `null` when the post
- * verified and shows. The hub answers a deleted and a withheld post alike;
- * only a removal decided in this case, or the removal a complaint's
- * reversal of no action made (`reversed`), tells them apart.
+ * verified and shows. Only a staff read, which gives a `state`, tells a
+ * deleted post from a withheld one.
  */
-export function postNotice(
-  read: PostRead,
-  decision: Decision | null,
-  reversed: boolean,
-): AdminMessageId | Refusal | null {
+export function postNotice(read: PostRead, state: string | null): AdminMessageId | Refusal | null {
   switch (read.kind) {
     case "verified":
       return null;
     case "not_found":
-      return NOT_SERVED[notServed(decision, reversed)];
+      return state === null ? "case.post_not_found" : "case.post_absent";
     case "unverified":
       return "case.post_unverified";
     case "failed":
@@ -336,25 +331,6 @@ export type Shown =
   | { readonly kind: "comment"; readonly shown: CommentShown | null }
   | { readonly kind: "story"; readonly shown: StoryShown | null; readonly seen: number }
   | { readonly kind: "profile"; readonly shown: ProfileShown | null };
-
-const NOT_SERVED = {
-  withheld: "case.post_withheld",
-  removed: "case.post_removed",
-  other: "case.post_not_found",
-} as const satisfies Record<string, AdminMessageId>;
-
-/**
- * Why the hub does not serve the content, as far as the case tells:
- * withheld by this case's removal, which withheld something and stands;
- * removed by the removal a complaint's reversal of no action made; or
- * for a reason the case does not tell.
- */
-function notServed(decision: Decision | null, reversed: boolean): "withheld" | "removed" | "other" {
-  const outcome = outcomeOf(decision);
-  if (outcome === "removed" && decision?.withheld === true && !reversed) return "withheld";
-  if (outcome === "no_action" && reversed) return "removed";
-  return "other";
-}
 
 /** Whether a complaint reversed the case's decision. */
 export function reversedOf(view: CaseView): boolean {
