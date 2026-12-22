@@ -13,7 +13,7 @@ import { useAccountApi } from "../session/SessionProvider";
 export default function EditProfileScreen() {
   const api = useAccountApi();
   if (api === null) return null;
-  return <EditProfile api={api} />;
+  return <EditProfile key={api.account} api={api} />;
 }
 
 /** The screen for `api`. Exported for the tests. */
