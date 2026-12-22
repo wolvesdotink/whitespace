@@ -350,8 +350,11 @@ function recording(sent: string[]): FetchFunction {
   };
 }
 
-/** A transport that fails the enrolment of a new device, before or after the hub got it. */
-function losingEnrolment(reachesHub: boolean): FetchFunction {
+/**
+ * A transport that sends the enrolment of a new device only if `reachesHub`,
+ * and then gives `answer`, or a lost connection, in place of the hub's answer.
+ */
+function losingEnrolment(reachesHub: boolean, answer?: () => Response): FetchFunction {
   return async (url, init) => {
     const enrols = String(url).endsWith("/certificates");
     if (!enrols || reachesHub) {
@@ -359,6 +362,7 @@ function losingEnrolment(reachesHub: boolean): FetchFunction {
       if (!enrols) return response;
       expect(response.status).toBe(201);
     }
+    if (answer !== undefined) return answer();
     throw new TypeError("connection reset");
   };
 }
@@ -394,13 +398,20 @@ test("a second device signs in with the phrase, and the first stays signed in", 
 });
 
 test.each([
-  ["never reached the hub", "phrase.unsent", false],
-  ["lost its answer", "phrase.lost", true],
-])("a sign-in whose enrolment %s ends as one new device", async (_, name, reachesHub) => {
+  ["never reached the hub", "phrase.unsent", losingEnrolment(false)],
+  ["lost its answer", "phrase.lost", losingEnrolment(true)],
+  [
+    "was answered for another device",
+    "phrase.mixed",
+    losingEnrolment(true, () =>
+      Response.json({ key_id: "00".repeat(32), certificate: "", recorded_at: 1 }, { status: 201 }),
+    ),
+  ],
+])("a sign-in whose enrolment %s ends as one new device", async (_, name, transport) => {
   const { created: first, handle, phrase } = await accountWithHandle(name);
   const store = new MemorySecretStore();
   const cut = await signInWithPhrase(crypto, {
-    ...settings(store, losingEnrolment(reachesHub)),
+    ...settings(store, transport),
     handle,
     phrase,
   });
@@ -440,6 +451,7 @@ test("a sign-in that cannot be right enrols nothing and stores nothing", async (
     });
     expect(result).toEqual({ ok: false, ...expected });
     expect(sent.filter((request) => !request.startsWith("GET "))).toEqual([]);
+    expect(sent.length > 0).toBe(expected.step !== "phrase");
     expect(await readAccountRecord(store)).toBeNull();
   }
   expect(await deviceKeyIds(first)).toHaveLength(1);
