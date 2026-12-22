@@ -137,6 +137,11 @@ export {
 export {
   deleteStory,
   type FollowedStory,
+  type ImageStoryOptions,
+  type ImageStoryRefusalCode,
+  type ImageStoryResult,
+  type ImageStoryResumable,
+  publishImageStory,
   publishStory,
   readAccountStories,
   readFollowedStories,

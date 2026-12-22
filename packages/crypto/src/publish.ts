@@ -46,7 +46,7 @@ const MAX_ROUNDS = 3;
 const MAX_ALTERED = 3;
 
 /** The wait, in seconds, when an answer asks for one and names none. */
-const DEFAULT_WAIT = 5;
+export const DEFAULT_WAIT = 5;
 
 /** The longest wait this module passes on from a `Retry-After`. */
 const MAX_WAIT = 300;
@@ -720,7 +720,7 @@ function hubTime(headers: Headers): number | null {
 }
 
 /** Seconds from `Retry-After`, bounded, or `DEFAULT_WAIT`. */
-function retryAfter(headers: Headers | null): number {
+export function retryAfter(headers: Headers | null): number {
   const value = headers?.get("retry-after");
   const seconds =
     value !== null && value !== undefined && /^\d+$/.test(value) ? Number(value) : NaN;
@@ -728,7 +728,7 @@ function retryAfter(headers: Headers | null): number {
 }
 
 /** A provider's problem code, read from at most 4 KiB of the body (binding section 8.6). */
-async function providerCode(response: Response): Promise<string | null> {
+export async function providerCode(response: Response): Promise<string | null> {
   try {
     const reader = response.body?.getReader();
     if (reader === undefined) return null;
@@ -752,7 +752,7 @@ async function providerCode(response: Response): Promise<string | null> {
   }
 }
 
-function concat(chunks: readonly Uint8Array[], length: number): Uint8Array {
+export function concat(chunks: readonly Uint8Array[], length: number): Uint8Array {
   const out = new Uint8Array(length);
   let at = 0;
   for (const chunk of chunks) {
@@ -784,7 +784,7 @@ async function stamp(
 }
 
 /** Whether an answer came from the hub's handler or before it: no copy of that request is left. */
-function answered(error: ApiError): boolean {
+export function answered(error: ApiError): boolean {
   return error instanceof ApiProblem && error.status < 500;
 }
 
