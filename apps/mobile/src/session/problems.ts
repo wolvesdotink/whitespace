@@ -173,6 +173,8 @@ export type Problem =
    * never publishes those bytes, so the app signs anew.
    */
   | { readonly kind: "story_stale" }
+  /** The post's author turned comments off (409 `comments_closed`). Nothing was stored. */
+  | { readonly kind: "comments_closed" }
   /**
    * The account has as many comments waiting for review as the hub allows
    * (409 `too_many_waiting`). Nothing was stored.
@@ -322,6 +324,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
           return { kind: "too_many_waiting" };
       }
       if (context === "comment") {
+        if (error.status === 409 && code === "comments_closed") return { kind: "comments_closed" };
         if (error.status === 409 && code === "not_replaceable") return { kind: "not_replaceable" };
         if (error.status === 404 && code === "comment_not_found")
           return { kind: "not_replaceable" };
@@ -472,6 +475,8 @@ export function messageOf(problem: Problem): {
       return { id: "complaint.error.gone" };
     case "report_field":
       return { id: REPORT_FIELD_MESSAGES[problem.field] };
+    case "comments_closed":
+      return { id: "comments.closed" };
     case "too_many_waiting":
       return { id: "comments.error.tooManyWaiting" };
     case "not_replaceable":

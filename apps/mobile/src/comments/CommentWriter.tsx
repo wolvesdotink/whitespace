@@ -38,6 +38,7 @@ function keepsComment(problem: Problem): boolean {
     case "account_deleted":
     case "device_not_accepted":
     case "not_replaceable":
+    case "comments_closed":
       return false;
     default:
       return true;
@@ -84,13 +85,19 @@ export function useCommentMode(
 
   const fail = useCallback(
     (problem: Problem, kept: SignedComment | null) => {
-      landing.current = button.current;
+      if (problem.kind !== "comments_closed") {
+        landing.current = button.current;
+      }
       setSending({ kind: "open", problem, kept });
       const { id, values } = messageOf(problem);
       announcer.say(id, values);
       if (problem.kind === "not_replaceable") {
         setReplacing(null);
         onNotReplaceable();
+      }
+      if (problem.kind === "comments_closed") {
+        setReplacing(null);
+        replacingRef.current = null;
       }
     },
     [announcer, onNotReplaceable],
@@ -205,7 +212,10 @@ export function CommentWriter({ mode }: { mode: CommentMode }) {
   const { text, changeText, sending, replacing, cancelReplace, send, fieldRef, button } = mode;
 
   const room = commentRoomOf(text);
-  const problem = sending.kind === "open" ? sending.problem : null;
+  // The screen's closed form says `comments_closed`. The field is on
+  // screen only while comments are on, where that sentence would be false.
+  const problem =
+    sending.kind === "open" && sending.problem?.kind !== "comments_closed" ? sending.problem : null;
   const textProblem = problem?.kind === "comment_text" ? problem : null;
   const otherProblem = problem !== null && problem.kind !== "comment_text" ? problem : null;
   const error =
