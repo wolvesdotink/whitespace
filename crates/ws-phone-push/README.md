@@ -6,6 +6,8 @@ Nothing about the account goes out. A closed app cannot show anything by itself,
 
 The service keeps a push for 14 days for a phone that is offline, is asked to deliver it at once, and lets it replace the one before.
 
+On servers set up with `deploy`, the key files go into a folder and `keys.sh pack` does the rest: [docs/deploy.md](../../docs/deploy.md#pushes-and-the-comment-reviewer).
+
 ## Set up Apple
 
 You need the Apple Developer Program, as Account Holder or Admin, and the app's id with the capability "Push Notifications".

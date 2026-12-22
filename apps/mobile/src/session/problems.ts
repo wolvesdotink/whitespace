@@ -186,6 +186,8 @@ export type Problem =
    * again cannot help; only starting over can.
    */
   | { readonly kind: "creation_refused" }
+  /** 409 `terms_not_current`: no account, because the terms the person accepted changed. */
+  | { readonly kind: "terms_changed" }
   /** The text is no recovery phrase (identity protocol section 6.1). */
   | { readonly kind: "phrase"; readonly fault: PhraseFault }
   /**
@@ -503,6 +505,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (error.status === 409 && code === "block_limit_reached") {
         return { kind: "block_limit" };
       }
+      if (context === "creation" && error.status === 409 && code === "terms_not_current") {
+        return { kind: "terms_changed" };
+      }
       if (
         (context === "creation" || context === "sign_in") &&
         FINAL_CREATION_REFUSALS.some((r) => r.status === error.status && r.code === code)
@@ -640,6 +645,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.deviceNotAccepted" };
     case "creation_refused":
       return { id: "problem.creationRefused" };
+    case "terms_changed":
+      return { id: "problem.termsChanged" };
     case "phrase":
       return problem.fault.kind === "wrong_word"
         ? { id: "signIn.error.wrong_word", values: { number: problem.fault.position } }
