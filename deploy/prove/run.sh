@@ -39,8 +39,7 @@ setup() {
     >"$work/$server.log" 2>&1 || { tail -30 "$work/$server.log" >&2; return 1; }
 }
 both() {
-  # In memory: the disk under a Docker volume may be fuller than check.sh allows.
-  server database 2 --tmpfs /srv/whitespace; server hub 3 --tmpfs /srv/whitespace
+  server database 2 -v /srv/whitespace; server hub 3 -v /srv/whitespace
   # Side by side: ws-api tries again until its database is there.
   setup database "$1" database & local first=$!
   setup hub "$1" hub worker
@@ -80,6 +79,7 @@ BACKUP_PATH=/box/backups
 ALERT_URL=http://$net.4:8000
 TLS_ISSUER=internal
 TLS_WARN_HOURS=0
+DISK_WARN_PERCENT=100
 WS_WEB_PUSH_CONTACT=mailto:push@example.org
 WS_REVIEWER_URL=http://$net.4:8000
 WS_REVIEWER_MODEL=stand-in
@@ -90,6 +90,8 @@ cp -r ../../apps/mobile/e2e/support/legal-texts "$keys/"
 rm -f "$keys/secrets/web-push.key"
 ../keys.sh pack "$keys" "$work/site.env"
 fails grep WS_REVIEWER "$keys/hub/api.env"
+(cat "$work/site.env" && echo ' export WS_HUB_FRANKING_KEY=x') >"$work/leak.env"
+fails ../keys.sh pack "$keys" "$work/leak.env"
 
 volume() { on box bash -s "$1" <../volume.sh; }
 device=$(on box sh -c 'truncate -s 300M /volume; d=$(losetup -f | cut -d" " -f1); [ -b "$d" ] || mknod "$d" b 7 "${d#/dev/loop}"; losetup "$d" /volume; echo "$d"
@@ -172,12 +174,14 @@ fails on hub systemctl start whitespace-files-backup
 alerts hub 'hub: failed: .*whitespace-files-backup'
 on hub sh -c 'cd /srv/whitespace && rmdir files && mv kept files; sed -i "s/^DATABASE_URL=/NO_&/" /etc/whitespace/worker.env; systemctl restart ws@worker || true'
 until [ "$(on hub systemctl show -P NRestarts ws@worker)" -gt 1 ]; do sleep 0.2; done
+on hub sh -c 'umount -l /srv/whitespace; echo "/dev/gone /srv/whitespace ext4 nofail 0 2" >>/etc/fstab'
 alerts hub 'hub: ws@worker '
+on box grep -qx 'hub: the volume is not mounted' /alerts
 on database systemctl stop postgresql@19-main
-on database sh -c 'mount -t tmpfs -o size=1M full /srv/whitespace && head -c 900K /dev/zero >/srv/whitespace/file'
+on database sh -c 'sed -i /^DISK_WARN/d /etc/whitespace/site.env; mount -t tmpfs -o size=1M full /srv/whitespace && head -c 900K /dev/zero >/srv/whitespace/file'
 alerts database 'database: an unknown number of background steps'
-on box grep -q 'database: the volume is 8. percent full' /alerts
-say "an empty store is not backed up; it, a service in a loop, a full volume and an unreadable count reach the operator"
+on box grep -q 'database: /srv/whitespace is 8. percent full' /alerts
+say "an empty store is not backed up; it, a service in a loop, a volume that is full or gone and an unreadable count reach the operator"
 
 docker rm -fv whitespace-prove-{database,hub} >/dev/null
 both 1
