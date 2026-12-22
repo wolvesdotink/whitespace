@@ -104,6 +104,26 @@ export function openSession(sealed: Uint8Array, hubRootKey: Uint8Array): Session
     }
 
 /**
+ * 32 bytes from the platform's secure random source, which Hermes does not
+ * offer to JavaScript.
+ */
+export function randomBytes(): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeFailure__as_error.lift.bind(FfiConverterTypeFailure__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_native_fn_func_random_bytes(
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+
+/**
  * The content of the file `name`, or `None` if there is none.
  */
 export function readFile(name: string): Uint8Array | undefined /*throws*/ {
@@ -424,6 +444,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_native_checksum_func_open_session() !== 20816) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_open_session");
+    }
+    if (nativeModule().uniffi_ws_native_checksum_func_random_bytes() !== 4299) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_random_bytes");
     }
     if (nativeModule().uniffi_ws_native_checksum_func_read_file() !== 4930) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_read_file");

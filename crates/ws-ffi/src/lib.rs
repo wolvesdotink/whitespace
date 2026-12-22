@@ -60,10 +60,11 @@
 //!
 //! On `wasm32-unknown-unknown` the module `wasm` adds a `wasm-bindgen`
 //! adapter, which `packages/crypto` builds and wraps in TypeScript. The
-//! native bindings for iOS and Android are meant to wrap the same items:
-//! the handles take `&self` and lock inside where they hold mutable state,
-//! the records own their fields, and the error carries one flat enum,
-//! which is what UniFFI asks for.
+//! feature `uniffi`, which `ws-native` turns on for iOS and Android, puts
+//! UniFFI's attributes on the same items. UniFFI exports every method of an
+//! `impl` block it is on, so the stored forms and private methods are in
+//! blocks without it. Its macros expand to unsafe code, to which rustc does
+//! not apply the workspace's lint.
 
 #[cfg(feature = "uniffi")]
 uniffi::setup_scaffolding!();

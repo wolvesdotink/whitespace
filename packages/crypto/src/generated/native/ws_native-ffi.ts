@@ -297,6 +297,11 @@ const DEFINITIONS = {
       ret: FfiType.Handle,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_native_fn_func_random_bytes": {
+      args: [],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_native_fn_func_read_file": {
       args: [FfiType.RustBuffer],
       ret: FfiType.RustBuffer,
@@ -353,6 +358,11 @@ const DEFINITIONS = {
       hasRustCallStatus: false,
     },
     "uniffi_ws_native_checksum_func_open_session": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_native_checksum_func_random_bytes": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
@@ -463,6 +473,7 @@ interface NativeModuleInterface {
     uniffi_ws_native_fn_func_hub_image_types(uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_open_root_key(sealed: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_native_fn_func_open_session(sealed: Uint8Array, hubRootKey: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_native_fn_func_random_bytes(uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_read_file(name: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_seal_root_key(key: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_native_fn_func_seal_session(session: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
@@ -475,6 +486,7 @@ interface NativeModuleInterface {
     uniffi_ws_native_checksum_func_hub_image_types(): number;
     uniffi_ws_native_checksum_func_open_root_key(): number;
     uniffi_ws_native_checksum_func_open_session(): number;
+    uniffi_ws_native_checksum_func_random_bytes(): number;
     uniffi_ws_native_checksum_func_read_file(): number;
     uniffi_ws_native_checksum_func_seal_root_key(): number;
     uniffi_ws_native_checksum_func_seal_session(): number;

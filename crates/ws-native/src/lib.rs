@@ -216,3 +216,10 @@ pub fn hub_image_types() -> Vec<u16> {
 pub fn hub_image_max_bytes() -> u64 {
     ws_ffi::HUB_IMAGE_MAX_BYTES
 }
+
+/// 32 bytes from the platform's secure random source, which Hermes does not
+/// offer to JavaScript.
+#[uniffi::export]
+pub fn random_bytes() -> Result<Vec<u8>> {
+    Ok(ws_crypto::random_bytes::<32>()?.to_vec())
+}

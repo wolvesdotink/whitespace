@@ -3,6 +3,7 @@
 
 import { deviceStore } from "../src/deviceStore.ts";
 import { CryptoError, loadCrypto } from "../src/index.ts";
+import { getRandomValues } from "../src/nativeModule.ts";
 import { hexOf, loadFixture } from "./helpers.ts";
 
 const f = loadFixture();
@@ -67,4 +68,13 @@ test("a store that could not unlock rejects, and tries again on the next call", 
   await expect(secrets.get("account")).rejects.toThrow("the phone is locked");
   locked = false;
   expect(await secrets.get("account")).toBeNull();
+});
+
+test("random values fill the view they are given and nothing beside it", () => {
+  const all = new Uint8Array(80);
+  getRandomValues(all.subarray(4, 76));
+  expect([...all.subarray(0, 4), ...all.subarray(76)]).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+  // Two pieces and the rest of a third, each its own draw.
+  const pieces = [4, 36, 68].map((at) => hexOf(all.subarray(at, at + 8)));
+  expect(new Set([...pieces, "0".repeat(16)]).size).toBe(4);
 });

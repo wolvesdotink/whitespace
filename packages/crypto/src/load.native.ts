@@ -5,7 +5,12 @@
 // Installs the player that opens the native library, so it comes first.
 import "@ubjs/react-native";
 import { type WhitespaceCrypto, wrapModule } from "./core.ts";
-import { nativeModule } from "./nativeModule.ts";
+import { getRandomValues, nativeModule } from "./nativeModule.ts";
+
+// Hermes has no Web Crypto, from which this package and the app draw ids.
+if (globalThis.crypto === undefined) {
+  Object.defineProperty(globalThis, "crypto", { value: { getRandomValues } });
+}
 
 let loaded: WhitespaceCrypto | undefined;
 

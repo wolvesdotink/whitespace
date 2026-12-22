@@ -25,6 +25,15 @@ function run<T>(use: () => T): T {
   }
 }
 
+/** `crypto.getRandomValues` for Hermes, from the client core's random source. */
+export function getRandomValues<T extends ArrayBufferView>(into: T): T {
+  const bytes = new Uint8Array(into.buffer, into.byteOffset, into.byteLength);
+  for (let at = 0; at < bytes.length; at += 32) {
+    bytes.set(run(native.randomBytes).subarray(0, bytes.length - at), at);
+  }
+  return into;
+}
+
 /** What the caller frees: a native handle, or nothing for a plain record. */
 function owned<T extends object>(value: T, handle?: { uniffiDestroy(): void }) {
   const free = () => handle?.uniffiDestroy();
