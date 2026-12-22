@@ -35,7 +35,9 @@ export function useWantedPage(
   const segments: readonly string[] = useSegments();
   const pathname = usePathname();
   const params = useGlobalSearchParams();
-  const wanted = useRef<{ readonly href: Href; readonly needsAccount: boolean } | null>(null);
+  const wanted = useRef<{ readonly href: Href | null; readonly needsAccount: boolean } | null>(
+    null,
+  );
   // The page stays in the stack until a guard closes on it, so a start with
   // an account, and a sign-in in one step, find it there.
   const inStack = useRef(false);
@@ -51,6 +53,10 @@ export function useWantedPage(
     // Relative, since the routes' types take no other address that is not in the code.
     const href = { pathname: `./${segments.join("/")}` as const, params };
     wanted.current = { href, needsAccount: !VISITOR_PAGES.includes(group) };
+  } else if (status === "loading" && wanted.current !== null) {
+    // Its guard is open to an account alone: a form, or a page such as the
+    // deletion of the account, where no link may land somebody.
+    wanted.current = { href: null, needsAccount: true };
   }
   const needsAccount = wanted.current?.needsAccount === true;
   if (comes) inStack.current = true;
@@ -65,8 +71,9 @@ export function useWantedPage(
   // the page before it hears that it is in view, and it would not load.
   useEffect(() => {
     if (!signedIn) return;
-    if (wanted.current !== null && !inStack.current) router.navigate(wanted.current.href);
+    const href = wanted.current?.href;
     wanted.current = null;
+    if (href && !inStack.current) router.navigate(href);
   }, [signedIn, router]);
   return needsAccount;
 }
