@@ -3,14 +3,16 @@
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 use ws_core::{
-    AccountStanding, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource,
+    AccountStanding, PublishedOrganisations, StaffAction, StaffCaller, StaffId, StaffLog,
+    StaffLogEntry, StaffResource,
 };
 use ws_protocol::AccountId;
 
 use super::decisions::{Decision, Restrictions, decision_of, log_decision, refuse_delisting};
 use super::reversal::{Removed, Reversal, remove_on_reversal};
 use super::{
-    Content, PAGE, Written, begin, content, content_columns, db_now, id16, lock_active, random_id,
+    Content, PAGE, Written, begin, content, content_columns, db_now, id16, lock_active, owned,
+    random_id,
 };
 use crate::error::{Code, Failure};
 use crate::{ComplaintOutcome, Outcome, Party, hex};
@@ -71,19 +73,21 @@ pub(crate) enum Contested {
 pub(crate) async fn complain(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    organisations: &dyn PublishedOrganisations,
     complainant: &AccountId,
     contested: Contested,
     explanation: &str,
 ) -> Result<Written<Lodged>, Failure> {
     let mut tx = begin(pool).await?;
     lock_active(&mut tx, standing, Some(complainant), &[]).await?;
+    let owned = owned(&mut tx, organisations, complainant).await?;
     let (party, id, sql) = match contested {
         Contested::Case(case_id) => (
             Party::Author,
             case_id,
             "SELECT d.case_id
              FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
-             WHERE d.case_id = $1 AND c.author = $2
+             WHERE d.case_id = $1 AND (c.author = $2 OR c.organisation = ANY($3))
                AND (d.withheld OR d.suspended_until IS NOT NULL)",
         ),
         Contested::Report(report_id) => (
@@ -91,12 +95,13 @@ pub(crate) async fn complain(
             report_id,
             "SELECT d.case_id
              FROM moderation.reports r JOIN moderation.decisions d USING (case_id)
-             WHERE r.report_id = $1 AND r.reporter = $2",
+             WHERE r.report_id = $1 AND r.reporter = $2 AND $3::bytea[] IS NOT NULL",
         ),
     };
     let found: Option<Vec<u8>> = sqlx::query_scalar(sql)
         .bind(&id[..])
         .bind(&complainant.as_bytes()[..])
+        .bind(owned)
         .fetch_optional(&mut *tx)
         .await?;
     let Some(case_id) = found else {

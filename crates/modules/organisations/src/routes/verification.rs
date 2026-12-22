@@ -155,7 +155,7 @@ pub(super) async fn check_website(
     let checked =
         verification::check(state.pool(), standing(&state)?, &*reader, &caller, &org).await?;
     Ok(match checked {
-        Checked::Verified(org) => Json(view(org)).into_response(),
+        Checked::Verified(org) => Json(view(*org)).into_response(),
         Checked::TooSoon(refusal) => refusal.into_response(),
     })
 }

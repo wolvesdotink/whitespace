@@ -38,9 +38,10 @@
 //!   notifications module that the other devices of an account should look.
 //!   [`PostDeleted`] tells the modules that keep records about
 //!   a post that its account deleted it, [`PostRemoved`] tells the
-//!   media module that a moderator withheld a post, [`CommentRemoved`]
-//!   and [`ProfileRemoved`] tell the notifications module that a moderator
-//!   withheld a comment or a profile, [`AccountSuspended`] that one
+//!   media module that a moderator withheld a post, [`CommentRemoved`],
+//!   [`ProfileRemoved`] and [`OrganisationRemoved`] tell the notifications
+//!   module that a moderator withheld a comment, a profile or an
+//!   organisation's page, [`AccountSuspended`] that one
 //!   suspended an account,
 //!   [`ReportDecided`] that a report's case was decided, and
 //!   [`ComplaintDecided`] that a complaint was decided.
@@ -194,8 +195,8 @@ pub use limit::{
 pub use message_tagger::MessageTagger;
 pub use migrate::{Migration, migrate, migrate_core_through};
 pub use moderation::{
-    AccountSuspended, CommentRemoved, ComplaintDecided, PostRemoved, ProfileRemoved, ReportDecided,
-    StoryRemoved,
+    AccountSuspended, CommentRemoved, ComplaintDecided, OrganisationRemoved, PostRemoved,
+    ProfileRemoved, ReportDecided, StoryRemoved,
 };
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};

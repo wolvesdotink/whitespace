@@ -175,6 +175,11 @@ impl Module for Organisations {
                 "legal notice and verification by website",
                 include_str!("../migrations/0005_verification.sql"),
             ),
+            Migration::new(
+                6,
+                "pages a moderator removed",
+                include_str!("../migrations/0006_removed_by.sql"),
+            ),
         ]
     }
 

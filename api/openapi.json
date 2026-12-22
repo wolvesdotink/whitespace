@@ -5567,7 +5567,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; the outcome is `removed` on an organisation's case, whose page this version cannot remove; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6158,7 +6158,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`); the content is an organisation, whose page this version cannot remove (`/outcome`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6543,7 +6543,7 @@
           "moderation"
         ],
         "summary": "The statements of reasons about the caller's own content.",
-        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment, a story or\nthe caller's profile, or that suspended the caller until\n`suspended_until`, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words it removed. A\nstatement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
+        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment, a story,\nthe caller's profile or the page of an organisation the caller owns now, or that suspended the caller until\n`suspended_until`, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words it removed. A\nstatement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
         "operationId": "list_statements",
         "parameters": [
           {
@@ -6612,7 +6612,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications.",
-        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed` and\n`account_suspended`. Pass `cursor`\nfrom the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get only the\nnewer ones. The hub keeps no record of what the caller read, and\nreading writes nothing.",
+        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed` and\n`account_suspended`. Pass `cursor`\nfrom the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get only the\nnewer ones. The hub keeps no record of what the caller read, and\nreading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -14802,6 +14802,26 @@
           },
           {
             "type": "object",
+            "description": "A moderator's decision removed the page of an organisation the caller\nowned then. Its statement of reasons, which an owner reads, is the one\nwith this `case_id` at `GET /moderation/statements`.",
+            "required": [
+              "case_id",
+              "kind"
+            ],
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "description": "The case id, 32 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "organisation_removed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "A moderator's decision suspended the caller's account for a time.\nIts statement of reasons, with the end, is the one with this\n`case_id` at `GET /moderation/statements`.",
             "required": [
               "case_id",
@@ -15167,6 +15187,7 @@
         "enum": [
           "shown",
           "unverified",
+          "withheld",
           "gone"
         ]
       },
@@ -18573,7 +18594,7 @@
       },
       "OrganisationView": {
         "type": "object",
-        "description": "One organisation: as a member sees it, or its public page, which leaves\nout `created_at` and `role`.",
+        "description": "One organisation: as a member sees it, or its public page, which leaves\nout `created_at`, `role` and `removed_by_cases`.",
         "required": [
           "id",
           "name",
@@ -18609,6 +18630,13 @@
           "name": {
             "type": "string",
             "description": "The name."
+          },
+          "removed_by_cases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ids of the moderation cases whose decisions removed the page, so\nthat only members read it. An owner reads why in the statement with the\ncase id at `GET /moderation/statements`. Only for a member, and absent\nwhile there is none."
           },
           "role": {
             "type": "string",
@@ -20500,6 +20528,17 @@
             "type": "boolean",
             "description": "Whether the decision delisted the post's media: the hub issues no\ngrant for the bytes, in any post, and its provider stops serving\nthem and never stores them again. Always false for a comment and a\nprofile, which have no media, and for a post or a story that was gone\nbefore the decision."
           },
+          "organisation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StatementOrganisation",
+                "description": "For an organisation only: the words its page had when the case opened,\nwhich it may no longer have."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "outcome": {
             "$ref": "#/components/schemas/Outcome",
             "description": "What was decided."
@@ -20589,7 +20628,8 @@
           "statements",
           "comment_statements",
           "story_statements",
-          "profile_statements"
+          "profile_statements",
+          "organisation_statements"
         ],
         "properties": {
           "comment_statements": {
@@ -20605,6 +20645,13 @@
               "null"
             ],
             "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          },
+          "organisation_statements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Statement"
+            },
+            "description": "The statements about organisations the caller owns now, newest first,\neach with a `content` of kind `organisation` and the reported words in\n`organisation`, apart for the same reason and under the same bound."
           },
           "profile_statements": {
             "type": "array",
@@ -20626,6 +20673,31 @@
               "$ref": "#/components/schemas/Statement"
             },
             "description": "The statements about stories, newest first, each with a `content` of\nkind `story`, apart for the same reason and under the same bound."
+          }
+        }
+      },
+      "StatementOrganisation": {
+        "type": "object",
+        "description": "The words of an organisation's page that a decision is about. The legal\nnotice the page had is left out: it can hold the private address of an\nearlier owner.",
+        "required": [
+          "name",
+          "description"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "The description, empty when there was none."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name."
+          },
+          "website": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The website, an https origin."
           }
         }
       },

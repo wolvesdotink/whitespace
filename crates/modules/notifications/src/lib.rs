@@ -12,7 +12,9 @@
 //! ([`ws_core::CommentRemoved`]) writes it. [`About::StoryRemoved`] and
 //! `moderation.story_removed` ([`ws_core::StoryRemoved`]) do so for a story,
 //! [`About::ProfileRemoved`] and `moderation.profile_removed`
-//! ([`ws_core::ProfileRemoved`]) for the account's profile, and
+//! ([`ws_core::ProfileRemoved`]) for the account's profile,
+//! [`About::OrganisationRemoved`] and `moderation.organisation_removed`
+//! ([`ws_core::OrganisationRemoved`]) for an organisation the account owns, and
 //! [`About::AccountSuspended`] and `moderation.account_suspended`
 //! ([`ws_core::AccountSuspended`]) for a decision that suspended the account.
 //! [`About::ReportDecided`] says that a moderator decided the case of one
@@ -73,7 +75,8 @@ use std::sync::Arc;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AccountSuspended, AppState, CommentRemoved, ComplaintDecided, Migration, Module,
-    PostRemoved, ProfileRemoved, ReportDecided, StoryRemoved, Subscription, Task,
+    OrganisationRemoved, PostRemoved, ProfileRemoved, ReportDecided, StoryRemoved, Subscription,
+    Task,
 };
 
 pub use push::{NewPushTarget, PushSettings, wake_due};
@@ -138,6 +141,11 @@ impl Module for Notifications {
                 "push_targets",
                 include_str!("../migrations/0008_push_targets.sql"),
             ),
+            Migration::new(
+                10,
+                "organisation_removed",
+                include_str!("../migrations/0010_organisation_removed.sql"),
+            ),
         ]
     }
 
@@ -153,6 +161,7 @@ impl Module for Notifications {
             events::notify::<ComplaintDecided>("notify_complaint_decided"),
             events::notify::<StoryRemoved>("notify_story_removed"),
             events::notify::<ProfileRemoved>("notify_profile_removed"),
+            events::notify::<OrganisationRemoved>("notify_organisation_removed"),
             events::notify::<AccountSuspended>("notify_account_suspended"),
             events::wake_on_changed_keys(),
             events::end_target_on_revocation(),

@@ -142,6 +142,10 @@ fn view(org: store::Organisation) -> OrganisationView {
         website: org.website,
         legal_notice: org.legal_notice,
         created_at: org.role.map(|_| org.created_at.unix_timestamp()),
+        removed_by_cases: match org.role {
+            Some(_) => org.removed_by.iter().map(|case| hex(case)).collect(),
+            None => Vec::new(),
+        },
         role: org.role.map(|role| store::role_name(role).to_owned()),
     }
 }

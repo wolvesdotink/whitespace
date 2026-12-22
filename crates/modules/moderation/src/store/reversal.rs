@@ -3,7 +3,7 @@
 use sqlx::{Postgres, Transaction};
 use ws_core::StaffCaller;
 
-use super::decisions::{Decision, Restrictions, record_decision};
+use super::decisions::{Decision, Restrictions, Withheld, record_decision};
 use super::{Content, Named, id16, lock_author, open_case, random_id};
 use crate::error::{Code, Failure};
 
@@ -87,7 +87,7 @@ pub(super) async fn remove_on_reversal(
             let author = lock_author(tx, with.standing, content.author).await?;
             (withheld, author)
         }
-        (None, _) => (false, None),
+        (None, _) => (Withheld::default(), None),
     };
     // A comment, a story, a profile or an organisation that is gone locks nothing in its
     // withholding, so the contested case's row puts two reversals that remove on the same
@@ -171,7 +171,7 @@ pub(super) async fn remove_on_reversal(
              removal is reversed, or uphold it.",
         ));
     }
-    let delisted = withheld && removal.ruling.delists_media();
+    let delisted = withheld.any && removal.ruling.delists_media();
     if delisted && let Some(id) = content.content_id() {
         with.delisting.delist_media(tx, &id).await?;
     }
@@ -202,6 +202,6 @@ pub(super) async fn remove_on_reversal(
     if !locked {
         return Ok(Removed::Changed);
     }
-    record_decision(tx, caller, case_id, content, removal, withheld).await?;
+    record_decision(tx, caller, case_id, content, removal, &withheld).await?;
     Ok(Removed::Now(Removal { case_id, delisted }))
 }

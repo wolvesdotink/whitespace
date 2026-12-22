@@ -449,6 +449,32 @@ impl PublishedOrganisations for NoOrganisations {
     ) -> LookupFuture<'a, Option<HeldOrganisation>> {
         Box::pin(async { Ok(None) })
     }
+
+    fn withhold<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+        _: [u8; 16],
+    ) -> LookupFuture<'a, Option<Vec<AccountId>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn lift<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+        _: [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn owned<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a AccountId,
+    ) -> LookupFuture<'a, Vec<[u8; 16]>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 /// Records each post whose media a decision lists, on the decision's

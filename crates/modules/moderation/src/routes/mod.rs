@@ -32,6 +32,7 @@ pub use bodies::{
     NewComplaintDecision, NewDecision, NewRemoval, NewReport, OwnOrganisationReport,
     OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport,
     ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement, StatementList,
+    StatementOrganisation,
 };
 pub use parse::EXPLANATION_MAX_CHARS;
 
@@ -147,6 +148,7 @@ fn restrictions(state: &AppState) -> Result<store::Restrictions<'_>, Failure> {
         comments: comments(state)?,
         stories: stories(state)?,
         profiles: profiles(state)?,
+        organisations: organisations(state)?,
         delisting: wired(state.media_delisting(), "the app has no delist list")?,
         standing: standing(state)?,
         suspension: wired(

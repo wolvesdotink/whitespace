@@ -110,7 +110,7 @@ pub use routes::{
     NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewRemoval, NewReport,
     OwnOrganisationReport, OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList,
     OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement,
-    StatementList,
+    StatementList, StatementOrganisation,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -434,6 +434,11 @@ impl Module for Moderation {
                 19,
                 "cases of organisations",
                 include_str!("../migrations/0019_organisation_cases.sql"),
+            ),
+            Migration::new(
+                21,
+                "statements about organisations",
+                include_str!("../migrations/0021_organisation_statements.sql"),
             ),
         ]
     }

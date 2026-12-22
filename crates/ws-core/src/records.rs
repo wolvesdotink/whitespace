@@ -1245,6 +1245,8 @@ pub enum OrganisationStanding {
     Shown,
     /// Its members alone: it is not verified, or no longer.
     Unverified,
+    /// Its members alone: a decision removed it.
+    Withheld,
 }
 
 /// An organisation as [`PublishedOrganisations::held_organisation`]
@@ -1259,7 +1261,8 @@ pub struct HeldOrganisation {
 
 /// The pages of organisations, for the moderation module, which keeps cases
 /// about them. As with [`PublishedProfiles`], a case is about the words the
-/// page had. No answer tells who belongs to an organisation.
+/// page had. The answers tell who owns an organisation, for the statement of
+/// reasons, and nothing of its other members.
 ///
 /// The organisations module implements it. Every method runs on the caller's
 /// connection, inside the caller's transaction, at `READ COMMITTED`. The
@@ -1283,6 +1286,36 @@ pub trait PublishedOrganisations: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         organisation: &'a [u8; 16],
     ) -> LookupFuture<'a, Option<HeldOrganisation>>;
+
+    /// Withholds the page of `organisation` for the decision of the case
+    /// `case_id`, whatever it says by now: once the caller commits, its
+    /// members alone read it, until [`lift`](Self::lift) for every case that
+    /// withheld it. No change of the page or of its owners shows it again.
+    /// Returns the owners, whose erasure waits until the caller's transaction
+    /// ends, or `None` when the organisation closed.
+    fn withhold<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a [u8; 16],
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, Option<Vec<AccountId>>>;
+
+    /// Lifts the withholding by the case `case_id`, once a moderator reversed
+    /// that case's decision. A second call changes nothing.
+    fn lift<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a [u8; 16],
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()>;
+
+    /// The organisations `account` owns now, who may read and contest the
+    /// decisions about them. Locks nothing.
+    fn owned<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Vec<[u8; 16]>>;
 }
 
 #[cfg(test)]

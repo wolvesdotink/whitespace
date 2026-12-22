@@ -4,7 +4,7 @@ The notifications module: for each account, a list of things that happened which
 
 It also wakes the devices of an account. When somebody signs in on a new device, every other device gets a push that carries nothing about the account; its app then asks the hub what changed, so an owner can stop a device that is not theirs in time. A device that the root key revokes gets one last push. See "Waking a device".
 
-The module depends on no other module crate and reads no other module's tables. It asks `ws_core::AccountStanding` whether an account exists before it writes, and handles `moderation.post_removed` (`ws_core::PostRemoved`), `moderation.comment_removed` (`ws_core::CommentRemoved`), `moderation.story_removed` (`ws_core::StoryRemoved`), `moderation.profile_removed` (`ws_core::ProfileRemoved`), `moderation.account_suspended` (`ws_core::AccountSuspended`), `moderation.report_decided` (`ws_core::ReportDecided`), `moderation.complaint_decided` (`ws_core::ComplaintDecided`), `identity.account_keys_changed` (`ws_core::AccountKeysChanged`), `identity.device_revoked` (`ws_core::DeviceRevoked`) and `identity.account_deleted`. It publishes no events.
+The module depends on no other module crate and reads no other module's tables. It asks `ws_core::AccountStanding` whether an account exists before it writes, and handles `moderation.post_removed` (`ws_core::PostRemoved`), `moderation.comment_removed` (`ws_core::CommentRemoved`), `moderation.story_removed` (`ws_core::StoryRemoved`), `moderation.profile_removed` (`ws_core::ProfileRemoved`), `moderation.organisation_removed` (`ws_core::OrganisationRemoved`), `moderation.account_suspended` (`ws_core::AccountSuspended`), `moderation.report_decided` (`ws_core::ReportDecided`), `moderation.complaint_decided` (`ws_core::ComplaintDecided`), `identity.account_keys_changed` (`ws_core::AccountKeysChanged`), `identity.device_revoked` (`ws_core::DeviceRevoked`) and `identity.account_deleted`. It publishes no events.
 
 ## Routes
 
@@ -55,6 +55,10 @@ The handler `notifications.notify_story_removed` writes it, as `notify_post_remo
 - `profile_removed`, with `case_id`: a moderator's decision removed the account's profile. The client leads the person to the statement with this case id at `GET /moderation/statements`, under `profile_statements`, which gives the removed words. The notification names neither the words, the reasons nor who reported.
 
 The handler `notifications.notify_profile_removed` writes it, as `notify_comment_removed` writes `comment_removed`. A removal of a profile whose owner had changed it before the decision withholds nothing and makes none.
+
+- `organisation_removed`, with `case_id`: a moderator's decision removed the page of an organisation the account owned then. The client leads the person to the statement with this case id at `GET /moderation/statements`, under `organisation_statements`, which names the organisation. Who no longer owns it finds none there. The notification names neither the organisation, the reasons nor who reported.
+
+The handler `notifications.notify_organisation_removed` writes it, once for each owner.
 
 - `account_suspended`, with `case_id`: a moderator's decision suspended the account for a time. The client leads the person to the statement with this case id at `GET /moderation/statements`, which says until when, why and how to contest it. The notification names none of these.
 

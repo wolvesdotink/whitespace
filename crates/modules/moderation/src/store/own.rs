@@ -4,11 +4,12 @@ use std::collections::HashMap;
 
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
+use ws_core::PublishedOrganisations;
 use ws_protocol::AccountId;
 
 use super::complaints::{ComplaintDecided, Lodged, complaint_decided};
 use super::decisions::{Decided, decided};
-use super::{Content, PAGE, Person, Received, content, content_columns, id16, received};
+use super::{Content, PAGE, Person, Received, content, content_columns, id16, owned, received};
 use crate::error::Failure;
 use crate::{Complaint, Ground, Outcome, Party, StartedBy, hex};
 
@@ -29,7 +30,8 @@ pub(crate) struct Statement {
 /// received and the report id.
 pub(crate) type TimePosition = (i64, [u8; 16]);
 
-/// Up to [`PAGE`] decisions that restrict `author` or content they wrote,
+/// Up to [`PAGE`] decisions that restrict `author`, content they wrote or an
+/// organisation they own now,
 /// after `after`, newest first: a removal that withheld it or suspended them.
 /// A decision of no action restricts nothing, and a removal of content
 /// that was gone before it restricted nothing the author had not removed
@@ -38,9 +40,11 @@ pub(crate) type TimePosition = (i64, [u8; 16]);
 /// nothing.
 pub(crate) async fn statements(
     pool: &PgPool,
+    organisations: &dyn PublishedOrganisations,
     author: &AccountId,
     after: Option<TimePosition>,
 ) -> Result<Vec<Statement>, Failure> {
+    let owned = owned(&mut *pool.acquire().await?, organisations, author).await?;
     let (decided_at, case_id) = after.unzip();
     let rows = sqlx::query(concat!(
         "SELECT ",
@@ -50,7 +54,7 @@ pub(crate) async fn statements(
                 d.automated, d.reach, d.ends_at,
                 d.staff, d.decided_at, d.delist_media, d.withheld, d.suspended_until
          FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
-         WHERE c.author = $1
+         WHERE (c.author = $1 OR c.organisation = ANY($5))
            AND (d.withheld OR d.suspended_until IS NOT NULL OR c.started_by = 'appeal')
            AND ($2::bigint IS NULL OR (d.decided_at, d.case_id) < ($2, $3))
          ORDER BY d.decided_at DESC, d.case_id DESC
@@ -60,6 +64,7 @@ pub(crate) async fn statements(
     .bind(decided_at)
     .bind(case_id.as_ref().map(|id| &id[..]))
     .bind(PAGE)
+    .bind(owned)
     .fetch_all(pool)
     .await?;
     let case_ids = case_ids(&rows)?;

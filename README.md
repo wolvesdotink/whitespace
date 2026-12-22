@@ -661,7 +661,7 @@ The moderation module in `crates/modules/moderation` holds reports and the cases
 | `GET /moderation/cases/{case_id}/profile` | by a moderator | The reported words of a profile beside what it says now, and an entry in the staff log |
 | `GET /moderation/cases/{case_id}/organisation` | by a moderator | The reported words of an organisation's page beside what it says now, and an entry in the staff log |
 | `POST /moderation/cases/{case_id}/decision` | by a moderator | Decide a case: no action, or the content is no longer shown. The decision closes the case and writes an entry in the staff log |
-| `GET /moderation/statements` | yes | The statements of reasons of the removals of the caller's own posts, comments, stories and profile, newest first, in pages |
+| `GET /moderation/statements` | yes | The statements of reasons of the removals of the caller's own posts, comments, stories and profile and of the organisations they own, newest first, in pages |
 | `GET /moderation/reports` | yes | The caller's own reports, each with the decision of its case, newest first, in pages |
 | `POST /moderation/complaints` | yes | Complain about a decision: its author by the case id of a statement, a reporter by their report id, at any time |
 | `GET /moderation/complaints` | by a moderator | The open complaints, oldest first, in pages |

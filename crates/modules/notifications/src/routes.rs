@@ -72,6 +72,13 @@ pub enum About {
         /// The case id, 32 lowercase hex digits.
         case_id: String,
     },
+    /// A moderator's decision removed the page of an organisation the caller
+    /// owned then. Its statement of reasons, which an owner reads, is the one
+    /// with this `case_id` at `GET /moderation/statements`.
+    OrganisationRemoved {
+        /// The case id, 32 lowercase hex digits.
+        case_id: String,
+    },
     /// A moderator's decision suspended the caller's account for a time.
     /// Its statement of reasons, with the end, is the one with this
     /// `case_id` at `GET /moderation/statements`.
@@ -120,6 +127,9 @@ pub(crate) fn view(stored: Stored) -> Notification {
             case_id: hex(&case),
         },
         Subject::ProfileRemoved(case) => About::ProfileRemoved {
+            case_id: hex(&case),
+        },
+        Subject::OrganisationRemoved(case) => About::OrganisationRemoved {
             case_id: hex(&case),
         },
         Subject::AccountSuspended(case) => About::AccountSuspended {
@@ -171,7 +181,8 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// Newest first, 50 a page: what was done to the caller or decided about
 /// them, each a pointer to where they read it. The kinds are
 /// `post_removed`, `report_decided`, `comment_removed`,
-/// `complaint_decided`, `story_removed`, `profile_removed` and
+/// `complaint_decided`, `story_removed`, `profile_removed`,
+/// `organisation_removed` and
 /// `account_suspended`. Pass `cursor`
 /// from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get only the
 /// newer ones. The hub keeps no record of what the caller read, and

@@ -1677,8 +1677,8 @@ export interface paths {
         /**
          * The statements of reasons about the caller's own content.
          * @description Each decision of a moderator that restricts content the caller wrote,
-         *     newest first: today a removal that withheld a post, a comment, a story or
-         *     the caller's profile, or that suspended the caller until
+         *     newest first: today a removal that withheld a post, a comment, a story,
+         *     the caller's profile or the page of an organisation the caller owns now, or that suspended the caller until
          *     `suspended_until`, the statements about each kind but posts in a list of
          *     their own. A statement about a profile gives the words it removed. A
          *     statement says which content, what was decided, how far it reaches
@@ -1711,7 +1711,8 @@ export interface paths {
          * @description Newest first, 50 a page: what was done to the caller or decided about
          *     them, each a pointer to where they read it. The kinds are
          *     `post_removed`, `report_decided`, `comment_removed`,
-         *     `complaint_decided`, `story_removed`, `profile_removed` and
+         *     `complaint_decided`, `story_removed`, `profile_removed`,
+         *     `organisation_removed` and
          *     `account_suspended`. Pass `cursor`
          *     from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get only the
          *     newer ones. The hub keeps no record of what the caller read, and
@@ -3310,6 +3311,11 @@ export interface components {
             /** @description The case id, 32 lowercase hex digits. */
             case_id: string;
             /** @enum {string} */
+            kind: "organisation_removed";
+        } | {
+            /** @description The case id, 32 lowercase hex digits. */
+            case_id: string;
+            /** @enum {string} */
             kind: "account_suspended";
         };
         /** @description The result of accepting an invitation. */
@@ -3516,7 +3522,7 @@ export interface components {
          * @description Who reads the page of the organisation a case names now.
          * @enum {string}
          */
-        CaseOrganisationState: "shown" | "unverified" | "gone";
+        CaseOrganisationState: "shown" | "unverified" | "withheld" | "gone";
         /**
          * @description The profile a case names: the words the case is about, beside what the
          *     profile says now. A profile is not signed, so the hub vouches for both.
@@ -5429,7 +5435,7 @@ export interface components {
         };
         /**
          * @description One organisation: as a member sees it, or its public page, which leaves
-         *     out `created_at` and `role`.
+         *     out `created_at`, `role` and `removed_by_cases`.
          */
         OrganisationView: {
             /**
@@ -5447,6 +5453,13 @@ export interface components {
             legal_notice?: components["schemas"]["LegalNotice"] | null;
             /** @description The name. */
             name: string;
+            /**
+             * @description The ids of the moderation cases whose decisions removed the page, so
+             *     that only members read it. An owner reads why in the statement with the
+             *     case id at `GET /moderation/statements`. Only for a member, and absent
+             *     while there is none.
+             */
+            removed_by_cases?: string[];
             /**
              * @description The caller's role: `owner`, `admin`, `editor` or `member`. Only for a
              *     member.
@@ -6518,6 +6531,7 @@ export interface components {
              *     before the decision.
              */
             media_delisted: boolean;
+            organisation?: components["schemas"]["StatementOrganisation"] | null;
             /** @description What was decided. */
             outcome: components["schemas"]["Outcome"];
             profile?: components["schemas"]["CaseProfileWords"] | null;
@@ -6574,6 +6588,12 @@ export interface components {
              */
             next_cursor?: string | null;
             /**
+             * @description The statements about organisations the caller owns now, newest first,
+             *     each with a `content` of kind `organisation` and the reported words in
+             *     `organisation`, apart for the same reason and under the same bound.
+             */
+            organisation_statements: components["schemas"]["Statement"][];
+            /**
              * @description The statements about the caller's profile, newest first, each with a
              *     `content` of kind `profile` and the removed words in `profile`, apart
              *     for the same reason and under the same bound.
@@ -6586,6 +6606,19 @@ export interface components {
              *     kind `story`, apart for the same reason and under the same bound.
              */
             story_statements: components["schemas"]["Statement"][];
+        };
+        /**
+         * @description The words of an organisation's page that a decision is about. The legal
+         *     notice the page had is left out: it can hold the private address of an
+         *     earlier owner.
+         */
+        StatementOrganisation: {
+            /** @description The description, empty when there was none. */
+            description: string;
+            /** @description The name. */
+            name: string;
+            /** @description The website, an https origin. */
+            website?: string | null;
         };
         /**
          * @description The key directory's answers a viewer needs to verify the stories of an
@@ -11149,7 +11182,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; the outcome is `removed` on an organisation's case, whose page this version cannot remove; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -11607,7 +11640,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`); the content is an organisation, whose page this version cannot remove (`/outcome`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes. */
             422: {
                 headers: {
                     [name: string]: unknown;

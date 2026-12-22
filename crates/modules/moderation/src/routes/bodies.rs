@@ -334,6 +334,8 @@ pub enum CaseOrganisationState {
     Shown,
     /// Its members alone: it is not verified any more.
     Unverified,
+    /// Its members alone: a removal withholds it.
+    Withheld,
     /// Nobody: the organisation closed.
     Gone,
 }
@@ -608,6 +610,10 @@ pub struct Statement {
     /// profile may no longer have.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<CaseProfileWords>,
+    /// For an organisation only: the words its page had when the case opened,
+    /// which it may no longer have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organisation: Option<StatementOrganisation>,
     /// What was decided.
     pub outcome: Outcome,
     /// How far the decision reaches.
@@ -673,9 +679,26 @@ pub struct StatementList {
     /// `content` of kind `profile` and the removed words in `profile`, apart
     /// for the same reason and under the same bound.
     pub profile_statements: Vec<Statement>,
+    /// The statements about organisations the caller owns now, newest first,
+    /// each with a `content` of kind `organisation` and the reported words in
+    /// `organisation`, apart for the same reason and under the same bound.
+    pub organisation_statements: Vec<Statement>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
+}
+
+/// The words of an organisation's page that a decision is about. The legal
+/// notice the page had is left out: it can hold the private address of an
+/// earlier owner.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StatementOrganisation {
+    /// The name.
+    pub name: String,
+    /// The description, empty when there was none.
+    pub description: String,
+    /// The website, an https origin.
+    pub website: Option<String>,
 }
 
 /// The decision of a report's case, as its reporter reads it: what was

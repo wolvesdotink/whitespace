@@ -43,7 +43,10 @@
 //! commits before the deletion does, and [`unlink`] finds its row, or it sees
 //! the deletion and names nobody. A decision reads the author it tells from
 //! the case row it has locked, so [`unlink`] came first and nobody is told,
-//! or it waits for the decision and the erasure for the event's delivery.
+//! or it waits for the decision and the erasure for the event's delivery. A
+//! case of an organisation names nobody: the decision tells the owners that it
+//! finds with the organisation's row locked, which the deletion's handler in
+//! the organisations module locks before it takes an owner off.
 //!
 //! The decision of an appeal alone takes its case row before the others, so
 //! that a closed case answers before anything is published. That closes no
@@ -75,7 +78,7 @@ mod reversal;
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
-use ws_core::{AccountStanding, OrganisationWords, ProfileWords, Standing};
+use ws_core::{AccountStanding, OrganisationWords, ProfileWords, PublishedOrganisations, Standing};
 use ws_protocol::{AccountId, ContentId};
 
 use crate::error::{Code, Failure};
@@ -139,6 +142,16 @@ pub(crate) enum Written<T> {
     New(T),
     /// The caller had sent the same before: the first.
     Existing(T),
+}
+
+/// The organisations `account` owns now, as the queries bind them.
+async fn owned(
+    conn: &mut PgConnection,
+    organisations: &dyn PublishedOrganisations,
+    account: &AccountId,
+) -> Result<Vec<Vec<u8>>, Failure> {
+    let owned = organisations.owned(conn, account).await?;
+    Ok(owned.iter().map(|id| id.to_vec()).collect())
 }
 
 async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {

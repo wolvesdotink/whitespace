@@ -9,12 +9,14 @@ use ws_protocol::ContentId;
 use super::bodies::{
     AppealReceived, ComplaintReceived, NewAppeal, NewComplaint, NewReport, OwnOrganisationReport,
     OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport,
-    ReplacingRemoval, ReportReceived, Statement, StatementList,
+    ReplacingRemoval, ReportReceived, Statement, StatementList, StatementOrganisation,
 };
 use super::parse::{
     malformed, next_cursor, parse_complaint, parse_report, read_time_cursor, time_cursor,
 };
-use super::{PROBLEM, answer, comments, content_ref, reporting, standing, words_view};
+use super::{
+    PROBLEM, answer, comments, content_ref, organisations, reporting, standing, words_view,
+};
 use crate::error::Failure;
 use crate::store::{self, Named, OwnDecision, Person, Verdict};
 use crate::{Ground, Outcome, hex};
@@ -118,6 +120,14 @@ pub(super) async fn post_appeal(
 }
 
 fn statement_view(statement: store::Statement) -> Statement {
+    let organisation = match &statement.content.named {
+        Named::Organisation { words, .. } => Some(StatementOrganisation {
+            name: words.name.clone(),
+            description: words.description.clone(),
+            website: words.website.clone(),
+        }),
+        Named::Post(_) | Named::Comment { .. } | Named::Story(_) | Named::Profile(_) => None,
+    };
     let decided = statement.decided;
     let (outcome, ground, law, rule) = decided.decision.ruling.columns();
     let suspended_until = decided.decision.ruling.suspends_until();
@@ -125,6 +135,7 @@ fn statement_view(statement: store::Statement) -> Statement {
         case_id: hex(&statement.case_id),
         content: content_ref(&statement.content),
         profile: statement.content.words().cloned().map(words_view),
+        organisation,
         outcome,
         reach: decided.reach,
         ends_at: decided.ends_at,
@@ -145,8 +156,8 @@ fn statement_view(statement: store::Statement) -> Statement {
 /// The statements of reasons about the caller's own content.
 ///
 /// Each decision of a moderator that restricts content the caller wrote,
-/// newest first: today a removal that withheld a post, a comment, a story or
-/// the caller's profile, or that suspended the caller until
+/// newest first: today a removal that withheld a post, a comment, a story,
+/// the caller's profile or the page of an organisation the caller owns now, or that suspended the caller until
 /// `suspended_until`, the statements about each kind but posts in a list of
 /// their own. A statement about a profile gives the words it removed. A
 /// statement says which content, what was decided, how far it reaches
@@ -174,7 +185,8 @@ pub(super) async fn list_statements(
     signed: SignedRequest,
 ) -> Result<Json<StatementList>, Failure> {
     let after = read_time_cursor(&signed)?;
-    let page = store::statements(state.pool(), &signed.caller().account(), after).await?;
+    let caller = signed.caller().account();
+    let page = store::statements(state.pool(), organisations(&state)?, &caller, after).await?;
     let next_cursor = next_cursor(&page, |last| {
         time_cursor((last.decided.decided_at, last.case_id))
     });
@@ -183,6 +195,7 @@ pub(super) async fn list_statements(
         comment_statements: Vec::new(),
         story_statements: Vec::new(),
         profile_statements: Vec::new(),
+        organisation_statements: Vec::new(),
         next_cursor,
     };
     for statement in page {
@@ -191,8 +204,7 @@ pub(super) async fn list_statements(
             Named::Comment { .. } => &mut list.comment_statements,
             Named::Story(_) => &mut list.story_statements,
             Named::Profile(_) => &mut list.profile_statements,
-            // Its case has no author, so no statement is about one.
-            Named::Organisation { .. } => continue,
+            Named::Organisation { .. } => &mut list.organisation_statements,
         }
         .push(statement_view(statement));
     }
@@ -366,6 +378,7 @@ pub(super) async fn post_complaint(
     let written = store::complain(
         state.pool(),
         standing(&state)?,
+        organisations(&state)?,
         &signed.caller().account(),
         contested,
         &explanation,
