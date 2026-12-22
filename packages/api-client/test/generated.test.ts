@@ -68,6 +68,7 @@ describe("generated files", () => {
       "get /directory/accounts/{account}/key-standings",
       "get /directory/accounts/{account}/root-key",
       "get /directory/hub-keys",
+      "get /directory/hub-root-key",
       "get /directory/key-standings/{key_id}",
       "get /directory/providers/{provider_id}",
       "get /healthz",
