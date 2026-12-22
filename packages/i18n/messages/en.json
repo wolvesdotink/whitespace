@@ -294,7 +294,7 @@
   "block.blocking": "Blocking…",
   "block.unblock": "Unblock",
   "block.unblocking": "Unblocking…",
-  "block.confirm": "Block @{handle}? Neither of you can follow the other or comment on or like the other's posts. The follows and likes between you end, and unblocking does not bring them back. Their comments under your posts are hidden from everyone, and stay hidden after you unblock them. You no longer see them in Explore, search and comments. Everyone can still read your public posts, also without an account. You can unblock them under “Blocked accounts”.",
+  "block.confirm": "Block @{handle}? You can no longer follow each other, or comment on or like each other's posts. Follows and likes between you end, and their comments under your posts are hidden. Unblocking brings none of this back. You no longer see them in Explore, search and comments. Everyone can still read your public posts. You find blocked accounts in your profile.",
   "block.blocked": "You blocked {name}.",
   "block.unblocked": "You unblocked {name}.",
   "block.listLink": "Blocked accounts",

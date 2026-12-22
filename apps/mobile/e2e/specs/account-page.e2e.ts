@@ -175,6 +175,7 @@ test("following an account found on the Explore tab brings its posts into the fe
   const confirm = page.getByTestId("confirm");
   await expect(confirm).toBeVisible();
   await expect(confirm.getByText(new RegExp(`@.*${author.profile.handle}`))).toBeVisible();
+  await shoot(page, "block question");
   await confirm.getByRole("button", { name: text("block.block") }).click();
   await expect(
     page.getByRole("button", { name: text("block.unblock"), exact: true }),
