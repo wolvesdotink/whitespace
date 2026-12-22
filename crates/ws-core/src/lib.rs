@@ -224,7 +224,10 @@ pub use records::{
     StoryStanding, without_blocked,
 };
 pub use request::{PathId, PathIds, created, no_query, path_id, path_ids};
-pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};
+pub use review::{
+    CommentReviewer, MAX_REVIEWS_AT_ONCE, ReviewError, ReviewFuture, ReviewInput, ReviewReason,
+    Verdict,
+};
 pub use revocation::{AccountKeysChanged, DeviceRevoked};
 pub use staff::{
     Permission, Requirement, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,

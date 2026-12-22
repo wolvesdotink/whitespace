@@ -100,6 +100,9 @@ pub struct ReviewError(pub String);
 /// The future a reviewer returns.
 pub type ReviewFuture<'a> = Pin<Box<dyn Future<Output = Result<Verdict, ReviewError>> + Send + 'a>>;
 
+/// The most reviews one worker asks for at once.
+pub const MAX_REVIEWS_AT_ONCE: u8 = 10;
+
 /// Judges the manner of a comment.
 ///
 /// The comments module calls it outside any request and outside any
@@ -112,6 +115,12 @@ pub type ReviewFuture<'a> = Pin<Box<dyn Future<Output = Result<Verdict, ReviewEr
 pub trait CommentReviewer: Any + Send + Sync + 'static {
     /// The verdict about the comment `input` describes.
     fn review<'a>(&'a self, input: &'a ReviewInput) -> ReviewFuture<'a>;
+
+    /// How many reviews it takes at once. A worker asks for no more, and
+    /// reads 0 as 1 and anything above [`MAX_REVIEWS_AT_ONCE`] as that.
+    fn at_once(&self) -> u8 {
+        MAX_REVIEWS_AT_ONCE
+    }
 }
 
 #[cfg(test)]
