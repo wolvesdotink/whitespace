@@ -76,7 +76,9 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A run on main goes on: a cancelled one saves no cache, and every pull
+  # request then builds cold. Of the runs that wait, GitHub keeps the newest.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   ios:
