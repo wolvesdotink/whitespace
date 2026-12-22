@@ -379,6 +379,8 @@ fn inv_view(v: &store::InvitationView) -> InvitationView {
             `too_many_line_breaks`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.",
             body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`.",
+            body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`organisation_limit_reached`.",
             body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.",
@@ -409,19 +411,27 @@ async fn create(State(state): State<AppState>, signed: SignedRequest) -> Result<
     )
     .await?;
 
-    let (status, id, name, description, created_at) = match created {
+    let (status, id, name, description, created_at, role) = match created {
         store::Created::New {
             id,
             name,
             description,
             created_at,
-        } => (StatusCode::CREATED, id, name, description, created_at),
+        } => (
+            StatusCode::CREATED,
+            id,
+            name,
+            description,
+            created_at,
+            store::ROLE_OWNER,
+        ),
         store::Created::Existing {
             id,
             name,
             description,
             created_at,
-        } => (StatusCode::OK, id, name, description, created_at),
+            role,
+        } => (StatusCode::OK, id, name, description, created_at, role),
     };
     let view = OrganisationView {
         id: text::hex(&id),
@@ -429,7 +439,7 @@ async fn create(State(state): State<AppState>, signed: SignedRequest) -> Result<
         description,
         created_at,
         verified: false,
-        role: store::role_name(store::ROLE_OWNER).to_owned(),
+        role: store::role_name(role).to_owned(),
     };
     if status == StatusCode::CREATED {
         let location = HeaderValue::from_str(&format!("/organisations/{}", view.id))
@@ -876,10 +886,10 @@ async fn list_org_invitations(
 
 /// Set a member's role.
 ///
-/// An admin or owner sets the role of another member, or steps down
-/// from their own. Only an owner may change an owner or set the role
-/// to owner. Setting the role a member already has returns the
-/// membership unchanged.
+/// An admin or owner sets the role of another member. Any member may
+/// lower their own role, and an owner only when another owner remains.
+/// Setting the role a member already has returns the membership
+/// unchanged.
 #[utoipa::path(
     put, path = "/{id}/members/{account}", tag = "organisations",
     params(
@@ -976,21 +986,8 @@ async fn remove_member(
     no_query(&signed)?;
     let target = ws_protocol::AccountId::from_bytes(target_bytes);
     let caller = signed.caller().account();
-    match store::remove_member(state.pool(), standing(&state)?, &caller, &org_id, &target).await? {
-        store::MemberRemoved::Done => Ok(StatusCode::NO_CONTENT),
-        store::MemberRemoved::Forbidden => Err(Failure::refuse(
-            Code::Forbidden,
-            "Only an admin or an owner may remove a member.",
-        )),
-        store::MemberRemoved::RoleAbove => Err(Failure::refuse(
-            Code::Forbidden,
-            "Only an owner may remove an owner.",
-        )),
-        store::MemberRemoved::LastOwner => Err(Failure::refuse(
-            Code::LastOwner,
-            "Make another member owner first.",
-        )),
-    }
+    store::remove_member(state.pool(), standing(&state)?, &caller, &org_id, &target).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Leave an organisation.
@@ -1023,11 +1020,6 @@ async fn leave_organisation(
     let org_id = path_org_id(org_id)?;
     no_query(&signed)?;
     let caller = signed.caller().account();
-    match store::leave_organisation(state.pool(), standing(&state)?, &caller, &org_id).await? {
-        store::Left::Done => Ok(StatusCode::NO_CONTENT),
-        store::Left::LastOwner => Err(Failure::refuse(
-            Code::LastOwner,
-            "Make another member owner first.",
-        )),
-    }
+    store::leave_organisation(state.pool(), standing(&state)?, &caller, &org_id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
