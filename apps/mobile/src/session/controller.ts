@@ -1020,23 +1020,16 @@ export class SessionController {
   }
 
   /**
-   * Signs in to an existing account with its handle and recovery phrase.
+   * Signs in to an existing account with its recovery phrase.
    * Resolves why nothing was enrolled, for the screen that asked. Once the
    * enrolment is stored, its outcome is the state's, as after `create`.
    */
-  async signIn(handle: string, phrase: string): Promise<Problem | null> {
-    const bare = handle.trim().replace(/^@/, "");
-    // No handle, and in an address another route or no segment of its own.
-    if (/^(\.{0,2}|me|search)$/i.test(bare)) return { kind: "sign_in", why: "no_account" };
+  async signIn(phrase: string): Promise<Problem | null> {
     let problem: Problem | null = null;
     await this.#action("none", async (env, crypto) => {
       let result: SignInResult;
       try {
-        result = await env.core.signInWithPhrase(crypto, {
-          ...this.#options(env),
-          handle: bare,
-          phrase,
-        });
+        result = await env.core.signInWithPhrase(crypto, { ...this.#options(env), phrase });
       } catch (error: unknown) {
         problem = raceOrProblem(error);
         await this.#settle({ problem, resumePending: false });
@@ -1231,7 +1224,7 @@ export class SessionController {
     const state = this.#state;
     if (state.status !== "signed_in") return;
     this.#putOff = state.record;
-    this.#set({ ...state, step: this.#stepOf(state.account, state.phraseDue) });
+    this.#set({ ...state, step: this.#stepOf(state.account) });
   }
 
   /** The profile exists, so onboarding is over. */
@@ -1563,17 +1556,15 @@ export class SessionController {
   }
 
   /**
-   * How far `account` got through onboarding. Without a stored step, a
-   * device that has the root key made the account and goes on to the
-   * profile. One without it signed in with the phrase, which found the
-   * account by its profile, so nothing is left to do.
+   * How far `account` got through onboarding. Without a stored step it is
+   * at the profile, also after signing in: that step asks the hub whether
+   * the account has one, and ends by itself if it does.
    */
-  #stepOf(account: string, holdsRootKey: boolean): OnboardingStep {
+  #stepOf(account: string): OnboardingStep {
     const stored = this.#ready?.progress.get(account) ?? null;
     if (stored !== null) return stored;
-    const step = holdsRootKey ? "profile" : "done";
-    this.#ready?.progress.set(account, step);
-    return step;
+    this.#ready?.progress.set(account, "profile");
+    return "profile";
   }
 
   /**
@@ -1764,7 +1755,7 @@ export class SessionController {
   #phraseGone(): void {
     const state = this.#state;
     if (state.status !== "signed_in" || !state.phraseDue) return;
-    const step = state.step === "recovery" ? this.#stepOf(state.account, true) : state.step;
+    const step = state.step === "recovery" ? this.#stepOf(state.account) : state.step;
     this.#set({ ...state, step, phraseDue: false });
   }
 
@@ -1817,7 +1808,7 @@ export class SessionController {
       allowCleartextSigning: env.hub.allowCleartextSigning,
     });
     const phraseDue = record.rootKey === "held";
-    const step = this.#stepOf(record.account, phraseDue);
+    const step = this.#stepOf(record.account);
     const kept = this.#kept?.record === record.id ? this.#kept.value : null;
     this.#set({
       status: "signed_in",

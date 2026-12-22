@@ -62,8 +62,8 @@ async function renderApp(
 const heading = (name: string) => screen.findByRole("heading", { name });
 const button = (name: string) => screen.findByRole("button", { name });
 
-/** The question before a sign-out of `@quill`, who has not kept the phrase. */
-const QUESTION = `${en["account.confirm"].replace("{handle}", "\u2068@quill\u2069")} ${en["account.confirmDue"]}`;
+/** The question before a sign-out of a person who has not kept the phrase. */
+const QUESTION = `${en["account.confirm"]} ${en["account.confirmDue"]}`;
 /** The question that also gives up an unfinished post. */
 const UNSENT = `${QUESTION} ${en["account.confirmUnsent"]}`;
 
