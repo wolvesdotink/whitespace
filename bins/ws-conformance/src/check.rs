@@ -120,11 +120,11 @@ fn problem(r: &Response, status: u16, code: &str, obj: bool, head: bool) -> Resu
             return Err(e("empty body on HEAD", "body present"));
         }
         if obj {
-            hdr_ci(r, "cache-control", "no-store")?;
+            need_tokens(r, "cache-control", &["no-store"])?;
         }
         return Ok(());
     }
-    hdr_ci(r, "content-type", "application/problem+json")?;
+    media_type(r, "application/problem+json")?;
     let v: serde_json::Value =
         serde_json::from_slice(&r.body).map_err(|x| e("valid JSON", &format!("{x}")))?;
     let gt = v.get("type").and_then(|v| v.as_str()).unwrap_or("");
@@ -152,9 +152,28 @@ fn problem(r: &Response, status: u16, code: &str, obj: bool, head: bool) -> Resu
         return Err(e(&format!("code: {code}"), &format!("code: {gc}")));
     }
     if obj {
-        hdr_ci(r, "cache-control", "no-store")?;
+        need_tokens(r, "cache-control", &["no-store"])?;
     }
     Ok(())
+}
+
+/// The media type of `Content-Type`, compared without case and without its
+/// parameters, which RFC 9110 section 8.3.1 allows on any media type.
+fn media_type(r: &Response, exp: &str) -> Result<(), String> {
+    let want = format!("content-type: {exp}");
+    match r.header("content-type") {
+        Some(v)
+            if v.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case(exp) =>
+        {
+            Ok(())
+        }
+        Some(v) => Err(e(&want, &format!("content-type: {v}"))),
+        None => Err(e(&want, "content-type: missing")),
+    }
 }
 
 fn hdr_ci(r: &Response, n: &str, exp: &str) -> Result<(), String> {
@@ -194,19 +213,72 @@ fn need_tokens(r: &Response, h: &str, tokens: &[&str]) -> Result<(), String> {
 fn obj_headers(r: &Response, len: usize, id: ContentId) -> Result<(), String> {
     let etag = format!("\"{}\"", id.to_text());
     hdr(r, "content-length", &len.to_string())?;
-    hdr_ci(r, "content-type", MediaType::Jpeg.mime().unwrap_or(""))?;
+    media_type(r, MediaType::Jpeg.mime().unwrap_or(""))?;
     hdr(r, "etag", &etag)?;
     hdr_ci(r, "accept-ranges", "bytes")?;
-    hdr_ci(r, "cache-control", "no-store")?;
+    need_tokens(r, "cache-control", &["no-store"])?;
     hdr_ci(r, "x-content-type-options", "nosniff")?;
     hdr(r, "content-security-policy", "sandbox; default-src 'none'")?;
+    obj_cors(r)?;
+    hdr(r, "cross-origin-resource-policy", "cross-origin")
+}
+
+/// The headers of section 3.4 on every answer of the object endpoint.
+fn obj_cors(r: &Response) -> Result<(), String> {
     hdr(r, "access-control-allow-origin", "*")?;
     need_tokens(
         r,
         "access-control-expose-headers",
         &["Content-Range", "Accept-Ranges", "ETag", "Retry-After"],
+    )
+}
+
+/// The headers of section 3.4 on every answer of the upload endpoint.
+fn upload_cors(r: &Response) -> Result<(), String> {
+    hdr(r, "access-control-allow-origin", "*")?;
+    need_tokens(r, "access-control-expose-headers", &["Retry-After"])
+}
+
+/// A 206 answer that holds `range` of the object, with the headers of section 8.3.
+fn part(
+    r: &Response,
+    bytes: &[u8],
+    range: std::ops::Range<usize>,
+    id: ContentId,
+) -> Result<(), String> {
+    if r.status != hyper::StatusCode::PARTIAL_CONTENT {
+        return Err(e("206", &r.status.to_string()));
+    }
+    let first = range.start;
+    let last = range.end.checked_sub(1).ok_or("empty range")?;
+    let want = bytes.get(range).ok_or("range outside the object")?;
+    if r.body != want {
+        return Err(e(
+            &format!("bytes {first}-{last}"),
+            &format!("{} other bytes", r.body.len()),
+        ));
+    }
+    hdr_ci(
+        r,
+        "content-range",
+        &format!("bytes {first}-{last}/{}", bytes.len()),
     )?;
-    hdr(r, "cross-origin-resource-policy", "cross-origin")
+    obj_headers(r, want.len(), id)
+}
+
+/// The methods of `Access-Control-Allow-Methods`. A method is case-sensitive
+/// (RFC 9110 section 9.1).
+fn need_methods(r: &Response, methods: &[&str]) -> Result<(), String> {
+    let h = "access-control-allow-methods";
+    let v = r
+        .header(h)
+        .ok_or_else(|| e(&format!("{h} present"), "missing"))?;
+    for m in methods {
+        if !v.split(',').any(|t| t.trim() == *m) {
+            return Err(e(&format!("{h} includes {m}"), &format!("{h}: {v}")));
+        }
+    }
+    Ok(())
 }
 
 fn other_prov(keys: &SuiteKeys<'_>) -> ProviderId {
@@ -348,66 +420,39 @@ pub(crate) async fn run_all(c: &Client, keys: &SuiteKeys<'_>, now: UnixTime) -> 
     );
     need!(
         "range: bytes=first-last",
-        "8.2",
+        "8.2, 8.3",
         async {
             let r = c.get_with(&opath(cid), &[("Range", "bytes=0-9")]).await?;
-            if r.status != hyper::StatusCode::PARTIAL_CONTENT {
-                return Err(e("206", &r.status.to_string()));
-            }
-            if r.body != bytes.get(..10).ok_or("too short")? {
-                return Err(e("first 10 bytes", &format!("{} bytes", r.body.len())));
-            }
-            hdr(&r, "content-range", &format!("bytes 0-9/{}", bytes.len()))?;
-            hdr(&r, "content-length", "10")
+            part(&r, &bytes, 0..10, cid)
         }
         .await
     );
     need!(
         "range: bytes=first-",
-        "8.2",
+        "8.2, 8.3",
         async {
             let st = bytes.len().checked_sub(10).ok_or("too short")?;
             let r = c
                 .get_with(&opath(cid), &[("Range", &format!("bytes={st}-"))])
                 .await?;
-            if r.status != hyper::StatusCode::PARTIAL_CONTENT {
-                return Err(e("206", &r.status.to_string()));
-            }
-            if r.body != bytes.get(st..).ok_or("slice")? {
-                return Err(e("last 10 bytes", &format!("{} bytes", r.body.len())));
-            }
-            let last = bytes.len().checked_sub(1).ok_or("empty")?;
-            hdr(
-                &r,
-                "content-range",
-                &format!("bytes {st}-{last}/{}", bytes.len()),
-            )?;
-            hdr(&r, "content-length", "10")
+            part(&r, &bytes, st..bytes.len(), cid)
         }
         .await
     );
     need!(
         "range: suffix bytes=-N",
-        "8.2",
+        "8.2, 8.3",
         async {
             let r = c.get_with(&opath(cid), &[("Range", "bytes=-5")]).await?;
-            if r.status == hyper::StatusCode::OK && r.body == bytes {
-                return Ok(());
-            }
-            if r.status == hyper::StatusCode::PARTIAL_CONTENT {
-                let st = bytes.len().checked_sub(5).ok_or("too short")?;
-                if r.body != bytes.get(st..).ok_or("slice")? {
-                    return Err(e("last 5 bytes", &format!("{} bytes", r.body.len())));
+            // A provider without suffix ranges ignores the header.
+            if r.status == hyper::StatusCode::OK {
+                if r.body != bytes {
+                    return Err(e("the whole object", "other bytes"));
                 }
-                let last = bytes.len().checked_sub(1).ok_or("empty")?;
-                hdr(
-                    &r,
-                    "content-range",
-                    &format!("bytes {st}-{last}/{}", bytes.len()),
-                )?;
-                return hdr(&r, "content-length", "5");
+                return obj_headers(&r, bytes.len(), cid);
             }
-            Err(e("200 or 206", &r.status.to_string()))
+            let st = bytes.len().checked_sub(5).ok_or("too short")?;
+            part(&r, &bytes, st..bytes.len(), cid).map_err(|x| format!("200 or 206: {x}"))
         }
         .await
     );
@@ -424,14 +469,14 @@ pub(crate) async fn run_all(c: &Client, keys: &SuiteKeys<'_>, now: UnixTime) -> 
             if r.status.as_u16() != 416 {
                 return Err(e("416", &r.status.to_string()));
             }
-            hdr(&r, "content-range", &format!("bytes */{}", bytes.len()))?;
+            hdr_ci(&r, "content-range", &format!("bytes */{}", bytes.len()))?;
             problem(&r, 416, "range_not_satisfiable", true, false)
         }
         .await
     );
     need!(
         "conditional: If-None-Match",
-        "8",
+        "8, 8.1, 3.4",
         async {
             let p = opath(cid);
             let etag = format!("\"{}\"", cid.to_text());
@@ -439,6 +484,13 @@ pub(crate) async fn run_all(c: &Client, keys: &SuiteKeys<'_>, now: UnixTime) -> 
             if r.status != hyper::StatusCode::NOT_MODIFIED {
                 return Err(e("304", &r.status.to_string()));
             }
+            if !r.body.is_empty() {
+                return Err(e("empty body on 304", "body present"));
+            }
+            // RFC 9110 section 15.4.5: a 304 carries the ETag of the 200.
+            hdr(&r, "etag", &etag)?;
+            need_tokens(&r, "cache-control", &["no-store"])?;
+            obj_cors(&r)?;
             let r = c.get_with(&p, &[("If-None-Match", "\"other\"")]).await?;
             if r.status != hyper::StatusCode::OK {
                 return Err(e("200 for non-matching tag", &r.status.to_string()));
@@ -553,7 +605,7 @@ pub(crate) async fn run_all(c: &Client, keys: &SuiteKeys<'_>, now: UnixTime) -> 
                 return Err(e("204", &r.status.to_string()));
             }
             hdr(&r, "access-control-allow-origin", "*")?;
-            need_tokens(&r, "access-control-allow-methods", &["POST"])?;
+            need_methods(&r, &["POST"])?;
             need_tokens(
                 &r,
                 "access-control-allow-headers",
@@ -582,7 +634,7 @@ pub(crate) async fn run_all(c: &Client, keys: &SuiteKeys<'_>, now: UnixTime) -> 
                 return Err(e("204", &r.status.to_string()));
             }
             hdr(&r, "access-control-allow-origin", "*")?;
-            need_tokens(&r, "access-control-allow-methods", &["GET", "HEAD"])?;
+            need_methods(&r, &["GET", "HEAD"])?;
             need_tokens(&r, "access-control-allow-headers", &["Range"])
         }
         .await,
@@ -604,15 +656,8 @@ pub(crate) async fn run_all(c: &Client, keys: &SuiteKeys<'_>, now: UnixTime) -> 
                     &[("Content-Type", "application/octet-stream")],
                 )
                 .await?;
-            hdr(&u, "access-control-allow-origin", "*")?;
-            need_tokens(&u, "access-control-expose-headers", &["Retry-After"])?;
-            let o = c.get(&opath(ContentId::of(b"cors-answer-check"))).await?;
-            hdr(&o, "access-control-allow-origin", "*")?;
-            need_tokens(
-                &o,
-                "access-control-expose-headers",
-                &["Content-Range", "Accept-Ranges", "ETag", "Retry-After"],
-            )
+            upload_cors(&u)?;
+            obj_cors(&c.get(&opath(ContentId::of(b"cors-answer-check"))).await?)
         }
         .await,
     );
@@ -621,17 +666,16 @@ pub(crate) async fn run_all(c: &Client, keys: &SuiteKeys<'_>, now: UnixTime) -> 
         &mut out,
         "unknown path",
         "9",
-        problem(
-            &c.get("/v1/nonexistent").await.unwrap_or_else(|x| Response {
-                status: hyper::StatusCode::INTERNAL_SERVER_ERROR,
-                headers: Default::default(),
-                body: x.into_bytes(),
-            }),
-            404,
-            "not_found",
-            false,
-            false,
-        ),
+        async {
+            problem(
+                &c.get("/v1/nonexistent").await?,
+                404,
+                "not_found",
+                false,
+                false,
+            )
+        }
+        .await,
     );
     rpt(
         &mut out,
@@ -657,40 +701,16 @@ async fn check_desc(c: &Client, keys: &SuiteKeys<'_>) -> Result<(), String> {
     if r.status != hyper::StatusCode::OK {
         return Err(e("200", &r.status.to_string()));
     }
-    hdr_ci(
-        &r,
-        "content-type",
-        "application/vnd.whitespace.provider-description",
-    )?;
+    media_type(&r, "application/vnd.whitespace.provider-description")?;
     let d = ProviderDescription::from_bytes(&r.body).map_err(|x| format!("{x}"))?;
     if d.provider() != keys.provider_id {
         return Err(e("provider id matches", "mismatch"));
     }
     let v = d.versions();
-    if v.is_empty() || !v.contains(&1) {
+    if !v.contains(&1) {
         return Err(e("versions include 1", &format!("{v:?}")));
     }
-    let mut prev = None;
-    for &ver in v {
-        if let Some(p) = prev
-            && p >= ver
-        {
-            return Err(e("ascending versions", &format!("{v:?}")));
-        }
-        prev = Some(ver);
-    }
-    if d.max_object_size() == 0 || d.max_object_size() > 4 * 1024 * 1024 * 1024 {
-        return Err(e(
-            "max_object_size in 1..=4GiB",
-            &format!("{}", d.max_object_size()),
-        ));
-    }
-    if d.max_lease_batch() == 0 || d.max_lease_batch() > 16 {
-        return Err(e(
-            "max_lease_batch in 1..=16",
-            &format!("{}", d.max_lease_batch()),
-        ));
-    }
+    // The parser above refuses versions out of order and limits outside the protocol's.
     Ok(())
 }
 
@@ -702,11 +722,10 @@ async fn check_up(
 ) -> Result<(), String> {
     let g = grant(keys.grant_key, keys.provider_id, bytes, now, 900)?;
     let r = upload(c, &g, bytes).await?;
-    if r.status == hyper::StatusCode::NO_CONTENT {
-        Ok(())
-    } else {
-        Err(e("204", &r.status.to_string()))
+    if r.status != hyper::StatusCode::NO_CONTENT {
+        return Err(e("204", &r.status.to_string()));
     }
+    upload_cors(&r)
 }
 
 async fn upload_refusals(
@@ -733,7 +752,7 @@ async fn upload_refusals(
                 keys.grant_key,
                 keys.provider_id,
                 bytes,
-                UnixTime::from_secs(1_000_000),
+                UnixTime::from_secs(now.as_secs().saturating_sub(2000)),
                 900,
             )?,
             bytes,
@@ -803,11 +822,7 @@ async fn check_lease(
     if r.status != hyper::StatusCode::OK {
         return Err(e("200", &r.status.to_string()));
     }
-    hdr_ci(
-        &r,
-        "content-type",
-        "application/vnd.whitespace.lease-batch-answer",
-    )?;
+    media_type(&r, "application/vnd.whitespace.lease-batch-answer")?;
     let ans = LeaseBatchAnswer::from_bytes(&r.body).map_err(|x| format!("{x}"))?;
     ans.check_answers(&batch).map_err(|x| format!("{x}"))?;
     let results = ans.results();
