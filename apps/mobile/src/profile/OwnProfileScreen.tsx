@@ -231,6 +231,11 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
     );
   }
 
+  // The public read of the posts leaves out a closed account's, also for the
+  // person. Only the signed read of the numbers says that it is closed.
+  const { numbers } = own;
+  const closed = numbers.kind === "error" && numbers.problem.kind === "account_closed";
+  const unsure = numbers.kind === "loading" && posts.items.length === 0;
   return (
     <Timeline
       testID="own-timeline"
@@ -242,15 +247,30 @@ export function OwnProfileScreen({ api }: { api: AccountApi }) {
       label={intl.formatMessage({ id: "timeline.label" })}
       readMore={intl.formatMessage({ id: "feed.readMore" })}
       showLess={intl.formatMessage({ id: "feed.showLess" })}
-      empty={{
-        title: intl.formatMessage({ id: "timeline.emptyTitle" }),
-        body: intl.formatMessage({ id: "timeline.emptyBody" }),
-        action: {
-          label: intl.formatMessage({ id: "timeline.emptyAction" }),
-          onPress: () => router.navigate("/create"),
-        },
-      }}
-      status={listStatus(posts, ownPosts, intl)}
+      empty={
+        closed
+          ? {
+              icon: "user",
+              title: intl.formatMessage({ id: "ownProfile.closedPosts" }),
+              action: {
+                label: intl.formatMessage({ id: "account.export" }),
+                onPress: () => router.push("/export-data"),
+              },
+            }
+          : {
+              title: intl.formatMessage({ id: "timeline.emptyTitle" }),
+              body: intl.formatMessage({ id: "timeline.emptyBody" }),
+              action: {
+                label: intl.formatMessage({ id: "timeline.emptyAction" }),
+                onPress: () => router.navigate("/create"),
+              },
+            }
+      }
+      status={
+        unsure
+          ? { kind: "loading", label: intl.formatMessage({ id: "timeline.loading" }) }
+          : listStatus(posts, ownPosts, intl)
+      }
       more={listMore(posts, ownPosts, intl)}
       refresh={{ refreshing: posts.refreshing, onRefresh: refresh }}
     />

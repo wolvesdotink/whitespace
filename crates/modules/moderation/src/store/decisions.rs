@@ -415,7 +415,8 @@ const SUSPENSION_SECS: std::ops::RangeInclusive<u64> = 86_400..=184 * 86_400;
 /// the warning: reports that lay in the queue with it are none. Closing
 /// [`Closing::AfterSuspension`] asks for an earlier suspension in the same
 /// way, or refuses with `no_prior_suspension`, and [`Closing::Grave`] for
-/// nothing.
+/// nothing. The author's open complaints stay locked from before that look, so
+/// a reversal of the earlier decision commits first and counts, or waits.
 async fn sanction_author(
     tx: &mut Transaction<'static, Postgres>,
     with: &Restrictions<'_>,
@@ -436,6 +437,15 @@ async fn sanction_author(
         }
         Sanction::Close(_) => ("/close_account", None),
     };
+    sqlx::query(
+        "SELECT 1 FROM moderation.complaints k JOIN moderation.cases w USING (case_id)
+         WHERE w.author = (SELECT author FROM moderation.cases WHERE case_id = $1)
+           AND k.party = 'author' AND k.state = 'open'
+         ORDER BY k.complaint_id FOR SHARE OF k",
+    )
+    .bind(&case_id[..])
+    .execute(&mut **tx)
+    .await?;
     // The author as the row names them, which the decision locked.
     let (stored, warned): (Option<Vec<u8>>, bool) = sqlx::query_as(
         "SELECT c.author, EXISTS (

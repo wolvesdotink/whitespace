@@ -1253,7 +1253,7 @@ export interface paths {
          * @description Returns one key package per device of the target account that is not
          *     revoked. A regular package is handed out once; the last-resort package
          *     only when no regular one is left. A block in either direction, a
-         *     missing or deleted account, and an account with no packages all answer
+         *     missing, deleted or closed account, and an account with no packages all answer
          *     the same empty list with 200.
          */
         get: operations["fetch_key_packages"];
@@ -2938,7 +2938,7 @@ export interface paths {
          *     an id that no account has does nothing until an account has it.
          *     An account the hub deleted cannot be followed and gets 410
          *     `account_deleted`, which tells nothing that the hub's public deletion
-         *     status does not.
+         *     status does not. One a moderator's decision closed gets the same.
          *
          *     An account follows at most 5,000 accounts. Following an account the
          *     caller already follows succeeds at the limit too.
@@ -11998,7 +11998,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. */
+            /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. Content of an account a moderator's decision closed answers as content that is not there. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -17076,7 +17076,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: the hub never published the post, deleted it, or deleted its account. */
+            /** @description `post_not_found`: the hub never published the post, deleted it, or deleted or closed its account. */
             404: {
                 headers: {
                     [name: string]: unknown;
