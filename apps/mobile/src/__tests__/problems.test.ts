@@ -52,6 +52,11 @@ describe("following", () => {
   });
 });
 
+it("says that an account shows what it publishes only to people who are signed in", async () => {
+  const found = await refusal(401, "sign_in_required");
+  expect(sentence(found)).toBe(MESSAGES.en["problem.signInRequired"]);
+});
+
 describe("posting", () => {
   it.each(POST_TEXT_CODES)("turns the hub's 422 %s into a sentence at the field", async (code) => {
     const found = await refusal(422, code, "post");

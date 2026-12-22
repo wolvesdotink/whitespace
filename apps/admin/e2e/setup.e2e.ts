@@ -669,10 +669,11 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(page.getByText("Reversed: the case's decision no longer applies.")).toBeVisible();
   await expect(page.getByText(reasons, { exact: true })).toBeVisible();
   await expect(page.getByText(of("post", "case.reversed"))).toBeVisible();
-  // The screen reads the post again, which the hub serves again.
+  // The screen reads the post again, which the hub serves again, to
+  // somebody without a reading pass as its author chose: not at all.
   await expect(page.getByTestId("post-text")).toHaveText("A post to report.");
   const servedAgain = await fetch(`${admin.stack.hubUrl}/posts/${postId}`);
-  expect(servedAgain.status).toBe(200);
+  expect(servedAgain.status).toBe(401);
   await page.getByRole("link", { name: en["case.back"] }).click();
   await expect(page.getByText(en["moderation.complaints_empty"])).toBeVisible();
 
