@@ -2601,7 +2601,9 @@ export class SessionController {
       if (!live() || this.#othersPins !== viewer) return unexpected;
       const addresses = lookupOf(viewer);
       const stories = list.stories
-        .filter((shown) => shown.story.content.kind === "text" || shown.story.content.kind === "image")
+        .filter(
+          (shown) => shown.story.content.kind === "text" || shown.story.content.kind === "image",
+        )
         .map((shown): Story => {
           const { content } = shown.story;
           let storyContent: StoryContent;

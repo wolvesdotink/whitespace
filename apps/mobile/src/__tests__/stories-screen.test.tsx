@@ -6,8 +6,8 @@ import { MESSAGES } from "@whitespace/i18n";
 import { Stack } from "expo-router";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { AccessibilityInfo, AppState, Text } from "react-native";
-import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import type { PostImage } from "../images/read";
+import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import type { AccountStories, Outcome, Story } from "../session/controller";
 import { IMAGE_STORY_MS, readingTimeMs } from "../stories/advance";
 import { StoriesScreen } from "../stories/StoriesScreen";
@@ -367,12 +367,14 @@ it("does not advance an image story while its picture loads, and advances once i
   jest.useFakeTimers({ doNotFake: ["Date"] });
   try {
     const memory = memoryApi(world());
-    const arrival = deferred<{ kind: "shown"; image: { uri: string; width: number; height: number; bytes: number; release: () => void }; hintsFit: boolean }>();
+    const arrival = deferred<{
+      kind: "shown";
+      image: { uri: string; width: number; height: number; bytes: number; release: () => void };
+      hintsFit: boolean;
+    }>();
     memory.world.images.set("img1", (signal) => {
       return new Promise((resolve) => {
-        signal.addEventListener("abort", () =>
-          resolve({ kind: "aborted" }), { once: true },
-        );
+        signal.addEventListener("abort", () => resolve({ kind: "aborted" }), { once: true });
         void arrival.promise.then(resolve);
       });
     });

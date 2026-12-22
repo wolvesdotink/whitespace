@@ -154,9 +154,8 @@ function ImageStory({
     onShowingRef.current?.(showing);
   }, [showing]);
 
-  const label = image.altText === ""
-    ? intl.formatMessage({ id: "timeline.imageWithoutAlt" })
-    : image.altText;
+  const label =
+    image.altText === "" ? intl.formatMessage({ id: "timeline.imageWithoutAlt" }) : image.altText;
 
   const hints = image.hints;
   const placeholder =

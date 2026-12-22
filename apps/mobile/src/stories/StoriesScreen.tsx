@@ -156,10 +156,7 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
       ? undefined
       : {
           id: story.id,
-          ms:
-            story.content.kind === "text"
-              ? readingTimeMs(story.content.text)
-              : IMAGE_STORY_MS,
+          ms: story.content.kind === "text" ? readingTimeMs(story.content.text) : IMAGE_STORY_MS,
           ready: story.content.kind === "text" || imageShowing,
         };
   useAdvance(advanceStory, paused, () => go(1));
