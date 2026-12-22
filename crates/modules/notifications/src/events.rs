@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use tracing::warn;
 use ws_core::{
-    AccountDeleted, AccountExport, AccountKeysChanged, AccountStanding, AccountSuspended, AppState,
-    BlockCheck, CommentRemoved, ComplaintDecided, Delivery, DeviceRevoked, Event, ExportError,
-    ExportFuture, ExportSink, HandlerError, PostRemoved, ProfileRemoved, ReportDecided,
-    StoryRemoved, Subscription,
+    AccountDeleted, AccountExport, AccountInvited, AccountKeysChanged, AccountStanding,
+    AccountSuspended, AppState, BlockCheck, CommentPublished, CommentRemoved, ComplaintDecided,
+    Delivery, DeviceRevoked, Event, ExportError, ExportFuture, ExportSink, Followed, HandlerError,
+    PostRemoved, ProfileRemoved, ReportDecided, StoryRemoved, Subscription, parse_hex,
 };
 use ws_protocol::AccountId;
 
@@ -30,6 +30,32 @@ fn handler_error(failure: &Failure) -> HandlerError {
 /// removal of a post whose author's account was deleted does not.
 pub(crate) trait Notice: Event {
     fn notice(&self) -> Option<(AccountId, Subject)>;
+}
+
+fn account(hex: &str) -> Option<AccountId> {
+    parse_hex(hex.as_bytes()).map(AccountId::from_bytes)
+}
+
+impl Notice for CommentPublished {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let post_id = parse_hex(self.post_id.as_bytes())?;
+        Some((account(&self.author)?, Subject::PostCommented(post_id)))
+    }
+}
+
+impl Notice for Followed {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let follower = parse_hex(self.follower.as_bytes())?;
+        Some((account(&self.followee)?, Subject::Followed(follower)))
+    }
+}
+
+impl Notice for AccountInvited {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let invitation = parse_hex(self.invitation_id.as_bytes())?;
+        let subject = Subject::OrganisationInvited(invitation);
+        Some((account(&self.account)?, subject))
+    }
 }
 
 impl Notice for PostRemoved {
@@ -124,6 +150,8 @@ impl<E: Notice> Event for Raw<E> {
 /// case that still names its reporter.
 /// `moderation.complaint_decided` comes once per complaint whose
 /// complainant's account still stands.
+/// `comments.comment_published` for a later comment under the same post
+/// moves the row up instead.
 pub(crate) fn notify<E: Notice>(name: &'static str) -> Subscription {
     Subscription::new(
         name,
@@ -141,7 +169,6 @@ pub(crate) fn notify<E: Notice>(name: &'static str) -> Subscription {
             let made_at = delivery.occurred_at.unix_timestamp();
             store::add(state.pool(), standing, &account, subject, made_at)
                 .await
-                .map(drop)
                 .map_err(|failure| handler_error(&failure))
         },
     )
@@ -196,7 +223,8 @@ pub(crate) fn erase_on_deletion() -> Subscription {
 }
 
 /// The section `notifications`: one record of kind `notification` per
-/// notification the hub keeps, oldest first, as the route answers it, and
+/// notification the hub keeps, oldest first, as the route answers it, also
+/// one the route leaves out, but none that names a deleted follower, and
 /// one of kind `push_target` per device the hub wakes. That one leaves the
 /// address out: whoever has it could be the one to wake the device.
 pub(crate) struct NotificationsExport;
@@ -211,6 +239,7 @@ fn export_error(failure: Failure) -> ExportError {
 
 async fn write(
     conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
     account: &AccountId,
     sink: &mut ExportSink,
 ) -> Result<(), ExportError> {
@@ -220,8 +249,16 @@ async fn write(
             .await
             .map_err(export_error)?;
         let full = i64::try_from(page.len()) == Ok(store::BATCH);
+        let followers: Vec<AccountId> = page
+            .iter()
+            .filter_map(|row| row.subject.follower())
+            .collect();
+        let gone = standing.deleted(conn, &followers).await?;
         for stored in page {
             after = stored.seq;
+            if stored.subject.follower().is_some_and(|f| gone.contains(&f)) {
+                continue;
+            }
             sink.record("notification", &view(stored)).await?;
         }
         if !full {
@@ -243,11 +280,11 @@ impl AccountExport for NotificationsExport {
     fn export<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        _standing: &'a dyn AccountStanding,
+        standing: &'a dyn AccountStanding,
         _blocks: Option<&'a dyn BlockCheck>,
         account: &'a AccountId,
         sink: &'a mut ExportSink,
     ) -> ExportFuture<'a> {
-        Box::pin(write(conn, account, sink))
+        Box::pin(write(conn, standing, account, sink))
     }
 }

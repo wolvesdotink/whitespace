@@ -410,6 +410,7 @@ pub fn state(
         .with_account_suspension(IdentityDirectory::new())
         .with_follow_graph(SocialGraph::new())
         .with_block_check(SocialBlockCheck::new())
+        .with_open_invitations(ws_organisations::InvitationRecords)
         .with_account_exports(registry.account_exports())
         .with_hub_directory(directory)
         .with_export_signer(export_signer)

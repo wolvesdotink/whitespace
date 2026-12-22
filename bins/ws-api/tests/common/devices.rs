@@ -308,6 +308,7 @@ impl Setup {
             .with_account_suspension(ws_identity::IdentityDirectory::with_clock(clock.clone()))
             .with_follow_graph(ws_social::SocialGraph::new())
             .with_block_check(ws_social::SocialBlockCheck::new())
+            .with_open_invitations(ws_organisations::InvitationRecords)
             .with_account_exports(registry.account_exports())
             .with_hub_directory(wrap(directory))
             .with_export_signer(export_signer)
