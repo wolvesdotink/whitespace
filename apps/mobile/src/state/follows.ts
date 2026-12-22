@@ -37,6 +37,7 @@ export class FollowStore {
   readonly #watchers = new Map<string, number>();
   readonly #listeners = new Set<() => void>();
   readonly #changes = new Set<(account: string, on: boolean) => void>();
+  readonly #epochs = new Map<string, number>();
 
   constructor(api: AccountApi) {
     this.#api = api;
@@ -87,8 +88,10 @@ export class FollowStore {
   }
 
   async #read(account: string): Promise<void> {
+    const epoch = this.#epoch(account);
     this.#set(account, LOADING);
     const answer = await this.#api.readFollow(account);
+    if (this.#epoch(account) !== epoch) return;
     if (!this.#watchers.has(account)) return this.#forget(account);
     this.#set(
       account,
@@ -100,10 +103,12 @@ export class FollowStore {
 
   /** Follows `account`, or stops following it. Ignored while a change runs. */
   async change(account: string, on: boolean): Promise<void> {
+    const epoch = this.#epoch(account);
     const current = this.get(account);
     if (current.kind !== "ready" || current.busy) return;
     this.#set(account, { ...current, busy: true, problem: null });
     const answer = await this.#api.setFollow(account, on);
+    if (this.#epoch(account) !== epoch) return;
     if (answer.ok) {
       this.#set(account, { kind: "ready", on, busy: false, problem: null });
       for (const listener of this.#changes) listener(account, on);
@@ -111,6 +116,26 @@ export class FollowStore {
       this.#set(account, { ...current, busy: false, problem: answer.problem });
     }
     if (!this.#watchers.has(account)) this.#forget(account);
+  }
+
+  /** Sets the follow to false without a request, after a block ended it. */
+  ended(account: string): void {
+    this.#bumpEpoch(account);
+    const current = this.#entries.get(account);
+    if (current !== undefined) {
+      this.#set(account, { kind: "ready", on: false, busy: false, problem: null });
+      // A change that was out kept the entry of a closed page; its answer is dropped now.
+      if (!this.#watchers.has(account)) this.#forget(account);
+    }
+    for (const listener of this.#changes) listener(account, false);
+  }
+
+  #epoch(account: string): number {
+    return this.#epochs.get(account) ?? 0;
+  }
+
+  #bumpEpoch(account: string): void {
+    this.#epochs.set(account, this.#epoch(account) + 1);
   }
 
   #forget(account: string): void {
