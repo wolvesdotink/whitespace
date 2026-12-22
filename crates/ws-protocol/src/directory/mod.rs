@@ -14,8 +14,9 @@
 //!   its certificate exactly as recorded, when the hub recorded it, and
 //!   its revocation with the hub's receipt time R, if any.
 //! - [`RootKeyStatement`]: the hub directory key states an account's root
-//!   key. A verifier pins it on first use in [`RootKeyPins`] and refuses a
-//!   later statement that names another key.
+//!   key. A verifier pins it on first use in [`RootKeyPins`]. It follows a
+//!   later statement to another key only through the root key changes that
+//!   lead there, and keeps them as a [`RootKeyChain`].
 //! - [`ProviderEntry`]: the hub directory key states a storage provider's
 //!   identity key and addresses.
 //!
@@ -65,7 +66,7 @@
 //! keyring.add(certificate.as_bytes(), now)?;
 //! let mut state = DirectoryState::new(keyring, RootKeyPins::new());
 //! let statement = SignedRootKeyStatement::from_bytes(root_statement.as_bytes())?;
-//! state.pin(&account, &statement, now)?;
+//! state.pin(&account, &statement, &[], now)?;
 //!
 //! // The standing of the device key at this time. Post verification
 //! // resolves it again at its own time.
@@ -79,7 +80,7 @@
 //! - Ship the hub root key with the build and pass it to
 //!   [`HubKeyring::new`].
 //! - Keep state. Store every hub key certificate added to the keyring,
-//!   every root key pinned, the clock floor of
+//!   every root key pinned with its changes, the clock floor of
 //!   [`DirectoryState::clock_floor`] and the revocation evidence of
 //!   [`DirectoryState::revocation_evidence`], durably, and load them
 //!   again after a restart.
@@ -110,8 +111,8 @@ pub use provider::{
     PROVIDER_ENTRY_VERSION, ProviderEntry, SignedProviderEntry, VerifiedProviderEntry,
 };
 pub use root_key::{
-    ROOT_KEY_STATEMENT_VERSION, RootKeyPins, RootKeyStatement, SignedRootKeyStatement,
-    VerifiedRootKeyStatement,
+    ROOT_KEY_STATEMENT_VERSION, RootKeyChain, RootKeyPins, RootKeyStatement,
+    SignedRootKeyStatement, VerifiedRootKeyStatement,
 };
 pub use standing::{
     KEY_STANDING_VERSION, KeyStanding, Revocation, SignedKeyStanding, VerifiedKeyStanding,

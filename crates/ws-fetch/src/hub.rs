@@ -13,8 +13,8 @@ use tokio::time::Instant;
 use tokio_rustls::TlsConnector;
 
 use crate::request::{
-    Answer, CONNECT_TIMEOUT, FetchError, System, after, build_tls_connector, connect_first,
-    handshake, send_over, within,
+    Answer, CONNECT_TIMEOUT, Connection, FetchError, System, after, build_tls_connector,
+    connect_first, handshake, send_over, within,
 };
 
 /// A client for the hub that the operator of this process named. It is no
@@ -43,7 +43,7 @@ impl HubClient {
         Self::with_tls(base, build_tls_connector)
     }
 
-    fn with_tls(
+    pub(crate) fn with_tls(
         base: &str,
         tls: impl FnOnce() -> Result<TlsConnector, FetchError>,
     ) -> Result<Self, FetchError> {
@@ -89,6 +89,15 @@ impl HubClient {
             .header(header::CONNECTION, "close")
             .body(Full::new(Bytes::new()))
             .map_err(|_| FetchError::InvalidRequest)?;
+        let stream = self.connect(deadline).await?;
+        send_over(stream, request, max_body, deadline).await
+    }
+
+    /// A connection to the hub, under TLS unless the base is plain HTTP.
+    pub(crate) async fn connect(
+        &self,
+        deadline: Instant,
+    ) -> Result<Box<dyn Connection>, FetchError> {
         let end = after(CONNECT_TIMEOUT);
         let found = tokio::net::lookup_host((self.host.as_str(), self.port));
         let addrs: Vec<SocketAddr> = within(found, end, deadline, FetchError::ConnectTimeout)
@@ -96,13 +105,10 @@ impl HubClient {
             .map_err(|_| FetchError::NameNotResolved)?
             .collect();
         let tcp = connect_first(&System, &addrs, end.min(deadline), deadline).await?;
-        match &self.tls {
-            None => send_over(tcp, request, max_body, deadline).await,
-            Some(tls) => {
-                let stream = handshake(tls, &self.host, tcp, end, deadline).await?;
-                send_over(stream, request, max_body, deadline).await
-            }
-        }
+        Ok(match &self.tls {
+            None => tcp,
+            Some(tls) => Box::new(handshake(tls, &self.host, tcp, end, deadline).await?),
+        })
     }
 }
 
