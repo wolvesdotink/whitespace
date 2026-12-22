@@ -70,7 +70,8 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
 /// (see `ws_core::erase_account`), and for the review of comments the
 /// identity module's hub clock and the posts module's published posts,
 /// and for the delisting of a removed post's media the posts module's
-/// answer which manifest a post names.
+/// answer which manifest a post names, and for the removal of ended stories
+/// the moderation module's answer which of them a case needs.
 ///
 /// It holds no comment reviewer: the worker adds the one its settings name
 /// ([`config::comment_reviewer`]). Without one, the review of comments
