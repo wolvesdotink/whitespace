@@ -3,12 +3,13 @@
 // page sends nothing but its two signed reads; the author lodges a
 // complaint, which the hub holds and staff read; a moderator reverses it,
 // and the page says so with the reasons, offers no complaint and reads no
-// withheld post; another account's page holds no statement. The account
-// page marks the link to the notifications after the removal, the
-// notifications page leads to the statements, and then the mark is gone.
-// The writer of a comment a moderator removed follows its notification to
-// the statement with the comment's text and complains, and its reporter
-// reads the removal.
+// withheld post; the complainant's notification leads to the decisions;
+// another account's page holds no statement. The account page marks the
+// link to the notifications after the removal, the notifications page
+// leads to the statements, and then the mark is gone. The writer of a
+// comment a moderator removed follows its notification to the statement
+// with the comment's text and complains, and its reporter reads the
+// removal.
 
 import { createApiClient } from "@whitespace/api-client";
 import {
@@ -247,6 +248,24 @@ test("the author reads why a moderator removed their post, with the redress and 
   await expect(complain).toHaveCount(0);
   expect(afterReversal).toEqual([{ method: "GET", path: "/moderation/statements", signed: true }]);
   await expectAccessible(page, "reversed statement");
+
+  // The complainant's notification of the decided complaint leads to the decisions.
+  const complainant = await ownAuthor(page, await loadCrypto(), stack);
+  await expect
+    .poll(async () => {
+      const answer = await complainant.client.get("/notifications/mine");
+      return answer.ok ? answer.data.notifications.length : answer.error.message;
+    })
+    .toBe(2);
+  await openApp(page, "/profile");
+  await openAccount(page);
+  await page.getByRole("link", { name: text("notifications.linkNew"), exact: true }).click();
+  const decided = page.getByTestId("notification").first();
+  await expect(
+    decided.getByText(text("notifications.complaintDecided"), { exact: true }),
+  ).toBeVisible();
+  await decided.getByRole("link", { name: text("statements.link") }).click();
+  await expect(page.getByTestId("statement")).toBeVisible();
 
   const other = await secondAccount(newContext);
   await openProfile(other.page);
