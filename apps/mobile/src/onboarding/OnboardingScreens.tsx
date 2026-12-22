@@ -163,7 +163,7 @@ export function Welcome({
         {ended !== undefined && (
           <Text testID="welcome-ended">{intl.formatMessage({ id: endedMessage(ended) })}</Text>
         )}
-        {pageNeedsAccount && <Text>{intl.formatMessage({ id: "welcome.pageNeedsAccount" })}</Text>}
+        {pageNeedsAccount !== null && <Text>{intl.formatMessage({ id: pageNeedsAccount })}</Text>}
         <Text>{intl.formatMessage({ id: "welcome.body" })}</Text>
         <Text tone="muted">{intl.formatMessage({ id: "welcome.keys" })}</Text>
         {problem !== null && <ProblemNotice problem={problem} />}

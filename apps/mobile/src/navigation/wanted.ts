@@ -1,3 +1,4 @@
+import type { MessageId } from "@whitespace/i18n";
 import { type Href, useGlobalSearchParams, usePathname, useRouter, useSegments } from "expo-router";
 import { createContext, useEffect, useRef } from "react";
 
@@ -15,22 +16,22 @@ const PASSED_BY = [
   "recovery-phrase",
 ];
 
-/** Whether the page a person came for needs an account, for the welcome screen to say so. */
-export const PageNeedsAccount = createContext(false);
+/** What the welcome screen says about the page a person came for, or `null` for nothing. */
+export const PageNeedsAccount = createContext<MessageId | null>(null);
 
 /**
  * Leads a person to the page they came for before they had an account, once
  * they do: the address the app opened at, or the visitor's page they left
  * for the welcome screen. It is kept in this tab's memory and forgotten
  * once somebody is signed in, when the session of `account` ends before
- * that, and when a visitor goes back from their page. Answers whether the
- * page they came for needs an account.
+ * that, and when a visitor goes back from their page. Answers what to say
+ * when the page they came for needs an account.
  */
 export function useWantedPage(
   status: "loading" | "visitor" | "other",
   account: string | null,
   signedIn: boolean,
-): boolean {
+): MessageId | null {
   const router = useRouter();
   const segments: readonly string[] = useSegments();
   const pathname = usePathname();
@@ -75,5 +76,6 @@ export function useWantedPage(
     wanted.current = null;
     if (href && !inStack.current) router.navigate(href);
   }, [signedIn, router]);
-  return needsAccount;
+  if (!needsAccount) return null;
+  return wanted.current?.href ? "welcome.pageNeedsAccount" : "welcome.formNeedsAccount";
 }
