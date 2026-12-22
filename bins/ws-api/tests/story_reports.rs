@@ -110,18 +110,26 @@ impl Site {
 
     /// Lets the author contest `case_id` and a moderator reverse it.
     async fn reverse(&self, case_id: &str) {
-        let complaint = json!({"case_id": case_id, "explanation": "He asked me to post it."});
-        let lodged = self
-            .post(&self.author, "/moderation/complaints", &complaint)
+        let complaint = self
+            .complain(&self.author, json!({"case_id": case_id}))
             .await;
+        self.answer(&complaint, "reversed").await;
+    }
+
+    /// Lodges a complaint of `device` against the decision `of` names.
+    /// Returns its id.
+    async fn complain(&self, device: &Device, mut of: Value) -> String {
+        of["explanation"] = json!("He asked me to post it.");
+        let lodged = self.post(device, "/moderation/complaints", &of).await;
         assert_eq!(lodged.status, StatusCode::CREATED, "{:?}", lodged.body);
         let id = lodged.json()["complaint_id"].clone();
-        let path = format!(
-            "/moderation/complaints/{}/decision",
-            id.as_str().unwrap_or_default()
-        );
-        let reversal = json!({"outcome": "reversed", "reasons": "Both of them agreed to it."});
-        self.staff("POST", &path, Some(reversal)).await;
+        id.as_str().unwrap_or_default().to_owned()
+    }
+
+    async fn answer(&self, complaint: &str, outcome: &str) {
+        let path = format!("/moderation/complaints/{complaint}/decision");
+        let answer = json!({"outcome": outcome, "reasons": "Both of them agreed to it."});
+        self.staff("POST", &path, Some(answer)).await;
     }
 
     /// The state and the story envelope the case serves its moderator.
@@ -280,7 +288,7 @@ async fn a_removal_withholds_a_story_and_a_reversal_serves_it_until_its_end(pool
 async fn an_ended_story_stays_for_its_case_alone_while_someone_can_complain(pool: PgPool) {
     let site = Site::start(pool.clone()).await;
     let reported = site.publish("My brother again.").await;
-    site.publish("Good night.").await;
+    let unreported = site.publish("Good night.").await;
     let case_id = site.case_of(&reported).await;
     site.clock.set(site.start + DAY);
     assert_eq!(site.remove_ended().await, 1, "the story of no case");
@@ -295,6 +303,9 @@ async fn an_ended_story_stays_for_its_case_alone_while_someone_can_complain(pool
             .assert_problem(StatusCode::NOT_FOUND)["code"],
         "story_not_found"
     );
+    let kept = put(&site.setup, &site.author, &reported).await;
+    let gone = put(&site.setup, &site.author, &unreported).await;
+    assert_eq!((kept.status, kept.json()), (gone.status, gone.json()));
     let (_, bundle) = site.setup.export(&site.author).await;
     let bundle = String::from_utf8_lossy(&bundle.unwrap_or_default()).into_owned();
     assert!(!bundle.contains(&id(&reported)), "{bundle}");
@@ -309,12 +320,29 @@ async fn an_ended_story_stays_for_its_case_alone_while_someone_can_complain(pool
         .bind(days)
         .execute(&pool)
     };
-    for (days, removed, state) in [(183, 0, "ended"), (184, 1, "gone")] {
+    let mut complaint = String::new();
+    for (days, step, state) in [
+        (183, "", "ended"),
+        (184, "complain", "ended"),
+        (184, "answer", "gone"),
+    ] {
+        if step == "complain" {
+            let reports = site
+                .setup
+                .call(&site.reporter, "GET", "/moderation/reports")
+                .await;
+            let report = reports.json()["story_reports"][0]["report_id"].clone();
+            let of = json!({ "report_id": report });
+            complaint = site.complain(&site.reporter, of).await;
+        } else if step == "answer" {
+            site.answer(&complaint, "upheld").await;
+        }
         decided_days_ago(days)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        assert_eq!(site.remove_ended().await, removed, "after {days} days");
-        assert_eq!(site.shown(&case_id).await.0, state, "after {days} days");
+        let removed = u64::from(state == "gone");
+        assert_eq!(site.remove_ended().await, removed, "{days} days, {step}");
+        assert_eq!(site.shown(&case_id).await.0, state, "{days} days, {step}");
     }
 }
 

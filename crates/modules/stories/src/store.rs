@@ -19,14 +19,13 @@
 //! story's row, then the account's standing shared. A report, a decision or
 //! a reversal of the moderation module takes the story's row before any
 //! standing too, and peeks at the clock. The removal of ended
-//! stories takes the clock row, then the rows
-//! it reads, passing over a locked one, and the erasure of an account only
-//! the rows it deletes.
-//! That is the one order of the posts module's transactions and of the
-//! identity module's (story id locks, configuration row, manifest locks,
-//! account rows, device key rows, clock row, then this module's rows),
-//! and no transaction that holds one of this module's rows waits for the
-//! clock row. So no two transactions wait for each other in a cycle.
+//! stories takes the clock row, then the rows it reads, passing over a
+//! locked one, and the erasure of an account only the rows it deletes.
+//! So the order is: story id locks, configuration row, manifest locks, a
+//! story's row that exists, account rows, device key rows, clock row, new
+//! rows. No transaction that holds one of this module's rows waits for the
+//! clock row, and the removal of ended stories waits for no row. So no two
+//! transactions wait for each other in a cycle.
 //!
 //! The receipt time and the publication time of a story are one reading
 //! of the hub clock, taken while the signing key's shared lock is held. A
@@ -41,6 +40,14 @@
 //! read compares E, and the expiry time of an image story's manifest, with
 //! a reading of the hub clock and serves only stories before both, so
 //! serving never depends on [`remove_ended`] having run.
+
+/// The condition on a row its author learns of: any but that of an ended
+/// story that only a case keeps, which would tell them of a report.
+macro_rules! author_sees {
+    () => {
+        "(NOT kept OR withheld_by IS NOT NULL)"
+    };
+}
 
 mod publish;
 mod read;
@@ -128,14 +135,6 @@ pub(crate) fn media_key_of(record: &[u8]) -> Result<KeyId, Failure> {
 
 fn account_deleted() -> Failure {
     Failure::refuse(Code::AccountDeleted, "The hub deleted this account.")
-}
-
-/// The condition on a row its author learns of: any but that of an ended
-/// story that only a case keeps, which would tell them of a report.
-macro_rules! author_sees {
-    () => {
-        "(NOT kept OR withheld_by IS NOT NULL)"
-    };
 }
 
 /// Deletes the story `story_id` of `account` (section 5 of the stories
@@ -230,6 +229,10 @@ pub(crate) async fn remove_ended(
         .bind(BATCH)
         .fetch_all(&mut *tx)
         .await?;
+        if rows.is_empty() {
+            tx.commit().await?;
+            return Ok(removed);
+        }
         let ended = rows
             .iter()
             .filter(|(_, _, deleted)| !deleted)

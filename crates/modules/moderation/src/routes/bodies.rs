@@ -214,8 +214,9 @@ pub enum CaseStoryState {
     /// not the picture of an image story, whose storage ended with it.
     Ended,
     /// To nobody: the author or the account deletion removed it, or it ended
-    /// and nobody can complain about the case any more. The answer holds
-    /// nothing of it.
+    /// and its case needs it no more: 184 days have passed since the decision
+    /// and no complaint is open. A complaint after that finds no story. The
+    /// answer holds nothing of it.
     Gone,
 }
 

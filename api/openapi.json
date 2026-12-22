@@ -4207,7 +4207,7 @@
           "moderation"
         ],
         "summary": "The story a case names. Requires `moderate`.",
-        "description": "The story as the hub holds it now, live, withheld by a removal or ended,\nwith its signed bytes and the directory answers to verify them, or `gone`\nwith nothing. The hub keeps an ended story for its case alone, while the\ncase is open and until nobody can complain about its decision, and serves\nit nowhere else. Every read writes an entry `case_read` to the staff log\nbefore it answers.",
+        "description": "The story as the hub holds it now, live, withheld by a removal or ended,\nwith its signed bytes and the directory answers to verify them, or `gone`\nwith nothing. The hub keeps an ended story for its case alone, while the\ncase is open, for 184 days after its decision and while a complaint is\nopen, and serves it nowhere else. Every read writes an entry `case_read` to the staff log\nbefore it answers.",
         "operationId": "get_case_story",
         "parameters": [
           {

@@ -597,7 +597,7 @@ The service `ws-ops` (`bins/ws-ops`) checks staff requests with the same verifie
 
 ## Moderation
 
-The moderation module in `crates/modules/moderation` holds reports and the cases they open, in the Postgres schema `moderation`. A signed-in person reports a published post, a comment anyone can see under one, or a live story, as illegal or against the guideline, by [moderation requests](docs/protocol/moderation.md); a report of illegal content is a notice of article 16 of the Digital Services Act. Each post and each comment has at most one open case, which every report of it joins. A moderator's removal withholds the post or the comment, and its author or writer reads the statement of reasons.
+The moderation module in `crates/modules/moderation` holds reports and the cases they open, in the Postgres schema `moderation`. A signed-in person reports a published post, a comment anyone can see under one, or a live story, as illegal or against the guideline, by [moderation requests](docs/protocol/moderation.md); a report of illegal content is a notice of article 16 of the Digital Services Act. Each post, comment and story has at most one open case, which every report of it joins. A moderator's removal withholds it, and its author or writer reads the statement of reasons.
 
 | Route | Signed | Does |
 |---|---|---|

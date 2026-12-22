@@ -1113,8 +1113,8 @@ export interface paths {
          * @description The story as the hub holds it now, live, withheld by a removal or ended,
          *     with its signed bytes and the directory answers to verify them, or `gone`
          *     with nothing. The hub keeps an ended story for its case alone, while the
-         *     case is open and until nobody can complain about its decision, and serves
-         *     it nowhere else. Every read writes an entry `case_read` to the staff log
+         *     case is open, for 184 days after its decision and while a complaint is
+         *     open, and serves it nowhere else. Every read writes an entry `case_read` to the staff log
          *     before it answers.
          */
         get: operations["get_case_story"];
