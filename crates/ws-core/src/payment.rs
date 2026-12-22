@@ -6,8 +6,8 @@ use std::future::Future;
 use std::pin::Pin;
 
 use crate::money::{
-    BalanceTransactionId, ChargeId, CheckoutId, ConnectedAccountId, DisputeId, Money, PayoutId,
-    ProviderError, RefundId, TransferId, TransferReversalId, WebhookEventId,
+    BalanceTransactionId, ChargeId, CheckoutId, ConnectedAccountId, Currency, DisputeId, Money,
+    PayoutId, ProviderError, RefundId, TransferId, TransferReversalId, WebhookEventId,
 };
 
 /// A future returned by [`PaymentProvider`] methods.
@@ -34,13 +34,47 @@ pub struct ConnectedAccount {
     pub status: AccountStatus,
 }
 
-/// The result of creating a Checkout session.
+/// Whose balance at the provider a call reads or pays out.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    any(test, feature = "testing"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
+pub enum BalanceOwner {
+    /// The platform.
+    Platform,
+    /// A recipient's connected account.
+    Connected(ConnectedAccountId),
+}
+
+/// The state of a Checkout session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckoutState {
+    /// The supporter can still pay.
+    Open {
+        /// The address the supporter opens to pay.
+        url: String,
+    },
+    /// The supporter finished, but the money is not confirmed: the payment
+    /// method settles later. The session can still become `Paid`.
+    Unpaid,
+    /// The session is paid.
+    Paid {
+        /// The charge the session created.
+        charge_id: ChargeId,
+    },
+    /// The session ended without a payment, by its expiry or by
+    /// [`PaymentProvider::expire_checkout`].
+    Expired,
+}
+
+/// A Checkout session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Checkout {
     /// The session id.
     pub id: CheckoutId,
-    /// The URL the supporter opens to pay.
-    pub url: String,
+    /// Its state.
+    pub state: CheckoutState,
 }
 
 /// Parameters for creating a Checkout session.
@@ -48,6 +82,13 @@ pub struct Checkout {
 pub struct CreateCheckout {
     /// The charge amount.
     pub amount: Money,
+    /// The hub's payment id. The charge carries it, and so does every
+    /// transfer that draws from the charge.
+    pub transfer_group: String,
+    /// When an open session expires, in Unix seconds: 30 minutes to 24 hours
+    /// after the provider creates it. The shortest time needs a margin for
+    /// the call itself.
+    pub expires_at: i64,
     /// Where the browser goes after success.
     pub success_url: String,
     /// Where the browser goes after cancellation.
@@ -65,8 +106,9 @@ pub struct Charge {
     /// the provider has not settled them: the caller reads the charge again
     /// later.
     pub settled: Option<SettledCharge>,
-    /// The Checkout session that created the charge, if any.
-    pub checkout_id: Option<CheckoutId>,
+    /// The `transfer_group` of the Checkout session, or `None` for a charge
+    /// the hub did not ask for.
+    pub transfer_group: Option<String>,
 }
 
 /// The fee and balance transaction of a settled charge.
@@ -87,11 +129,11 @@ pub struct CreateTransfer {
     pub destination: ConnectedAccountId,
     /// The charge the transfer draws from.
     pub source_transaction: ChargeId,
-    /// Groups the transfers of one charge.
+    /// The `transfer_group` of the charge.
     pub transfer_group: String,
-    /// Derived from the intent id.
+    /// Derived from the intent id and the attempt.
     pub idempotency_key: String,
-    /// Carries the intent id so a webhook can find the intent.
+    /// Carries the intent id, by which the hub finds the transfer again.
     pub metadata: Vec<(String, String)>,
 }
 
@@ -110,6 +152,8 @@ pub struct Transfer {
     pub transfer_group: String,
     /// The metadata the creator passed.
     pub metadata: Vec<(String, String)>,
+    /// The reversal that took the transfer back, if there is one.
+    pub reversal: Option<TransferReversal>,
 }
 
 /// A reversal of a transfer.
@@ -123,6 +167,19 @@ pub struct TransferReversal {
     pub amount: Money,
 }
 
+/// The status of a refund.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RefundStatus {
+    /// The refund waits, for the platform's available balance or for a bank.
+    /// A status the hub does not know counts as pending, so it is read again.
+    Pending,
+    /// The provider sent the money. The refund can still become `Failed`.
+    Succeeded,
+    /// The refund failed or was cancelled: the supporter has nothing, and
+    /// what had left the platform's balance is back on it.
+    Failed,
+}
+
 /// A refund of a charge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refund {
@@ -132,46 +189,111 @@ pub struct Refund {
     pub charge_id: ChargeId,
     /// The refunded amount.
     pub amount: Money,
+    /// The refund's status.
+    pub status: RefundStatus,
+    /// The balance transaction that took the money, or `None` while the
+    /// refund has taken none. A refund that fails without one gives nothing
+    /// back.
+    pub balance_transaction_id: Option<BalanceTransactionId>,
 }
 
-/// The status of a dispute.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// The status of a dispute. It does not say whether money moved:
+/// [`Dispute::balance_transactions`] does.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum DisputeStatus {
-    /// The dispute is open.
+    /// The bank asks about the charge. An inquiry takes no money and can
+    /// become `Open`.
+    Inquiry,
+    /// The inquiry ended without a dispute.
+    InquiryClosed,
+    /// The dispute is undecided, an appeal included.
     Open,
     /// The platform won.
     Won,
-    /// The platform lost.
+    /// The platform lost. The bank can still change this to `Won`.
     Lost,
+    /// A status the hub does not know, in the provider's word. Nobody can
+    /// say what became of the money: hold it and tell staff.
+    Unknown(String),
 }
 
-/// A dispute on a charge.
+/// A dispute on a charge, or an inquiry before one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dispute {
     /// The dispute id.
     pub id: DisputeId,
     /// The disputed charge.
     pub charge_id: ChargeId,
-    /// The disputed amount.
+    /// The disputed amount, which can be below or above the charge.
     pub amount: Money,
-    /// The dispute fee the provider charged.
-    pub fee: Money,
     /// The dispute's status.
     pub status: DisputeStatus,
+    /// What the dispute moved on the platform's balance: the funds withdrawn
+    /// (a negative amount) and reinstated (a positive one), and each fee
+    /// taken or returned. Empty while no money moved.
+    pub balance_transactions: Vec<BalanceTransaction>,
 }
 
-/// The status of a platform payout.
+/// What a balance transaction is about.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum BalanceTransactionKind {
+    /// A charge.
+    Charge,
+    /// A refund, or its money back after it failed.
+    Refund,
+    /// A transfer to a connected account.
+    Transfer,
+    /// A transfer reversal.
+    TransferReversal,
+    /// Funds or a fee of a dispute, taken or given back.
+    Dispute,
+    /// A platform payout, or its money back after it failed.
+    Payout,
+    /// A fee of the provider that belongs to no charge.
+    Fee,
+    /// Money set aside for the negative balance of a connected account, or
+    /// released again. It stays the platform's.
+    ConnectedReserve,
+    /// Money the provider took for good to settle the negative balance of a
+    /// connected account.
+    NegativeBalance,
+    /// Anything the hub does not know, in the provider's word. It moved
+    /// money, so it needs staff.
+    Other(String),
+}
+
+/// One movement of the platform's balance, which changes by `amount - fee`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BalanceTransaction {
+    /// The balance transaction id.
+    pub id: BalanceTransactionId,
+    /// What it is about.
+    pub kind: BalanceTransactionKind,
+    /// The gross amount in minor units, negative when it left the balance.
+    pub amount: i64,
+    /// The fee in minor units, negative when the provider returned one.
+    pub fee: i64,
+    /// The currency of both.
+    pub currency: Currency,
+    /// The id of the object it follows from, of the kind `kind` names, if
+    /// there is one.
+    pub source: Option<String>,
+}
+
+/// The status of a payout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PayoutStatus {
     /// The payout reached the bank.
     Paid,
-    /// The bank returned the payout.
+    /// The bank returned the payout or it was cancelled, which can happen
+    /// after it was `Paid`: the money is back on the balance.
     Failed,
-    /// The payout is in transit.
+    /// The payout is on its way. A status the hub does not know counts as in
+    /// transit, so it is read again.
     InTransit,
 }
 
-/// A payout from the platform's balance to its bank.
+/// A payout from a balance to its owner's bank.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Payout {
     /// The payout id.
@@ -183,74 +305,29 @@ pub struct Payout {
 }
 
 /// A webhook event from the provider, in the closed set the hub handles.
+///
+/// It only says which object changed. Events come late, twice and out of
+/// order, so the handler reads the object and acts on its state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(
     any(test, feature = "testing"),
     derive(serde::Serialize, serde::Deserialize)
 )]
 pub enum WebhookEvent {
-    /// A Checkout session completed: the charge succeeded.
-    CheckoutCompleted {
-        /// The session.
-        checkout_id: CheckoutId,
-        /// The charge the session created.
-        charge_id: ChargeId,
-    },
-    /// The provider confirmed a transfer to a connected account.
-    TransferCreated {
-        /// The transfer.
-        transfer_id: TransferId,
-        /// The receiving account.
-        destination: ConnectedAccountId,
-        /// The amount.
-        amount: Money,
-        /// The transfer group.
-        transfer_group: String,
-        /// The metadata the creator passed.
-        metadata: Vec<(String, String)>,
-    },
-    /// A dispute was opened on a charge.
-    DisputeCreated {
-        /// The dispute.
-        dispute_id: DisputeId,
-        /// The disputed charge.
-        charge_id: ChargeId,
-        /// The disputed amount.
-        amount: Money,
-        /// The dispute fee.
-        fee: Money,
-    },
-    /// The platform won the dispute.
-    DisputeWon {
-        /// The dispute.
-        dispute_id: DisputeId,
-        /// The charge.
-        charge_id: ChargeId,
-        /// The amount returned.
-        amount: Money,
-    },
-    /// The platform lost the dispute.
-    DisputeLost {
-        /// The dispute.
-        dispute_id: DisputeId,
-        /// The charge.
-        charge_id: ChargeId,
-        /// The lost amount.
-        amount: Money,
-    },
-    /// A platform payout reached the bank.
-    PayoutPaid {
+    /// A Checkout session was completed, was paid later or expired.
+    CheckoutChanged(CheckoutId),
+    /// A transfer with this `transfer_group` was created or reversed.
+    TransferChanged(String),
+    /// A refund was created, succeeded or failed.
+    RefundChanged(RefundId),
+    /// A dispute or an inquiry was opened, was decided, or moved money.
+    DisputeChanged(DisputeId),
+    /// A payout was paid or failed.
+    PayoutChanged {
+        /// Whose payout it is, which reading it needs.
+        owner: BalanceOwner,
         /// The payout.
         payout_id: PayoutId,
-        /// The amount.
-        amount: Money,
-    },
-    /// A platform payout failed.
-    PayoutFailed {
-        /// The payout.
-        payout_id: PayoutId,
-        /// The amount.
-        amount: Money,
     },
 }
 
@@ -278,11 +355,17 @@ pub struct VerifiedWebhook {
 /// [`create_transfer`](Self::create_transfer),
 /// [`reverse_transfer`](Self::reverse_transfer),
 /// [`create_refund`](Self::create_refund) and
-/// [`create_platform_payout`](Self::create_platform_payout). For 24 hours,
-/// the same call under the same key answers the object the first one made,
-/// and any other call under it is [`ProviderError::IdempotencyConflict`]. A
-/// refused call leaves its key free. After 24 hours, list what exists before
-/// repeating a call. A key names no account of the hub.
+/// [`create_payout`](Self::create_payout). For 24 hours, the provider keeps the first answer under the key, refusals and server errors
+/// included: the same call answers it again and runs nothing, even if the
+/// object changed since. Any other call under the key is
+/// [`ProviderError::IdempotencyConflict`]. Only a call that failed before it
+/// began leaves its key free. A key names no account of the hub.
+///
+/// So a caller repeats an unknown outcome
+/// ([`ProviderError::Transient`]) under the same key, and lists what exists
+/// when that does not settle it. It repeats a refusal, once its cause is
+/// gone, under a new key. After 24 hours it lists what exists before it
+/// repeats any call.
 ///
 /// [`create_checkout`](Self::create_checkout) takes none: each call creates
 /// a session, and one nobody opens charges nobody.
@@ -292,7 +375,9 @@ pub struct VerifiedWebhook {
 /// `created_after` is in Unix seconds, and an object created in that very
 /// second is left out. A list has no particular order.
 pub trait PaymentProvider: Any + Send + Sync + 'static {
-    /// Creates a connected account for `country` (ISO 3166-1 alpha-2).
+    /// Creates a connected account for `country` (ISO 3166-1 alpha-2). The
+    /// provider pays nothing out of it by itself: the hub starts each payout
+    /// with [`create_payout`](Self::create_payout).
     fn create_connected_account<'a>(
         &'a self,
         country: &'a str,
@@ -312,46 +397,74 @@ pub trait PaymentProvider: Any + Send + Sync + 'static {
     ) -> ProviderFuture<'a, String>;
     /// Creates a hosted Checkout session on the platform's account.
     fn create_checkout<'a>(&'a self, params: &'a CreateCheckout) -> ProviderFuture<'a, Checkout>;
+    /// Reads a Checkout session.
+    fn read_checkout<'a>(&'a self, id: &'a CheckoutId) -> ProviderFuture<'a, Checkout>;
+    /// Expires an open Checkout session, so nobody can pay it any more. A
+    /// session in any other state is refused: read it to see which.
+    fn expire_checkout<'a>(&'a self, id: &'a CheckoutId) -> ProviderFuture<'a, Checkout>;
     /// Reads a charge.
     fn read_charge<'a>(&'a self, id: &'a ChargeId) -> ProviderFuture<'a, Charge>;
-    /// Lists the charges created after `created_after`, the ones whose fee
-    /// is not settled included.
-    fn list_charges<'a>(&'a self, created_after: i64) -> ProviderFuture<'a, Vec<Charge>>;
-    /// Creates a transfer.
+    /// Creates a transfer. The provider refuses one above the platform's
+    /// available balance.
     fn create_transfer<'a>(&'a self, params: &'a CreateTransfer) -> ProviderFuture<'a, Transfer>;
-    /// Lists transfers with the given `transfer_group`.
+    /// Lists the transfers with the given `transfer_group`, reversed ones
+    /// included.
     fn list_transfers<'a>(&'a self, transfer_group: &'a str) -> ProviderFuture<'a, Vec<Transfer>>;
-    /// Reverses the full amount of a transfer.
+    /// Reverses the full amount of a transfer. The provider can refuse it
+    /// while the connected account holds less.
     fn reverse_transfer<'a>(
         &'a self,
         transfer_id: &'a TransferId,
         idempotency_key: &'a str,
     ) -> ProviderFuture<'a, TransferReversal>;
-    /// Lists the transfer reversals created after `created_after`.
-    fn list_transfer_reversals<'a>(
-        &'a self,
-        created_after: i64,
-    ) -> ProviderFuture<'a, Vec<TransferReversal>>;
-    /// Refunds the full charge.
+    /// Refunds the full charge. The provider keeps the charge's fee.
     fn create_refund<'a>(
         &'a self,
         charge_id: &'a ChargeId,
         idempotency_key: &'a str,
     ) -> ProviderFuture<'a, Refund>;
+    /// Reads a refund.
+    fn read_refund<'a>(&'a self, id: &'a RefundId) -> ProviderFuture<'a, Refund>;
     /// Lists the refunds created after `created_after`.
     fn list_refunds<'a>(&'a self, created_after: i64) -> ProviderFuture<'a, Vec<Refund>>;
     /// Reads a dispute.
     fn read_dispute<'a>(&'a self, id: &'a DisputeId) -> ProviderFuture<'a, Dispute>;
-    /// Lists the disputes created after `created_after`.
+    /// Lists the disputes created after `created_after`, inquiries included.
     fn list_disputes<'a>(&'a self, created_after: i64) -> ProviderFuture<'a, Vec<Dispute>>;
-    /// Creates a payout of the platform's balance.
-    fn create_platform_payout<'a>(
+    /// The available balance of `owner` in minor units of `currency`: what
+    /// a transfer, a refund, a reversal or a payout can draw on. It can be
+    /// negative.
+    fn read_available_balance<'a>(
         &'a self,
+        owner: &'a BalanceOwner,
+        currency: Currency,
+    ) -> ProviderFuture<'a, i64>;
+    /// Lists the platform's balance transactions created after
+    /// `created_after`.
+    fn list_balance_transactions<'a>(
+        &'a self,
+        created_after: i64,
+    ) -> ProviderFuture<'a, Vec<BalanceTransaction>>;
+    /// Pays `amount` out of the balance of `owner` to its bank. The provider
+    /// refuses more than the available balance.
+    fn create_payout<'a>(
+        &'a self,
+        owner: &'a BalanceOwner,
         amount: &'a Money,
         idempotency_key: &'a str,
     ) -> ProviderFuture<'a, Payout>;
-    /// Lists the platform's payouts created after `created_after`.
-    fn list_platform_payouts<'a>(&'a self, created_after: i64) -> ProviderFuture<'a, Vec<Payout>>;
+    /// Reads a payout of `owner`.
+    fn read_payout<'a>(
+        &'a self,
+        owner: &'a BalanceOwner,
+        id: &'a PayoutId,
+    ) -> ProviderFuture<'a, Payout>;
+    /// Lists the payouts of `owner` created after `created_after`.
+    fn list_payouts<'a>(
+        &'a self,
+        owner: &'a BalanceOwner,
+        created_after: i64,
+    ) -> ProviderFuture<'a, Vec<Payout>>;
     /// Verifies the signature of a webhook and parses its event.
     fn verify_webhook<'a>(
         &'a self,
