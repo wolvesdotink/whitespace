@@ -30,9 +30,14 @@ import { COSTS_PATH } from "../costs/routes";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { LEGAL_PATH } from "../legal/routes";
 import { DocumentTitle } from "../navigation/DocumentTitle";
-import { PageNeedsAccount, useWantedPage, type WantedPage } from "../navigation/wanted";
+import { PageNeedsAccount, useWantedPage } from "../navigation/wanted";
 import { OPEN_REPORT_PATH } from "../report/openReport";
-import { needsOnboarding, SessionProvider, useSession } from "../session/SessionProvider";
+import {
+  isVisitor,
+  needsOnboarding,
+  SessionProvider,
+  useSession,
+} from "../session/SessionProvider";
 import { navigationTheme, STATUS_BAR_STYLE } from "../theme/navigation";
 
 // If the native module refuses, the splash hides on its own and startup
@@ -213,8 +218,9 @@ function Navigation() {
   const onboarding = needsOnboarding(state);
   const signedIn = state.status === "signed_in" && !onboarding;
   const { status } = state;
-  const wanted = useWantedPage(
-    status === "loading" || status === "none" ? status : "other",
+  const needsAccount = useWantedPage(
+    status === "loading" ? status : isVisitor(state) ? "visitor" : "other",
+    status === "signed_in" ? state.api.account : null,
     signedIn,
   );
   // The public pages read nothing of this device, so the cover leaves them
@@ -241,14 +247,14 @@ function Navigation() {
         aria-hidden={loading}
         importantForAccessibility={loading ? "no-hide-descendants" : "auto"}
       >
-        <PageNeedsAccount value={wanted.needsAccount}>
+        <PageNeedsAccount value={needsAccount}>
           <Routes
             onboarding={onboarding}
             signedIn={signedIn}
             withAccount={state.status === "signed_in"}
             withPhrase={state.status === "signed_in" && state.phraseDue}
             empty={state.status === "none"}
-            wanted={wanted.onwards}
+            visitor={isVisitor(state)}
           />
         </PageNeedsAccount>
       </View>
@@ -288,7 +294,7 @@ function Routes({
   withAccount,
   withPhrase,
   empty,
-  wanted,
+  visitor,
 }: {
   onboarding: boolean;
   signedIn: boolean;
@@ -297,11 +303,10 @@ function Routes({
   withPhrase: boolean;
   /** This device holds no account, so one can sign in. */
   empty: boolean;
-  /** Where the end of onboarding leads, or `null` for the tabs. */
-  wanted: WantedPage | null;
+  /** The app is open for a person without an account, see `isVisitor`. */
+  visitor: boolean;
 }) {
   const intl = useIntl();
-  const onwards = wanted !== null && { redirectTo: wanted };
   return (
     <Stack screenOptions={STACK_OPTIONS} screenLayout={titledScreen}>
       {/* A start during onboarding lands on the tabs' URL, so it names
@@ -365,7 +370,7 @@ function Routes({
         />
       </Stack.Protected>
       {/* What people share: a device without an account reads these too. */}
-      <Stack.Protected guard={!onboarding || empty} redirectTo="welcome">
+      <Stack.Protected guard={!onboarding || visitor} redirectTo="welcome">
         <Stack.Screen
           name="u/[handle]"
           options={{ title: intl.formatMessage({ id: "accountPage.tabTitle" }) }}
@@ -393,13 +398,13 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "storyWriter.title" }) }}
         />
       </Stack.Protected>
-      <Stack.Protected guard={onboarding} {...onwards}>
+      <Stack.Protected guard={onboarding}>
         <Stack.Screen
           name="welcome"
           options={{ title: intl.formatMessage({ id: "welcome.tabTitle" }) }}
         />
       </Stack.Protected>
-      <Stack.Protected guard={empty} {...onwards}>
+      <Stack.Protected guard={empty}>
         <Stack.Screen
           name="sign-in-with-phrase"
           options={{ title: intl.formatMessage({ id: "signIn.title" }) }}
