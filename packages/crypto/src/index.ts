@@ -102,6 +102,8 @@ export {
   type Abandoned,
   type AbandonOptions,
   abandonPost,
+  type GrantProvider,
+  type Halt,
   type LocalCode,
   MemoryPendingStore,
   type PendingBlock,
@@ -120,6 +122,7 @@ export {
   type RetryReason,
   revisePost,
   type SavePending,
+  type UploadRefusalCode,
   type UploadState,
 } from "./publish.ts";
 export {
@@ -138,6 +141,11 @@ export {
 export {
   deleteStory,
   type FollowedStory,
+  type ImageStoryOptions,
+  type ImageStoryRefusalCode,
+  type ImageStoryResult,
+  type ImageStoryResumable,
+  publishImageStory,
   publishStory,
   readAccountStories,
   readFollowedStories,
