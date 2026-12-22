@@ -1535,18 +1535,19 @@ pub(crate) async fn delisted(
         .collect()
 }
 
-/// Puts the content id of every object of the manifest that `post_id`
-/// names on the hub's delist list, untold, on the caller's transaction,
-/// for [`ws_core::MediaDelisting`]. An entry already on the list stays as
-/// it is. Inserts in the order of the content ids, so two transactions
-/// that list a shared object wait for each other in one order. Takes no
-/// other lock: the post and the manifest's objects are read without one.
-pub(crate) async fn list_post_media(
+/// Puts the content id of every object of the manifest that `content_id`, a
+/// post or a story, names on the hub's delist list, untold, on the caller's
+/// transaction, for [`ws_core::MediaDelisting`]. An entry already on the list
+/// stays as it is. Inserts in the order of the content ids, so two
+/// transactions that list a shared object wait for each other in one order.
+/// Takes no other lock: the content and the manifest's objects are read
+/// without one.
+pub(crate) async fn list_media(
     conn: &mut PgConnection,
     users: &dyn ManifestUsers,
-    post_id: &ContentId,
+    content_id: &ContentId,
 ) -> Result<(), Failure> {
-    let Some(manifest) = users.post_manifest(conn, post_id).await? else {
+    let Some(manifest) = users.content_manifest(conn, content_id).await? else {
         return Ok(());
     };
     sqlx::query(
@@ -1569,22 +1570,13 @@ pub(crate) async fn list_post_media(
 /// database the provider step does nothing and the entry stays untold,
 /// for a provider that starts later.
 ///
-/// A decision of this version listed the post's media in its own
-/// transaction, and the list names no account, so an account deletion
-/// before the delivery changes nothing here. An event of a decision
-/// recorded before decisions listed the media is listed first, from the
-/// manifest the post still names; for any other event that adds nothing.
+/// The decision listed the media in its own transaction, and the list
+/// names no account, so an account deletion before the delivery changes
+/// nothing here.
 ///
 /// It converges: a second delivery finds nothing untold, a failure at the
 /// provider fails the delivery and its retry finds the entry untold.
-pub(crate) async fn delist_post_media(
-    pool: &PgPool,
-    users: &dyn ManifestUsers,
-    post_id: &ContentId,
-) -> Result<(), Failure> {
-    let mut tx = begin(pool).await?;
-    list_post_media(&mut tx, users, post_id).await?;
-    tx.commit().await?;
+pub(crate) async fn tell_provider(pool: &PgPool) -> Result<(), Failure> {
     let untold: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT content_id FROM media.delisted WHERE NOT provider_told ORDER BY content_id",
     )

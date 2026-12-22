@@ -10,7 +10,7 @@ use ws_core::{
 use ws_protocol::AccountId;
 
 use crate::error::{Failure, loggable};
-use crate::store;
+use crate::store::{self, Named};
 
 /// Writes the account's own reports, by report id, then its own
 /// complaints, by complaint id, each with what the account wrote, then
@@ -43,16 +43,25 @@ async fn write(
             let mut data = json!({
                 "report_id": crate::hex(&report.report_id),
                 "received_at": report.received_at,
-                "post_id": content.post_id.to_text(),
                 "category": report.category,
                 "ground": report.ground,
                 "explanation": report.explanation,
                 "name": name,
                 "email": email,
             });
-            // A report of a post keeps the record it had before comments.
-            if let (Some(comment_id), Some(fields)) = (content.comment_id, data.as_object_mut()) {
-                fields.insert("comment_id".to_owned(), comment_id.to_text().into());
+            let ids = match content.named {
+                Named::Post(id) => vec![("post_id", id)],
+                Named::Comment {
+                    comment_id,
+                    post_id,
+                } => vec![("post_id", post_id), ("comment_id", comment_id)],
+                Named::Story(id) => vec![("story_id", id)],
+            };
+            if let Some(data) = data.as_object_mut() {
+                data.extend(
+                    ids.into_iter()
+                        .map(|(name, id)| (name.to_owned(), id.to_text().into())),
+                );
             }
             sink.record("report", &data).await?;
         }

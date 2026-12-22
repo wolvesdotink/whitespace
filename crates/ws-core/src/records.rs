@@ -34,6 +34,10 @@
 //!   lifts that again on a reversal, gives a moderator the comment a case
 //!   names, checks whether a comment can be appealed, and publishes it on
 //!   a moderator's upheld appeal.
+//! - [`PublishedStories`]: the same for a story, from the stories module.
+//! - [`StoryCases`]: which stories a moderation case still needs, from the
+//!   moderation module, so that the stories module keeps them past their
+//!   end.
 //! - [`HubDirectory`]: the signed answers of the key directory
 //!   (`docs/protocol/directory.md`), from the directory module. Unlike the
 //!   others it runs its own transactions, see its docs.
@@ -459,43 +463,44 @@ pub trait ManifestUsers: Any + Send + Sync + 'static {
         manifest_id: &'a ContentId,
     ) -> LookupFuture<'a, bool>;
 
-    /// The manifest that `post_id` names, if the hub published that post,
-    /// did not delete it and it names one, also a post it withholds for a
-    /// moderation decision. Locks nothing.
-    fn post_manifest<'a>(
+    /// The manifest that the post or the story `content_id` names, if the
+    /// hub published that content, did not delete it and it names one,
+    /// also content it withholds for a moderation decision. Locks nothing.
+    fn content_manifest<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        post_id: &'a ContentId,
+        content_id: &'a ContentId,
     ) -> LookupFuture<'a, Option<ContentId>>;
 }
 
-/// The hub's delist list (section 16 of `docs/protocol/storage.md`), for
-/// the module that decides a removal: it lists a removed post's media in
-/// the transaction of its decision, so the list holds the media if and
-/// only if the decision commits.
+/// The hub's delist list (section 16 of `docs/protocol/storage.md`), for the
+/// module that decides a removal: it lists the media of a removed post or
+/// story in the transaction of its decision, so the list holds the media if
+/// and only if the decision commits.
 ///
 /// The media module implements it. It runs on the caller's connection,
 /// inside the caller's transaction.
 pub trait MediaDelisting: Any + Send + Sync + 'static {
-    /// Puts the content id of every object of the manifest that `post_id`
-    /// names on the hub's delist list, also one the hub withholds for a
-    /// moderation decision. Once the caller commits, the hub issues no
-    /// grant for them and every answer that serves a manifest that lists
-    /// one names it delisted; the media module tells its hosted provider
-    /// when it handles [`PostRemoved`](crate::PostRemoved), from the list
-    /// alone. If the caller does not commit, nothing is listed. A post
-    /// that names no manifest, or whose manifest's objects are gone with
-    /// its account, lists nothing.
+    /// Puts the content id of every object of the manifest that the post or
+    /// the story `content_id` names on the hub's delist list, also one the hub
+    /// withholds for a moderation decision. Once the caller commits, the hub
+    /// issues no grant for them and every answer that serves a manifest that
+    /// lists one names it delisted; the media module tells its hosted provider
+    /// when it handles [`PostRemoved`](crate::PostRemoved) or
+    /// [`StoryRemoved`](crate::StoryRemoved), from the list alone. If the
+    /// caller does not commit, nothing is listed. Content that names no
+    /// manifest, or whose manifest's objects are gone with its account, lists
+    /// nothing.
     ///
     /// Takes the list's rows of those content ids in the order of the
     /// content ids, and waits for another transaction that is putting one
     /// of them on the list until it ends. Takes no other lock. Run it at
     /// `READ COMMITTED`, so that after such a wait it sees what the other
     /// transaction committed.
-    fn delist_post_media<'a>(
+    fn delist_media<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        post_id: &'a ContentId,
+        content_id: &'a ContentId,
     ) -> LookupFuture<'a, ()>;
 }
 
@@ -755,6 +760,120 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
         comment_id: &'a ContentId,
         appeal: &'a str,
     ) -> LookupFuture<'a, ()>;
+}
+
+/// Whether the hub serves a story a case names now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoryStanding {
+    /// To everyone, until it ends.
+    Live,
+    /// To nobody: a moderator's removal withholds it, and it has not ended.
+    Withheld,
+    /// To nobody: it ended, and the hub keeps its signed bytes for a case.
+    Ended,
+}
+
+/// A manifest a story names, as [`HeldStory`] holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldManifest {
+    /// The manifest envelope, as received.
+    pub envelope: Vec<u8>,
+    /// The device key that signed it.
+    pub signer_key_id: KeyId,
+    /// The objects of the manifest the hub delisted.
+    pub delisted: Vec<ContentId>,
+}
+
+/// A story the hub holds, as [`PublishedStories::held_story`] answers it:
+/// its signed bytes, and the keys a viewer needs directory answers for.
+/// Never the picture of an image story, whose bytes the hub does not hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldStory {
+    /// Whether the hub serves the story now.
+    pub standing: StoryStanding,
+    /// The story envelope, as received.
+    pub envelope: Vec<u8>,
+    /// The publication record the hub media key signed.
+    pub record: Vec<u8>,
+    /// The device key that signed the envelope.
+    pub signer_key_id: KeyId,
+    /// The hub media key that signed the record.
+    pub media_key_id: KeyId,
+    /// The manifest of an image story, `None` for a text story and for a
+    /// manifest its creator deleted after the story ended.
+    pub manifest: Option<HeldManifest>,
+}
+
+/// The stories the hub published, for the moderation module, which keeps
+/// cases about them. A story is live from its publication until it ends by
+/// the hub clock, unless its author deleted it or a decision withholds it.
+/// As for [`PublishedPosts`], that says nothing about its signing key, and
+/// whether its account was deleted is a question for [`AccountStanding`].
+///
+/// The stories module implements it. Every method runs on the caller's
+/// connection, inside the caller's transaction, at `READ COMMITTED`.
+pub trait PublishedStories: Any + Send + Sync + 'static {
+    /// The account of `story_id`, if it is live, or `None`, with the story's
+    /// row locked shared until the caller's transaction ends, so its
+    /// deletion, its withholding and its removal after its end wait, and the
+    /// last sees what the caller wrote. Take it before
+    /// [`AccountStanding::lock_standing`] and before any lock of the
+    /// caller's own schema, as [`withhold`](Self::withhold) and
+    /// [`lift`](Self::lift), which lock the row exclusively.
+    fn lock_live<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        story_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<AccountId>>;
+
+    /// `story_id` as the hub holds it now, for a moderator who reads the
+    /// case that names it. `None` when the hub holds no bytes of it: its
+    /// author or the account deletion removed it, or no case needed it any
+    /// more. Locks nothing.
+    fn held_story<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        story_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<HeldStory>>;
+
+    /// Withholds `story_id` for the moderation decision of the case
+    /// `case_id`: once the caller commits, no route serves it. Returns
+    /// whether the story is withheld, by this case or an earlier one; false
+    /// when it ended or was deleted before.
+    fn withhold<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        story_id: &'a ContentId,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, bool>;
+
+    /// Lifts the withholding of `story_id` by the case `case_id`, once a
+    /// moderator reversed that case's decision: once the caller commits,
+    /// the story is served again until it ends, and one that ended or was
+    /// deleted meanwhile is not. A second call changes nothing.
+    fn lift<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        story_id: &'a ContentId,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()>;
+}
+
+/// Which stories a moderation case still needs, for the stories module,
+/// which removes a story when it ends unless a case needs it.
+///
+/// The moderation module implements it. It runs on the caller's
+/// connection, inside the caller's transaction.
+pub trait StoryCases: Any + Send + Sync + 'static {
+    /// Those of `story_ids` that a person may still decide on or complain
+    /// about, in no particular order. Locks nothing. A caller at `READ
+    /// COMMITTED` that holds a story's row exclusively sees every report
+    /// that [`PublishedStories::lock_live`] let through.
+    fn needed<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        story_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<ContentId>>;
 }
 
 /// A revocation or sign-out the hub recorded for a device key, exactly as
