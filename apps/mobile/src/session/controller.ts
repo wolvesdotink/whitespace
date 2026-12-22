@@ -246,8 +246,6 @@ export type CommentsPage = {
  * keeps it: the text this device signed, checked against this device's
  * key, and the hub's unsigned word on its review.
  */
-/** The appeal values this build has words for. */
-const APPEAL_STATES = new Set<string>(["open", "rejected"]);
 
 export type OwnComment = {
   readonly id: string;
@@ -260,10 +258,10 @@ export type OwnComment = {
    */
   readonly reason: CommentReason | null;
   /**
-   * Where the writer's appeal stands: `open`, `rejected`, or `null` when
-   * no appeal was lodged or the value is one this build does not know.
+   * Where the writer's appeal stands: `open`, `rejected`, `unknown` for
+   * a value this build does not know, or `null` when no appeal was lodged.
    */
-  readonly appeal: AppealState | null;
+  readonly appeal: AppealState | "unknown" | null;
 };
 
 /**
@@ -2211,7 +2209,7 @@ export class SessionController {
         });
         if (answer.ok) return { ok: true, value: null };
         const { error } = answer;
-        if (error.kind === "problem" && error.status === 404) {
+        if (error.kind === "problem" && error.is("comment_not_found")) {
           return { ok: false, problem: { kind: "appeal_gone" } };
         }
         return { ok: false, problem: problemOf(error, "signed") };
@@ -2246,7 +2244,7 @@ export class SessionController {
               // The state and the reason are the hub's unsigned word.
               state: isKnown(OWN_STATES, state) ? state : "unknown",
               reason: reason !== null && isKnown(REASONS, reason) ? reason : null,
-              appeal: appeal !== null && APPEAL_STATES.has(appeal) ? appeal : null,
+              appeal: appeal === null ? null : isKnown(APPEAL_STATES, appeal) ? appeal : "unknown",
             });
           }
           cursor = page.nextCursor;
@@ -3040,6 +3038,9 @@ const OWN_STATES: Record<Exclude<CommentState, "published">, true> = {
   unreviewable: true,
   hidden: true,
 };
+
+/** The appeal values this build has words for. */
+const APPEAL_STATES: Record<AppealState, true> = { open: true, rejected: true };
 
 /** The reasons this build shows in words (comments protocol section 11.1). */
 const REASONS: Record<CommentReason, true> = {

@@ -41,32 +41,49 @@ function commentLabel(text: string): string {
   return excerptOf(text.replace(/\s+/g, " "), 40);
 }
 
+/** Whether a refusal allows another try (a transient failure, not a permanent one). */
+function canRetry(problem: Problem): boolean {
+  return (
+    problem.kind !== "appeal_gone" &&
+    problem.kind !== "account_deleted" &&
+    problem.kind !== "device_not_accepted"
+  );
+}
+
 /**
  * The own comments under `post` that are not published. The screen owns
  * them for as long as it is open: read when it opens and by `reload`, as
  * after a send; `remove` takes out one the hub deleted, also from the
  * answer of every read, so a read that was under way does not bring it
  * back. An answer to a read that a newer read replaced is dropped.
+ * `mark` sets a field on one comment without a read, so the screen can
+ * show an accepted appeal before the read returns. `tryReload` reads
+ * again but keeps the list as it was if the read fails.
  */
 export function useOwnComments(api: AccountApi, post: string, signal: AbortSignal) {
   const [state, setState] = useState<OwnCommentsState>({ kind: "loading" });
   const reads = useRef(0);
   const deleted = useRef(new Set<string>());
-  const reload = useCallback(async () => {
-    reads.current += 1;
-    const read = reads.current;
-    const answer = await api.readOwnComments(post, signal);
-    if (read !== reads.current || signal.aborted) return;
-    setState(
-      answer.ok
-        ? {
-            kind: "ready",
-            comments: answer.value.comments.filter((comment) => !deleted.current.has(comment.id)),
-            failed: answer.value.failed,
-          }
-        : { kind: "error", problem: answer.problem },
-    );
-  }, [api, post, signal]);
+  const doReload = useCallback(
+    async (quiet: boolean) => {
+      reads.current += 1;
+      const read = reads.current;
+      const answer = await api.readOwnComments(post, signal);
+      if (read !== reads.current || signal.aborted) return;
+      if (answer.ok) {
+        setState({
+          kind: "ready",
+          comments: answer.value.comments.filter((comment) => !deleted.current.has(comment.id)),
+          failed: answer.value.failed,
+        });
+      } else if (!quiet) {
+        setState({ kind: "error", problem: answer.problem });
+      }
+    },
+    [api, post, signal],
+  );
+  const reload = useCallback(() => doReload(false), [doReload]);
+  const tryReload = useCallback(() => doReload(true), [doReload]);
   useEffect(() => {
     void reload();
   }, [reload]);
@@ -78,20 +95,34 @@ export function useOwnComments(api: AccountApi, post: string, signal: AbortSigna
         : current,
     );
   }, []);
-  return { state, reload, remove };
+  const mark = useCallback((id: string, appeal: OwnComment["appeal"]) => {
+    setState((current) =>
+      current.kind === "ready"
+        ? {
+            ...current,
+            comments: current.comments.map((c) => (c.id === id ? { ...c, appeal } : c)),
+          }
+        : current,
+    );
+  }, []);
+  return { state, reload, tryReload, remove, mark };
 }
 
 /**
  * The appeal control for one own comment: a button that asks first, sends
- * to the hub, and shows the result. Follows the pattern of `CommentAction`.
+ * to the hub, and shows the result. Unlike `CommentAction`, the
+ * confirmation says what still works for this comment, permanent refusals
+ * offer no retry, and the screen handles the announcement and focus.
  */
 function AppealControl({
   commentId,
   label,
+  canReplace,
   onAppeal,
 }: {
   commentId: string;
   label: string;
+  canReplace: boolean;
   onAppeal: (id: string) => Promise<{ ok: true } | { ok: false; problem: Problem }>;
 }) {
   const intl = useIntl();
@@ -100,26 +131,36 @@ function AppealControl({
     { kind: "idle" } | { kind: "running" } | { kind: "failed"; problem: Problem }
   >({ kind: "idle" });
   const retry = useRef<FocusTarget>(null);
+  const notice = useRef<FocusTarget>(null);
   const failed = state.kind === "failed";
   useEffect(() => {
-    if (failed) refocus(retry.current);
-  }, [failed]);
+    if (!failed) return;
+    if (canRetry(state.problem)) refocus(retry.current);
+    else refocus(notice.current);
+  }, [failed, state]);
   const act = async () => {
     setState({ kind: "running" });
     const result = await onAppeal(commentId);
     if (!result.ok) setState({ kind: "failed", problem: result.problem });
   };
   if (state.kind === "failed") {
+    const retriable = canRetry(state.problem);
     return (
-      <View style={{ width: "100%" }}>
+      <View
+        ref={retriable ? undefined : notice}
+        tabIndex={retriable ? undefined : -1}
+        style={{ width: "100%" }}
+      >
         <ProblemNotice
           testID="appeal-problem"
           problem={state.problem}
-          action={{
-            label: intl.formatMessage({ id: "common.tryAgain" }),
-            onPress: () => void act(),
-            ref: retry,
-          }}
+          {...(retriable && {
+            action: {
+              label: intl.formatMessage({ id: "common.tryAgain" }),
+              onPress: () => void act(),
+              ref: retry,
+            },
+          })}
         />
       </View>
     );
@@ -128,7 +169,9 @@ function AppealControl({
     return (
       <View style={{ width: "100%" }}>
         <Confirm
-          question={intl.formatMessage({ id: "comments.appealConfirm" })}
+          question={intl.formatMessage({
+            id: canReplace ? "comments.appealConfirmReplace" : "comments.appealConfirmDelete",
+          })}
           confirmLabel={intl.formatMessage({ id: "comments.appeal" })}
           cancelLabel={intl.formatMessage({ id: "common.cancel" })}
           onConfirm={() => void act()}
@@ -261,6 +304,7 @@ export function OwnComments({
                     <AppealControl
                       commentId={comment.id}
                       label={commentLabel(comment.text)}
+                      canReplace={comment.state === "rephrase" && !closed}
                       onAppeal={onAppeal}
                     />
                   )}

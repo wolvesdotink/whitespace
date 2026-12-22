@@ -228,7 +228,7 @@ export function CommentsScreen({
     }
   }, [sendProblem, list]);
 
-  const { remove } = own;
+  const { remove, mark, tryReload } = own;
   const deleteComment = useCallback(
     async (id: string) => {
       const answer = await api.deleteComment(id);
@@ -246,10 +246,17 @@ export function CommentsScreen({
   const appealComment = useCallback(
     async (id: string) => {
       const answer = await api.appealComment(id);
-      if (answer.ok) void own.reload();
-      return answer.ok ? ({ ok: true } as const) : answer;
+      if (answer.ok) {
+        mark(id, "open");
+        announcer.say("comments.appealOpen");
+        focus(start.current);
+        void tryReload();
+        return { ok: true } as const;
+      }
+      if (answer.problem.kind === "appeal_gone") void tryReload();
+      return answer;
     },
-    [api, own],
+    [api, mark, tryReload, announcer],
   );
   const authored = author === api.account;
 

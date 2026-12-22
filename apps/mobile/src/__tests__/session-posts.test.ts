@@ -286,8 +286,14 @@ describe("comments", () => {
       ok: true,
       value: {
         comments: [
-          { id: later.comment_id, text: "Later state.", state: "unknown", reason: null },
-          { id: odd.comment_id, text: "Odd reason.", state: "held", reason: null },
+          {
+            id: later.comment_id,
+            text: "Later state.",
+            state: "unknown",
+            reason: null,
+            appeal: null,
+          },
+          { id: odd.comment_id, text: "Odd reason.", state: "held", reason: null, appeal: null },
         ],
         failed: true,
       },

@@ -124,8 +124,9 @@ export type Problem =
    */
   | { readonly kind: "comment_gone" }
   /**
-   * The comment can no longer be appealed (404): it was published,
-   * deleted, replaced, or the writer already appealed it.
+   * The comment can no longer be appealed (404 `comment_not_found`): it
+   * was published, deleted or replaced. A repeat of an open or rejected
+   * appeal answers 200 on the hub; only a published comment answers 404.
    */
   | { readonly kind: "appeal_gone" }
   /**
