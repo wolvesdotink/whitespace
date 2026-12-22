@@ -76,6 +76,27 @@ fn number(value: u64) -> JsResult<f64> {
     }
 }
 
+/// Builds a `DraftImage` from the WebAssembly adapter's arguments.
+fn draft_image(
+    content_id: Vec<u8>,
+    size: f64,
+    media_type: u16,
+    width: u32,
+    height: u32,
+    aspect_ratio: u8,
+    alt_text: String,
+) -> JsResult<crate::DraftImage> {
+    Ok(crate::DraftImage {
+        content_id,
+        size: byte_count(size)?,
+        media_type,
+        width,
+        height,
+        aspect_ratio,
+        alt_text,
+    })
+}
+
 /// Copies a secret into a new JavaScript array and wipes the original.
 fn secret_out(mut bytes: Vec<u8>) -> Uint8Array {
     let out = Uint8Array::from(bytes.as_slice());
@@ -539,6 +560,73 @@ impl Session {
         .map(SignedComment)
     }
 
+    /// Signs the media manifest of one original for an image story.
+    #[wasm_bindgen(js_name = signStoryManifest)]
+    #[expect(clippy::too_many_arguments, reason = "the fields of one image")]
+    pub fn sign_story_manifest(
+        &self,
+        content_id: Vec<u8>,
+        size: f64,
+        media_type: u16,
+        width: u32,
+        height: u32,
+        aspect_ratio: u8,
+        alt_text: String,
+        provider: &[u8],
+        created_at: f64,
+    ) -> JsResult<SignedManifest> {
+        let image = draft_image(
+            content_id,
+            size,
+            media_type,
+            width,
+            height,
+            aspect_ratio,
+            alt_text,
+        )?;
+        wrap(
+            self.0
+                .sign_story_manifest(&image, provider, time(created_at)?),
+        )
+        .map(SignedManifest)
+    }
+
+    /// Signs an image story that names the manifest and its original.
+    #[wasm_bindgen(js_name = signImageStory)]
+    #[expect(clippy::too_many_arguments, reason = "the fields of one image")]
+    pub fn sign_image_story(
+        &self,
+        content_id: Vec<u8>,
+        size: f64,
+        media_type: u16,
+        width: u32,
+        height: u32,
+        aspect_ratio: u8,
+        alt_text: String,
+        manifest: &[u8],
+        language: Option<String>,
+        paid_partnership: bool,
+        created_at: f64,
+    ) -> JsResult<SignedStory> {
+        let image = draft_image(
+            content_id,
+            size,
+            media_type,
+            width,
+            height,
+            aspect_ratio,
+            alt_text,
+        )?;
+        wrap(self.0.sign_image_story(
+            &image,
+            manifest,
+            language,
+            paid_partnership,
+            time(created_at)?,
+        ))
+        .map(SignedStory)
+    }
+
     /// Signs a text story.
     #[wasm_bindgen(js_name = signStory)]
     pub fn sign_story(
@@ -773,12 +861,13 @@ impl ViewerState {
         ))?)
     }
 
-    /// Verifies one text story of an account's list.
+    /// Verifies one story of an account's list.
     #[wasm_bindgen(js_name = verifyStory)]
     pub fn verify_story(
         &self,
         record: &[u8],
         story: &[u8],
+        manifest: Option<Vec<u8>>,
         standings: Vec<Uint8Array>,
         requested_account: &[u8],
         system_time: f64,
@@ -787,6 +876,7 @@ impl ViewerState {
         VerifiedStory::new(wrap(self.0.verify_story(
             record,
             story,
+            manifest,
             standings,
             requested_account,
             time(system_time)?,
@@ -1137,7 +1227,7 @@ impl VerifiedComment {
     }
 }
 
-/// A signed text story.
+/// A signed story.
 #[wasm_bindgen]
 pub struct SignedStory(crate::SignedStory);
 
@@ -1168,7 +1258,7 @@ impl SignedStory {
     }
 }
 
-/// A verified text story, with its times checked by [`number`].
+/// A verified story, with its times checked by [`number`].
 #[wasm_bindgen]
 pub struct VerifiedStory {
     story: crate::VerifiedStory,
@@ -1240,9 +1330,92 @@ impl VerifiedStory {
         self.story.paid_partnership
     }
 
-    /// The text.
+    /// `"text"` or `"image"`.
+    #[wasm_bindgen(getter)]
+    pub fn kind(&self) -> String {
+        match &self.story.content {
+            crate::VerifiedStoryContent::Text { .. } => "text".to_owned(),
+            crate::VerifiedStoryContent::Image { .. } => "image".to_owned(),
+        }
+    }
+
+    /// The text of a text story, empty for an image story.
     #[wasm_bindgen(getter)]
     pub fn text(&self) -> String {
-        self.story.text.clone()
+        match &self.story.content {
+            crate::VerifiedStoryContent::Text { text } => text.clone(),
+            crate::VerifiedStoryContent::Image { .. } => String::new(),
+        }
+    }
+
+    /// The manifest id of an image story, hex.
+    #[wasm_bindgen(getter, js_name = manifestIdText)]
+    pub fn manifest_id_text(&self) -> Option<String> {
+        match &self.story.content {
+            crate::VerifiedStoryContent::Text { .. } => None,
+            crate::VerifiedStoryContent::Image {
+                manifest_id_text, ..
+            } => Some(manifest_id_text.clone()),
+        }
+    }
+
+    /// The content id of an image story's original, hex.
+    #[wasm_bindgen(getter, js_name = imageOriginal)]
+    pub fn image_original(&self) -> Option<String> {
+        match &self.story.content {
+            crate::VerifiedStoryContent::Text { .. } => None,
+            crate::VerifiedStoryContent::Image { image_original, .. } => {
+                Some(image_original.clone())
+            }
+        }
+    }
+
+    /// The aspect ratio code of an image story.
+    #[wasm_bindgen(getter, js_name = aspectRatio)]
+    pub fn aspect_ratio(&self) -> Option<u8> {
+        match &self.story.content {
+            crate::VerifiedStoryContent::Text { .. } => None,
+            crate::VerifiedStoryContent::Image { aspect_ratio, .. } => Some(*aspect_ratio),
+        }
+    }
+
+    /// The alt text of an image story.
+    #[wasm_bindgen(getter, js_name = altText)]
+    pub fn alt_text(&self) -> Option<String> {
+        match &self.story.content {
+            crate::VerifiedStoryContent::Text { .. } => None,
+            crate::VerifiedStoryContent::Image { alt_text, .. } => alt_text.clone(),
+        }
+    }
+
+    /// The size in bytes of an image story's original.
+    #[wasm_bindgen(getter, js_name = imageSize)]
+    pub fn image_size(&self) -> Option<f64> {
+        match &self.story.content {
+            crate::VerifiedStoryContent::Text { .. } => None,
+            crate::VerifiedStoryContent::Image { image_size, .. } => Some(byte_number(*image_size)),
+        }
+    }
+
+    /// The media type code of an image story's original.
+    #[wasm_bindgen(getter, js_name = imageMediaType)]
+    pub fn image_media_type(&self) -> Option<u16> {
+        match &self.story.content {
+            crate::VerifiedStoryContent::Text { .. } => None,
+            crate::VerifiedStoryContent::Image {
+                image_media_type, ..
+            } => Some(*image_media_type),
+        }
+    }
+
+    /// The provider ids of an image story's original, hex.
+    #[wasm_bindgen(getter, js_name = imageLocations)]
+    pub fn image_locations(&self) -> Vec<String> {
+        match &self.story.content {
+            crate::VerifiedStoryContent::Text { .. } => Vec::new(),
+            crate::VerifiedStoryContent::Image {
+                image_locations, ..
+            } => image_locations.clone(),
+        }
     }
 }

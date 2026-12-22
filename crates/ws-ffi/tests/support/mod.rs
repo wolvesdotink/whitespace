@@ -20,6 +20,7 @@ use ws_protocol::identity::{
 use ws_protocol::post::{
     AspectRatio, Block, ImageBlock, LanguageTag, Post, Publication, Receipts, TextBlock,
 };
+use ws_protocol::story::{Story, StoryContent};
 use ws_protocol::{
     AccountId, ContentId, ENVELOPE_MAGIC, ENVELOPE_VERSION, KeyId, Manifest, MediaType,
     ObjectEntry, ObjectRole, ProviderId, StructureType, UnixTime,
@@ -81,6 +82,16 @@ pub struct Published {
     pub manifest: Option<Vec<u8>>,
 }
 
+/// One published image story and the answers that let a viewer verify it.
+pub struct PublishedStory {
+    pub story: Vec<u8>,
+    pub story_id_text: String,
+    pub record: Vec<u8>,
+    pub manifest: Vec<u8>,
+    pub standing: Vec<u8>,
+    pub image_original: String,
+}
+
 /// Everything the fixture holds.
 pub struct Fixture {
     pub hub_root_key: Vec<u8>,
@@ -96,6 +107,9 @@ pub struct Fixture {
     /// A post with text and an image, by the device key in good standing,
     /// with the manifest it names.
     pub image: Published,
+    /// An image story by the device key in good standing, with its
+    /// expiring manifest and publication record.
+    pub image_story: PublishedStory,
 }
 
 /// The seeded keys every fixture signs with.
@@ -347,6 +361,66 @@ impl Keys {
             manifest: Some(manifest),
         }
     }
+
+    /// An image story by `device`, created 600 seconds before `now`, with
+    /// an expiring manifest and a publication record.
+    fn publish_story(&self, now: u64, standing: Vec<u8>) -> PublishedStory {
+        let original = ContentId::of(b"the fixture's story image");
+        let entry = ObjectEntry::new(
+            original,
+            500,
+            MediaType::Jpeg,
+            ObjectRole::Original,
+            Vec::new(),
+        )
+        .unwrap();
+        let created = at(now, -600);
+        let manifest = Manifest::new(self.account, created, vec![entry])
+            .unwrap()
+            .with_expiry(created.saturating_add(86_400))
+            .unwrap();
+        let manifest = envelope(
+            StructureType::MediaManifest,
+            &manifest.to_payload_bytes().unwrap(),
+            &self.device,
+        );
+        let manifest_id = ContentId::of(&manifest);
+        let image = ImageBlock::new(original, AspectRatio::Portrait9x16, "A story image.").unwrap();
+        let content = StoryContent::Image {
+            manifest: manifest_id,
+            image,
+        };
+        let story = Story::new(self.account, created, content)
+            .unwrap()
+            .with_language(Some(LanguageTag::parse("en").unwrap()));
+        let story = envelope(
+            StructureType::Story,
+            &story.to_payload_bytes().unwrap(),
+            &self.device,
+        );
+        let story_id = ContentId::of(&story);
+        let pub_time = at(now, -500);
+        let record = Publication::new(
+            story_id,
+            self.account,
+            Receipts::new(pub_time, Some((manifest_id, pub_time))),
+            pub_time,
+        )
+        .unwrap();
+        let record = envelope(
+            StructureType::Publication,
+            &record.to_payload_bytes().unwrap(),
+            &self.media,
+        );
+        PublishedStory {
+            story,
+            story_id_text: story_id.to_text(),
+            record,
+            manifest,
+            standing,
+            image_original: original.to_text(),
+        }
+    }
 }
 
 /// Who signed the manifest of an image post, for which account, and where
@@ -496,6 +570,8 @@ impl Fixture {
             k.standing(NOW, &k.device, None),
         );
 
+        let image_story = k.publish_story(NOW, k.standing(NOW, &k.device, None));
+
         Self {
             hub_root_key: k.hub_root.verifying_key().as_bytes().to_vec(),
             hub_key_certificates: k.hub_key_certificates(NOW),
@@ -505,6 +581,7 @@ impl Fixture {
             active,
             revoked,
             image,
+            image_story,
         }
     }
 
@@ -523,6 +600,14 @@ impl Fixture {
             "active": published(&self.active),
             "revoked": published(&self.revoked),
             "image": published(&self.image),
+            "image_story": {
+                "story": hex(&self.image_story.story),
+                "story_id": &self.image_story.story_id_text,
+                "record": hex(&self.image_story.record),
+                "manifest": hex(&self.image_story.manifest),
+                "standing": hex(&self.image_story.standing),
+                "image_original": &self.image_story.image_original,
+            },
             "provider": provider_json(),
             "boundary": boundary.to_json(),
         })

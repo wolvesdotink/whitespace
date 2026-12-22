@@ -518,6 +518,12 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
         SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &seed)
     };
     let (media, device) = (key("hub-media"), key("creator"));
+    let manifests: std::collections::HashMap<String, String> = v["manifests"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, m)| (k.clone(), m["envelope"].as_str().unwrap().to_owned()))
+        .collect();
     let cases = v["stories"].as_array().unwrap();
     let text = cases.iter().find(|c| c["name"] == "text").unwrap();
     // The story's result at the system time `at` from the list of
@@ -546,9 +552,13 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
                 answered,
             )
             .unwrap();
+        let manifest = manifests
+            .get(case["manifest"].as_str().unwrap_or(""))
+            .map(|h| unhex(h));
         state.verify_story(
             &unhex(case["record"].as_str().unwrap()),
             &unhex(case["story"].as_str().unwrap()),
+            manifest,
             vec![answers.standing],
             requested.unwrap_or(answers.account.as_bytes()),
             at,
@@ -559,13 +569,7 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
         let now = case["now"].as_u64().unwrap();
         let expected = &case["expected"];
         let result = verify(case, now, now, None);
-        // Images wait for the hub to serve their manifests; only what the
-        // payload refuses before that keeps its code.
-        let refused = match expected["code"].as_str() {
-            Some(code @ ("malformed" | "unsupported_block")) => Some(code),
-            _ if !case["manifest"].is_null() => Some("image_story_not_supported"),
-            code => code,
-        };
+        let refused = expected["code"].as_str();
         if let Some(refused) = refused {
             assert_eq!(code(result).as_str(), refused, "{name}");
             continue;
@@ -590,7 +594,47 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
             fields["language"].as_str(),
             "{name}"
         );
-        assert_eq!(shown.text, fields["content"]["text"], "{name}");
+        match &shown.content {
+            ws_ffi::VerifiedStoryContent::Text { text } => {
+                assert_eq!(text.as_str(), fields["content"]["text"], "{name}");
+            }
+            ws_ffi::VerifiedStoryContent::Image {
+                manifest_id_text,
+                image_original,
+                aspect_ratio,
+                alt_text,
+                image_size,
+                image_media_type,
+                image_locations,
+            } => {
+                assert_eq!(
+                    image_original.as_str(),
+                    fields["content"]["original"],
+                    "{name}"
+                );
+                assert_eq!(
+                    manifest_id_text.as_str(),
+                    fields["content"]["manifest"],
+                    "{name}"
+                );
+                assert_eq!(
+                    *aspect_ratio,
+                    fields["content"]["aspect_ratio"].as_u64().unwrap() as u8,
+                    "{name}"
+                );
+                assert_eq!(
+                    alt_text.as_deref(),
+                    fields["content"]["alt_text"].as_str(),
+                    "{name}"
+                );
+                assert_eq!(*image_size, 1000, "{name}: image_size");
+                assert_eq!(*image_media_type, 1, "{name}: image_media_type (JPEG)");
+                assert!(
+                    !image_locations.is_empty(),
+                    "{name}: image_locations must not be empty"
+                );
+            }
+        }
         assert!(!shown.paid_partnership, "{name}");
     }
     // The text story by the viewer's clock: shown until the skew before

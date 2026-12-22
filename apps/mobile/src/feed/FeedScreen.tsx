@@ -155,7 +155,7 @@ export function FeedScreen({ api }: { api: AccountApi }) {
 }
 
 /** The author line of a feed post, which leads to the author's page when it has a handle. */
-function bylineOf(
+export function bylineOf(
   byline: Byline,
   intl: IntlShape,
   open: (handle: string, account: string) => LinkTarget,
@@ -183,7 +183,7 @@ function bylineOf(
 }
 
 /** The name an account shows under: its display name, or a stand-in when it has none. */
-function nameOf(byline: Byline, intl: IntlShape): string {
+export function nameOf(byline: Byline, intl: IntlShape): string {
   const name = byline.kind === "profile" ? byline.profile.display_name.trim() : "";
   return name || intl.formatMessage({ id: "feed.unnamed" });
 }

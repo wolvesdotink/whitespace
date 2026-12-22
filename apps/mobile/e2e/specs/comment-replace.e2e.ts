@@ -1,8 +1,8 @@
 // Replacing a comment the reviewer sent back: a writer sends a comment,
-// the reviewer sends it back, Tab reaches its control, a press puts focus
-// in the field, Cancel puts focus in the field, a second press and Send
-// replace it (the old one is gone, the new one is listed), and axe finds
-// nothing serious.
+// the reviewer sends it back, Tab reaches its control, the writer appeals
+// it and sees the open sentence, a press puts focus in the field, Cancel
+// puts focus in the field, a second press and Send replace it (the old
+// one is gone, the new one is listed), and axe finds nothing serious.
 
 import { loadCrypto } from "@whitespace/crypto";
 import { imageAuthor } from "@whitespace/crypto/test-author";
@@ -46,6 +46,18 @@ test("a writer replaces a comment the reviewer sent back @desktop", async ({ pag
   // Tab reaches the replace control.
   const controls = await walkScreen(page, "comments with a sent-back comment");
   expect(controls.some((name) => name.includes(text("comments.rephrase")))).toBe(true);
+
+  // The writer appeals the sent-back comment by keyboard.
+  await page.getByTestId("appeal-comment").focus();
+  await page.keyboard.press("Enter");
+  const confirmButton = page.getByTestId("confirm").getByRole("button", {
+    name: text("comments.appeal"),
+  });
+  await expect(confirmButton).toBeVisible();
+  await confirmButton.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("appeal-open")).toBeVisible();
+  await expectAnnounced(page, "announcements", text("comments.appealOpen"));
 
   // A press puts focus in the field.
   const replaceButton = page.getByTestId("replace-comment");
