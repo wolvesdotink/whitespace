@@ -15,8 +15,10 @@ import FootprintRoute from "../app/footprint";
 import HiddenCommentsRoute from "../app/hidden-comments/[post]";
 import InboxRoute from "../app/inbox";
 import LikersRoute from "../app/likes/[post]";
+import OrganisationRoute from "../app/organisation/[organisation]";
 import PostCommentsRoute from "../app/post-comments/[post]";
 import ReportsRoute from "../app/reports";
+import OrganisationsRoute from "../app/your-organisations";
 import type { AccountApi, SessionState } from "../session/controller";
 import { memoryApi } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
@@ -48,6 +50,7 @@ jest.mock("../session/SessionProvider", () => ({
 }));
 
 const POST = `01${"a".repeat(64)}`;
+const ORGANISATION = "0".repeat(32);
 
 it.each<[string, ComponentType, string]>([
   ["index", FootprintRoute, "GET /costs/usage"],
@@ -58,6 +61,8 @@ it.each<[string, ComponentType, string]>([
   ["index", DecisionsScreen, "GET /moderation/statements"],
   ["index", ReportsRoute, "GET /moderation/reports"],
   ["index", InboxRoute, "GET /notifications/mine"],
+  ["index", OrganisationsRoute, "GET /organisations/invitations"],
+  ["organisation/[organisation]", OrganisationRoute, `GET /organisations/${ORGANISATION}`],
   ["likes/[post]", LikersRoute, `GET /social/post-likes/${POST}/likers`],
   ["post-comments/[post]", PostCommentsRoute, `GET /comments/by-post/${POST}`],
   ["hidden-comments/[post]", HiddenCommentsRoute, `GET /comments/by-post/${POST}/hidden`],
@@ -70,7 +75,9 @@ it.each<[string, ComponentType, string]>([
     await renderScreens(
       first.api,
       { [path]: Route },
-      path === "index" ? "/" : `/${path.replace("[post]", POST)}`,
+      path === "index"
+        ? "/"
+        : `/${path.replace("[post]", POST).replace("[organisation]", ORGANISATION)}`,
     );
     await waitFor(() => expect(first.count(request)).toBe(1));
     mockSession.api = { ...second.api, account: "f".repeat(32) };

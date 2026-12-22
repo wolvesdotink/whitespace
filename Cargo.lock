@@ -4335,6 +4335,7 @@ dependencies = [
  "ws-moderation",
  "ws-notifications",
  "ws-organisations",
+ "ws-payments",
  "ws-posts",
  "ws-process",
  "ws-profiles",
@@ -4602,6 +4603,7 @@ dependencies = [
  "thiserror",
  "ws-crypto",
  "ws-protocol",
+ "zeroize",
 ]
 
 [[package]]
@@ -4703,6 +4705,19 @@ dependencies = [
  "tracing",
  "utoipa",
  "utoipa-axum",
+ "ws-core",
+ "ws-protocol",
+]
+
+[[package]]
+name = "ws-payments"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "uuid",
  "ws-core",
  "ws-protocol",
 ]
