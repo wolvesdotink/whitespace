@@ -1,0 +1,111 @@
+//! The HTTP routes of the moderation module: the report route, which an
+//! account signs, and the staff routes under `/moderation`, which require
+//! the permission `moderate`.
+
+mod bodies;
+mod parse;
+mod people;
+mod staff;
+
+use axum::Json;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde::Serialize;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use ws_core::{
+    AccountStanding, AppState, LimitClass, PublishedComments, PublishedPosts, StaffLog, limited,
+};
+
+use crate::error::Failure;
+use crate::hex;
+use crate::store::{self, Written};
+
+pub use bodies::{
+    AppealReceived, CaseComment, CaseCommentDirectory, CaseCommentState, CaseList, CaseSummary,
+    CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary,
+    ComplaintView, Contact, ContentRef, DecisionView, NewAppeal, NewComplaint,
+    NewComplaintDecision, NewDecision, NewRemoval, NewReport, OwnReport, OwnReportDecision,
+    OwnReportList, ReplacingRemoval, ReportReceived, ReportView, Statement, StatementList,
+};
+pub use parse::EXPLANATION_MAX_CHARS;
+
+/// The routes, with their rate limit classes: a report, an appeal and a
+/// complaint are `report`, a budget per account, so one person cannot
+/// flood the queue; the staff routes are `staff`, spent against the
+/// client address as every staff route; the author's statements and the
+/// reporter's reports are `account_read`, as every signed read of the
+/// caller's own records.
+pub(crate) fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::default()
+        .routes(limited(LimitClass::Report, routes!(people::post_report)))
+        .routes(limited(LimitClass::Report, routes!(people::post_appeal)))
+        .routes(limited(LimitClass::Staff, routes!(staff::list_cases)))
+        .routes(limited(LimitClass::Staff, routes!(staff::get_case)))
+        .routes(limited(LimitClass::Staff, routes!(staff::get_case_comment)))
+        .routes(limited(LimitClass::Staff, routes!(staff::decide_case)))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(people::list_statements),
+        ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(people::list_own_reports),
+        ))
+        .routes(limited(LimitClass::Report, routes!(people::post_complaint)))
+        .routes(limited(LimitClass::Staff, routes!(staff::list_complaints)))
+        .routes(limited(LimitClass::Staff, routes!(staff::decide_complaint)))
+}
+
+fn wired<'a, T: ?Sized>(found: Option<&'a T>, what: &'static str) -> Result<&'a T, Failure> {
+    found.ok_or(Failure::Internal(what))
+}
+
+fn posts(state: &AppState) -> Result<&dyn PublishedPosts, Failure> {
+    wired(state.published_posts(), "the app has no published posts")
+}
+
+fn comments(state: &AppState) -> Result<&dyn PublishedComments, Failure> {
+    wired(
+        state.published_comments(),
+        "the app has no published comments",
+    )
+}
+
+fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
+    wired(state.account_standing(), "the app has no account standing")
+}
+
+fn staff_log(state: &AppState) -> Result<&dyn StaffLog, Failure> {
+    wired(state.staff_log(), "the app has no staff log")
+}
+
+fn restrictions(state: &AppState) -> Result<store::Restrictions<'_>, Failure> {
+    Ok(store::Restrictions {
+        posts: posts(state)?,
+        comments: comments(state)?,
+        delisting: wired(state.media_delisting(), "the app has no delist list")?,
+        standing: standing(state)?,
+        directory: wired(state.key_directory(), "the app has no key directory")?,
+    })
+}
+
+/// 201 for what the hub took now, 200 for the first of a repeat.
+fn answer<T, V: Serialize>(written: Written<T>, view: impl FnOnce(T) -> V) -> Response {
+    let (status, held) = match written {
+        Written::New(new) => (StatusCode::CREATED, new),
+        Written::Existing(old) => (StatusCode::OK, old),
+    };
+    (status, Json(view(held))).into_response()
+}
+
+const PROBLEM: &str = "application/problem+json";
+
+fn content_ref(content: &store::Content) -> ContentRef {
+    ContentRef {
+        kind: content.kind(),
+        author: hex(content.author.as_bytes()),
+        post_id: content.post_id.to_text(),
+        comment_id: content.comment_id.map(|id| id.to_text()),
+    }
+}
