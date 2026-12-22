@@ -4,7 +4,7 @@ mod mp4;
 
 use std::{cell::Cell, sync::LazyLock};
 
-use mp4::{Node, avcc, edited, fixture, leaf, sps, word, words};
+use mp4::{Node, avcc, clean, copied, edited, fixture, leaf, sps, word, words};
 use proptest::prelude::*;
 use ws_video::{
     ColourDesc, H264Profile, Limit, MAX_FILE_BYTES, MAX_MOOV_BYTES, POST_MAX_DURATION_SECS,
@@ -30,7 +30,7 @@ fn a_clean_file_is_accepted_and_described() {
         ("no_audio.mp4", good, 13, None, 7199),
         ("co64.mp4", good, 13, None, 7199),
     ] {
-        let file = fixture(name);
+        let file = clean(&fixture(name), |_| ());
         let d = inspect(&file, POST_MAX_DURATION_SECS).unwrap_or_else(|e| panic!("{name}: {e}"));
         let coded = (d.coded_width, d.coded_height);
         let displayed = (d.display_width, d.display_height);
@@ -75,7 +75,7 @@ const ACCEPTED: &[(&str, Edit, Says)] = &[
     ("an escape byte right after the level", |f| { let base = [66, 0, 0]; let mut set = sps(base, "u0 u1 u0 u0 0 0", "u0"); set.insert(4, 3); f.at("avcC").data = avcc(base, &[set]); }, |d| (d.coded_width, d.level) == (320, 0)),
     ("96 kHz, which mp4a cannot state", |f| { config(f, &[0x10, 0x08]); f.at("mp4a").put(24, 48000 << 16); }, |d| d.audio.is_some_and(|a| a.sample_rate == 96000)),
     ("stereo without an extension", |f| { config(f, &[0x11, 0x90]); f.at("mp4a").put(16, 2 << 16 | 16); f.at("mp4a").put(24, 48000 << 16); }, |d| d.audio.is_some_and(|a| (a.sample_rate, a.channels) == (48000, 2))),
-    ("colour codes", |f| f.at("avc1").kids.push(leaf(b"colr", b"nclx\0\x01\0\x0D\0\x06\x80")), |d| d.colour == Some(ColourDesc { primaries: 1, transfer: 13, matrix: 6, full_range: true })),
+    ("colour codes", |f| f.at("avc1").kids.push(leaf(b"colr", b"nclx\0\x01\0\x0D\0\x06\x80")), |d| d.colour == Some(ColourDesc { primaries: 1, transfer: 13, matrix: 6, full_range: Some(true) })),
     ("64-bit times", |f| { set(f, "mdhd", &[1 << 24, 0, 0, 0, 0, 15360, 0, 15360, 0]); set(f, "elst", &[1 << 24, 1, 0, 44100, 0, 1024, 1 << 16]); }, |d| d.duration_ticks == 15360),
     ("an empty edit first", |f| set(f, "elst", &[0, 2, 441, u32::MAX, 1 << 16, 44100, 1024, 1 << 16]), |_| true),
     ("an edit list without edits", |f| set(f, "elst", &[0, 0]), |_| true),
@@ -88,7 +88,8 @@ const ACCEPTED: &[(&str, Edit, Says)] = &[
 fn what_a_player_decodes_is_what_the_description_says() {
     let good = fixture("good.mp4");
     for (label, edit, says) in ACCEPTED {
-        let desc = inspect(&edited(&good, edit), STORY_MAX_DURATION_SECS);
+        let copy = clean(&good, edit);
+        let desc = inspect(&copy, STORY_MAX_DURATION_SECS);
         assert!(desc.as_ref().is_ok_and(says), "{label}: {desc:?}");
     }
     // The last box may end with the file, or state its size in 64 bits. The
@@ -99,7 +100,7 @@ fn what_a_player_decodes_is_what_the_description_says() {
     let long = [b"\0\0\0\x01mdat", &size.to_be_bytes()[..], samples].concat();
     let long = [b"\0\0\0\x18", &boxes[4..24], &boxes[32..], &long].concat();
     for file in [to_the_end, long] {
-        inspect(&file, STORY_MAX_DURATION_SECS).unwrap();
+        describe(&file).unwrap();
     }
 }
 
@@ -122,7 +123,6 @@ const DISAGREE: Refusal = Refusal::Malformed("stts or ctts disagrees with stsz")
 const RUNS: Refusal = Refusal::Malformed("stsc runs out of order or past the chunks");
 const NO_RUN: Refusal = Refusal::Malformed("stsc does not start at chunk 1");
 const OUTSIDE: Refusal = Refusal::Malformed("a chunk lies outside mdat");
-const SLACK: Refusal = Refusal::Malformed("mdat holds bytes outside the samples");
 const SYNC: Refusal = Refusal::Malformed("stss does not list samples in order from 1");
 const SMALL: Refusal = Refusal::Malformed("box size smaller than its header");
 const OTHER_SIZE: Refusal = Refusal::Malformed("the parameter set and avc1 state another size");
@@ -153,10 +153,6 @@ const REFUSED: &[(&str, Refusal, Edit)] = &[
     ("a chunk past mdat", OUTSIDE, |f| f.at("trak:1/stco").put(8 + 28 * 4, 17_600)),
     ("a co64 chunk past every file", OUTSIDE, |f| { to_co64(f); f.at("co64").put(8, u32::MAX); }),
     ("overlapping chunks in a track", Refusal::Malformed("chunks out of order or overlapping"), |f| f.at("stco").put(12, 2312)),
-    ("overlapping chunks of two tracks", Refusal::Malformed("chunks of two tracks overlap"), |f| f.at("trak:1/stco").put(8, 6574)),
-    ("bytes after the samples", SLACK, |f| f.at("mdat").data.push(0)),
-    ("bytes between the samples", SLACK, |f| f.at("stsz").put(12, 0xED1)),
-    ("bytes before the samples", SLACK, |f| { f.at("stsz").put(12, 0xED1); f.at("stco").put(8, 2313); }),
     ("stts for fewer samples", DISAGREE, |f| set(f, "stts", &[0, 1, 29, 530])),
     ("stts counts that wrap", DISAGREE, |f| set(f, "stts", &[0, 2, u32::MAX, 0, 31, 512])),
     ("ctts for more samples", DISAGREE, |f| set(f, "ctts", &[0, 1, 31, 0])),
@@ -166,7 +162,7 @@ const REFUSED: &[(&str, Refusal, Edit)] = &[
     ("stss with sample 0", SYNC, |f| set(f, "stss", &[0, 2, 0, 1])),
     ("stss with a repeat", SYNC, |f| set(f, "stss", &[0, 3, 1, 5, 5])),
     ("stss one past the samples", SYNC, |f| set(f, "stss", &[0, 2, 1, 31])),
-    ("stss far past the samples", TOO_MANY, |f| set(f, "stss", &[0, 2, 1, 32])),
+    ("stss far past the samples", SYNC, |f| set(f, "stss", &[0, 2, 1, 32])),
     // What is not a duration by itself but moves one.
     ("an edit that starts late", APART, |f| { stretch(f, 5); f.at("elst").put(12, 15361); }),
     ("an edit that starts after the end", ZERO, |f| f.at("elst").put(12, 15360)),
@@ -541,36 +537,49 @@ fn the_largest_tables_are_read_once() {
             scatter(f, n);
             fill(f, "stsc", &[0, n], (1..=n).flat_map(|chunk| [chunk, 1, 1]));
         })),
-        // No table bounds this count, only the file does.
-        ("samples of one size", 1_000_000_000, many(1_000_000_000, 2_000_000, |f, _| {
-            fill(f, "stss", &[0, 40], (0..40).map(|i| 1 + i * 25_000_000));
-        })),
+        ("samples of one size", most / 4, many(most / 4, 15360, |_, _| ())),
     ] {
-        let desc = inspect(&input, POST_MAX_DURATION_SECS);
+        let desc = describe(&input);
         assert!(desc.as_ref().is_ok_and(|d| d.sample_count == n), "{label}: {desc:?}");
         // The headers of three boxes, and moov.
         assert_eq!(input.calls.get(), 4, "{label}");
         assert!(input.bytes.get() <= input.head.len(), "{label}: {} bytes", input.bytes.get());
     }
+    // No table bounds the count of samples of one size.
+    let input = many(1_000_000_000, 2_000_000, |_, _| ());
+    assert_eq!(describe(&input), Err(Refusal::OverLimit(Limit::MoovSize)));
 }
 
 proptest! {
     #![proptest_config(ProptestConfig { cases: 2048, ..ProptestConfig::default() })]
 
-    /// Changes one to four bytes of the boxes before `mdat`. Neither entry
-    /// point panics, and what `inspect` accepts it describes as `describe`.
+    /// Changes one to four bytes of the boxes before `mdat`, in a recording
+    /// and in a clean copy. No entry point panics, `inspect` describes what it
+    /// accepts as `describe` does, and it accepts every copy.
     #[test]
     fn a_changed_file_gives_a_description_or_a_refusal(
         changes in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..5),
+        of_a_copy in any::<bool>(),
     ) {
-        static GOOD: LazyLock<Vec<u8>> = LazyLock::new(|| fixture("good.mp4"));
-        let (mut file, mdat) = (GOOD.clone(), Node::file(&GOOD).mdat_start());
+        static FILES: LazyLock<[Vec<u8>; 2]> = LazyLock::new(|| {
+            let good = fixture("good.mp4");
+            [clean(&good, |_| ()), good]
+        });
+        let mut file = FILES[usize::from(!of_a_copy)].clone();
+        let mdat = Node::file(&file).mdat_start();
         for (at, value) in changes {
             file[at.index(mdat)] = value;
         }
         let described = describe(&file);
         if let Ok(accepted) = inspect(&file, POST_MAX_DURATION_SECS) {
             prop_assert_eq!(described, Ok(accepted));
+        }
+        match copied(&file) {
+            Ok((copy, desc)) => {
+                prop_assert_eq!(inspect(&copy, POST_MAX_DURATION_SECS), Ok(desc.clone()));
+                prop_assert_eq!(copied(&copy), Ok((copy, desc)));
+            }
+            Err(refusal) => prop_assert_ne!(refusal, Refusal::NotACleanCopy),
         }
     }
 }

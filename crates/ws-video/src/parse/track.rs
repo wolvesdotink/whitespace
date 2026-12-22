@@ -3,10 +3,10 @@
 use core::ops::Range;
 
 use super::boxes::{Cursor, Kind, Noted, only_entry, rows, walk};
-use super::tables::{Samples, Tables};
+use super::tables::{Sample, Tables};
 use super::{aac, avc};
+use crate::Rotation;
 use crate::error::Refusal;
-use crate::{AudioInfo, Rotation};
 
 /// A stated length of time: neither its ticks nor its ticks per second are 0.
 #[derive(Clone, Copy)]
@@ -44,23 +44,40 @@ pub(crate) struct Track {
     pub media: Duration,
     /// Every other duration of the track.
     pub others: Vec<Duration>,
-    /// How long an empty edit makes the track wait at the start.
-    pub wait: Option<Duration>,
-    pub sample_count: u32,
-    pub chunks: Vec<Range<u64>>,
+    /// The language code of `mdhd`.
+    pub language: u16,
+    pub edit: Edit,
+    pub samples: Vec<Sample>,
+}
+
+/// What the edit list of a track says.
+pub(crate) struct Edit {
+    /// How long an empty edit makes the track wait, in ticks of the movie.
+    pub wait: u64,
+    /// When the track then starts, in its own ticks.
+    pub start: u32,
+    /// How long it plays, in ticks of the movie.
+    pub lasts: u64,
+}
+
+impl Edit {
+    /// What a track without an edit list plays: all of it.
+    const WHOLE: Self = Self {
+        wait: 0,
+        start: 0,
+        lasts: u64::MAX,
+    };
 }
 
 /// What only a video track has.
 pub(crate) struct Picture {
     pub rotation: Rotation,
     pub format: avc::Format,
-    pub sync_sample_count: u32,
-    pub largest_sync_gap_bytes: u64,
 }
 
 pub(crate) enum Stream {
     Video(Track, Picture),
-    Audio(Track, AudioInfo),
+    Audio(Track, aac::Sound),
     /// A track with another handler, of which nothing else is read.
     Other(Kind),
 }
@@ -97,51 +114,50 @@ pub(crate) fn read(
         [b"ctts", b"stco", b"co64", b"stss"],
         noted,
     )?;
-    let samples = Samples::read(
-        &Tables {
-            stts,
-            ctts,
-            stsc,
-            stsz,
-            stco,
-            co64,
-        },
-        mdat,
-    )?;
+    let video = handler == *b"vide";
+    if video && stss.is_none() {
+        return Err(Refusal::Malformed("missing required box"));
+    }
+    if !video && stss.is_some() {
+        noted.add(*b"stss");
+    }
+    let samples = Tables {
+        stts,
+        ctts,
+        stsc,
+        stsz,
+        stco,
+        co64,
+        stss: stss.filter(|_| video),
+    }
+    .samples(mdat)?;
 
     let (header, rotation) = read_tkhd(tkhd, movie_timescale)?;
-    let media = read_mdhd(mdhd)?;
-    let played = Duration::new(samples.ticks, media.timescale)?;
+    let (media, language) = read_mdhd(mdhd)?;
+    let ticks = samples.last().map_or(0, Sample::end);
+    let played = Duration::new(ticks.unsigned_abs(), media.timescale)?;
     let mut others = vec![header];
-    let mut wait = None;
+    let mut edit = Edit::WHOLE;
     if let Some(edts) = edts {
         let ([elst], []) = walk(edts, [b"elst"], [], noted)?;
-        wait = read_elst(elst, movie_timescale, played, &mut others)?;
+        edit = read_elst(elst, movie_timescale, played, &mut others)?;
     }
-    let track = |samples: Samples<'_>| Track {
+    let track = Track {
         played,
         media,
         others,
-        wait,
-        sample_count: samples.sizes.left,
-        chunks: samples.chunks,
+        language,
+        edit,
+        samples,
     };
-
-    if handler == *b"soun" {
-        if stss.is_some() {
-            noted.add(*b"stss");
-        }
-        return Ok(Stream::Audio(track(samples), aac::read_stsd(stsd, noted)?));
+    if !video {
+        return Ok(Stream::Audio(track, aac::read_stsd(stsd, noted)?));
     }
-    let stss = stss.ok_or(Refusal::Malformed("missing required box"))?;
-    let (sync_sample_count, largest_sync_gap_bytes) = samples.sync(stss)?;
     let picture = Picture {
         rotation,
         format: avc::read_stsd(stsd, noted)?,
-        sync_sample_count,
-        largest_sync_gap_bytes,
     };
-    Ok(Stream::Video(track(samples), picture))
+    Ok(Stream::Video(track, picture))
 }
 
 /// Reads `mvhd`. Its matrix turns every track, so it must turn nothing.
@@ -157,12 +173,13 @@ pub(crate) fn read_mvhd(body: &[u8]) -> Result<Duration, Refusal> {
     Ok(duration)
 }
 
-fn read_mdhd(body: &[u8]) -> Result<Duration, Refusal> {
+fn read_mdhd(body: &[u8]) -> Result<(Duration, u16), Refusal> {
     let mut c = Cursor(body);
     let duration = read_times(&mut c)?;
-    c.bytes(4)?; // language, predefined
+    let language = c.u16()?;
+    c.bytes(2)?; // predefined
     c.finish()?;
-    Ok(duration)
+    Ok((duration, language))
 }
 
 /// The fields `mvhd` and `mdhd` both start with.
@@ -224,13 +241,13 @@ fn read_hdlr(body: &[u8]) -> Result<Kind, Refusal> {
 
 /// Reads `elst`: no edit, one media edit, or an empty edit and a media edit.
 /// Adds how long the edits last, how long the media edit does, and what is
-/// left of `played` where it starts. Returns the empty edit.
+/// left of `played` where it starts.
 fn read_elst(
     body: &[u8],
     movie_timescale: u32,
     played: Duration,
     durations: &mut Vec<Duration>,
-) -> Result<Option<Duration>, Refusal> {
+) -> Result<Edit, Refusal> {
     let mut c = Cursor(body);
     let version = c.version(1)?;
     let count = if version == 0 {
@@ -239,7 +256,7 @@ fn read_elst(
         rows::<5>(c)?.len()
     };
     c.u32()?;
-    let (mut whole, mut wait) = (0u64, None);
+    let (mut whole, mut edit) = (0u64, Edit::WHOLE);
     for left in (0..count).rev() {
         let ticks = c.long(version)?;
         let start = c.long(version)?;
@@ -250,19 +267,26 @@ fn read_elst(
         } else {
             u64::MAX
         };
-        let media = start <= i32::MAX.unsigned_abs().into();
-        if rate != 0x0001_0000 || !(left == 0 && media || left == 1 && start == empty) {
-            return Err(Refusal::UnsupportedEditList);
-        }
-        let lasts = Duration::new(ticks, movie_timescale)?;
-        if media {
-            let rest = played.ticks.saturating_sub(start);
-            durations.push(lasts);
-            durations.push(Duration::new(whole, movie_timescale)?);
-            durations.push(Duration::new(rest, played.timescale)?);
-        } else {
-            wait = Some(lasts);
-        }
+        let media = u32::try_from(start)
+            .ok()
+            .filter(|start| *start <= i32::MAX.unsigned_abs());
+        let lasts = match (left, media) {
+            _ if rate != 0x0001_0000 => return Err(Refusal::UnsupportedEditList),
+            (0, Some(start)) => {
+                edit.start = start;
+                edit.lasts = ticks;
+                Duration::new(ticks, movie_timescale)?
+            }
+            (1, None) if start == empty => {
+                edit.wait = Duration::new(ticks, movie_timescale)?.ticks;
+                continue;
+            }
+            _ => return Err(Refusal::UnsupportedEditList),
+        };
+        let rest = played.ticks.saturating_sub(edit.start.into());
+        durations.push(lasts);
+        durations.push(Duration::new(whole, movie_timescale)?);
+        durations.push(Duration::new(rest, played.timescale)?);
     }
-    Ok(wait)
+    Ok(edit)
 }

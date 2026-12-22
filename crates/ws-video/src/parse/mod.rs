@@ -11,10 +11,14 @@ mod boxes;
 mod tables;
 mod track;
 
-use boxes::{Cursor, Kind, Noted, walk_with};
-use track::{Duration, Stream};
+use boxes::{Cursor, Noted, walk_with};
+use track::Stream;
 
-pub(crate) use tables::check_cover;
+pub(crate) use aac::Sound;
+pub(crate) use avc::Format;
+pub(crate) use boxes::Kind;
+pub(crate) use tables::Sample;
+pub(crate) use track::{Duration, Picture, Track};
 
 /// The most boxes the file itself may hold.
 const MAX_TOP_BOXES: usize = 256;
@@ -22,19 +26,24 @@ const MAX_TOP_BOXES: usize = 256;
 /// The longest `ftyp` body: the brand, its version and 32 more brands.
 const MAX_FTYP_BYTES: u64 = 136;
 
-/// The description, and what only the hub judges.
+/// The tracks the clean copy holds.
+pub(crate) struct Movie {
+    /// The unit of the edits.
+    pub timescale: u32,
+    pub video: (Track, Picture),
+    pub audio: Option<(Track, Sound)>,
+}
+
+/// The description, the tracks it is of, and what only the hub judges.
 pub(crate) struct Parsed {
     pub desc: VideoDesc,
+    pub movie: Movie,
     /// The sum of the video sample durations.
     pub played: Duration,
     /// Every duration the file states.
     pub durations: Vec<Duration>,
     /// How long each track waits before its first sample.
     pub waits: Vec<Duration>,
-    /// Where the chunks of the first video and the first audio track lie.
-    pub chunks: Vec<Range<u64>>,
-    /// The payload of `mdat`.
-    pub mdat: Range<u64>,
 }
 
 /// Reads the headers of the file's boxes, and of their bodies only `moov`.
@@ -87,7 +96,7 @@ pub(crate) fn parse_file(input: &(impl VideoInput + ?Sized)) -> Result<Parsed, R
     }
     ftyp.ok_or(MISSING)?;
     let (moov, mdat) = moov.zip(mdat).ok_or(MISSING)?;
-    parse_moov(&moov, mdat, file_len, noted)
+    parse_moov(&moov, &mdat, file_len, noted)
 }
 
 /// The type of the box at `at` and where its body lies. Only here may a box
@@ -131,7 +140,11 @@ fn read<const N: usize>(
     Ok(bytes)
 }
 
-fn read_at(input: &(impl VideoInput + ?Sized), at: u64, buf: &mut [u8]) -> Result<(), Refusal> {
+pub(crate) fn read_at(
+    input: &(impl VideoInput + ?Sized),
+    at: u64,
+    buf: &mut [u8],
+) -> Result<(), Refusal> {
     input
         .read_at(at, buf)
         .map_err(|error| Refusal::Io(error.to_string()))
@@ -139,7 +152,7 @@ fn read_at(input: &(impl VideoInput + ?Sized), at: u64, buf: &mut [u8]) -> Resul
 
 fn parse_moov(
     moov: &[u8],
-    mdat: Range<u64>,
+    mdat: &Range<u64>,
     file_len: u64,
     mut noted: Noted,
 ) -> Result<Parsed, Refusal> {
@@ -159,10 +172,10 @@ fn parse_moov(
     let (mut extra_video_tracks, mut extra_audio_tracks, mut disallowed_tracks) =
         (0u32, 0u32, 0u32);
     for trak in traks {
-        match track::read(trak, movie.timescale, &mdat, &mut noted)? {
+        match track::read(trak, movie.timescale, mdat, &mut noted)? {
             Stream::Video(track, picture) if video.is_none() => video = Some((track, picture)),
             Stream::Video(..) => extra_video_tracks = extra_video_tracks.saturating_add(1),
-            Stream::Audio(track, info) if audio.is_none() => audio = Some((track, info)),
+            Stream::Audio(track, sound) if audio.is_none() => audio = Some((track, sound)),
             Stream::Audio(..) => extra_audio_tracks = extra_audio_tracks.saturating_add(1),
             Stream::Other(handler) => {
                 disallowed_tracks = disallowed_tracks.saturating_add(1);
@@ -171,7 +184,15 @@ fn parse_moov(
         }
     }
     let (video, picture) = video.ok_or(Refusal::NoVideoTrack)?;
-    let (audio, audio_info) = audio.unzip();
+    let (mut syncs, mut gap, mut largest_gap) = (0u32, 0u64, 0);
+    for sample in &video.samples {
+        if sample.sync {
+            syncs = syncs.saturating_add(1);
+            gap = 0;
+        }
+        gap = gap.saturating_add(sample.size.into());
+        largest_gap = largest_gap.max(gap);
+    }
 
     let (coded_width, coded_height) = (picture.format.width, picture.format.height);
     let (display_width, display_height) = match picture.rotation {
@@ -195,11 +216,11 @@ fn parse_moov(
         timescale: video.played.timescale,
         profile: picture.format.profile,
         level: picture.format.level,
-        audio: audio_info,
-        sample_count: video.sample_count,
-        sync_sample_count: picture.sync_sample_count,
+        audio: audio.as_ref().map(|(_, sound)| sound.info),
+        sample_count: u32::try_from(video.samples.len()).unwrap_or(u32::MAX),
+        sync_sample_count: syncs,
         average_bitrate_bps,
-        largest_sync_gap_bytes: picture.largest_sync_gap_bytes,
+        largest_sync_gap_bytes: largest_gap,
         colour: picture.format.colour,
         non_allowlist_boxes: noted.0,
         extra_video_tracks,
@@ -209,19 +230,25 @@ fn parse_moov(
 
     let played = video.played;
     let mut durations = vec![movie];
-    let (mut waits, mut chunks) = (Vec::new(), Vec::new());
-    for track in [Some(video), audio].into_iter().flatten() {
+    let mut waits = Vec::new();
+    let tracks = [Some(&video), audio.as_ref().map(|(track, _)| track)];
+    for track in tracks.into_iter().flatten() {
         durations.extend([track.played, track.media]);
-        durations.extend(track.others);
-        waits.extend(track.wait);
-        chunks.extend(track.chunks);
+        durations.extend(&track.others);
+        waits.push(Duration {
+            ticks: track.edit.wait,
+            ..movie
+        });
     }
     Ok(Parsed {
         desc,
+        movie: Movie {
+            timescale: movie.timescale,
+            video: (video, picture),
+            audio,
+        },
         played,
         durations,
         waits,
-        chunks,
-        mdat,
     })
 }
