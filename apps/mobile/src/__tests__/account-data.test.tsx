@@ -346,17 +346,22 @@ describe("deleting the account", () => {
   });
 });
 
-/** The hub's answer for a profile a moderator removed. */
+/** The hub's answer for a profile whose handle a moderator removed. */
 const REMOVED = {
   status: 200,
-  body: { account: "a", handle: "quill", display_name: "Quill", removed_by_case: "1d".repeat(16) },
+  body: {
+    account: "a",
+    handle: "quill",
+    display_name: "Quill",
+    removed_fields: [{ field: "handle", case_id: "1d".repeat(16) }],
+  },
 };
 
 describe("the question before a sign-out", () => {
   it.each([
     ["names the handle to sign in with", "quill", null, "account.confirm"],
     ["warns an account without a profile", null, null, "account.confirmNoHandle"],
-    ["warns an account whose profile was removed", "quill", REMOVED, "account.confirmNoHandle"],
+    ["warns an account whose handle was removed", "quill", REMOVED, "account.confirmNoHandle"],
     ["claims no handle it could not read", "quill", problem(503, "x"), "account.confirmUnread"],
   ] as const)("%s", async (_, handle, answer, id) => {
     const { hub } = await accountScreen(handle);

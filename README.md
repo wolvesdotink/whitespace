@@ -56,6 +56,7 @@ docs/         Product and architecture plan
   decisions/  Records of technical decisions and the evidence behind them
   protocol/   Protocol specifications for independent implementers: storage.md, storage-http.md, identity.md, posts.md, comments.md, stories.md, directory.md, staff.md, moderation.md
 infra/        The servers of the hosted platform, declared with OpenTofu for Hetzner Cloud: see infra/README.md
+deploy/       Packs a release and sets up, updates, backs up and restores the servers: see docs/deploy.md
 assets/       Logo and other static files
 Cargo.toml    Cargo workspace root
 package.json  pnpm workspace root
@@ -221,6 +222,8 @@ For a right-to-left language such as Arabic or Hebrew, also:
 `apps/mobile/src/__tests__/rtl.test.tsx` shows how layout direction follows the device locale, using the test-only pseudo-locale `ar-XB`.
 
 ## Run the API and the worker
+
+This section is about your own machine. [docs/deploy.md](docs/deploy.md) puts a hub on servers.
 
 The backend runs as two processes built from the same list of modules. `ws-api` serves HTTP. `ws-worker` delivers events from the outbox to module handlers. With Postgres running and `DATABASE_URL` set as above, start each in its own terminal:
 
@@ -564,8 +567,8 @@ The profiles module in `crates/modules/profiles` keeps the public face of an acc
 
 | Route | Signed | Does |
 |---|---|---|
-| `PUT /profiles/me` | yes | Creates or replaces the caller's profile |
-| `GET /profiles/me` | yes | Returns the caller's profile, with its held handles, when the handle can change again and the case that removed it |
+| `PUT /profiles/me` | yes | Creates the caller's profile or changes the members the body names |
+| `GET /profiles/me` | yes | Returns the caller's profile, with its held handles, when the handle can change again and each value a moderation decision removed, with its case |
 | `DELETE /profiles/me` | yes | Deletes the caller's profile and holds its handle |
 | `GET /profiles/{handle}` | no | Returns a profile by handle, in any case |
 | `GET /profiles/{handle}/account` | no | Returns the account id of a handle and nothing else |

@@ -11,7 +11,7 @@
 //!
 //! | Route | Signed | What it does |
 //! |---|---|---|
-//! | `PUT /profiles/me` | yes | Creates or replaces the caller's profile |
+//! | `PUT /profiles/me` | yes | Creates or changes the caller's profile |
 //! | `GET /profiles/me` | yes | The caller's profile, with what only the caller sees |
 //! | `DELETE /profiles/me` | yes | Deletes the caller's profile and holds its handle |
 //! | `GET /profiles/{handle}` | no | A profile by handle, in any case |
@@ -31,7 +31,7 @@
 //! |---|---|
 //! | `malformed`, `query_too_short`, `invalid_sort`, `invalid_cursor`, `invalid_limit` | 400 |
 //! | `too_short`, `too_long`, `invalid_characters`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long`, `handle_reserved` | 422 |
-//! | `handle_taken`, `handle_held`, `handle_change_too_soon`, `handle_removed` | 409 |
+//! | `handle_taken`, `handle_held`, `handle_change_too_soon`, `handle_removed`, `value_removed` | 409 |
 //! | `profile_not_found` | 404 |
 //! | `account_deleted` | 410 |
 //!
@@ -67,13 +67,14 @@
 //!
 //! # Removal by a moderator
 //!
-//! The moderation module withholds a profile through [`ProfileRecords`].
-//! The case id in the row of the profile's handle is the one record of it.
-//! While the profile uses that handle, no public read shows it, search
-//! included, and its owner reads it with `removed_by_case`. Nobody can take
-//! the handle, its owner included, who shows a profile again by saving one
-//! with another handle. A reversal shows the profile again, or, when it
-//! uses another handle by then, holds the old one for its owner for 30 days.
+//! The moderation module withholds fields of a profile through
+//! [`ProfileRecords`]. The record of a removal is a row with the field, the
+//! value and the case id. While the profile has a removed handle, no public read shows
+//! it, search included. While it has a removed display name or bio, they
+//! show the handle or nothing in its place. The owner reads each with its
+//! case in `removed_fields` and cannot save the value again. A reversal
+//! shows each value again that the profile still has, and holds a handle it
+//! no longer has for its owner for 30 days.
 //!
 //! # Caching
 //!
@@ -101,7 +102,7 @@
 //! `profiles.profile_deleted`, see [`events`]. A refused or failed change
 //! publishes nothing, and a request that changes nothing publishes nothing.
 //! A payload names the account, the fields that changed and the current
-//! handle, never a handle the account gave up. The deletion event names no
+//! handle if the public routes show it, never a handle the account gave up. The deletion event names no
 //! handle.
 //! The module subscribes to no event: the identity module publishes none
 //! yet, not even for a deleted account.
@@ -139,7 +140,8 @@
 //! [`ws_core::AccountDeleted`] removes the profile and the account's row,
 //! and keeps each of its handles as a hold for no account until the hold
 //! ends: at most 30 days. The module's section of the account export holds
-//! the profile, the last handle change, the held and the removed handles.
+//! the profile, the last handle change, the held handles and what decisions
+//! removed.
 //!
 //! # Tests
 //!
@@ -184,7 +186,7 @@ pub use error::Code;
 pub use reserved::RESERVED_HANDLES;
 pub use routes::{
     BODY_LIMIT_BYTES, HeldHandleView, NO_STORE, OwnProfileView, PROFILE_CACHE, PUBLIC_CACHE,
-    ProfileInput, ProfileView, SearchPage,
+    ProfileInput, ProfileView, RemovedFieldView, SearchPage,
 };
 pub use store::{HANDLE_CHANGE_INTERVAL_SECS, HOLD_SECS, ProfileRecords};
 
@@ -247,6 +249,11 @@ impl Module for Profiles {
                 4,
                 "handles a decision removed",
                 include_str!("../migrations/0004_removed.sql"),
+            ),
+            Migration::new(
+                5,
+                "values a decision removed",
+                include_str!("../migrations/0005_removed_values.sql"),
             ),
         ]
     }

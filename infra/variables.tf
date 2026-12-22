@@ -37,13 +37,13 @@ variable "hub" {
 }
 
 variable "worker" {
-  description = "The pool of worker servers that run ws-worker."
+  description = "The pool of worker servers that run ws-worker. Size 0 at the start: the hub server runs the worker too."
   type = object({
     server_type = optional(string, "cpx22")
     image       = optional(string, "ubuntu-26.04")
     location    = optional(string, "fsn1")
-    size        = optional(number, 1)
-    min         = optional(number, 1)
+    size        = optional(number, 0)
+    min         = optional(number, 0)
     max         = optional(number, 2)
   })
   default = {}
@@ -53,8 +53,8 @@ variable "worker" {
     error_message = "worker.location must be fsn1, nbg1 or hel1: the hosting rule allows Germany and Finland only."
   }
   validation {
-    condition     = var.worker.min >= 1 && var.worker.min <= var.worker.size && var.worker.size <= var.worker.max && floor(var.worker.size) == var.worker.size && floor(var.worker.min) == var.worker.min && floor(var.worker.max) == var.worker.max
-    error_message = "worker.min, worker.size and worker.max must be whole numbers with 1 <= worker.min <= worker.size <= worker.max."
+    condition     = var.worker.min >= 0 && var.worker.min <= var.worker.size && var.worker.size <= var.worker.max && floor(var.worker.size) == var.worker.size && floor(var.worker.min) == var.worker.min && floor(var.worker.max) == var.worker.max
+    error_message = "worker.min, worker.size and worker.max must be whole numbers with 0 <= worker.min <= worker.size <= worker.max."
   }
 }
 
@@ -100,6 +100,37 @@ variable "database" {
     condition     = var.database.volume_size_gb >= 10 && var.database.volume_size_gb <= 10240 && floor(var.database.volume_size_gb) == var.database.volume_size_gb
     error_message = "database.volume_size_gb must be a whole number from 10 to 10240."
   }
+}
+
+variable "storage_volume_size_gb" {
+  description = "The volume for the files of hosted storage, attached to the first hub server. It grows and never shrinks."
+  type        = number
+  default     = 50
+
+  validation {
+    condition     = var.storage_volume_size_gb >= 10 && var.storage_volume_size_gb <= 10240 && floor(var.storage_volume_size_gb) == var.storage_volume_size_gb
+    error_message = "storage_volume_size_gb must be a whole number from 10 to 10240."
+  }
+}
+
+variable "backup" {
+  description = "The Storage Box that takes the encrypted backups, and the public keys of `keys.sh new` that may write to it."
+  type = object({
+    type            = optional(string, "bx11")
+    location        = optional(string, "hel1")
+    ssh_public_keys = list(string)
+  })
+
+  validation {
+    condition     = contains(local.allowed_locations, var.backup.location)
+    error_message = "backup.location must be fsn1, nbg1 or hel1: the hosting rule allows Germany and Finland only."
+  }
+}
+
+variable "backup_password" {
+  description = "The Storage Box's password, which the API requires. The servers do not use it. It lands in the state."
+  type        = string
+  sensitive   = true
 }
 
 variable "ssh_public_keys" {
