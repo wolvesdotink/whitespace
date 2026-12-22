@@ -168,7 +168,8 @@ pub async fn run(
     shutdown: CancellationToken,
 ) -> Result<(), NodeError> {
     let (provider_id, backend, state, claim) = claim(config, &pool, ClaimMode::Bind).await?;
-    let hub_keys = Arc::new(NodeHubKeys::load(pool.clone(), &config.hub.base).await?);
+    let hub_keys = NodeHubKeys::load(pool.clone(), state.clone(), &config.hub.base).await?;
+    let hub_keys = Arc::new(hub_keys);
     let options = ProviderOptions {
         uploads: UploadPolicy::new()
             .serve_only(Arc::new(connect::Connected(pool.clone())))

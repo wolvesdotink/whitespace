@@ -52,7 +52,7 @@ ws-node --connect <hub root key id> <account id> https://node.example.org
 - The code goes to standard output, and until when it is good, 60 minutes, to standard error. The account's owner pastes the code in the app.
 - Run it beside the serving node: the next request finds the account, without a restart. Running it again is safe and prints a fresh code, for a new address too. The hub takes only a code issued later than the last one it took, by the node's clock in whole seconds: if it says `expired`, check that clock and run the command again.
 - The first run fixes the hub root key id for good. A node serves one hub, so a later run with another id is refused. Copy the id, do not type it.
-- After an upgrade from a version without this command, restart the node before you run it. The first start or command of the new version records every account the node holds objects, leases or uploads for at that moment, so their renewals go on.
+- After an upgrade from a version without this command, restart the node before you run it. The first start or command of the new version records every account the node holds objects, leases or uploads for at that moment. Their renewals go on once the command has run: until then the node knows no hub key and refuses them, so run it at once. Unset `WS_NODE_HUB_GRANT_KEY`, `WS_NODE_RETIRED_GRANT_KEY` and `WS_NODE_GRANT_KEY_ROTATED_AT` first: they stop the start.
 
 ## The hub's keys
 

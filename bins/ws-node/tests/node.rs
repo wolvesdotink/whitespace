@@ -31,7 +31,7 @@ use ws_protocol::{
     AccountId, ContentId, GrantId, KeyId, Lease, MediaType, ProviderId, StructureType, UnixTime,
     UploadGrant, UploadGrantFields, decode_connect_code,
 };
-use ws_storage::{DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS, KeySource};
+use ws_storage::{DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS, KeySource, PgStateStore};
 use ws_storage_http::{HubConfig, Limits};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -124,9 +124,13 @@ impl Hub {
     }
 
     fn certify(&self, root: &SigningKey, key: &SigningKey, state: HubKeyState) -> String {
-        let until = now().saturating_add(86_400);
+        Self::certify_at(now(), root, key, state)
+    }
+
+    fn certify_at(at: UnixTime, root: &SigningKey, key: &SigningKey, state: HubKeyState) -> String {
+        let until = at.saturating_add(86_400);
         let role = HubKeyRole::Grant;
-        let certificate = HubKeyCertificate::new(role, key.verifying_key(), now(), until, state);
+        let certificate = HubKeyCertificate::new(role, key.verifying_key(), at, until, state);
         URL_SAFE_NO_PAD.encode(certificate.unwrap().sign(root).unwrap().as_bytes())
     }
 
@@ -446,7 +450,12 @@ async fn a_node_serves_the_accounts_of_the_storage_it_adopts(pool: PgPool) {
 /// The keys of the node of `pool`, connected to `hub`, as a start loads them.
 async fn keys_of(pool: &PgPool, hub: &Hub) -> NodeHubKeys {
     hub.connect(pool, ACCOUNT).await;
-    NodeHubKeys::load(pool.clone(), &hub.base).await.unwrap()
+    PgStateStore::new(pool.clone()).migrate().await.unwrap();
+    load(pool, hub).await.unwrap()
+}
+
+async fn load(pool: &PgPool, hub: &Hub) -> Result<NodeHubKeys, HubKeysError> {
+    NodeHubKeys::load(pool.clone(), PgStateStore::new(pool.clone()), &hub.base).await
 }
 
 /// Whether `keys` take a lease that `signer` signs `secs` from now.
@@ -541,16 +550,36 @@ async fn a_rotated_key_ends_at_its_cut_offs_and_a_revoked_one_at_once(pool: PgPo
         assert!(leases(keys, &hub.grant, 0));
     }
 
-    // Leaving out a stored certificate could bring a revoked key back.
-    sqlx::query("UPDATE node.hub_key_certificates SET envelope = '\\x00' WHERE id = 1")
+    // The system clock goes back after the node acted on a later time. What
+    // the hub signed since then still counts.
+    let later = now().saturating_add(1000);
+    sqlx::query("UPDATE storage.provider_clock SET value = $1")
+        .bind(i64::try_from(later.as_secs()).unwrap())
         .execute(&pool)
         .await
         .unwrap();
-    let refused = NodeHubKeys::load(pool, &hub.base).await.err();
-    assert!(
-        matches!(refused, Some(HubKeysError::Corrupt(_))),
-        "{refused:?}"
-    );
+    let revoked = HubKeyState::Revoked(later);
+    hub.serve([Hub::certify_at(later, &hub.root, &hub.grant, revoked)]);
+    keys.read().await.unwrap();
+    assert!(!leases(&keys, &hub.grant, 0));
+
+    // Leaving out a stored certificate could bring a revoked key back.
+    let stranger = key(SignatureAlgorithm::MlDsa87);
+    let stranger = stranger.verifying_key().as_bytes();
+    for damage in [
+        "UPDATE node.hub_key_certificates SET envelope = '\\x00' WHERE $1 <> '' AND id = 1",
+        "UPDATE node.connected_hub SET root_key = NULL WHERE $1 <> ''",
+        "WITH gone AS (DELETE FROM node.hub_key_certificates)
+         UPDATE node.connected_hub SET root_key = $1",
+    ] {
+        let damage = sqlx::query(damage).bind(stranger).execute(&pool).await;
+        assert_eq!(damage.unwrap().rows_affected(), 1);
+        let refused = load(&pool, &hub).await.err();
+        assert!(
+            matches!(refused, Some(HubKeysError::Corrupt(_))),
+            "{refused:?}"
+        );
+    }
 }
 
 #[sqlx::test(migrations = false)]
@@ -691,6 +720,19 @@ fn a_missing_or_wrong_setting_stops_the_start() {
         ),
         // Removed: the id follows from the identity key.
         (vec![("WS_NODE_PROVIDER_ID", "0f")], "WS_NODE_PROVIDER_ID"),
+        // Removed: the node reads the hub's keys itself.
+        (
+            vec![("WS_NODE_HUB_GRANT_KEY", "0f")],
+            "WS_NODE_HUB_GRANT_KEY",
+        ),
+        (
+            vec![("WS_NODE_RETIRED_GRANT_KEY", "0f")],
+            "WS_NODE_RETIRED_GRANT_KEY",
+        ),
+        (
+            vec![("WS_NODE_GRANT_KEY_ROTATED_AT", "1")],
+            "WS_NODE_GRANT_KEY_ROTATED_AT",
+        ),
     ] {
         let mut settings = required_settings();
         for &(name, value) in &changes {
@@ -742,7 +784,14 @@ fn the_readme_lists_every_setting_and_its_default() {
     assert_eq!(read(&settings), defaults);
 
     let mut asked = asked.into_inner();
-    // The node reads this one to refuse it.
-    asked.remove("WS_NODE_PROVIDER_ID");
+    // The node reads these to refuse them.
+    for removed in [
+        "WS_NODE_PROVIDER_ID",
+        "WS_NODE_HUB_GRANT_KEY",
+        "WS_NODE_RETIRED_GRANT_KEY",
+        "WS_NODE_GRANT_KEY_ROTATED_AT",
+    ] {
+        assert!(asked.remove(removed), "{removed}");
+    }
     assert_eq!(asked, rows.into_keys().collect());
 }

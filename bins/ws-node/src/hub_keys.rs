@@ -17,7 +17,7 @@ use ws_crypto::VerifyingKey;
 use ws_fetch::{FetchError, HubClient, deadline_for_size};
 use ws_protocol::directory::{HubKeyRole, HubKeyState, HubKeyring};
 use ws_protocol::{KeyId, StructureType, UnixTime};
-use ws_storage::{Cutoffs, KeySource, OsClock, SystemClock};
+use ws_storage::{Cutoffs, KeySource, OsClock, PgStateStore, StateStore, StorageError};
 
 /// The pause after a read that worked: the hour for which a cache may keep
 /// the hub's answer, so a shorter one could read the same answer again.
@@ -49,6 +49,9 @@ pub enum HubKeysError {
     /// The database failed.
     #[error("database: {0}")]
     Database(#[from] sqlx::Error),
+    /// The provider clock could not be read.
+    #[error("the provider clock: {0}")]
+    Clock(#[from] StorageError),
     /// The hub's address is not allowed, or the request to it failed.
     #[error("the request to the hub failed: {0}")]
     Fetch(#[from] FetchError),
@@ -77,6 +80,8 @@ pub enum HubKeysError {
 /// a copy for the provider, which asks under its locks.
 pub struct NodeHubKeys {
     pool: PgPool,
+    /// Holds the provider clock, the one time floor of the node.
+    state: PgStateStore,
     hub: HubClient,
     /// `None` until the node verified the root key of a hub.
     keyring: RwLock<Option<HubKeyring>>,
@@ -96,28 +101,34 @@ struct CertificatesAnswer {
 
 impl NodeHubKeys {
     /// The keys the node verified last, to be read again from the hub at
-    /// `base`. The schema must be migrated.
+    /// `base`. The node's schema and that of `state` must be migrated.
     ///
     /// # Errors
     ///
     /// [`HubKeysError::Database`], [`HubKeysError::Corrupt`], and
     /// [`HubKeysError::Fetch`] if [`HubClient::new`] refuses `base`.
-    pub async fn load(pool: PgPool, base: &str) -> Result<Self, HubKeysError> {
+    pub async fn load(pool: PgPool, state: PgStateStore, base: &str) -> Result<Self, HubKeysError> {
         let hub = HubClient::new(base)?;
-        let root: Option<Vec<u8>> = sqlx::query_scalar(
-            "SELECT root_key FROM node.connected_hub WHERE root_key IS NOT NULL",
+        let root: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+            "SELECT root_key_id, root_key FROM node.connected_hub WHERE root_key IS NOT NULL",
         )
         .fetch_optional(&pool)
         .await?;
+        let certificates: Vec<Vec<u8>> =
+            sqlx::query_scalar("SELECT envelope FROM node.hub_key_certificates ORDER BY id")
+                .fetch_all(&pool)
+                .await?;
+        if root.is_none() && !certificates.is_empty() {
+            return Err(HubKeysError::Corrupt(ws_protocol::Error::WrongSigner));
+        }
         let mut keyring = None;
-        if let Some(root) = root {
+        if let Some((id, root)) = root {
             let root = VerifyingKey::from_bytes(&root)
                 .map_err(|_| HubKeysError::Corrupt(ws_protocol::Error::Malformed))?;
+            if id != KeyId::of(&root).as_bytes() {
+                return Err(HubKeysError::Corrupt(ws_protocol::Error::WrongSigner));
+            }
             let mut stored = HubKeyring::new(&root).map_err(HubKeysError::Corrupt)?;
-            let certificates: Vec<Vec<u8>> =
-                sqlx::query_scalar("SELECT envelope FROM node.hub_key_certificates ORDER BY id")
-                    .fetch_all(&pool)
-                    .await?;
             for certificate in &certificates {
                 // None was dated in the future when the node took it. A
                 // clock set back since then must not drop a revocation, and
@@ -131,6 +142,7 @@ impl NodeHubKeys {
         }
         Ok(Self {
             pool,
+            state,
             hub,
             keyring: RwLock::new(keyring),
             unknown_signer: Notify::new(),
@@ -140,7 +152,8 @@ impl NodeHubKeys {
     /// Reads the hub's certificates, and its root key if the node has none
     /// yet, verifies them, stores what is new and then uses it. Returns
     /// whether the node has a hub to ask. The keyring only learns, so an
-    /// older set of certificates takes nothing back.
+    /// older set of certificates takes nothing back. Of two calls at once
+    /// one could forget what the other learned, so one task makes them all.
     ///
     /// # Errors
     ///
@@ -160,7 +173,7 @@ impl NodeHubKeys {
         };
         let answer: CertificatesAnswer = self.ask("/directory/hub-keys").await?;
         let sent = answer.certificates.len();
-        let now = OsClock.now();
+        let now = self.state.clock(&OsClock).await?;
         // Each certificate stands for itself, so one that does not verify,
         // such as one of a later version, holds up no other.
         let verified: Vec<Vec<u8>> = answer
@@ -308,6 +321,7 @@ mod tests {
     async fn unknown_signers_bring_the_next_read_forward_to_a_minute_at_most() {
         let pool = PgPool::connect_lazy("postgres://127.0.0.1/unused").unwrap();
         let keys = NodeHubKeys {
+            state: PgStateStore::new(pool.clone()),
             pool,
             hub: HubClient::new("http://127.0.0.1:1").unwrap(),
             keyring: RwLock::new(None),

@@ -11,7 +11,21 @@ use ws_storage_http::{HubConfig, Limits, PollTimings};
 
 const ADDR: &str = "WS_NODE_ADDR";
 const DIR: &str = "WS_NODE_DIR";
-const REMOVED_PROVIDER_ID: &str = "WS_NODE_PROVIDER_ID";
+/// Settings of earlier versions, each with what took its place. A node that
+/// ignored one would run otherwise than its operator thinks.
+const REMOVED: [(&str, &str); 4] = [
+    (
+        "WS_NODE_PROVIDER_ID",
+        "was removed. The provider id now follows from the node's identity key. Use ws-node \
+         --print-provider-id to see it",
+    ),
+    ("WS_NODE_HUB_GRANT_KEY", GRANT_KEYS_REMOVED),
+    ("WS_NODE_RETIRED_GRANT_KEY", GRANT_KEYS_REMOVED),
+    ("WS_NODE_GRANT_KEY_ROTATED_AT", GRANT_KEYS_REMOVED),
+];
+const GRANT_KEYS_REMOVED: &str = "was removed. The node reads the hub's keys from the hub that \
+                                  ws-node --connect names. Unset it, start the node and run \
+                                  that command";
 const HUB_BASE: &str = "WS_NODE_HUB_BASE";
 const SWEEP_INTERVAL: &str = "WS_NODE_SWEEP_INTERVAL_SECS";
 const MAX_ACCOUNT_BYTES: &str = "WS_NODE_MAX_ACCOUNT_BYTES";
@@ -54,13 +68,9 @@ impl Config {
     /// The first setting that is missing or wrong. No error holds a secret.
     pub fn from_vars(vars: &Vars<'_>) -> Result<Self, ConfigError> {
         let common = CommonConfig::from_vars(vars)?;
-        if vars.get(REMOVED_PROVIDER_ID).is_some() {
-            return Err(ConfigError {
-                var: REMOVED_PROVIDER_ID,
-                reason: "was removed. The provider id now follows from the node's identity key. \
-                         Use ws-node --print-provider-id to see it"
-                    .to_owned(),
-            });
+        if let Some((var, reason)) = REMOVED.into_iter().find(|(var, _)| vars.get(var).is_some()) {
+            let reason = reason.to_owned();
+            return Err(ConfigError { var, reason });
         }
         let addr = vars.parse(ADDR, Self::DEFAULT_ADDR, |value| {
             value
