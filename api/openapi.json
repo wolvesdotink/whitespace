@@ -19917,7 +19917,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Contact",
-                "description": "For an `illegal` report outside `child_sexual_abuse`, the name and\nemail address the reporter gave; otherwise null."
+                "description": "For an `illegal` report outside `child_sexual_abuse`, the name and\nemail address the reporter gave, until the hub clears them some time\nafter the last decision; otherwise null."
               },
               {
                 "type": "null"

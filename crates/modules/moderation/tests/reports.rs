@@ -3,9 +3,12 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{MODERATOR, Site, account, guideline, hex, illegal, post, unhex};
+use common::{
+    MODERATOR, Site, account, decide_complaint, guideline, hex, illegal, post, removal, unhex,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use ws_moderation::{ContactRetention, clear_contacts_now};
 
 #[sqlx::test(migrations = false)]
 async fn reports_of_a_post_gather_in_one_open_case_and_a_reporter_converges(pool: PgPool) {
@@ -426,4 +429,59 @@ async fn a_case_read_shows_the_notice_never_the_reporter_and_writes_the_log(pool
             unhex(&case_id).unwrap_or_default()
         )]
     );
+}
+
+/// The report keeps its contact data while its case is open, while the last
+/// decision, of the case or of a complaint, is within the time, and while a
+/// complaint is open. Then only the name and the email address go.
+#[sqlx::test(migrations = false)]
+async fn a_reporters_contact_data_goes_once_nobody_can_contest_the_decision(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (reporter, reported) = (account(10), post("reported"));
+    site.publish(reported, account(1)).await;
+    let (_, report) = site.report(reporter, &illegal(reported)).await;
+    let case_id = site.first_case().await;
+    let read = async || {
+        let path = format!("/moderation/cases/{case_id}");
+        let (_, case) = site.staff_get(&path, "staff moderate").await;
+        case["reports"][0].clone()
+    };
+    let before = read().await;
+    // Moves the decision of `table` to `days` ago.
+    let decided = async |table: &str, days: i64| {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE moderation.{table}
+             SET decided_at = floor(extract(epoch FROM now()))::bigint - $1 * 86400"
+        )))
+        .bind(days)
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    };
+    let kept = async |why: &str| {
+        assert_eq!(clear_contacts_now(&site.state).await, Ok(0), "{why}");
+        assert_eq!(read().await, before, "{why}");
+    };
+
+    kept("an open case").await;
+    site.decide(&case_id, "staff moderate", &removal()).await;
+    decided("decisions", 183).await;
+    kept("a decision within the time").await;
+    decided("decisions", 185).await;
+    let body = json!({"report_id": report["report_id"], "explanation": "Too little."});
+    let (_, complaint) = site.complain(reporter, &body).await;
+    kept("an open complaint").await;
+    let id = complaint["complaint_id"].as_str().unwrap_or_default();
+    decide_complaint(&site, id, "staff moderate", "upheld", "It stands.").await;
+    decided("complaints", 183).await;
+    kept("a complaint decided within the time").await;
+    decided("complaints", 185).await;
+    let longer = ContactRetention::from_days(186).unwrap_or_default();
+    let state = site.state.clone().with_extension(longer);
+    assert_eq!(clear_contacts_now(&state).await, Ok(0), "a longer setting");
+
+    assert_eq!(clear_contacts_now(&site.state).await, Ok(1));
+    let mut cleared = before.clone();
+    cleared["contact"] = Value::Null;
+    assert_eq!(read().await, cleared);
 }
