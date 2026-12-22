@@ -208,4 +208,3 @@ describe("the following list", () => {
     expect(listReads(memory)).toBe(2);
   });
 });
-

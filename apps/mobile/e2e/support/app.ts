@@ -294,10 +294,7 @@ export async function findByHandle(page: Page, handle: string): Promise<void> {
   await page.getByTestId("search-field").fill(bare);
   await page.getByRole("button", { name: text("search.go") }).click();
   await page.getByTestId("search-results").waitFor();
-  await page
-    .getByTestId("search-results")
-    .getByText(`@${bare}`, { exact: true })
-    .click();
+  await page.getByTestId("search-results").getByText(`@${bare}`, { exact: true }).click();
 }
 
 /** Another account's page shows its header with `@handle`, and its follow control is ready. */
