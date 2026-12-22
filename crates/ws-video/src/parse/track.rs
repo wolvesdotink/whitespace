@@ -48,6 +48,13 @@ pub(crate) struct Track {
     pub language: u16,
     pub edit: Edit,
     pub samples: Vec<Sample>,
+    pub codec: Codec,
+}
+
+/// How a player decodes a track.
+pub(crate) enum Codec {
+    Picture(Picture),
+    Sound(aac::Sound),
 }
 
 /// What the edit list of a track says.
@@ -75,39 +82,31 @@ pub(crate) struct Picture {
     pub format: avc::Format,
 }
 
-/// The kinds of track read so far.
+/// The kinds of track to read.
 #[derive(Clone, Copy)]
-pub(crate) struct Has {
+pub(crate) struct Wants {
     pub video: bool,
     pub audio: bool,
 }
 
-pub(crate) enum Stream {
-    Video(Track, Picture),
-    Audio(Track, aac::Sound),
-    /// A track of which only this handler was read: neither video nor
-    /// audio, or one more of a kind the file already has.
-    Unread(Kind),
-}
-
-/// Reads one `trak`. `movie_timescale` is the unit of `tkhd` and `elst`.
-/// `has` says which kinds the file already has a track of: one more is not
-/// read, or a small `moov` of many tracks with large tables could keep the
-/// hub busy for minutes.
+/// Reads one `trak`: its handler, and the track if it is of a kind that
+/// `wants` names. `movie_timescale` is the unit of `tkhd` and `elst`.
+/// A caller wants no second track of a kind: with every one read, a small
+/// `moov` of many tracks with large tables could keep the hub busy for minutes.
 pub(crate) fn read(
     trak: &[u8],
     movie_timescale: u32,
     mdat: &Range<u64>,
-    has: Has,
+    wants: Wants,
     noted: &mut Noted,
-) -> Result<Stream, Refusal> {
+) -> Result<(Kind, Option<Track>), Refusal> {
     let ([tkhd, mdia], [edts]) = walk(trak, [b"tkhd", b"mdia"], [b"edts"], noted)?;
     let ([mdhd, hdlr, minf], []) = walk(mdia, [b"mdhd", b"hdlr", b"minf"], [], noted)?;
     let handler = read_hdlr(hdlr)?;
     let (header, header_len) = match &handler {
-        b"vide" if !has.video => (b"vmhd", 8),
-        b"soun" if !has.audio => (b"smhd", 4),
-        _ => return Ok(Stream::Unread(handler)),
+        b"vide" if wants.video => (b"vmhd", 8),
+        b"soun" if wants.audio => (b"smhd", 4),
+        _ => return Ok((handler, None)),
     };
     let ([header, dinf, stbl], []) = walk(minf, [header, b"dinf", b"stbl"], [], noted)?;
     let mut c = Cursor(header);
@@ -154,6 +153,14 @@ pub(crate) fn read(
         let ([elst], []) = walk(edts, [b"elst"], [], noted)?;
         edit = read_elst(elst, movie_timescale, played, &mut others)?;
     }
+    let codec = if video {
+        Codec::Picture(Picture {
+            rotation,
+            format: avc::read_stsd(stsd, noted)?,
+        })
+    } else {
+        Codec::Sound(aac::read_stsd(stsd, noted)?)
+    };
     let track = Track {
         played,
         media,
@@ -161,15 +168,9 @@ pub(crate) fn read(
         language,
         edit,
         samples,
+        codec,
     };
-    if !video {
-        return Ok(Stream::Audio(track, aac::read_stsd(stsd, noted)?));
-    }
-    let picture = Picture {
-        rotation,
-        format: avc::read_stsd(stsd, noted)?,
-    };
-    Ok(Stream::Video(track, picture))
+    Ok((handler, Some(track)))
 }
 
 /// Reads `mvhd`. Its matrix turns every track, so it must turn nothing.

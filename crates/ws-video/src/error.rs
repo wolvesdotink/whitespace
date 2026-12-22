@@ -5,7 +5,8 @@
 pub enum Limit {
     /// The file exceeds the size limit.
     FileSize,
-    /// The video exceeds the duration limit.
+    /// The video exceeds the duration limit, or a time the 32 bits of the
+    /// copy.
     Duration,
     /// The average bitrate exceeds the limit.
     Bitrate,
@@ -16,8 +17,8 @@ pub enum Limit {
     Dimensions,
     /// The moov box exceeds the size the parser reads into memory.
     MoovSize,
-    /// An SEI unit or a parameter set in a sample exceeds the size the parser
-    /// reads into memory.
+    /// An SEI unit, a parameter set in a sample or a frame of sound exceeds
+    /// the size the parser reads into memory.
     UnitSize,
     /// The video needs more segments than a derivation holds.
     Segments,
@@ -38,7 +39,7 @@ impl core::fmt::Display for Limit {
     }
 }
 
-/// Why an input is not a video the hub accepts.
+/// Why an input is not a video or an audio file the hub accepts.
 ///
 /// [`Refusal::code`] gives a stable code for each variant. The text of
 /// `Display` may change.
@@ -63,14 +64,18 @@ pub enum Refusal {
     /// No video track found.
     #[error("no video track")]
     NoVideoTrack,
+    /// No sound in a file that is read as audio.
+    #[error("no audio track")]
+    NoAudioTrack,
     /// More than one video track.
     #[error("more than one video track")]
     MultipleVideoTracks,
     /// More than one audio track.
     #[error("more than one audio track")]
     MultipleAudioTracks,
-    /// A track that is not video or audio (timed metadata, subtitle, hint).
-    #[error("a track that is not video or audio")]
+    /// A track that is neither video nor audio (timed metadata, subtitle,
+    /// hint), or of pictures in an audio file.
+    #[error("a track of another kind")]
     DisallowedTrack,
     /// The video sample entry is not `avc1`.
     #[error("the video codec is not H.264 (avc1)")]
@@ -106,6 +111,7 @@ impl Refusal {
             Self::OverLimit(_) => "over_limit",
             Self::Fragmented => "fragmented",
             Self::NoVideoTrack => "no_video_track",
+            Self::NoAudioTrack => "no_audio_track",
             Self::MultipleVideoTracks => "multiple_video_tracks",
             Self::MultipleAudioTracks => "multiple_audio_tracks",
             Self::DisallowedTrack => "disallowed_track",
