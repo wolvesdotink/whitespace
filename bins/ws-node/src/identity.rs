@@ -13,11 +13,18 @@ use zeroize::Zeroizing;
 const SCHEMA: &str = "node";
 
 /// The migrations of the `node` schema.
-pub const MIGRATIONS: &[Migration] = &[Migration::new(
-    1,
-    "identity_key",
-    include_str!("../migrations/0001_identity_key.sql"),
-)];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration::new(
+        1,
+        "identity_key",
+        include_str!("../migrations/0001_identity_key.sql"),
+    ),
+    Migration::new(
+        2,
+        "served_accounts",
+        include_str!("../migrations/0002_served_accounts.sql"),
+    ),
+];
 
 /// Applies the `node` schema migrations.
 ///
