@@ -233,7 +233,7 @@ const REFUSED: &[(&str, Refusal, Edit)] = &[
     ("PQ colours", HDR, |f| f.at("avc1").kids.push(leaf(b"colr", b"nclx\0\x09\0\x10\0\x09\0"))),
     ("HLG colours", HDR, |f| f.at("avc1").kids.push(leaf(b"colr", b"nclc\0\x09\0\x12\0\x09"))),
     ("a parameter set past avcC", Refusal::Truncated, |f| f.at("avcC").data[6] = 0xFF),
-    ("a parameter set that ends early", Refusal::Malformed("a parameter set ends early"), |f| f.at("avcC").data = avcc(HIGH, &[vec![0x67, 100, 0, 31, 0, 0, 1, 0x80]])),
+    ("a parameter set that ends early", Refusal::Malformed("a unit ends early"), |f| f.at("avcC").data = avcc(HIGH, &[vec![0x67, 100, 0, 31, 0, 0, 1, 0x80]])),
     ("a parameter set number of 33 bits", Refusal::Malformed("a parameter set number over 32 bits"), |f| f.at("avcC").data = avcc(HIGH, &[vec![0x67, 100, 0, 31, 0, 0, 3, 0, 0, 3, 0, 0x80]])),
     ("a slice as a picture parameter set", Refusal::Malformed("not a picture parameter set"), |f| f.at("avcC").data[36] = 0x65),
     // The audio configuration. 0x1208 is AAC-LC, 44,100 Hz, mono.

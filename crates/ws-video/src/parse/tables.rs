@@ -18,7 +18,9 @@ const MAX_SAMPLES: usize = MAX_MOOV_BYTES / 4;
 pub(crate) struct Sample {
     /// Where its bytes start in the file that is read.
     pub at: u64,
-    /// How many bytes it has.
+    /// How many bytes it has there.
+    pub source_size: u32,
+    /// How many bytes it has in the copy.
     pub size: u32,
     /// When it is decoded: the durations of the samples before it added up,
     /// below 2^52.
@@ -32,6 +34,11 @@ pub(crate) struct Sample {
 }
 
 impl Sample {
+    /// Its bytes in the file that is read.
+    pub fn source(&self) -> Range<u64> {
+        self.at..self.at.saturating_add(self.source_size.into())
+    }
+
     /// When it is shown.
     pub fn shown(&self) -> i64 {
         self.time.saturating_add(self.shift.into())
@@ -73,6 +80,7 @@ impl Tables<'_> {
             let (ticks, shift) = ticks.next().zip(shifts.next()).ok_or(DISAGREE)?;
             let sample = Sample {
                 at: 0,
+                source_size: size,
                 size,
                 time,
                 ticks,
@@ -172,7 +180,7 @@ fn place(
         let mut end = *start;
         for sample in chunk {
             sample.at = end;
-            end = end.saturating_add(sample.size.into());
+            end = sample.source().end;
         }
         if *start < mdat.start || end > mdat.end {
             return Err(Refusal::Malformed("a chunk lies outside mdat"));

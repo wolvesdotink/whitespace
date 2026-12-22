@@ -52,6 +52,7 @@ mod copy;
 mod error;
 mod moov;
 mod parse;
+mod units;
 
 pub use error::{Limit, Refusal};
 
@@ -250,10 +251,12 @@ pub fn clean_copy(
     max_duration_secs: u32,
     out: &mut (impl std::io::Write + ?Sized),
 ) -> Result<VideoDesc, Refusal> {
-    let parsed = parse::parse_file(input)?;
+    let mut parsed = parse::parse_file(input)?;
     one_of_each(&parsed.desc)?;
-    let plan = copy::plan(parsed.movie)?;
-    let desc = inspect(&plan, max_duration_secs)?;
+    // Before the cut, which starts at a sync sample.
+    units::filter(input, &mut parsed.movie.video)?;
+    let plan = copy::plan(&mut parsed.movie)?;
+    let (desc, _) = check(&plan, max_duration_secs)?;
     plan.write(input, out)?;
     Ok(desc)
 }
@@ -279,6 +282,19 @@ pub fn inspect(
     input: &(impl VideoInput + ?Sized),
     max_duration_secs: u32,
 ) -> Result<VideoDesc, Refusal> {
+    let (desc, mut movie) = check(input, max_duration_secs)?;
+    if units::filter(input, &mut movie.video)? {
+        return Err(Refusal::NotACleanCopy);
+    }
+    Ok(desc)
+}
+
+/// Every rule of [`inspect`] but the one for what the samples hold, of which
+/// it reads nothing.
+fn check(
+    input: &(impl VideoInput + ?Sized),
+    max_duration_secs: u32,
+) -> Result<(VideoDesc, parse::Movie), Refusal> {
     let file_len = input.len();
     if file_len > MAX_FILE_BYTES {
         return Err(Refusal::OverLimit(Limit::FileSize));
@@ -319,8 +335,9 @@ pub fn inspect(
     if desc.largest_sync_gap_bytes > MAX_SYNC_GAP_BYTES {
         return Err(Refusal::OverLimit(Limit::SyncGap));
     }
-    if !copy::plan(parsed.movie)?.is(input, parsed.payload_start)? {
+    let mut movie = parsed.movie;
+    if !copy::plan(&mut movie)?.is(input, parsed.payload_start)? {
         return Err(Refusal::NotACleanCopy);
     }
-    Ok(desc)
+    Ok((desc, movie))
 }
