@@ -297,7 +297,7 @@ Decision: this module sends to `https:` addresses only, and `http:` only on loop
 
 ### Convergence
 
-`PendingPost` holds everything a retry needs and is plain JSON: its revision, whether it was abandoned, the blocks, the provider of the grants, each upload's state, the signed manifest with whether the hub accepted it and when its registration was last sent, the signed post with when it was last sent, and the manifests it gave up. The app's draft store owns it. `publishPost` stores each new value before any request that value describes, so a run that stops anywhere, a crash included, finds the manifest and post it may have sent and sends the same ones again. The manifest and the post are signed once; a second run sends the same envelopes and the hub answers 200. An object the provider holds is never uploaded again.
+`PendingPost` holds everything a retry needs and is plain JSON: its revision, whether it was abandoned, the blocks, the language, the advertising label, the provider of the grants, each upload's state, the signed manifest with whether the hub accepted it and when its registration was last sent, the signed post with when it was last sent, and the manifests it gave up. The app's draft store owns it. `publishPost` stores each new value before any request that value describes, so a run that stops anywhere, a crash included, finds the manifest and post it may have sent and sends the same ones again. The manifest and the post are signed once; a second run sends the same envelopes and the hub answers 200. An object the provider holds is never uploaded again.
 
 #### One run at a time
 
