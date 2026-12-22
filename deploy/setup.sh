@@ -60,6 +60,10 @@ installed=$(dpkg-query -W -f '${db:Status-Abbrev}\n' "${packages[@]}" 2>/dev/nul
 if [ "$installed" != ${#packages[@]} ]; then
   apt-get update -q
   apt-get install -qy --no-upgrade "${packages[@]}"
+  # A newer C library has systemd start itself anew just after apt has ended,
+  # and until that is done systemd answers nobody.
+  sleep 2
+  timeout 60 sh -c 'until systemctl daemon-reload 2>/dev/null; do sleep 1; done'
 fi
 cat >/etc/apt/apt.conf.d/52whitespace <<'EOF'
 Unattended-Upgrade::Origins-Pattern { "site=apt.postgresql.org"; "site=dl.cloudsmith.io"; };
