@@ -19,18 +19,19 @@ Every route is signed. The account that acts or reads is always the signer, and 
 | `GET /social/me` | The caller's two counts | 200, 400, 401, 410, 413 |
 | `PUT /social/blocks/{account}` | The caller blocks the account | 201 began, 200 already blocked, 400, 401, 409, 410, 413, 422 |
 | `DELETE /social/blocks/{account}` | The caller lifts the block | 204, 400, 401, 410, 413 |
+| `GET /social/blocks/{account}` | Whether the caller blocks the account | 200, 400, 401, 410, 413 |
 | `GET /social/blocks` | The accounts the caller blocks, in pages | 200, 400, 401, 410, 413 |
 | `PUT /social/post-likes/{post_id}` | The caller likes the post | 200, 400, 401, 404, 410, 413 |
 | `DELETE /social/post-likes/{post_id}` | The caller takes back its like | 204, 400, 401, 410, 413 |
 | `GET /social/post-likes` | Whether the caller likes each post of `post_ids` | 200, 400, 401, 410, 413 |
 | `GET /social/post-likes/{post_id}/likers` | For the post's author: the total and the accounts that like it, in pages | 200, 400, 401, 404, 410, 413 |
 
-Rate limit classes of `ws-api`: the five routes that change the graph (`PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}`, `PUT` and `DELETE /social/blocks/{account}`) are `follow`, the two that change likes (`PUT` and `DELETE /social/post-likes/{post_id}`) are `like`, and the seven reads are `account_read`. All are limited per client and per account. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: the five routes that change the graph (`PUT` and `DELETE /social/following/{account}`, `DELETE /social/followers/{account}`, `PUT` and `DELETE /social/blocks/{account}`) are `follow`, the two that change likes (`PUT` and `DELETE /social/post-likes/{post_id}`) are `like`, and the eight reads are `account_read`. All are limited per client and per account. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 Bodies:
 
 - `PUT` and `GET /social/following/{account}`: `{"account": "<32 hex digits>", "following": true|false}`. A 201 also has `Location: /social/following/{account}`.
-- `PUT /social/blocks/{account}`: `{"account": "<32 hex digits>", "blocked": true}`. A 201 also has `Location: /social/blocks/{account}`.
+- `PUT` and `GET /social/blocks/{account}`: `{"account": "<32 hex digits>", "blocked": true|false}`. A 201 also has `Location: /social/blocks/{account}`.
 - The three lists: `{"accounts": [{"account": "<32 hex digits>"}, ...], "next_cursor": "<opaque>"|null}`.
 - `GET /social/me`: `{"following_count": n, "follower_count": n, "following_limit": 5000}`.
 - `PUT /social/post-likes/{post_id}`: `{"post_id": "<66 hex digits>", "liked": true}`, the same for a new like and a retry.

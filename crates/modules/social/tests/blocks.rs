@@ -90,12 +90,27 @@ async fn lifting_a_block_restores_no_follow(pool: PgPool) {
         .await
         .assert_status(StatusCode::CREATED);
 
+    // The block read: false before the block.
+    assert_eq!(site.is_blocked(quill, moss).await.body["blocked"], false);
+
     site.block(quill, moss)
         .await
         .assert_status(StatusCode::CREATED);
+
+    // true after the block.
+    let reply = site.is_blocked(quill, moss).await;
+    assert_eq!(reply.body["blocked"], true);
+    assert_eq!(reply.body["account"], id(moss));
+    assert_eq!(reply.header("cache-control"), Some("no-store"));
+    // The blocked account does not learn about the block.
+    assert_eq!(site.is_blocked(moss, quill).await.body["blocked"], false);
+
     let reply = site.unblock(quill, moss).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT);
     assert_eq!(reply.header("cache-control"), Some("no-store"));
+
+    // false after the lift.
+    assert_eq!(site.is_blocked(quill, moss).await.body["blocked"], false);
 
     // No follow exists after the unblock.
     assert_eq!(site.counts(quill).await, (0, 0));
