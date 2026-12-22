@@ -1,7 +1,3 @@
-// The search on the Explore tab: its bounds, each state of the screen,
-// refusals, a failed "Show more", a dropped late answer, the sort switch,
-// and that focus lands on the first new result after "Show more".
-
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { SearchPeople } from "../people/SearchPeople";
@@ -41,7 +37,6 @@ async function renderSearch(w: Partial<World> = world(), look: Look = {}) {
 
 const field = () => screen.getByLabelText(en["search.label"]);
 const searchButton = () => screen.getByRole("button", { name: en["search.go"] });
-
 async function search(query: string) {
   await fireEvent.changeText(field(), query);
   await fireEvent.press(searchButton());
@@ -63,7 +58,6 @@ describe("query bounds and @ stripping", () => {
 
   it("counts code points, not UTF-16 units", async () => {
     await renderSearch();
-    // 60 non-BMP characters: 60 code points, within the 100 limit.
     await search("\u{1F600}".repeat(60));
     expect(screen.queryByText(en["search.error.malformed"])).toBeNull();
   });
@@ -108,9 +102,7 @@ describe("search results", () => {
     expect(within(results).getByText("Ada Other")).toBeOnTheScreen();
     expect(within(results).queryByText("Bob Test")).toBeNull();
     expect(screen.getByTestId("announcements")).toHaveTextContent(en["search.resultsAnnounce"]);
-    // Each result links to the account's page.
-    const link = within(results).getAllByRole("link")[0];
-    expect(link).toBeDefined();
+    expect(within(results).getAllByRole("link")[0]).toBeDefined();
   });
 
   it("says when nothing matched", async () => {
@@ -120,16 +112,13 @@ describe("search results", () => {
     expect(screen.getByTestId("announcements")).toHaveTextContent(en["search.emptyAnnounce"]);
   });
 
-  it("loads more with Show more, says the list ends, and focuses the first new result", async () => {
+  it("loads more, says the list ends, and focuses the first new result", async () => {
     await renderSearch();
     await search("ada");
     await screen.findByTestId("search-results");
-    const more = screen.getByRole("button", { name: en["search.showMore"] });
-    await fireEvent.press(more);
-    const end = await screen.findByTestId("search-end");
-    expect(end).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: en["search.showMore"] }));
+    expect(await screen.findByTestId("search-end")).toBeOnTheScreen();
     expect(within(screen.getByTestId("search-results")).getByText("Ada Third")).toBeOnTheScreen();
-    // Focus stands on the first new result (web build).
     if (typeof document !== "undefined") {
       expect(document.activeElement?.textContent).toContain("Ada Third");
     }
@@ -198,24 +187,14 @@ describe("refusals and failures", () => {
 describe("late answer dropped", () => {
   it("drops a late answer of an older search and keeps Show more", async () => {
     const memory = await renderSearch();
-    const slow = deferred<{
-      ok: true;
-      value: { profiles: never[]; nextCursor: null };
-    }>();
+    const slow = deferred<{ ok: true; value: { profiles: never[]; nextCursor: null } }>();
     memory.queue("searchProfiles", slow.promise);
-    // The first search receives the deferred answer.
     await search("first query");
-    // Resolve the slow answer late, so it comes back after the generation moved on.
     slow.resolve({ ok: true, value: { profiles: [], nextCursor: null } });
-    // A second search runs and resolves at once.
     await search("ada");
-    await waitFor(() => {
-      expect(screen.getByTestId("search-results")).toBeOnTheScreen();
-    });
+    await waitFor(() => expect(screen.getByTestId("search-results")).toBeOnTheScreen());
     expect(within(screen.getByTestId("search-results")).getByText("Ada Example")).toBeOnTheScreen();
-    // The first answer's empty results never replaced the second's.
     expect(screen.queryByTestId("search-empty")).toBeNull();
-    // "Show more" shows the cursor of the second search, not the first.
     expect(screen.getByRole("button", { name: en["search.showMore"] })).toBeOnTheScreen();
   });
 });

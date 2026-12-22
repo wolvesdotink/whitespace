@@ -64,19 +64,10 @@ export function SearchPeople({ api }: { api: AccountApi }) {
     }
   }, [focusTarget]);
 
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-    };
-  }, []);
-
-  const abort = () => {
-    abortRef.current?.abort();
-    abortRef.current = null;
-  };
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   const runSearch = async (query: string, sortOrder: Sort, cursor: string | null) => {
-    abort();
+    abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     const gen = ++genRef.current;
@@ -159,7 +150,7 @@ export function SearchPeople({ api }: { api: AccountApi }) {
     setFieldError(undefined);
     const query = prepareQuery(value);
     if (query === null) {
-      abort();
+      abortRef.current?.abort();
       return;
     }
     void runSearch(query, sort, null);
