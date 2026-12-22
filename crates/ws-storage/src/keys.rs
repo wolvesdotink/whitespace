@@ -1,4 +1,6 @@
-//! The keys a provider needs, standing in for the key directory.
+//! The hub grant keys a provider verifies with.
+
+use std::sync::Arc;
 
 use ws_crypto::{SignatureAlgorithm, VerifyingKey};
 use ws_protocol::limits::{
@@ -6,50 +8,45 @@ use ws_protocol::limits::{
 };
 use ws_protocol::{KeyId, StructureType, UnixTime};
 
-/// A hub grant key to check an envelope against, with its cut-off for
-/// the structure asked for.
-#[derive(Debug, Clone)]
-pub struct HubGrantKey {
-    /// The key.
-    pub key: VerifyingKey,
-    /// For a retired key, the provider clock value from which it no longer
-    /// signs this structure, section 12. `None` for the current key.
-    ///
-    /// The provider asks [`KeySource::hub_grant_key`] twice: when it
-    /// verifies the envelope, and again in the atomic step that accepts,
-    /// under that step's locks and with that step's clock reading. The
-    /// second answer decides: if it no longer gives the signing key, or
-    /// gives it with a cut-off at or before that reading, the grant or
-    /// lease is refused with `wrong_signer`. So a key source that learns
-    /// of a rotation while a request waits for its locks is heard. A
-    /// delist page is checked once, when it verifies (section 16.3).
-    pub until: Option<UnixTime>,
-}
-
-/// Where a provider gets the hub grant key, section 12.
+/// Where a provider gets the hub grant keys, section 12: a deployment
+/// answers from its configuration, or from hub key certificates.
 ///
-/// The key directory is not specified yet. Until it is, this trait is the
-/// seam: a deployment answers from its configuration, later from the
-/// directory. The provider passes the key it gets here to the verifier,
-/// which then checks the structure type, the parameter set and the signer
-/// key id in the order of section 6.2.
+/// The provider asks twice: when it verifies an envelope, and again in the
+/// atomic step that accepts, under that step's locks and with that step's
+/// clock reading. The second answer decides: without the key, the grant or
+/// lease is refused with `wrong_signer`. So a key source that learns of a
+/// rotation while a request waits for its locks is heard. A delist page is
+/// checked once, when it verifies (section 16.3).
 pub trait KeySource: Send + Sync + 'static {
-    /// The hub grant key to check an envelope against.
+    /// The hub grant key with key id `signer`, if it may sign `structure`
+    /// at `now` under the rotation rules of section 12. With `None` the
+    /// provider refuses the envelope with `wrong_signer`.
     ///
-    /// `signer` is the key id the envelope names, `structure` is
-    /// [`StructureType::UploadGrant`], [`StructureType::Lease`] or
-    /// [`StructureType::DelistPage`], and `now`
-    /// is the provider clock. Return the key with that id, with its
-    /// cut-off for this structure, if it may sign this structure at `now`
-    /// under the rotation rules of section 12. Otherwise return the current
-    /// hub grant key without a cut-off: the verifier then refuses the
-    /// envelope with `wrong_signer`.
+    /// `structure` is [`StructureType::UploadGrant`],
+    /// [`StructureType::Lease`] or [`StructureType::DelistPage`], and `now`
+    /// is the provider clock: a key no longer counts once that clock
+    /// reaches its cut-off.
     ///
     /// The provider calls this inside an atomic step of the state store,
     /// while it holds that step's locks, so it should answer from what the
     /// source already knows and not wait for the network.
-    fn hub_grant_key(&self, signer: &KeyId, structure: StructureType, now: UnixTime)
-    -> HubGrantKey;
+    fn hub_grant_key(
+        &self,
+        signer: &KeyId,
+        structure: StructureType,
+        now: UnixTime,
+    ) -> Option<VerifyingKey>;
+}
+
+impl<K: KeySource> KeySource for Arc<K> {
+    fn hub_grant_key(
+        &self,
+        signer: &KeyId,
+        structure: StructureType,
+        now: UnixTime,
+    ) -> Option<VerifyingKey> {
+        (**self).hub_grant_key(signer, structure, now)
+    }
 }
 
 /// The cut-offs of a retired hub grant key, one per structure it signs,
@@ -106,9 +103,10 @@ impl Cutoffs {
 /// and leases it signed at or after T plus 3900 seconds and delist pages
 /// at or after T plus 900 seconds, where T is the retirement time. The
 /// operator gives T and the three cut-offs, see [`Cutoffs`], and a cut-off
-/// later than its bound counts as the bound: this crate does not read hub
-/// key certificates yet, from which section 12 takes T (section 6.4 of
-/// the directory protocol). A revoked hub grant key has no
+/// later than its bound counts as the bound. The hub's own provider takes
+/// its keys this way. A provider the hub does not run takes T from the hub
+/// key certificates (section 6.4 of the directory protocol), through a
+/// [`KeySource`] of its own. A revoked hub grant key has no
 /// cut-offs: a provider refuses it from the moment it learns of the
 /// revocation, whatever its since, so the operator leaves it out of this
 /// set. A retired key never counts for a structure that the hub grant key
@@ -185,25 +183,13 @@ impl KeySource for HubKeys {
         signer: &KeyId,
         structure: StructureType,
         now: UnixTime,
-    ) -> HubGrantKey {
-        for retired in &self.retired {
-            if KeyId::of(&retired.key) != *signer {
-                continue;
-            }
-            let Some(until) = retired.cutoffs.of(structure) else {
-                continue;
-            };
-            if now < until {
-                return HubGrantKey {
-                    key: retired.key.clone(),
-                    until: Some(until),
-                };
-            }
+    ) -> Option<VerifyingKey> {
+        if KeyId::of(&self.current) == *signer {
+            return Some(self.current.clone());
         }
-        HubGrantKey {
-            key: self.current.clone(),
-            until: None,
-        }
+        let retired = self.retired.iter().find(|r| KeyId::of(&r.key) == *signer)?;
+        let until = retired.cutoffs.of(structure)?;
+        (now < until).then(|| retired.key.clone())
     }
 }
 
@@ -258,10 +244,7 @@ mod tests {
                 },
             )
             .unwrap();
-        let signs = |structure, now| {
-            let key = keys.hub_grant_key(&old_id, structure, t(now));
-            KeyId::of(&key.key) == old_id
-        };
+        let signs = |structure, now| keys.hub_grant_key(&old_id, structure, t(now)).is_some();
         for (structure, until) in [
             (StructureType::UploadGrant, 100),
             (StructureType::Lease, 300),
@@ -312,10 +295,8 @@ mod tests {
             StructureType::Lease,
             StructureType::DelistPage,
         ] {
-            let before = set.hub_grant_key(&old_id, structure, t(99));
-            assert_eq!(KeyId::of(&before.key), old_id, "{structure:?}");
-            let at = set.hub_grant_key(&old_id, structure, t(100));
-            assert_ne!(KeyId::of(&at.key), old_id, "{structure:?}");
+            let signs = |now| set.hub_grant_key(&old_id, structure, t(now)).is_some();
+            assert_eq!((signs(99), signs(100)), (true, false), "{structure:?}");
         }
     }
 
@@ -341,12 +322,9 @@ mod tests {
             (StructureType::Lease, retired_at + 3900),
             (StructureType::DelistPage, retired_at + 900),
         ] {
-            let before = keys.hub_grant_key(&old_id, structure, t(bound - 1));
-            assert_eq!(KeyId::of(&before.key), old_id, "{structure:?}");
-            assert_eq!(before.until, Some(t(bound)), "{structure:?}");
-            let at = keys.hub_grant_key(&old_id, structure, t(bound));
-            assert_ne!(KeyId::of(&at.key), old_id, "{structure:?}");
-            assert_eq!(at.until, None, "{structure:?}");
+            let signs = |now| keys.hub_grant_key(&old_id, structure, t(now)).is_some();
+            let around = (signs(bound - 1), signs(bound));
+            assert_eq!(around, (true, false), "{structure:?}");
         }
     }
 }
