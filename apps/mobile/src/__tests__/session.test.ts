@@ -3,6 +3,7 @@
 
 import {
   createAccount,
+  forgetRootKey,
   loadCrypto,
   MemorySecretStore,
   readAccountRecord,
@@ -637,6 +638,19 @@ describe("signing out", () => {
     // A new start stays signed out.
     const again = await start(device, hub);
     expect(again.getState()).toMatchObject({ status: "signed_out", account: state.account });
+  });
+
+  it("leaves nothing on a device that has no root key", async () => {
+    const { device, controller, state } = await signedInDevice();
+    await device.store.set("viewer-state", new Uint8Array([1]));
+    const record = await readAccountRecord(device.store);
+    if (record === null) throw new Error("no record");
+    await forgetRootKey(crypto, device.store, record);
+    await controller.signOut();
+    expect(controller.getState()).toEqual({ status: "none", busy: false, problem: null });
+    expect(await device.store.get("account")).toBeNull();
+    expect(await device.store.get("viewer-state")).toBeNull();
+    expect(device.progress.get(state.account)).toBeNull();
   });
 
   it("stays signed in when the sign-out gets no answer, and signs with a new handle", async () => {

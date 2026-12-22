@@ -1117,7 +1117,8 @@ export class SessionController {
   /**
    * Signs this device out, as identity protocol section 9.2 says: the device
    * key signs a sign-out, the hub records it, and then the device deletes
-   * its key. The root key stays on the device.
+   * its key. If only the recovery phrase has the root key, the record goes
+   * with it and the welcome screen shows. Otherwise the root key stays.
    *
    * If the hub does not take the sign-out, the device stays signed in and
    * the screen shows why. A hub that answers 404 `unknown_account` or 410
