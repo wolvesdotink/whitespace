@@ -408,6 +408,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/directory/hub-root-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The hub root key.
+         * @description The public half of the offline key that signs the hub key certificates
+         *     of `GET /directory/hub-keys`. It is for a verifier that was not built
+         *     with the key but knows its key id, such as a storage node: the verifier
+         *     computes the key id of the answer and refuses any other key (section 3
+         *     of docs/protocol/directory.md). A cache may keep it for an hour.
+         */
+        get: operations["hub_root_key"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/directory/key-standings/{key_id}": {
         parameters: {
             query?: never;
@@ -3695,6 +3719,15 @@ export interface components {
              */
             certificates: string[];
         };
+        /** @description The hub root key. */
+        HubRootKeyView: {
+            /**
+             * @description The encoded ML-DSA-87 verifying key, algorithm tag included, in
+             *     base64url without padding. Nothing signs it: a reader takes it only
+             *     if its key id is the one it knows.
+             */
+            root_key: string;
+        };
         /** @description One page of the caller's open invitations. */
         InvitationPage: {
             /** @description The invitations of this page, newest first. */
@@ -6647,6 +6680,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HubKeysView"];
+                };
+            };
+            /** @description `malformed`: the request has a query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the process cannot serve with its current directory configuration or key. `busy`: the lookup reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    hub_root_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hub root key. `Cache-Control: public, max-age=3600`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HubRootKeyView"];
                 };
             };
             /** @description `malformed`: the request has a query. */

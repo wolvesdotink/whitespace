@@ -9,7 +9,7 @@ use core::ops::Range;
 use std::io::Write;
 
 use crate::error::Refusal;
-use crate::parse::{Format, Movie, Sample, Track, read_at};
+use crate::parse::{Codec, Movie, Sample, Track, read_at};
 use crate::units::{Kept, Walk};
 use crate::{VideoInput, moov};
 
@@ -24,6 +24,7 @@ const CHUNKS_PER_SECOND: i64 = 2;
 pub(crate) struct Chunk<'a> {
     /// The number of the track in the copy, from 1.
     pub track: u32,
+    codec: &'a Codec,
     /// Which half second they are in.
     slot: Option<i64>,
     /// Where its bytes start in the payload of `mdat`.
@@ -40,18 +41,22 @@ pub(crate) struct Plan<'a> {
     head: Vec<u8>,
     /// The samples in the order of the copy.
     chunks: Vec<Chunk<'a>>,
-    /// What the units of the video samples are read with.
-    format: &'a Format,
+    /// How the first track is decoded.
+    main: &'a Codec,
     len: u64,
 }
 
 /// Cuts the tracks of a parsed file and plans the copy of what is left, with
 /// the sizes and the sync samples the tracks state.
 pub(crate) fn plan(movie: &mut Movie) -> Result<Plan<'_>, Refusal> {
-    cut(&mut movie.video.0, movie.timescale, 0)?;
-    if let Some((track, _)) = &mut movie.audio {
-        // The decoder of AAC needs the frame before the first one heard.
-        cut(track, movie.timescale, 1)?;
+    let timescale = movie.timescale;
+    for track in movie.tracks_mut() {
+        let lead = match track.codec {
+            Codec::Picture(_) => 0,
+            // The decoder of AAC needs the frame before the first one heard.
+            Codec::Sound(_) => 1,
+        };
+        cut(track, timescale, lead)?;
     }
     let (chunks, payload) = lay_out(movie);
     // The size of the head does not depend on the offsets in it.
@@ -61,7 +66,7 @@ pub(crate) fn plan(movie: &mut Movie) -> Result<Plan<'_>, Refusal> {
     Ok(Plan {
         head,
         chunks,
-        format: &movie.video.1.format,
+        main: &movie.main.codec,
         len: start.saturating_add(payload),
     })
 }
@@ -128,13 +133,12 @@ pub(crate) fn rescale(ticks: u64, from: u32, to: u32, up: bool) -> u64 {
         .unwrap_or(u64::MAX)
 }
 
-/// Puts the samples of both tracks into chunks in the order a player needs
+/// Puts the samples of every track into chunks in the order a player needs
 /// them, the video of each half second before its sound. Returns the chunks
 /// and how many bytes they hold.
 fn lay_out(movie: &Movie) -> (Vec<Chunk<'_>>, u64) {
-    let audio = movie.audio.as_ref().map(|(track, _)| track);
     let mut chunks = Vec::new();
-    for (number, track) in (1..).zip([Some(&movie.video.0), audio].iter().flatten()) {
+    for (number, track) in (1..).zip(movie.tracks()) {
         let slot = |sample: &Sample| {
             let slots = sample.time.saturating_mul(CHUNKS_PER_SECOND);
             slots.checked_div(track.played.timescale.into())
@@ -143,6 +147,7 @@ fn lay_out(movie: &Movie) -> (Vec<Chunk<'_>>, u64) {
             let slot = samples.first().and_then(slot);
             chunks.push(Chunk {
                 track: number,
+                codec: &track.codec,
                 slot,
                 offset: 0,
                 samples,
@@ -200,13 +205,18 @@ impl Plan<'_> {
                 out.write_all(bytes).map_err(failed)
             }
         };
-        let mut walk = Walk::new(input, self.format);
-        for sample in self.chunks.iter().flat_map(|chunk| chunk.samples) {
-            // Only the filter makes the two differ, and only in the video.
-            if sample.size == sample.source_size {
-                keep(Kept::Source(sample.source()))?;
-            } else {
-                walk.sample(sample, &mut keep)?;
+        let mut walk = Walk::new(input, self.main);
+        for chunk in &self.chunks {
+            for sample in chunk.samples {
+                match chunk.codec {
+                    // Only the filter makes the two differ.
+                    Codec::Picture(_) if sample.size == sample.source_size => {
+                        keep(Kept::Source(sample.source()))?;
+                    }
+                    codec @ (Codec::Picture(_) | Codec::Sound(_)) => {
+                        walk.sample(codec, sample, &mut keep)?;
+                    }
+                }
             }
         }
         copy(waiting, out)?;

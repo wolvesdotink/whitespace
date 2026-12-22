@@ -860,6 +860,7 @@ export const HOSTILE_CRATES = [
   "crates/ws-mls",
   "bins/ws-ops",
   "bins/ws-conformance",
+  "bins/ws-node",
   "crates/ws-fetch",
 ];
 

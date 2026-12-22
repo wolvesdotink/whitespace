@@ -177,6 +177,7 @@ pub(crate) const fn scanned_type(media_type: MediaType) -> Option<ImageType> {
         | MediaType::QuickTime
         | MediaType::Mp2t
         | MediaType::HlsPlaylist
+        | MediaType::AudioMp4
         | MediaType::Unknown(_) => None,
     }
 }

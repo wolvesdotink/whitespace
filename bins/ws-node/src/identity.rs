@@ -24,6 +24,11 @@ pub const MIGRATIONS: &[Migration] = &[
         "served_accounts",
         include_str!("../migrations/0002_served_accounts.sql"),
     ),
+    Migration::new(
+        3,
+        "hub_keys",
+        include_str!("../migrations/0003_hub_keys.sql"),
+    ),
 ];
 
 /// Applies the `node` schema migrations.
@@ -54,11 +59,12 @@ pub async fn identity_key(pool: &PgPool) -> Result<IdentityKey, NodeIdentityErro
             .fetch_one(pool)
             .await?,
     );
-    let mut key_seed = Zeroizing::new([0u8; SIGNING_SEED_LEN]);
-    if stored.len() != SIGNING_SEED_LEN {
-        return Err(NodeIdentityError::Corrupt);
-    }
-    key_seed.copy_from_slice(&stored);
+    let key_seed: Zeroizing<[u8; SIGNING_SEED_LEN]> = Zeroizing::new(
+        stored
+            .as_slice()
+            .try_into()
+            .map_err(|_| NodeIdentityError::Corrupt)?,
+    );
     let key = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &key_seed);
     Ok(IdentityKey { key })
 }

@@ -3,8 +3,9 @@
 //! No route is signed. Answers are not secret (section 4 of
 //! `docs/protocol/directory.md`), and storage providers and `ws-node`,
 //! which hold no device key, must be able to ask. Every answer is a signed
-//! envelope that the verifier checks itself, so nothing here depends on
-//! TLS or on who asked.
+//! envelope that the verifier checks itself, or the hub root key, which it
+//! checks against the key id it knows. So nothing here depends on TLS or
+//! on who asked.
 
 use axum::Json;
 use axum::extract::rejection::PathRejection;
@@ -19,13 +20,15 @@ use utoipa_axum::routes;
 use ws_core::{AppState, LimitClass, Problem, limited};
 
 use crate::error::{Code, Failure};
+use crate::keys::HubKeys;
 use crate::service::{Class, SignedDirectory};
 use crate::store::{self, Keys};
 use crate::text;
 
-/// How long a cache may keep the list of hub key certificates: one hour.
-/// The list changes only when the hub starts with other certificates, and
-/// a verifier fetches it at least once a day (section 6.3).
+/// How long a cache may keep the hub root key and the list of hub key
+/// certificates: one hour. The list changes only when the hub starts with
+/// other certificates, and a verifier fetches it at least once a day
+/// (section 6.3).
 pub const HUB_KEYS_MAX_AGE_SECS: u64 = 3600;
 
 /// `Cache-Control` of every answer that sets none: refusals, and the
@@ -38,6 +41,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         // Every route is one rate limit class, see the README.
         .routes(limited(LimitClass::KeyDirectory, routes!(hub_keys)))
+        .routes(limited(LimitClass::KeyDirectory, routes!(hub_root_key)))
         .routes(limited(LimitClass::KeyDirectory, routes!(key_standing)))
         .routes(limited(
             LimitClass::KeyDirectory,
@@ -67,6 +71,15 @@ pub struct HubKeysView {
     /// role, active, retired or revoked, that the hub has certificates
     /// for. A verifier adds each to its keyring.
     pub certificates: Vec<String>,
+}
+
+/// The hub root key.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct HubRootKeyView {
+    /// The encoded ML-DSA-87 verifying key, algorithm tag included, in
+    /// base64url without padding. Nothing signs it: a reader takes it only
+    /// if its key id is the one it knows.
+    pub root_key: String,
 }
 
 /// The key standing answer of one device key.
@@ -176,16 +189,71 @@ fn cached(seconds: u64) -> HeaderValue {
     ),
 )]
 async fn hub_keys(State(state): State<AppState>, query: RawQuery) -> Result<Response, Failure> {
-    no_query(&query)?;
-    let directory = SignedDirectory::of(&state)?;
+    kept_an_hour(&state, &query, |keys| HubKeysView {
+        certificates: keys.certificates().map(text::base64).collect(),
+    })
+    .await
+}
+
+/// The hub root key.
+///
+/// The public half of the offline key that signs the hub key certificates
+/// of `GET /directory/hub-keys`. It is for a verifier that was not built
+/// with the key but knows its key id, such as a storage node: the verifier
+/// computes the key id of the answer and refuses any other key (section 3
+/// of docs/protocol/directory.md). A cache may keep it for an hour.
+#[utoipa::path(
+    get,
+    path = "/hub-root-key",
+    tag = "directory",
+    responses(
+        (
+            status = 200,
+            description = "The hub root key. `Cache-Control: public, max-age=3600`.",
+            body = HubRootKeyView,
+        ),
+        (
+            status = 400,
+            description = "`malformed`: the request has a query.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "`hub_key_unusable`: the process cannot serve with its current \
+                           directory configuration or key. `busy`: the lookup reached its work \
+                           limit. Retry after the number of seconds in `Retry-After`. A database \
+                           failure can also return 503.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only.")),
+        ),
+    ),
+)]
+async fn hub_root_key(State(state): State<AppState>, query: RawQuery) -> Result<Response, Failure> {
+    kept_an_hour(&state, &query, |keys| HubRootKeyView {
+        root_key: text::base64(keys.root_key().as_bytes()),
+    })
+    .await
+}
+
+/// What `view` takes from the active hub keys, as an answer a cache may
+/// keep for [`HUB_KEYS_MAX_AGE_SECS`].
+async fn kept_an_hour<V: Serialize>(
+    state: &AppState,
+    query: &RawQuery,
+    view: impl FnOnce(&HubKeys) -> V,
+) -> Result<Response, Failure> {
+    no_query(query)?;
+    let directory = SignedDirectory::of(state)?;
     let _admitted = directory.admit()?;
-    store::check_active(&directory.context(&state, Class::Route)?).await?;
-    let view = HubKeysView {
-        certificates: directory.keys().certificates().map(text::base64).collect(),
-    };
-    let cache = HeaderValue::from_str(&format!("public, max-age={HUB_KEYS_MAX_AGE_SECS}"))
-        .map_err(|_| Failure::Internal("a cache header that is not a header value"))?;
-    Ok(([(header::CACHE_CONTROL, cache)], Json(view)).into_response())
+    store::check_active(&directory.context(state, Class::Route)?).await?;
+    let cache = cached(HUB_KEYS_MAX_AGE_SECS);
+    Ok((
+        [(header::CACHE_CONTROL, cache)],
+        Json(view(directory.keys())),
+    )
+        .into_response())
 }
 
 /// The key standing answer of one device key.

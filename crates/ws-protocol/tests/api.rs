@@ -242,6 +242,9 @@ fn wrong_structure_type() {
         ),
         Err(Error::WrongStructureType)
     );
+    // Without a key for the signer, the type still counts first.
+    assert_eq!(as_grant.refusal_without_key(), Error::WrongStructureType);
+    assert_eq!(grant.refusal_without_key(), Error::WrongSigner);
     let as_derivation = SignedDerivation::from_bytes(manifest.as_bytes()).unwrap();
     let verified = verify_manifest(manifest.as_bytes()).unwrap();
     assert_eq!(
