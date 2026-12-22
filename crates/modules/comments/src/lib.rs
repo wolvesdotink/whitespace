@@ -86,6 +86,11 @@ impl Module for Comments {
                 "comments a moderator removed",
                 include_str!("../migrations/0003_withheld.sql"),
             ),
+            Migration::new(
+                4,
+                "comments turned off for a post",
+                include_str!("../migrations/0004_closed.sql"),
+            ),
         ]
     }
 

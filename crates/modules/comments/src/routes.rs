@@ -69,6 +69,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             routes!(hide_comment, show_comment),
         ))
         .routes(limited(LimitClass::AccountRead, routes!(list_hidden)))
+        .routes(limited(
+            LimitClass::CommentHide,
+            routes!(close_comments, open_comments),
+        ))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
 }
@@ -251,6 +255,9 @@ pub struct CommentPage {
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
+    /// Whether the post's author turned comments off for this post.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
 }
 
 // Parsing.
@@ -578,7 +585,8 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
 /// 7. `unreviewed_extension` for a comment with any extension. Then the
 ///    publish rule: `invalid_characters`, `not_normalized`,
 ///    `invalid_format`, `cluster_too_long`, `too_long` above 2000
-///    grapheme clusters or 10000 bytes. Then `too_many_waiting` if the
+///    grapheme clusters or 10000 bytes. Then `comments_closed` if the
+///    post's author turned comments off. Then `too_many_waiting` if the
 ///    caller has 20 comments waiting for review; a replacement counts.
 /// 8. With `replaces`: `comment_not_found` if the caller has no comment
 ///    of that id, `not_replaceable` unless it was sent back or is
@@ -645,7 +653,9 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
                            `replaces` is neither sent back nor unreviewable, or answers \
                            another post. `too_many_waiting`: the caller has 20 comments \
                            waiting for review; nothing is stored, and the caller can delete \
-                           one or wait until one is reviewed.",
+                           one or wait until one is reviewed. `comments_closed`: the post's \
+                           author turned comments off for the post; nothing is stored and no \
+                           review runs.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -1130,6 +1140,7 @@ async fn post_page(
                 comments: page.comments.iter().map(published_view).collect(),
                 directory: answers,
                 next_cursor,
+                closed: page.closed,
             }));
         }
     }
@@ -1356,6 +1367,143 @@ async fn list_hidden(
     no_body(signed.body())?;
     let listed = Listed::HiddenFor(signed.caller().account());
     post_page(&state, &post_id, listed, cursor, limit).await
+}
+
+/// Turn comments off for one of the caller's posts.
+///
+/// The post's author stops accepting new comments under the post. Comments
+/// already published stay where they are, and a comment waiting for review
+/// is not published until comments are on again. Idempotent: 204 also when
+/// comments are already off. A post of another account gets the same 404 as
+/// a post the hub does not serve.
+#[utoipa::path(
+    put,
+    path = "/by-post/{post_id}/closed",
+    tag = "comments",
+    params(("post_id" = String, Path, description = "The post, 66 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "Comments are off for the post."),
+        (
+            status = 400,
+            description = "`malformed`: the post id is not 66 lowercase hex digits with a known \
+                           hash algorithm, or the request has a query or a body. Or the \
+                           signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`post_not_found`: the hub serves no post with this id, or the post \
+                           is not the caller's.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is larger than any body this module reads.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn close_comments(
+    State(state): State<AppState>,
+    post_id: PathParam,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let post_id = path_id(post_id, POST_ID)?;
+    pick(signed.query_pairs(), [])?;
+    no_body(signed.body())?;
+    store::close_comments(
+        state.pool(),
+        posts(&state)?,
+        standing(&state)?,
+        &signed.caller().account(),
+        &post_id,
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Turn comments on again for one of the caller's posts.
+///
+/// The post's author accepts new comments under the post again. The
+/// review takes up comments that waited while comments were off again
+/// within an hour of the reopening. Idempotent: 204 also when comments
+/// are already on. The same 404 as for turning them off.
+#[utoipa::path(
+    delete,
+    path = "/by-post/{post_id}/closed",
+    tag = "comments",
+    params(("post_id" = String, Path, description = "The post, 66 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "Comments are on for the post."),
+        (
+            status = 400,
+            description = "`malformed`: the post id is not 66 lowercase hex digits with a known \
+                           hash algorithm, or the request has a query or a body. Or the \
+                           signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`post_not_found`: the hub serves no post with this id, or the post \
+                           is not the caller's.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the caller's account.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is larger than any body this module reads.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn open_comments(
+    State(state): State<AppState>,
+    post_id: PathParam,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let post_id = path_id(post_id, POST_ID)?;
+    pick(signed.query_pairs(), [])?;
+    no_body(signed.body())?;
+    store::open_comments(
+        state.pool(),
+        posts(&state)?,
+        standing(&state)?,
+        &signed.caller().account(),
+        &post_id,
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]

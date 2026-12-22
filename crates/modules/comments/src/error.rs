@@ -78,6 +78,9 @@ pub enum Code {
     /// `invalid_limit`: the `limit` parameter is not a whole number from 1
     /// to 50.
     InvalidLimit,
+    /// `comments_closed`: the post's author turned comments off for the
+    /// post. No new comment is accepted.
+    CommentsClosed,
     /// `account_deleted`: the hub deleted the account the request acts
     /// for.
     AccountDeleted,
@@ -85,7 +88,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -106,6 +109,7 @@ impl Code {
         Self::CommentDeleted,
         Self::NotReplaceable,
         Self::TooManyWaiting,
+        Self::CommentsClosed,
         Self::CommentNotFound,
         Self::PostNotFound,
         Self::InvalidCursor,
@@ -136,6 +140,7 @@ impl Code {
             Self::CommentDeleted => "comment_deleted",
             Self::NotReplaceable => "not_replaceable",
             Self::TooManyWaiting => "too_many_waiting",
+            Self::CommentsClosed => "comments_closed",
             Self::CommentNotFound => "comment_not_found",
             Self::PostNotFound => "post_not_found",
             Self::InvalidCursor => "invalid_cursor",
@@ -151,7 +156,8 @@ impl Code {
     /// comment that verifies but breaks the publish rule is 422, and so is
     /// a created at ahead of the hub clock, and a comment with an extension.
     /// A comment id the writer deleted, a replacement the hub's records
-    /// rule out and a writer with too many waiting comments are 409. An unknown
+    /// rule out, a writer with too many waiting comments and a post whose
+    /// comments are off are 409. An unknown
     /// post or comment is 404. A request for a deleted account is 410.
     pub const fn status(self) -> StatusCode {
         match self {
@@ -172,9 +178,10 @@ impl Code {
             | Self::ClusterTooLong
             | Self::TooLong
             | Self::UnreviewedExtension => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::CommentDeleted | Self::NotReplaceable | Self::TooManyWaiting => {
-                StatusCode::CONFLICT
-            }
+            Self::CommentDeleted
+            | Self::NotReplaceable
+            | Self::TooManyWaiting
+            | Self::CommentsClosed => StatusCode::CONFLICT,
             Self::CommentNotFound | Self::PostNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
         }
