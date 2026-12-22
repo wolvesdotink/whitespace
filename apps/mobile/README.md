@@ -596,6 +596,7 @@ Tab is unchanged and still stops at every control of every entry. On iOS and And
 ## Known gaps
 
 - A notification of the hub's list shows only on the account page, and only once the person opens it; outside the app the person learns only of a sign-in and of a block.
+- Nobody has opened the app from the home screen of a real iPhone yet: the strip under the clock, the photo picker, the download of the export and a link that leaves the app are untried there.
 - The list of devices is the hub's word: the app verifies neither the certificates in it nor that it is complete, so a hub that hides a key hides the sign-in.
 - After the browser changed its subscription while no page was open, no push arrives until the app starts again. A push also comes late or not at all while the browser does not run.
 - The highest notification id shown lives on one device and goes at sign-out, so a second device, a new sign-in or a cleared storage marks every notification as new once. A failed read of the mark shows no mark and says nothing.
