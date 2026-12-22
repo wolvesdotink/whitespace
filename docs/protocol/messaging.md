@@ -72,7 +72,7 @@ What the hub knows:
 - The sizes and times of every ciphertext, commit and welcome it delivers.
 - Which device sent each message, commit or proposal, from the sender's authentication in the delivery request (identity section 10).
 - Key packages: one MLS signing key per device, the account it belongs to, and the device key that certified it (section 6).
-- The ratchet tree of each group, which lists the MLS signing keys and credentials of every leaf (section 8.5). Because handshake messages are `PublicMessage` (section 8), the hub can verify a commit's epoch and sender against the tree it holds. This tells the hub nothing beyond the membership and sender identity it already knows from signed delivery requests.
+- The ratchet tree of each group, which lists the MLS signing keys and credentials of every leaf (section 8.6). Because handshake messages are `PublicMessage` (section 8), the hub can verify a commit's epoch and sender against the tree it holds. This tells the hub nothing beyond the membership and sender identity it already knows from signed delivery requests.
 - Which conversation an encrypted attachment belongs to and its size, because the uploading device names the group in its grant request (section 10).
 
 What the hub never holds:
@@ -87,7 +87,7 @@ The plan's sentence is the bound: "The server stores and forwards ciphertext. It
 
 The hub knows group membership because it routes ciphertext. Hiding membership would need a scheme in which the hub cannot tell which group a message belongs to, such as a PIR-based delivery service. That is a research topic and outside this version.
 
-The hub knows which device sent each ciphertext because delivery uses signed requests (identity section 10). An anonymous submission channel would remove that link, but MLS application messages are `PrivateMessage`, whose sender data is encrypted (RFC 9420, section 6.3.2, "Sender data"): the hub cannot read the sender's leaf index from the ciphertext. It knows the sender from the signed delivery request instead. Removing both needs padding and a mixnet or similar relay, with costs in latency and complexity that this version does not take on.
+The hub knows which device sent each ciphertext because delivery uses signed requests (identity section 10). An anonymous submission channel would remove that link, but MLS application messages are `PrivateMessage`, whose sender data is encrypted (RFC 9420, section 6.3.2, "Sender data encryption"): the hub cannot read the sender's leaf index from the ciphertext. It knows the sender from the signed delivery request instead. Removing both needs padding and a mixnet or similar relay, with costs in latency and complexity that this version does not take on.
 
 Decision: this version accepts the metadata the hub sees. The plan's bound holds: the hub knows membership and not content. Reducing metadata is future work, with its own protocol version.
 
@@ -141,7 +141,7 @@ It can:
 
 - refuse to deliver ciphertext, effectively blocking a conversation.
 - delay or reorder messages within the delivery queue.
-- withhold the directory record that tells members a device was revoked, so a removed device stays in the group longer. This lasts at most until the members next refresh their directory state from the hub: a member that checks the directory by the directory protocol's freshness rules (directory sections 10 and 11.3) learns of the revocation within 86400 seconds plus the skew, and then commits the Remove.
+- withhold the directory record that tells members a device was revoked, so a removed device stays in the group longer. The hub holds the directory key and can sign fresh answers that hide a revocation without end. The 86400-second bound of the directory protocol's freshness rules (directory sections 10 and 11.3) holds only against a network attacker who replays an honest hub's older answer, not against a hub that signs new answers.
 - withhold a welcome, so a new device cannot join a conversation.
 - serve a stale ratchet tree to a joiner. The joiner verifies the tree against the group's tree hash in the welcome (RFC 9420, section 7.8, "Tree hashes"), so a stale or altered tree fails verification.
 - learn the membership and traffic patterns of every conversation.
@@ -151,7 +151,7 @@ Members MUST check that the group state advances as they expect: a commit they i
 
 ### Forward secrecy and post-compromise security
 
-RFC 9420, section 16, "Pre-shared keys", and sections 7, 9 and 12 define MLS's forward secrecy and post-compromise security properties. Both hold only when devices update their keys and when compromised devices are promptly removed. This document does not mandate an update interval; a later version may set one.
+RFC 9420, section 16.6, "Forward secrecy and post-compromise security", defines these properties for MLS. Both hold only when devices update their keys and when compromised devices are promptly removed. This document does not mandate an update interval; a later version may set one.
 
 ## 5. Identity in MLS
 
@@ -206,7 +206,7 @@ An MLS key certificate does not expire, as device certificates do not (identity 
 
 Each device's MLS leaf carries a basic credential whose identity is the account id (16 bytes). The credential is paired with the MLS signing key.
 
-The MLS key certificate travels in a leaf node extension of its own type, registered in the capabilities (section 5.4). Every leaf in a key package, an Add, an Update, a commit's path and the ratchet tree carries the certificate in this extension. The extension type code is chosen at build time and listed in `ws_mls::capabilities`.
+The MLS key certificate travels in a leaf node extension of type `0xF001` (a code point of the MLS private-use range), registered in the capabilities (section 5.4). Every leaf in a key package, an Add, an Update, a commit's path and the ratchet tree carries the certificate in this extension.
 
 When a member processes any leaf it accepts, on an add commit, an update commit, a welcome's ratchet tree or any commit that changes a leaf, it MUST verify the leaf's credential and certificate:
 
@@ -229,7 +229,7 @@ Every device MUST run `ensure_post_quantum` (decision 0002) on the group after e
 - Every member's signature key is ML-DSA-87.
 - Every member's credential is basic.
 - Every member advertises only post-quantum suites.
-- Every member's capabilities list the MLS key certificate extension type.
+- Every member's capabilities list extension type `0xF001`.
 
 A member that fails the guard MUST leave the group and warn the user.
 
@@ -242,11 +242,11 @@ When the hub records a device key revocation (identity section 9), every MLS key
 3. A member device that has verified the revocation record MUST refuse application messages, proposals and commits from that leaf from then on.
 4. The first member device that is online and holds group state commits a Remove proposal for the revoked device's leaves.
 
-Before a member device has received and verified the revocation record, it still accepts messages from that leaf, because MLS authenticates them and the member has no reason to refuse. A hostile hub that withholds the revocation record delays the remove, but cannot do so indefinitely: a member's device that checks the directory by the freshness rules (directory sections 10 and 11.3) learns of the revocation within 86400 seconds plus the skew, and then commits the Remove.
+Before a member device has received and verified the revocation record, it still accepts messages from that leaf, because MLS authenticates them and the member has no reason to refuse. Until a member commits the Remove, the revoked device still holds the epoch's secrets and can read any ciphertext it obtains for that epoch. A hostile hub that withholds the revocation record delays the remove. The hub holds the directory key and can sign fresh answers that hide a revocation without end (section 4). The 86400-second freshness bound of the directory protocol holds only against a network attacker who replays an honest hub's older answer, not against a hub that signs new answers.
 
-Decision: the hub issues nothing in MLS. With no external senders (the post-quantum guard forbids them, and `ensure_post_quantum` in `crates/ws-mls/src/lib.rs` refuses external senders), only a member can sign a Remove proposal (RFC 9420, section 12.1, "Remove"). Issuing a commit would require the hub to hold MLS group state and signing keys. Rejected alternative: the hub as an external sender. It would need an ML-DSA-87 key in the group context, and `ensure_post_quantum` refuses external senders because their credentials are not checked by OpenMLS (decision 0002).
+Decision: the hub issues nothing in MLS. With no external senders (the post-quantum guard forbids them, and `ensure_post_quantum` in `crates/ws-mls/src/lib.rs` refuses external senders), only a member can sign a Remove proposal (RFC 9420, section 12.1.3, "Remove"). Issuing a commit would require the hub to hold MLS group state and signing keys. Rejected alternative: the hub as an external sender. It would need an ML-DSA-87 key in the group context, and `ensure_post_quantum` refuses external senders because their credentials are not checked by OpenMLS (decision 0002).
 
-When the hub deletes an account (identity section 9.5), it tells each member device of every group the account belongs to that the account was deleted, with the directory's answer. Member devices commit Remove proposals for each of that account's leaves. The hub deletes the account's key packages, queued ciphertext and group memberships.
+When the hub deletes an account (identity section 9.5), it tells each member device of every group the account belongs to that the account was deleted. The notice is unsigned: the directory serves "no such key" for a deleted account's keys (identity section 9.5, directory section 7.1), which is not a signed answer. A hostile hub can forge this notice and cause members to remove an account's devices from every group, but that is no more than the denial of service the hub has anyway (it can drop all messages). Member devices commit Remove proposals for each of that account's leaves. The hub deletes the account's key packages, queued ciphertext and group memberships.
 
 ## 6. Key packages
 
@@ -256,7 +256,7 @@ A key package is what another device fetches to add a device to a group (RFC 942
 
 A device publishes key packages to the hub in a signed request (identity section 10). Each key package is an MLS KeyPackage for the suite, generated by the device's MLS signing key, with the capabilities of `ws_mls::capabilities` (decision 0002): only the suite `0x0022`, basic credentials and the MLS key certificate extension type.
 
-Alongside each key package, the device sends its MLS key certificate (section 5.2). The certificate travels inside the key package's leaf node as the extension of section 5.3.
+The certificate travels inside the key package's leaf node as the extension of section 5.3.
 
 The hub MUST verify each key package:
 
@@ -278,13 +278,13 @@ What a requester learns: the number of devices the account has, one MLS signing 
 
 ### 6.3 The last-resort package
 
-Each device MUST keep one last-resort key package at the hub at all times. A last-resort package carries the `last_resort` leaf node extension (RFC 9420, section 16.8, "Last resort key packages") and is never consumed. The hub serves it only when every regular package for the device is gone. The last-resort package avoids the case where a device cannot be added because all its packages were used. It weakens forward secrecy for the add: the init key does not change between uses. The device SHOULD publish fresh regular packages before the last-resort is needed.
+Each device MUST keep one last-resort key package at the hub at all times. The device marks one key package as last-resort when it uploads it, in a field of the upload request itself; nothing about it is inside the key package, so the hub's check 3 of section 6.1 holds as written (RFC 9420, section 16.8, "KeyPackage reuse"). The hub hands the last-resort package out only when every regular package for the device is gone, and does not delete it on use. The device keeps its private key for the last-resort package until it uploads a new one. The last-resort package avoids the case where a device cannot be added because all its packages were used. It weakens forward secrecy for the add: the init key does not change between uses. The device SHOULD publish fresh regular packages before the last-resort is needed.
 
-The lifetime field of the leaf node (RFC 9420, section 7.2, "Leaf node contents") carries the package's validity period. A regular key package has a lifetime of 7 days from publication. The last-resort package has a lifetime of one year and SHOULD be replaced monthly.
+The lifetime field of the leaf node (RFC 9420, section 7.2, "Leaf node contents") carries the package's validity period, for both regular and last-resort packages. A regular key package has a lifetime of 7 days from publication. The last-resort package has a lifetime of one year and SHOULD be replaced monthly.
 
 Decision: each device keeps at least 10 regular key packages at the hub and one last-resort package. 10 is enough for a device to be added to 10 conversations before it needs to publish more. The app publishes fresh packages whenever the hub reports that fewer than 5 remain.
 
-Rejected alternative: 100 packages. Key packages for the suite are about 15 KB each (decision 0002, answer 6). 100 packages is 1.5 MB of storage per device, and most accounts will not join 100 groups between app starts.
+Rejected alternative: 100 packages. Key packages for the suite with the MLS key certificate extension are about 21 KB each (section 7.5). 100 packages is 2.1 MB of storage per device, and most accounts will not join 100 groups between app starts.
 
 ### 6.4 Rate limits and package draining
 
@@ -312,11 +312,11 @@ Any account may create a direct chat or a group, subject to the block and messag
 
 The hub enforces blocks in both directions, at the key package fetch, at the creation of a conversation and at every Add proposal it sees in a `PublicMessage` commit: an account MUST NOT be added to a group that holds an account it blocks or that blocks it.
 
-One neutral code, `not_reachable`, covers every refusal of this kind: a block in either direction and a message request that the target's setting refuses. A `not_reachable` answer carries a detail that says which account could not be reached and nothing about why. What the adder can infer: the target is not reachable through the hub, which could be a block in either direction, a message request setting, or any future reason. The adder cannot tell which. This matches the social module, which answers the neutral code `follow_not_allowed` for a blocked follow and says nothing about who blocked whom (`crates/modules/social/README.md`).
+One neutral code, `not_reachable`, covers every refusal of this kind: a block in either direction and a message request that the target's setting refuses. A `not_reachable` answer carries a detail that says which account could not be reached and nothing about why. What the adder can infer: an adder who fetched B's key package and is then refused with `not_reachable` when adding B to a group can infer a block between B and a member. In an existing direct chat, `not_reachable` for a message shows a block, since the message request setting gates only creation. This is the cost of blocks the hub enforces, and this document accepts it. The neutral code matches the social module, which answers `follow_not_allowed` for a blocked follow and says nothing about who blocked whom (`crates/modules/social/README.md`).
 
 The social module exposes blocks through `PUT` and `DELETE /social/blocks/{account}` and will expose a trait in ws-core through which other modules ask about a block (social README, "Not here yet"). The messaging module uses that trait for the hub's checks.
 
-A joining device that processes a welcome MUST also check blocks: if the group's tree holds an account that the joining device's own account blocks, the device MUST refuse the welcome and leave the group. The device's block list is local; the hub does not learn of this refusal.
+A joining device that processes a welcome into a group that holds an account the device's person blocks (which happens only when the block came after the Add was accepted, or with a hostile hub) MUST join and then leave. The group and the hub see a leave and no reason. Blocks live on the hub (`PUT /social/blocks/{account}`), so the hub knows the block; the cost is that the hub can tell a leave was caused by a block.
 
 A block made after a conversation exists:
 
@@ -333,9 +333,9 @@ Rejected alternative: no setting, anyone can message anyone. This would make the
 
 1. The creating device generates a fresh MLS group with the suite and its own leaf.
 2. It fetches key packages for every device of every account to add.
-3. It issues an add commit for each device, or a single commit that adds all devices at once (RFC 9420 allows both).
-4. It sends the commit to the hub as `PublicMessage`. The hub verifies the sender, checks blocks and the group size, and delivers the welcome to each added device.
-5. Each added device processes the welcome, verifies every credential and certificate in the tree (section 5.3), runs the post-quantum guard (section 5.4), checks blocks (section 7.2) and stores the group.
+3. It issues a single commit that adds all devices.
+4. It sends the commit and welcomes to the hub in one request as `PublicMessage`. The hub verifies the sender (section 8.7), checks blocks and the group size, and stores the commit for the creating device and each welcome for its new device, both or neither. Creating the group uploads the creator's leaf, from which the hub makes the tree of epoch 0.
+5. Each added device fetches and verifies the tree of the welcome's epoch (section 8.6) before it acknowledges the welcome, then processes the welcome, verifies every credential and certificate in the tree (section 5.3), runs the post-quantum guard (section 5.4), checks blocks (section 7.2) and stores the group.
 
 The group id is chosen by the creating device. It MUST be 32 bytes from a secure random source, so that group ids do not collide and do not reveal the creator.
 
@@ -347,7 +347,7 @@ A device MUST NOT add a device whose MLS key certificate does not verify (sectio
 
 ### 7.5 Groups and size limits
 
-Decision: the maximum group size is 100 leaves (devices), whatever the number of accounts. The spike measured sizes at 100 leaves, each from a separate client with one device (`crates/ws-mls/tests/sizes.rs`). 100 accounts of 10 devices each would be 1000 leaves and a ratchet tree of about 9 MB, which exceeds the welcome and delivery limits. Measurements at that scale are needed before the limit rises. The hub refuses a commit that would take a group past 100 leaves. At most 50 Adds in one commit, so the commit stays within the 1 MiB limit: 50 key packages of 15 KB each occupy about 750 KB, and the commit overhead at that tree depth leaves room.
+Decision: the maximum group size is 100 leaves (devices), whatever the number of accounts. The spike measured sizes at 100 leaves, each from a separate client with one device (`crates/ws-mls/tests/sizes.rs`). 100 accounts of 10 devices each would be 1000 leaves and a ratchet tree of about 9 MB, which exceeds the welcome and delivery limits. Measurements at that scale are needed before the limit rises. The hub refuses a commit that would take a group past 100 leaves. At most 32 Adds in one commit, so the commit stays within the 1 MiB limit. Each key package carries the MLS key certificate (5,971 bytes: a storage envelope with the 2,619-byte payload and a 3,310-byte ML-DSA-65 signature) in the leaf extension, bringing the key package to about 21 KB (15,035 bytes measured in the spike plus 5,971). The sum: 32 key packages at 21 KB occupy about 672 KB; the UpdatePath for a tree of 100 to 132 leaves (depth 8) with ML-KEM-1024 ciphertexts for existing members adds about 180 KB; the total is about 852 KB, within the 1 MiB commit limit.
 
 A direct chat (section 7.1) is a group that was created with two members and has never had a third. The hub marks it as a direct chat and refuses any add commit that would bring it above two accounts. This is a hub rule, not an MLS rule.
 
@@ -370,7 +370,7 @@ When a person signs in on a new device:
 3. The hub delivers the welcome for each group to the new device.
 4. The new device processes each welcome, verifies credentials and the guard, and receives the group state.
 
-A device that was away longer than the 30-day retention (section 8.3) cannot reach the current epoch, because intermediate commits were lost. It follows the same path: a device of any member adds it again.
+A device that was away longer than the 30-day retention (section 8.5) cannot reach the current epoch, because intermediate commits were lost. It follows the same path: a device of any member adds it again. A welcome that expired (section 8.5) is gone: the device is added again by this section, and the commit that adds it removes its old leaf.
 
 The new device cannot read messages sent before it joined. MLS forward secrecy means the keys of earlier epochs are not available to the new device. The hub tells the members that the device waits to be added.
 
@@ -378,13 +378,15 @@ Decision: any member's device may add the new or returning device, after verifyi
 
 ### 7.8 Leaving
 
-A device that leaves a conversation issues a remove commit for its own leaf (or proposal, which another member commits), as `PublicMessage`. If the last device of an account leaves, the account is no longer a member.
+A device that leaves a conversation sends a Remove proposal for its own leaf as `PublicMessage`. MLS does not let a member commit a Remove of its own leaf, so this is the one proposal sent on its own. The hub stores the proposal for its epoch and delivers it to all members. The next commit of any member MUST include the proposal. A leave whose epoch passed without it being committed is sent again by the leaving device. If the last device of an account leaves, the account is no longer a member.
 
 ## 8. Delivery
 
 ### 8.1 Handshake and application messages
 
 Handshake messages (proposals and commits) are `PublicMessage`. Application messages are `PrivateMessage`. The hub already knows the membership from signed delivery requests and the ratchet tree, and `PublicMessage` for handshakes lets it verify a commit's epoch and sender against the tree and enforce the one-commit-per-epoch rule. What the hub learns from public handshakes beyond what it already knows from signed requests and membership: nothing the plan's sentence does not already grant. The membership, the sender identity and the sizes are what it knows; the plaintext of application messages is what it never holds.
+
+Proposals travel inside commits, except the leave proposal of section 7.8. A commit that adds devices arrives in one request with its welcome or welcomes; the hub stores the commit for the existing members and each welcome for its new device, both or neither.
 
 ### 8.2 One commit per epoch
 
@@ -408,7 +410,9 @@ Decision: the hub is the arbiter of commit ordering. Rejected alternative: a con
 
 The hub maintains a queue per device. When it receives a ciphertext (an MLS application message, a commit or a welcome), it places a copy in the queue of each recipient device.
 
-A device fetches its queue with a signed request. The hub delivers messages in the order it received them. A client acknowledges on receipt, not when the person reads the message. The hub marks each acknowledged message and removes it from the queue. The hub logs no time of a fetch or an acknowledgement. Welcomes wait in the same queue as other messages; acknowledged messages are removed.
+A device fetches its queue with a signed request. The hub delivers messages in the order it received them. A client acknowledges on receipt, not when the person reads the message. The hub removes each acknowledged message from the queue. The hub logs no time of a fetch or an acknowledgement. Welcomes wait in the same queue as other messages.
+
+A device whose queue is full does not block the group: the hub drops further messages for that device, remembers that the device fell behind, and tells it so at its next fetch. The device comes back through section 7.7, where the commit that adds it again removes its old leaf. No sender gets a refusal for another device's queue.
 
 ### 8.4 Stale epoch for an application message
 
@@ -424,9 +428,9 @@ Decision: 30 days. This balances storage cost against the common case of a devic
 
 Decision: the hub serves the ratchet tree instead of including it in the welcome (decision 0002, item 5). The welcome carries only the group info and the path secrets, and the joiner fetches the ratchet tree from the hub separately.
 
-The hub stores the ratchet tree of each group and updates it after each commit (which it can do because commits are `PublicMessage`). It keeps the tree of each epoch for as long as a welcome of that epoch is undelivered, so a joiner that fetches the tree after the next commit still gets the tree that matches its welcome. When a device fetches the tree, it verifies it by checking the tree hash against the tree hash in the group info from the welcome (RFC 9420, section 7.8, "Tree hashes"). A tree that does not match the hash is refused with `tree_hash_mismatch`.
+The hub keeps the public tree itself and advances it from the `PublicMessage` commits it accepts. Creating a group uploads the creator's leaf, from which the hub makes the tree of epoch 0. The hub keeps the tree of each epoch for as long as a welcome of that epoch is not acknowledged and not expired (section 8.5). A joiner fetches and verifies the tree of the welcome's epoch before it acknowledges the welcome; the joiner checks the tree hash against the tree hash in the group info from the welcome (RFC 9420, section 7.8, "Tree hashes"). A tree that does not match the hash is refused with `tree_hash_mismatch`.
 
-This saves bandwidth on welcomes. At 100 leaves, the ratchet tree is about 895 KB (decision 0002, answer 6). Including it in the welcome would make each welcome nearly 1 MB. With the tree served separately, the welcome shrinks to the group info and path secrets, and the tree is fetched once.
+At 100 leaves, the ratchet tree with the MLS key certificate extension is about 1.5 MB (895 KB measured in the spike without certificates, plus about 597 KB for 100 certificates of 5,971 bytes each). The hub serves the tree with a limit of 2 MiB, which holds a full tree at the 100-leaf limit.
 
 Rejected alternative: tree in the welcome. Simpler, but prohibitively large for groups above 20 leaves on mobile networks.
 
@@ -436,20 +440,22 @@ The hub does not decrypt messages. For each ciphertext it receives, it checks:
 
 1. The sender's device key is a certified, non-revoked key of the account, through a signed delivery request (identity section 10).
 2. The sender's device is a member of the group, by checking the ratchet tree.
-3. For a commit or proposal (`PublicMessage`): the epoch matches the group's current epoch. For an application message (`PrivateMessage`): the epoch in the unencrypted framing matches the current epoch. The hub refuses a past epoch with `stale_epoch` for an application message, `epoch_conflict` for a commit, and a future epoch with `future_epoch`.
-4. The ciphertext size is within the limit (section 13).
+3. For a commit or proposal (`PublicMessage`): the `PublicMessage` sender leaf is the leaf of the device that signed the request, verified by the leaf's key from the hub's tree. The hub also checks that the commit applies to its tree; it cannot check the membership tag, because the membership tag is derived from secrets the hub does not hold. A message that fails is refused and the epoch does not advance.
+4. For a commit or proposal: the epoch matches the group's current epoch. For an application message (`PrivateMessage`): the epoch in the unencrypted framing matches the current epoch. The hub refuses a past epoch with `stale_epoch` for an application message, `epoch_conflict` for a commit, and a future epoch with `future_epoch`.
+5. For an application message: the `authenticated_data` field is exactly 32 bytes (the franking commitment, section 12.2). Otherwise the hub refuses the message.
+6. The ciphertext size is within the limit (section 13).
 
-The hub does not check the content or the MLS signature (which requires the group secrets to verify for a `PrivateMessage`). These are checked by the recipient device after decryption. For a `PrivateMessage`, the sender's leaf index is in the encrypted sender data (RFC 9420, section 6.3.2, "Sender data"), so the hub cannot read it; it knows the sender from the signed delivery request.
+For a `PrivateMessage`, the sender's leaf index is in the encrypted sender data (RFC 9420, section 6.3.2, "Sender data encryption"), so the hub cannot read it; it knows the sender from the signed delivery request. The hub does not check the MLS signature of a `PrivateMessage` (which requires group secrets) or the franking commitment (which requires the opening key).
 
 ### 8.8 Forks
 
-A fork occurs when the hub shows two members different commits for one epoch. Members that accepted different commits can no longer read each other's messages, because their epoch secrets diverge. This version has no check that proves a fork to a third party. A later version may compare `epoch_authenticator` (RFC 9420, section 8.7, "Exporters") out of band as a means to detect it. Fork detection is an open question (section 17).
+A fork occurs when the hub shows two members different commits for one epoch. Members that accepted different commits can no longer read each other's messages, because their epoch secrets diverge. This version has no check that proves a fork to a third party. A later version may compare `epoch_authenticator` (RFC 9420, section 8.7, "Epoch authenticators") out of band as a means to detect it. Fork detection is an open question (section 17).
 
 ## 9. Messages
 
 ### 9.1 The plaintext format
 
-The plaintext inside an MLS application message follows a format this document defines. It is a byte sequence:
+The MLS application data for every message is `plaintext || opening_key`, where `opening_key` is the last 32 bytes. The plaintext is:
 
 | Field | Type | Rule |
 |---|---|---|
@@ -460,7 +466,7 @@ The plaintext inside an MLS application message follows a format this document d
 | body | `bytes[body length]` | depends on the type |
 | extensions | extension list | storage section 6.6 |
 
-The body length lets a receiver that does not know the type skip the body and find the extensions, to look for a critical one. This matches the block layout of posts section 8.1.
+The opening key is the 32-byte key used for the franking commitment (section 12.2). It sits after the extensions, as the last 32 bytes of the application data, for every version of the plaintext. The commitment covers the plaintext without the opening key. The body length lets a receiver that does not know the type skip the body and find the extensions, to look for a critical one, as the block layout of posts section 8.1 does.
 
 Message types:
 
@@ -477,16 +483,22 @@ The message id is unique within the conversation. A receiver that receives a mes
 
 ### 9.2 Receiver checks
 
-A receiver MUST check each received plaintext in this order:
+A receiver MUST check each received application data in this order:
 
-1. Version other than 1: show a fallback.
-2. Parse the message id (16 bytes).
-3. Parse the type. Code 0: `malformed`. Unknown code: keep the message, show a fallback.
-4. Parse the body length. Fewer than body length bytes remaining: `malformed`.
-5. Parse the body by its type (sections 9.3 to 9.6). If the type is unknown, skip body length bytes.
-6. Parse the extension list. Unknown critical extension: `unknown_critical_extension`. Trailing bytes after the extension list: `malformed`.
-7. For a text or story reply: check the text. Valid UTF-8 by the format rule of posts section 9.1. Text over 10000 bytes or over 2000 grapheme clusters: the receiver MUST keep the message and truncate the display, not refuse it.
-8. Check the franking commitment (section 12.2).
+1. Split off the last 32 bytes as the opening key. Fewer than 33 bytes total: `malformed`.
+2. Compute `BLAKE3_keyed(opening_key, plaintext_without_opening_key)` and compare with the commitment in `authenticated_data`. If they differ: `commitment_mismatch`.
+3. Parse the version. Version other than 1: `unknown_version`. Show a fallback that a message arrived that this version cannot show. Stop.
+4. Parse the message id (16 bytes).
+5. Parse the type. Code 0: `malformed`. Unknown code: keep the message, show a fallback.
+6. Parse the body length. Fewer than body length bytes remaining: `malformed`.
+7. Parse the body by its type (sections 9.3 to 9.6). If the type is unknown, skip body length bytes.
+8. Parse the extension list. Unknown critical extension: `unknown_critical_extension`. Trailing bytes before the opening key after the extension list: `malformed`.
+9. Check the body by type:
+   - Type 1 (text): text length 0: `malformed`. Reply flag other than 0 or 1: `malformed`. Reply flag 1 with fewer than 32 bytes for reply target and reply target sender: `malformed`. Valid UTF-8 by the format rule of posts section 9.1. Text or caption over 10000 bytes or over 2000 grapheme clusters: the receiver MUST keep the message and truncate the display, not refuse it.
+   - Type 2 (story reply): text length 0: `malformed`. Valid UTF-8 by the format rule of posts section 9.1. Same text limits.
+   - Type 3 (attachment): content id algorithm byte other than `0x01`: `unsupported_algorithm`. Location count 0 or above 5: `malformed`. A provider id listed twice: `malformed`. Media type 0: `malformed`. The body length MUST equal exactly the sum of the fields; trailing bytes: `malformed`. Caption: valid UTF-8 by the format rule of posts section 9.1. Same text limits.
+   - Type 128 (deletion): the body length MUST be exactly 32 bytes. Trailing bytes: `malformed`.
+10. Check that the sender account and device key id the hub delivered with the message match the MLS leaf that sent the message: the account in the leaf's credential and the signer of the leaf's MLS key certificate. A mismatch: refuse the message (section 12.2).
 
 ### 9.3 Text message (type 1)
 
@@ -495,7 +507,8 @@ A receiver MUST check each received plaintext in this order:
 | text length | `u16` | 1 to 65535 |
 | text | `bytes[text length]` | UTF-8, by the format rule of posts section 9.1 |
 | reply flag | `u8` | 0 or 1 |
-| reply target | `bytes[16]`, only if reply flag is 1 | the message id of the message this replies to |
+| reply target | `bytes[16]`, present when reply flag is 1 | the message id of the message this replies to |
+| reply target sender | `bytes[16]`, present when reply flag is 1 | the account id of the sender of the reply target |
 
 A composer keeps the same rules as posts section 9.1: valid UTF-8, NFC, the same limits on grapheme clusters and line breaks. A receiver checks the format rule (the fixed list of refused code points) and shows the text. It does not check the publish rule (NFC, clusters), because the hub cannot check a text it cannot read. A text over the limits of section 13.2 is truncated in the display, not refused.
 
@@ -517,9 +530,9 @@ Decision: a story reply is allowed only in a direct chat with the story's author
 
 | Field | Type | Rule |
 |---|---|---|
-| content id | `bytes[33]` | the content id of the encrypted blob (storage section 5) |
+| content id | `bytes[33]` | algorithm byte `0x01` followed by BLAKE3 hash (storage section 5) |
 | key | `bytes[32]` | the XChaCha20-Poly1305 key that decrypts the blob |
-| size | `u64` | the size of the plaintext, before encryption |
+| size | `u64` | the size of the plaintext, before encryption; the download is `size + 40` bytes (24-byte nonce + ciphertext + 16-byte tag) |
 | media type | `u16` | storage section 7.1 |
 | location count | `u8` | 1 to 4 |
 | locations | location count locations | storage section 7.3, same encoding |
@@ -556,7 +569,7 @@ The sending device encrypts an attachment before uploading it:
 
 1. Generate a random 32-byte XChaCha20-Poly1305 key with `ws_crypto::SymmetricKey::generate`.
 2. Seal the plaintext with `SymmetricKey::seal`, passing the associated data `"whitespace/messaging/v1/attachment"` (ASCII). The seal draws a random 24-byte nonce and prepends it to the ciphertext. The sealed blob is nonce (24 bytes) + ciphertext + tag (16 bytes).
-3. Compute the BLAKE3 hash of the sealed blob. This is the content id.
+3. Compute the content id: algorithm byte `0x01` followed by the BLAKE3 hash of the sealed blob (storage section 5).
 4. Upload the sealed blob through the storage protocol as an ordinary content-addressed object, using an upload grant the hub signs. The uploading device's request for the grant names the group id, and the hub checks that the device is a member of that group.
 5. Send a message of type 3 (attachment reference) with the content id, the key and the plaintext size.
 
@@ -580,7 +593,7 @@ The hub scans public media at publication (storage section 8, the publish gate).
 
 Decision: the hub does not scan messaging attachments. The only content moderation path for messages is reporting (section 12). This is the same position as every other end-to-end encrypted messenger.
 
-What this means for delisting: the hub can delist a content id (storage section 16). If a reported message contains an attachment, the reporter's forwarded message carries the decryption key, so a moderator can decrypt and view it. If the moderator decides the content is illegal, the hub can delist the content id, which makes the blob unavailable from providers that follow the hub's delist feed. However, the same blob encrypted with a different key would have a different content id, so delisting does not catch re-uploads with new keys. Delisting of an encrypted attachment whose content id is not in a manifest needs a change to the storage protocol (section 18).
+What this means for delisting: the hub can delist any content id (storage section 16). If a reported message contains an attachment, the reporter's forwarded message carries the decryption key, so a moderator can decrypt and view it. If the moderator decides the content is illegal, the hub delists the content id, which makes the blob unavailable from providers that follow the hub's delist feed. However, the same blob encrypted with a different key would have a different content id, so delisting does not catch re-uploads with new keys. Delisting by content id needs no change to the storage protocol, since storage section 16 already delists any content id. What needs a change is the moderation protocol (section 18, item 5), whose `delist_media` is tied to a post's manifest.
 
 ### 10.4 Lifetime and deletion
 
@@ -598,7 +611,7 @@ When an account is deleted, the hub removes the account from its conversations. 
 
 ### 11.1 What is backed up
 
-A backup is encrypted with a key derived from the recovery phrase (plan, "Messaging", "Backups"). MLS group state cannot be restored without breaking forward secrecy: restoring a device to an older epoch would give it keys it already deleted. A restored device therefore cannot read messages sent after the backup and before the restore.
+A backup is encrypted with a key derived from the recovery phrase (plan, "Messaging"). MLS group state cannot be restored without breaking forward secrecy: restoring a device to an older epoch would give it keys it already deleted. A restored device therefore cannot read messages sent after the backup and before the restore.
 
 What this version backs up:
 
@@ -623,7 +636,7 @@ where `recovery_phrase_seed` is the 32-byte seed that the recovery phrase encode
 
 The backup is sealed with `SymmetricKey::seal` (XChaCha20-Poly1305), passing the associated data `"whitespace/messaging/v1/backup"` (ASCII). The seal draws a random nonce per backup. A backup is a single sealed blob.
 
-The backup's binary layout is to be defined before its build step (section 19, step 10).
+The backup's binary layout is to be defined before its build step (section 19, step 11).
 
 Decision: BLAKE3 key derivation with XChaCha20-Poly1305, the primitives `ws-crypto` already has. No new cryptographic construction. Rejected alternative: Argon2id on the recovery phrase. Argon2id is for passwords. The recovery phrase encodes a 32-byte seed with full entropy, so key stretching is unnecessary. BLAKE3 key derivation is the standard way to derive a key from a high-entropy secret.
 
@@ -646,9 +659,9 @@ Attachment blobs whose leases have not expired can be re-fetched and decrypted w
 
 The plan says: "The reporter's app sends the reported messages to moderation. Nothing else is readable by us." This section defines that path.
 
-### 12.1 What MLS gives
+### 12.1 What MLS gives and does not give
 
-MLS signs every message's framed content with the sender's leaf signing key (RFC 9420, section 6.1, "Content authentication"). A member can verify that a message came from a specific leaf in the group. A recipient can show this signature to a third party that holds the sender's MLS signing key. However, the hub and a moderator are not members of the group and do not hold group secrets, so they cannot verify the MLS signature directly. This is why franking is needed.
+MLS signs every message's framed content with the sender's leaf signing key (RFC 9420, section 6, "Message framing"). A member can verify that a message came from a specific leaf in the group. However, an application message is a `PrivateMessage`, and the signature is inside the encrypted payload: the hub cannot verify it on receipt. A decrypted signature can in principle be verified outside the group by whoever trusts the group context, but that would take deniability toward third parties away. The hub and a moderator are not members of the group and do not hold group secrets, so they cannot verify the MLS signature directly. This is why the protocol uses symmetric franking instead.
 
 ### 12.2 Franking
 
@@ -657,34 +670,35 @@ Decision: this version uses a commitment-based franking scheme, following the co
 **The sender's commitment.** For every application message, the sending device:
 
 1. Draws a fresh 32-byte opening key from a secure random source.
-2. Computes the commitment: `BLAKE3_keyed(opening_key, plaintext)`, 32 bytes, where `BLAKE3_keyed` is BLAKE3 in keyed mode (the 32-byte opening key as the BLAKE3 key) over the plaintext bytes (the content of the MLS application message, before MLS encryption).
-3. Places the commitment in the MLS `FramedContent`'s `authenticated_data` field (RFC 9420, section 6.3.1, "Framed content"). The `authenticated_data` travels unencrypted with the ciphertext but is authenticated by MLS.
-4. Places the opening key inside the encrypted plaintext, after the message body and extensions, as 32 bytes at the end. It is visible only to group members after decryption.
+2. Computes the commitment: `BLAKE3_keyed(opening_key, plaintext)`, 32 bytes, where `BLAKE3_keyed` is BLAKE3 in keyed mode (the 32-byte opening key as the BLAKE3 key) over the plaintext bytes (the plaintext of section 9.1, without the opening key).
+3. Places the 32-byte commitment in the MLS `authenticated_data` field (RFC 9420, section 6, "Message framing"). The `authenticated_data` travels unencrypted with the ciphertext but is authenticated by MLS.
+4. Places the opening key after the plaintext, as the last 32 bytes of the application data (section 9.1). It is visible only to group members after decryption.
 
-**Receiver verification.** A receiver that decrypts an application message MUST:
+**Receiver verification.** A receiver that decrypts an application message MUST, as step 2 of section 9.2:
 
-1. Read the 32-byte opening key from the end of the decrypted plaintext.
+1. Split off the last 32 bytes of the application data as the opening key.
 2. Compute `BLAKE3_keyed(opening_key, plaintext_without_opening_key)`.
-3. Compare the result with the commitment in the `authenticated_data` of the received message.
-4. If they differ: refuse the message. A sender that sends random bytes as the commitment cannot be reported, so a receiver MUST NOT accept a message whose commitment does not open.
+3. Compare the result with the 32-byte commitment in `authenticated_data`. If they differ: `commitment_mismatch`. A sender that sends random bytes as the commitment causes every receiver to refuse the message, so the message is never shown and cannot be reported.
 
-**The hub's tag.** When the hub receives an application message, it computes a tag over the commitment and the sender identity it knows from the signed delivery request. The hub holds a franking key: a 32-byte key used only for franking, distinct from the hub media key and from every other key. The tag is:
+A receiver MUST also check that the sender account and sender device key id the hub delivered match the account in the credential of the MLS leaf that sent the message and the signer of that leaf's MLS key certificate. A mismatch means a person signed under one leaf but submitted under another device: the message would show as from the first while the tag covers the second. A receiver MUST refuse such a message before showing it.
+
+**The hub's tag.** When the hub receives an application message, it checks that `authenticated_data` is exactly 32 bytes (the commitment). It then computes a tag. The hub holds a franking key: a 32-byte key used only for franking, distinct from the hub media key and from every other key. The tag is:
 
 ```
 tag = BLAKE3_keyed(franking_key, sender_account || sender_device_key_id || group_id || epoch || received_at || commitment)
 ```
 
-where `sender_account` is the 16-byte account id, `sender_device_key_id` is the 32-byte key id, `group_id` is the 32-byte group id, `epoch` is the 8-byte big-endian epoch number, `received_at` is the 8-byte big-endian time (seconds since the Unix epoch) when the hub received the message, and `commitment` is the 32 bytes from `authenticated_data`. The hub delivers the tag alongside the ciphertext to each recipient. The hub keeps no per-message state: it computes the tag on delivery and does not store it.
+where `sender_account` is the 16-byte account id, `sender_device_key_id` is the 32-byte key id, `group_id` is the 32-byte group id, `epoch` is the 8-byte big-endian epoch number, `received_at` is the 8-byte big-endian time (seconds since the Unix epoch) when the hub received the message, and `commitment` is the 32 bytes from `authenticated_data`. The hub keeps `(ciphertext, sender_account, sender_device_key_id, received_at, tag)` in the delivery queue until the message is acknowledged or expires, and keeps nothing of it after. It delivers all four fields (sender account, sender device key id, received at, tag) alongside the ciphertext to each recipient.
 
-**What each party learns.** The hub learns the commitment (32 opaque bytes) and nothing else about the plaintext. A receiver learns the plaintext, the opening key and the hub's tag. A moderator who receives a report learns the plaintext, the opening key, the hub's tag, and the tagged fields (sender account, device, group, epoch, time).
+**What each party learns.** The hub learns the commitment (32 opaque bytes) and nothing else about the plaintext. A receiver learns the plaintext, the opening key, the hub's tag, and the tagged fields. A moderator who receives a report learns the same.
 
-**What a hostile sender can do.** A sender that places a valid commitment can be reported. A sender that places random bytes as the commitment causes every receiver to refuse the message (step 4 of receiver verification), so the message is never shown and cannot be reported. A sender cannot send a message that is shown to recipients but that cannot be reported.
+**What a hostile sender can do.** A sender that places a valid commitment can be reported. A sender that places random bytes as the commitment causes every receiver to refuse the message, so the message is never shown and cannot be reported. A sender cannot send a message that is shown to recipients but that cannot be reported.
 
 **What a hostile receiver can do.** A receiver knows the opening key and the plaintext but cannot forge a tag for a different sender, because it does not hold the hub's franking key. A receiver cannot change the sender identity in a report: the tag binds the sender account and device that the hub saw submit the message.
 
 **What a hostile hub can do.** The hub sees the commitment in `authenticated_data` but not the opening key (which is encrypted). It cannot test guesses of a short plaintext without the opening key, because the commitment is a keyed hash under a fresh random key. It cannot link equal plaintexts across conversations, because each message uses a fresh opening key. It can forge a tag for any sender identity of its choice, since it holds the franking key. This is acceptable: the hub could already fabricate delivery records. The franking key signs nothing else.
 
-Mark for the external crypto review: the franking construction and whether BLAKE3 in keyed mode gives the properties a franking commitment needs (binding and hiding).
+Mark for the external crypto review: the franking construction. The binding property (one commitment opens to one plaintext, also when the sender picks the key) relies on keyed BLAKE3 resisting collisions and second preimages under keys the adversary chooses, which is more than its use as a MAC. This assumption must be examined by the external crypto review.
 
 ### 12.3 What the report discloses
 
@@ -742,8 +756,9 @@ These are the hub's limits. They are enforced per signed request, so the hub tie
 | Item | Limit |
 |---|---|
 | MLS application message ciphertext | 256 KiB |
-| MLS commit | 1 MiB (at most 50 Adds; 50 key packages of about 15 KB each occupy about 750 KB) |
+| MLS commit | 1 MiB (at most 32 Adds; 32 key packages of about 21 KB each occupy about 672 KB, section 7.5) |
 | MLS welcome | 256 KiB (the tree is served separately, section 8.6) |
+| Ratchet tree fetch | 2 MiB (holds a full tree at 100 leaves with certificates, section 8.6) |
 | Plaintext text message | 10000 bytes of UTF-8, 2000 grapheme clusters |
 | Attachment blob (encrypted) | 100 MiB |
 | Queue per device | 10000 messages, or 100 MiB of ciphertext, whichever is reached first |
@@ -752,7 +767,7 @@ These are the hub's limits. They are enforced per signed request, so the hub tie
 
 **Commit floods.** A member that sends many commits forces other members to process them. The hub's rate limit on commits (10 per minute per account per group) bounds this. A member that exceeds the limit has commits refused.
 
-**Forks.** The hub's one-commit-per-epoch rule (section 8.2) prevents forks: the second commit is refused. See section 8.8 for hub-initiated forks.
+**Forks.** The hub's one-commit-per-epoch rule (section 8.2) prevents forks: the second commit is refused. See section 8.8 for forks the hub causes.
 
 **Huge trees.** A hostile member that adds many devices (each with its own leaf) grows the tree. The hub enforces the group size limit of 100 leaves (section 7.5). The number of devices per account is bounded by the hub at 10 (section 13.4), so the theoretical maximum of 10 accounts of 10 devices each is 100 leaves.
 
@@ -771,7 +786,7 @@ Rejected alternative: unlimited devices. A hostile account could add hundreds of
 | Drop a message | The recipient never receives it. No detection by the protocol alone. The sender can ask the recipient out of band. |
 | Delay a message | The recipient sees a late timestamp. No detection from the timestamp alone, since clocks differ. |
 | Reorder messages | A sender's generation counter within an epoch shows reordering and gaps, except a dropped last message of the epoch. Across epochs, epoch numbers make reordering detectable. |
-| Hide a member's removal | The removed member stays in the tree. Other members see the member's leaf in the ratchet tree and can compare with what they expect. A member that issued a remove and does not see the epoch advance SHOULD re-issue it. |
+| Hide a member's removal | The removed member stays in the tree. The hub holds the directory key and can sign fresh answers that hide the revocation without end (section 5.5). A member that issued a remove and does not see the epoch advance SHOULD re-issue it. |
 | Add a device of its own | The added device's MLS key certificate must chain to a valid device key and account. Members verify this on every add (section 5.3). A hub that fabricates the chain is detected by any verifier that has pinned the account's root key (directory section 8.2). A first-time verifier that has not pinned the root key does not detect it (section 5.3). |
 
 ## 14. Versioning and extension
@@ -780,7 +795,7 @@ The plaintext format has its own version byte (section 9.1). Unknown message typ
 
 The MLS layer follows RFC 9420's own versioning and negotiation. The suite is fixed for all groups.
 
-A change of the suite requires a ReInit proposal (RFC 9420, section 12.1.5, "ReInit") to start a new group with the new suite. Decision 0002, answer 8, discusses this path. This version builds only the one suite.
+A change of the suite requires a ReInit proposal (RFC 9420, section 12.1.5) to start a new group with the new suite. Decision 0002, answer 8, discusses this path. This version builds only the one suite.
 
 | Change | How |
 |---|---|
@@ -795,7 +810,7 @@ A change of the suite requires a ReInit proposal (RFC 9420, section 12.1.5, "ReI
 |---|---|
 | `malformed` | The bytes break the format: truncated, trailing bytes, an invalid type or value |
 | `over_limit` | A length, count or size above its limit |
-| `unknown_version` | A plaintext version or a certificate version the implementation does not know |
+| `unknown_version` | A plaintext version or a certificate version the implementation does not know. For the plaintext, the receiver shows a fallback that a message arrived that this version cannot show |
 | `unknown_critical_extension` | A critical extension of unknown type |
 | `unsupported_algorithm` | An MLS key certificate whose MLS key is not ML-DSA-87, or a key package for a suite other than `0x0022` |
 | `wrong_structure_type` | An MLS key certificate envelope of another type |
@@ -809,7 +824,7 @@ A change of the suite requires a ReInit proposal (RFC 9420, section 12.1.5, "ReI
 | `future_epoch` | A message for an epoch the group has not reached |
 | `group_full` | A commit that would take the group past 100 leaves |
 | `not_a_member` | The sender is not a member of the group |
-| `queue_full` | The device's delivery queue has reached its limit |
+| `fell_behind` | The device's delivery queue was full; the hub dropped messages for it and the device must rejoin through section 7.7 |
 | `direct_chat_full` | An add commit that would bring a direct chat above two accounts |
 | `too_many_devices` | An 11th device tried to publish key packages |
 | `rate_limited` | The request exceeds a rate limit of section 13 |
@@ -862,7 +877,7 @@ These are undecided. Each lists the constraints this document puts on the answer
 
 12. **A message request and accept flow.** Section 7.2 refuses a message from a stranger outright when the target's setting refuses it. A flow in which the target can preview and accept or decline would be friendlier. Recommendation: add in a later version. It needs a new message type for the request and a hub-side queue for pending requests.
 
-13. **Fork detection.** Section 8.8 says this version has no check that proves a fork. `epoch_authenticator` (RFC 9420, section 8.7, "Exporters") compared out of band is one means. Recommendation: define a comparison step in a later version, once the delivery is stable.
+13. **Fork detection.** Section 8.8 says this version has no check that proves a fork. `epoch_authenticator` (RFC 9420, section 8.7, "Epoch authenticators") compared out of band is one means. Recommendation: define a comparison step in a later version, once the delivery is stable.
 
 ## 18. Changes this needs in other protocols
 
@@ -874,13 +889,13 @@ These are changes in other protocol documents that this document assumes but doe
 
 3. **Storage protocol, section 7.1.** Media type code 32 for `application/octet-stream` is not in the current table. The storage protocol must add it, or define a range for protocol extensions.
 
-4. **Storage protocol, section 10.4.** A lease's reference field is defined as a manifest id (the content id of a media manifest). A messaging attachment has no manifest. The storage protocol must allow a lease reference that is not a manifest id, or this protocol defines its own lease reference format for messaging attachments. The lease for a messaging attachment references the group id.
+4. **Storage protocol, section 10.4.** A lease's reference field is `bytes[33]` with an algorithm byte, defined as the manifest id (a content id) of the manifest the lease serves. A messaging attachment has no manifest. The storage protocol must allow a lease reference that is not a manifest id, or this protocol defines its own lease reference format. The lease for a messaging attachment references the group id.
 
-5. **Moderation protocol.** The moderation protocol (`docs/protocol/moderation.md`) reports one post or one comment. Reports of messages are a new kind of report it must support: the reporter sends the plaintext, the opening key, the hub's tag and the tagged fields instead of a post id or comment id. The moderator checks the tag and then the commitment (section 12.4). The moderation protocol must define what the reported person is told: the same statement of reasons as for a post, without revealing the reporter. If the document keeps context messages (several messages in one report), the moderation protocol must carry them.
+5. **Moderation protocol, section 5.** The moderation protocol (`docs/protocol/moderation.md`) reports one post or one comment, and `delist_media` in section 5 is tied to a post's manifest. Reports of messages are a new kind of report it must support: the reporter sends the plaintext, the opening key, the hub's tag and the tagged fields instead of a post id or comment id. The moderator checks the tag and then the commitment (section 12.4). Delisting of an encrypted attachment by content id requires that `delist_media` work without a manifest, which is a change to the moderation protocol. The moderation protocol must define what the reported person is told: the same statement of reasons as for a post, without revealing the reporter.
 
-6. **Storage protocol, section 16.** Delisting of an encrypted blob whose content id is not in a manifest. The current delisting mechanism works through manifests; a messaging attachment has no manifest. The storage protocol must support delisting by content id alone for bytes without a manifest.
+6. **Identity protocol, section 7.3.** The structure types and context strings table should include code 19 with its full definition, once the MLS key certificate is finalized.
 
-7. **Identity protocol, section 7.3.** The structure types and context strings table should include code 19 with its full definition, once the MLS key certificate is finalized.
+7. **`crates/ws-crypto`: keyed BLAKE3.** The franking commitment (section 12.2) uses BLAKE3 in keyed mode. `crates/ws-crypto` has no keyed BLAKE3 today. It must be added before the franking step (section 19, step 6).
 
 ## 19. The order of building
 
@@ -894,9 +909,9 @@ Each step is small enough for one change and states what it needs from the ones 
 
 4. **Persistent, encrypted MLS state on the device.** `openmls_sqlite_storage` or a custom `StorageProvider`, encrypted at rest (decision 0002, item 4). This is the first step of the app's messaging work. Needs: step 2.
 
-5. **Delivery and commit ordering.** Per-device queues in the hub, acknowledgement, the 30-day retention, the one-commit-per-epoch rule, `PublicMessage` for handshakes, `PrivateMessage` for application messages. Needs: step 3.
+5. **Delivery, commit ordering and the hub-served tree.** Per-device queues in the hub, acknowledgement, the 30-day retention, the one-commit-per-epoch rule, `PublicMessage` for handshakes, `PrivateMessage` for application messages, the hub-served ratchet tree and its per-epoch retention for welcomes. Needs: step 3.
 
-6. **A conversation of two.** Create a group, add one other account's devices, send and receive one application message. The plaintext format, the franking commitment and the hub's tag. No attachments, no groups larger than two. Needs: steps 4 and 5.
+6. **A conversation of two.** Create a group, add one other account's devices, send and receive one application message. The plaintext format, the franking commitment and the hub's tag. Add keyed BLAKE3 to `crates/ws-crypto` for the commitment. No attachments, no groups larger than two. Needs: steps 4 and 5.
 
 7. **The app's messaging core.** The conversation list, the message composer, the message view, sending and receiving text messages in the app through `ws-ffi`. Needs: step 6.
 
