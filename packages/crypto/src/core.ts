@@ -1369,11 +1369,14 @@ export class ExportRequest {
 /** The loaded client core. Get it from `loadCrypto()`. */
 export class WhitespaceCrypto {
   #module: Module;
+  /** @internal The module as the browser compiled it, for a worker of its own. */
+  readonly compiled: WebAssembly.Module;
 
   /** @internal */
-  constructor(given: symbol, module: Module) {
+  constructor(given: symbol, module: Module, compiled: WebAssembly.Module) {
     check(given);
     this.#module = module;
+    this.compiled = compiled;
   }
 
   /** Generates a root key from the platform's secure random source. */
@@ -1583,11 +1586,11 @@ export class WhitespaceCrypto {
 }
 
 /** @internal Makes the one `WhitespaceCrypto` of a loaded module. */
-export function wrapModule(module: Module): WhitespaceCrypto {
+export function wrapModule(module: Module, compiled: WebAssembly.Module): WhitespaceCrypto {
   const codes = module.errorCodes();
   const same =
     codes.length === errorCodes.length &&
     codes.every((code, i) => code === (errorCodes[i] satisfies ErrorCode | undefined));
   if (!same) throw new Error("the WebAssembly module does not match this package");
-  return new WhitespaceCrypto(token, module);
+  return new WhitespaceCrypto(token, module, compiled);
 }

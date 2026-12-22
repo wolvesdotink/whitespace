@@ -4502,6 +4502,7 @@ dependencies = [
  "wasm-bindgen",
  "ws-crypto",
  "ws-protocol",
+ "ws-video",
  "zeroize",
 ]
 

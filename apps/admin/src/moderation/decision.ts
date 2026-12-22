@@ -107,14 +107,22 @@ export function caseOutcomesFor(startedBy: string, kind: string | null = null): 
 
 /**
  * What an outcome does, where its name does not say it: for an appeal's
- * outcomes, and for the removal of a story, which takes nothing down once
- * the story ended.
+ * outcomes, for the removal of a story, which takes nothing down once the
+ * story ended, and for the removal of a profile, which leaves the account
+ * and hides nothing once the profile says other words.
  */
 export function outcomeHintOf(t: Format, outcome: Outcome, content: Shown): string | null {
   if (outcome === "appeal_upheld" || outcome === "appeal_rejected") {
     return t(`decide.outcome_${outcome}_hint`);
   }
-  if (outcome !== "removed" || content.kind !== "story") return null;
+  if (outcome !== "removed") return null;
+  if (content.kind === "profile") {
+    const { shown } = content;
+    const words = shown?.kind === "profile" ? shown : null;
+    const state = words?.changed != null ? "changed" : (words?.state ?? shown?.kind ?? "loading");
+    return t("decide.outcome_removed_profile_hint", { state });
+  }
+  if (content.kind !== "story") return null;
   const { shown } = content;
   const state = shown === null ? "loading" : "state" in shown ? shown.state : shown.kind;
   return t("decide.outcome_removed_story_hint", { state });
@@ -122,7 +130,7 @@ export function outcomeHintOf(t: Format, outcome: Outcome, content: Shown): stri
 
 /**
  * Whether the form offers to delist the media of `content`. Not for a
- * comment, which has none, nor for a story the page knows to hold no
+ * comment or a profile, which have none, nor for a story the page knows to hold no
  * picture, or to have ended or gone: the hub then delists nothing.
  */
 export function offersDelisting(content: Shown): boolean {
@@ -130,6 +138,7 @@ export function offersDelisting(content: Shown): boolean {
     case "post":
       return true;
     case "comment":
+    case "profile":
       return false;
     case "story": {
       const { shown } = content;
@@ -273,6 +282,7 @@ export function unseenImagesOf(content: Shown): number {
       return read?.kind === "verified" ? Math.max(postParts(read.post.blocks).images - seen, 0) : 0;
     }
     case "comment":
+    case "profile":
       return 0;
     case "story": {
       const { shown, seen } = content;
@@ -304,6 +314,10 @@ export function unseenOf(t: Format, content: Shown): string | null {
       if (content.shown === null) return null;
       if (content.shown.kind !== "story") return t("decide.unseen_post", { kind });
       break;
+    case "profile":
+      return content.shown === null || content.shown.kind === "profile"
+        ? null
+        : t("decide.unseen_post", { kind });
   }
   const images = unseenImagesOf(content);
   return images === 0 && parts === 0 ? null : t("decide.unseen_parts", { kind, images, parts });
