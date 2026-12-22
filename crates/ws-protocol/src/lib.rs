@@ -167,6 +167,7 @@ pub mod directory;
 mod download;
 mod envelope;
 mod error;
+mod franking;
 mod grant;
 pub mod http;
 pub mod identity;
@@ -193,6 +194,7 @@ pub use envelope::{
     StructureType, Verified,
 };
 pub use error::Error;
+pub use franking::TaggedFields;
 pub use grant::{GRANT_VERSION, SignedGrant, UploadGrant, UploadGrantFields, VerifiedGrant};
 pub use ids::{
     AccountId, CONTENT_ID_LEN, ContentId, GrantId, HASH_BLAKE3_256, KeyId, ProviderId, UnixTime,
