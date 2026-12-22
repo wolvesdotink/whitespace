@@ -5,7 +5,6 @@ import { expect, test } from "../fixtures";
 import {
   expectAccountPage,
   feedPost,
-  findByHandle,
   follow,
   isolated,
   newProfile,
@@ -38,14 +37,17 @@ test("following an account found on the Explore tab brings its posts into the fe
   await openFeed(page);
   await expect(page.getByRole("button", { name: text("feed.emptyAction") })).toBeVisible();
 
-  // Typing a handle sends nothing; opening the page sends the reads it shows.
+  // Typing sends nothing; searching then opening the result sends the reads it shows.
   const sent = recordHubRequests(page);
   await openTab(page, "tabs.explore");
-  await page.getByTestId("find-handle").fill(`@${author.profile.handle}`);
+  await page.getByTestId("search-field").fill(`@${author.profile.handle}`);
   await shoot(page, "explore with a handle");
   await walkScreen(page, "explore");
-  expect(sent, "typing a handle sent a request").toEqual([]);
-  await page.getByRole("button", { name: text("find.open") }).click();
+  expect(sent, "typing sent a request").toEqual([]);
+  await page.getByRole("button", { name: text("search.go") }).click();
+  await page.getByTestId("search-results").waitFor();
+  sent.length = 0;
+  await page.getByTestId("search-results").getByRole("link").first().click();
   await expectAccountPage(page, author.profile.handle);
   const pagePosts = page.getByTestId("account-timeline");
   await expect(
@@ -177,14 +179,16 @@ test("a page opened by its address shows the account, an unknown handle says so,
   await expect(page).toHaveURL(/\/profile$/);
   await expect(page.getByTestId("profile-header").getByText(`@${own.handle}`)).toBeVisible();
 
-  // Through the Explore tab, a handle that breaks the rules says so at the field.
-  await findByHandle(page, "no spaces allowed");
-  await expect(page.getByTestId("find-handle")).toHaveAttribute("aria-invalid", "true");
-  await shoot(page, "explore with an invalid handle");
-  // Enter in the field runs the same check, and opens nothing.
-  await page.getByTestId("find-handle").fill("a b/../x");
-  await expect(page.getByTestId("find-handle")).not.toHaveAttribute("aria-invalid", "true");
-  await page.getByTestId("find-handle").press("Enter");
-  await expect(page.getByTestId("find-handle")).toHaveAttribute("aria-invalid", "true");
+  // Through the Explore tab, a query that is too short says so at the field.
+  await openTab(page, "tabs.explore");
+  await page.getByTestId("search-field").fill("a");
+  await page.getByRole("button", { name: text("search.go") }).click();
+  await expect(page.getByTestId("search-field")).toHaveAttribute("aria-invalid", "true");
+  await shoot(page, "explore with a short query");
+  // Enter in the field runs the same check, and searches nothing.
+  await page.getByTestId("search-field").fill("b");
+  await expect(page.getByTestId("search-field")).not.toHaveAttribute("aria-invalid", "true");
+  await page.getByTestId("search-field").press("Enter");
+  await expect(page.getByTestId("search-field")).toHaveAttribute("aria-invalid", "true");
   await expect(page).toHaveURL(/\/explore$/);
 });

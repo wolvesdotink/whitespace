@@ -1,10 +1,10 @@
 import { AccountNeeded } from "../../components/AccountNeeded";
-import { FindByHandle } from "../../people/FindByHandle";
+import { SearchPeople } from "../../people/SearchPeople";
 import { useSession } from "../../session/SessionProvider";
 
-/** Explore. Until it exists, the one way to find someone: their handle. */
+/** Explore: search for people by name or handle. */
 export default function ExploreScreen() {
   const { state } = useSession();
-  if (state.status === "signed_in") return <FindByHandle />;
+  if (state.status === "signed_in") return <SearchPeople api={state.api} />;
   return <AccountNeeded icon="compass" />;
 }

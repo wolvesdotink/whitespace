@@ -61,6 +61,7 @@ import {
   problemOfDeletion,
   problemOfExport,
   problemOfThrown,
+  searchProblemOf,
 } from "./problems";
 import type { GoneReason, OnboardingStep } from "./progress";
 
@@ -181,6 +182,13 @@ export type WithheldComment =
   | { readonly kind: "text"; readonly text: string; readonly language: string | null }
   /** It did not open with this device's key: another device signed it, or it is not the one asked for. */
   | { readonly kind: "unverified" };
+
+/** A page of search results, as `GET /profiles/search` answers. */
+export type SearchPage = {
+  readonly profiles: readonly PublicProfile[];
+  readonly nextCursor: string | null;
+  readonly rule: string;
+};
 
 /** The two lists of the follow graph, which only their own account may read. */
 export type PeopleList = "followers" | "following";
@@ -402,6 +410,15 @@ export interface AccountApi {
   readPostsOf(account: string, cursor: string | null): Promise<Outcome<PostsPage>>;
   /** One page of the following feed, newest first. */
   readFeed(cursor: string | null): Promise<Outcome<PostsPage>>;
+  /**
+   * One page of profiles matching `query`, in the order `sort` names.
+   * Unsigned: the hub does not learn who searched.
+   */
+  searchProfiles(
+    query: string,
+    sort: string,
+    cursor: string | null,
+  ): Promise<Outcome<SearchPage>>;
   /** The profile with this handle, or `null` if the hub serves none. */
   readProfileByHandle(handle: string): Promise<Outcome<PublicProfile | null>>;
   /** The profile of this account, or `null` if the hub serves none. */
@@ -1842,6 +1859,20 @@ export class SessionController {
           stored,
           lookupOf,
         );
+      },
+      searchProfiles: async (query, sort, cursor) => {
+        const answer = await hub.get("/profiles/search", {
+          query: { q: query, sort, ...(cursor !== null && { cursor }) },
+        });
+        if (!answer.ok) return { ok: false, problem: searchProblemOf(answer.error) };
+        return {
+          ok: true,
+          value: {
+            profiles: answer.data.profiles,
+            nextCursor: answer.data.next_cursor ?? null,
+            rule: answer.data.rule,
+          },
+        };
       },
       readProfileByHandle: async (handle) => {
         const answer = await hub.get("/profiles/{handle}", { path: { handle } });
