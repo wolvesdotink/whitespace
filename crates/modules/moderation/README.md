@@ -63,7 +63,7 @@ The repository holds a guideline for comments, not for posts. Until the owner wr
 
 One decision per case. It withholds, lists the post's media for a delisting, stores the decision, closes the case, publishes its events and writes `case_decide` to the staff log, and `media_delist` after it for a delisting, in one transaction: all of it commits or none. An entry names who, the action and the case id, never the ground, the reasons or a content id. Of two moderators deciding at once, the second finds the first decision and gets 409 `case_closed`, changing nothing. The same moderator sending the same decision again gets 200 with the first. A closed case leaves the queue, and `GET /moderation/cases/{case_id}` shows its decision.
 
-From the decision's commit on, a withheld post answers as a deleted one on every route that serves posts to everyone and to every module that asks `PublishedPosts`, and a withheld comment does the same in the comments module, its post's author included. Each keeps its bytes, record and position with the case id, so that a reversal can bring it back. Its author or writer alone still reads it, with the case id, at `GET /posts/withheld/{post_id}` or `GET /comments/withheld/{comment_id}`, and their account export holds it. `no_action` withholds nothing.
+From the decision's commit on, a withheld post answers as a deleted one on every route that serves posts to everyone and to every module that asks `PublishedPosts`, and a withheld comment does the same in the comments module, its post's author included. Each keeps what it was, its bytes and record and a comment's position, with the case id, so that a reversal can bring it back. Its author or writer alone still reads it, with the case id, at `GET /posts/withheld/{post_id}` or `GET /comments/withheld/{comment_id}`, and their account export holds it. `no_action` withholds nothing.
 
 A removal of content that was gone before the decision stands as the decision of the case, made on what the moderator saw, and says `withheld: false`: nothing is withheld or listed, the author gets no event and no statement, and the staff log gets `case_decide` alone. The content of a deleted account that its module has not erased yet is still there, and the decision withholds it.
 
@@ -130,7 +130,7 @@ Every other decision is refused with 404 `decision_not_found`: an id that does n
 - A late delivery of `moderation.post_removed` cannot withhold the post again: the posts module's handler does nothing for a lifted case.
 - Comments and likes stayed with the post and are served again.
 - A post its author deleted while it was withheld is deleted now, with `posts.post_deleted`. A comment its writer deleted meanwhile is gone already. Content of a deleted account is not served. The reversal succeeds in each case.
-- A post or a comment that is back is published again, so a new report of it opens a new case.
+- A post or a comment that is back and published can be reported again, which opens a new case.
 
 **A reporter's complaint against no action** is reversed with a removal of the content: `removal` holds what a decision of a case holds for `removed`, under the same rules and checked by the same code, and a refusal names the member under `/removal`. The hub removes the content as a decision of a case does, through the same code, and writes `case_decide`, and `media_delist` for a delisting, before `complaint_decide`. The removal has a case of its own, `removal_case_id`; its statement of reasons and complaints are like any other's.
 
