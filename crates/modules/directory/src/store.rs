@@ -912,13 +912,13 @@ async fn standings_attempt(
             .collect();
         if !to_sign.is_empty() {
             hook!(cx.env, StandingsSigning);
-        }
-        let accounts = to_sign.iter().map(|id| recorded[id].0.account).collect();
-        let pins = root_key_chains(&mut tx, cx, accounts).await?;
-        for id in to_sign {
-            let (device, _) = &recorded[&id];
-            signed.push((id, sign_standing(device, &pins, now, cx.signer)?));
-            hook!(cx.env, StandingSigned);
+            let accounts = to_sign.iter().map(|id| recorded[id].0.account).collect();
+            let pins = root_key_chains(&mut tx, cx, accounts).await?;
+            for id in to_sign {
+                let (device, _) = &recorded[&id];
+                signed.push((id, sign_standing(device, &pins, now, cx.signer)?));
+                hook!(cx.env, StandingSigned);
+            }
         }
     }
 
