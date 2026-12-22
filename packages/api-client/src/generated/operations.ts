@@ -488,6 +488,23 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/open-reports": {
+    "post": {
+      "signed": false,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
+  "/moderation/open-reports/state": {
+    "post": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/moderation/reports": {
     "get": {
       "signed": true,
@@ -516,6 +533,26 @@ export const operationTable = {
       "signed": true,
       "success": {
         "200": "json"
+      }
+    }
+  },
+  "/notifications/push": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
       }
     }
   },

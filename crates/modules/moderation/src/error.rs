@@ -28,6 +28,7 @@ pub(crate) enum Code {
     NoPriorWarning,
     StoryNotFound,
     ProfileNotFound,
+    ReportNotFound,
 }
 
 impl Code {
@@ -52,6 +53,7 @@ impl Code {
             Self::NoPriorWarning => "no_prior_warning",
             Self::StoryNotFound => "story_not_found",
             Self::ProfileNotFound => "profile_not_found",
+            Self::ReportNotFound => "report_not_found",
         }
     }
 
@@ -71,6 +73,7 @@ impl Code {
             | Self::CommentNotFound
             | Self::StoryNotFound
             | Self::ProfileNotFound
+            | Self::ReportNotFound
             | Self::CaseNotFound
             | Self::DecisionNotFound
             | Self::ComplaintNotFound => StatusCode::NOT_FOUND,

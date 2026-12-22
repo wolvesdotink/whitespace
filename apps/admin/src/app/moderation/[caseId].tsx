@@ -133,6 +133,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
                     caseId={caseId}
                     content={content}
                     startedBy={read.started_by}
+                    hasAuthor={read.content.author != null}
                     onDecided={(decision) => {
                       // The hub's answer is the decision the case now holds:
                       // no second read, which the staff log would record.
@@ -191,6 +192,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
                             reversal={reversal}
                             who={who}
                             firstModerator={read.decision?.staff === step.me.staff}
+                            suspended={read.decision?.suspended_until != null}
                             onDecided={decide}
                             onFirst={() => {
                               setComplaintDone({ id, first: true });
@@ -296,6 +298,7 @@ function CaseBody({
               ground: word(t, "ground", report.ground),
             })}
           </Text>
+          {report.without_account && <Text>{t("case.without_account")}</Text>}
           <Quoted label={t("case.explanation")} text={report.explanation} />
           {report.contact != null && (
             <>

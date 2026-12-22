@@ -52,6 +52,18 @@ export const RULES = [
  */
 export const EXPLANATION_MAX = 2000;
 export const LAW_MAX = 200;
+export const SUSPENSION_MAX_DAYS = 184;
+/** The numbers of days the form offers to press. */
+export const SUSPENSION_DAYS = ["3", "7", "30", "90"] as const;
+
+const DAY = 86_400;
+/**
+ * How far an end stays inside the hub's 1 to 184 days, in seconds: the hub
+ * counts from its own clock when the decision arrives. It takes a request
+ * signed up to 5 minutes off that clock, and 10 more leave time to read the
+ * question.
+ */
+const SUSPENSION_MARGIN = 900;
 
 /** What the moderator has chosen and typed so far. */
 export interface Draft {
@@ -60,6 +72,9 @@ export interface Draft {
   readonly law: string;
   readonly rule: Rule | null;
   readonly delist: boolean;
+  /** Whether the author is suspended as well, for `days` as typed. */
+  readonly suspend: boolean;
+  readonly days: string;
   readonly explanation: string;
 }
 
@@ -69,11 +84,20 @@ export const EMPTY_DRAFT: Draft = {
   law: "",
   rule: null,
   delist: false,
+  suspend: false,
+  days: "",
   explanation: "",
 };
 
 /** A part of the form that a sentence can stand at. */
-export type Field = "outcome" | "ground" | "law" | "rule" | "delist_media" | "explanation";
+export type Field =
+  | "outcome"
+  | "ground"
+  | "law"
+  | "rule"
+  | "delist_media"
+  | "suspend_until"
+  | "explanation";
 
 /** The sentence at each field, for the form's own check and for the hub's pointer alike. */
 export const FIELD_ERRORS = {
@@ -82,6 +106,7 @@ export const FIELD_ERRORS = {
   law: "decide.error.law",
   rule: "decide.error.rule",
   delist_media: "decide.error.delist_media",
+  suspend_until: "decide.error.suspend_until",
   explanation: "decide.error.explanation",
 } as const satisfies Record<Field, AdminMessageId>;
 
@@ -109,23 +134,31 @@ export function caseOutcomesFor(startedBy: string, kind: string | null = null): 
  * What an outcome does, where its name does not say it: for an appeal's
  * outcomes, for the removal of a story, which takes nothing down once the
  * story ended, and for the removal of a profile, which leaves the account
- * and hides nothing once the profile says other words.
+ * and hides nothing once the profile says other words. Where such a removal
+ * leaves the author without a statement, `suspends`, whether the form offers
+ * the suspension now, adds that one brings a statement.
  */
-export function outcomeHintOf(t: Format, outcome: Outcome, content: Shown): string | null {
+export function outcomeHintOf(
+  t: Format,
+  outcome: Outcome,
+  content: Shown,
+  suspends: boolean,
+): string | null {
   if (outcome === "appeal_upheld" || outcome === "appeal_rejected") {
     return t(`decide.outcome_${outcome}_hint`);
   }
   if (outcome !== "removed") return null;
+  const suspend = suspends ? "yes" : "no";
   if (content.kind === "profile") {
     const { shown } = content;
     const words = shown?.kind === "profile" ? shown : null;
     const state = words?.changed != null ? "changed" : (words?.state ?? shown?.kind ?? "loading");
-    return t("decide.outcome_removed_profile_hint", { state });
+    return t("decide.outcome_removed_profile_hint", { state, suspend });
   }
   if (content.kind !== "story") return null;
   const { shown } = content;
   const state = shown === null ? "loading" : "state" in shown ? shown.state : shown.kind;
-  return t("decide.outcome_removed_story_hint", { state });
+  return t("decide.outcome_removed_story_hint", { state, suspend });
 }
 
 /**
@@ -150,15 +183,30 @@ export function offersDelisting(content: Shown): boolean {
 }
 
 /**
- * The body for `draft` on `content`, holding only the members its outcome
+ * When a suspension of `days`, as typed, ends if it is decided at `now`,
+ * both in seconds since the Unix epoch, or `null` for anything but a whole
+ * number of days from 1 to 184.
+ */
+export function suspensionEnd(days: string, now: number): number | null {
+  const count = /^[1-9]\d{0,2}$/.test(days.trim()) ? Number(days) : 0;
+  if (count < 1 || count > SUSPENSION_MAX_DAYS) return null;
+  const shortest = DAY + SUSPENSION_MARGIN;
+  const longest = SUSPENSION_MAX_DAYS * DAY - SUSPENSION_MARGIN;
+  return now + Math.min(Math.max(count * DAY, shortest), longest);
+}
+
+/**
+ * The body for `draft` on `content`, decided at `now`, holding only the members its outcome
  * and ground take, since the hub refuses a member that does not belong,
  * and `delist_media` only where the form offers it now: a box ticked
- * before a later read of the content counts for nothing. An appeal outcome
- * takes only an explanation. Or the fields that break a rule of section 4.
+ * before a later read of the content counts for nothing. `suspend_until` is
+ * there only for a suspension chosen. An appeal outcome takes only an
+ * explanation. Or the fields that break a rule of section 4.
  */
 export function bodyOf(
   draft: Draft,
   content: Shown,
+  now: number,
 ):
   | { readonly ok: true; readonly body: NewDecision }
   | { readonly ok: false; readonly fields: Field[] } {
@@ -169,12 +217,16 @@ export function bodyOf(
   const lawOk = fits(law, LAW_MAX) && !CONTROL.test(law) && !SEPARATOR.test(law);
   if (outcome === "removed" && ground === "illegal" && !lawOk) fields.push("law");
   if (outcome === "removed" && ground === "guideline" && rule === null) fields.push("rule");
+  const until = draft.suspend ? suspensionEnd(draft.days, now) : null;
+  if (outcome === "removed" && ground === "illegal" && draft.suspend && until === null)
+    fields.push("suspend_until");
   if (!explanationFits(explanation)) fields.push("explanation");
   if (fields.length > 0 || outcome === null) return { ok: false, fields };
   if (outcome !== "removed") return { ok: true, body: { outcome, explanation } };
   if (ground === "illegal") {
     const delist = offersDelisting(content) ? { delist_media: draft.delist } : {};
-    return { ok: true, body: { outcome, ground, law, ...delist, explanation } };
+    const suspend = until === null ? {} : { suspend_until: until };
+    return { ok: true, body: { outcome, ground, law, ...delist, ...suspend, explanation } };
   }
   return { ok: true, body: { outcome, ground, rule, explanation } };
 }
@@ -182,8 +234,8 @@ export function bodyOf(
 /**
  * The members of a removal for `draft` on `content`, whatever
  * outcome it holds, as a reversal of a reporter's complaint sends them
- * (section 8.4), checked by the rules of a case's removal; or the fields
- * that break one.
+ * (section 8.4), which takes no suspension, checked by the rules of a
+ * case's removal; or the fields that break one.
  */
 export function removalOf(
   draft: Draft,
@@ -191,7 +243,7 @@ export function removalOf(
 ):
   | { readonly ok: true; readonly removal: NewRemoval }
   | { readonly ok: false; readonly fields: Field[] } {
-  const checked = bodyOf({ ...draft, outcome: "removed" }, content);
+  const checked = bodyOf({ ...draft, outcome: "removed", suspend: false }, content, 0);
   if (!checked.ok) return checked;
   const { outcome: _removed, ...removal } = checked.body;
   return { ok: true, removal };
@@ -200,8 +252,12 @@ export function removalOf(
 /** Formats an admin message, as `useText` does. */
 export type Format = (id: AdminMessageId, values?: Record<string, string | number>) => string;
 
-/** What the question before the decision on content of `kind` says: the decision in words, then that it is final. */
-export function questionOf(t: Format, body: NewDecision, kind: Kind): string {
+/**
+ * What the question before the decision on content of `kind` says: the
+ * decision in words, with the `days` typed and the end of a suspension it
+ * makes, then that it is final.
+ */
+export function questionOf(t: Format, body: NewDecision, kind: Kind, days: string): string {
   const decision =
     body.outcome !== "removed"
       ? t(`decide.question_${body.outcome}`, { kind })
@@ -210,7 +266,11 @@ export function questionOf(t: Format, body: NewDecision, kind: Kind): string {
         : t(body.delist_media === true ? "decide.question_delist" : "decide.question_illegal", {
             kind,
           });
-  return `${decision} ${t("decide.question_once")}`;
+  const suspension =
+    body.suspend_until == null
+      ? ""
+      : ` ${t("decide.question_suspend", { kind, days: Number(days), until: body.suspend_until * 1000 })}`;
+  return `${decision}${suspension} ${t("decide.question_once")}`;
 }
 
 /** What the hub's answer means for a form that sends once, whose fields are `F`. */
@@ -254,6 +314,7 @@ const POINTERS = new Map<string | null, Field>([
   ["/law", "law"],
   ["/rule", "rule"],
   ["/delist_media", "delist_media"],
+  ["/suspend_until", "suspend_until"],
 ]);
 
 /** The field a refusal's pointer names, below `prefix`, or `null` for a pointer the form has no field for. */
@@ -268,6 +329,10 @@ export function sentOf(error: ApiError): Sent<Field> {
     if (problem.is("case_closed")) return { kind: "first" };
     if (problem.is("cannot_publish"))
       return { kind: "refused", refusal: "decide.cannot_publish", certain: true };
+    // The hub gives a decision that stands back before it looks for the
+    // warning, so this says that none does, on a retry too.
+    if (problem.is("no_prior_warning"))
+      return { kind: "refused", refusal: "decide.no_prior_warning", certain: true };
     if (!problem.is("invalid_decision")) return null;
     const field = fieldAt(problem.read().pointer);
     return field === null ? null : { kind: "field", field };

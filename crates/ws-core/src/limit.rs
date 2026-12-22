@@ -116,6 +116,8 @@ classes! {
     ProfileWrite = "profile_write",
     /// Signed reads of the caller's own records.
     AccountRead = "account_read",
+    /// Registering where the hub wakes the caller's device.
+    PushTarget = "push_target",
     /// Following, unfollowing and removing followers.
     Follow = "follow",
     /// Blocking an account and taking the block back.
@@ -149,6 +151,9 @@ classes! {
     Staff = "staff",
     /// Reporting content to moderation.
     Report = "report",
+    /// Reporting content to moderation without an account, so only the
+    /// client budget applies.
+    OpenReport = "open_report",
     /// Profile search, more costly than a single lookup.
     ProfileSearch = "profile_search",
     /// Creating and writing organisations.
@@ -204,6 +209,7 @@ impl LimitClass {
             | LimitClass::AccountExport
             | LimitClass::ProfileWrite
             | LimitClass::AccountRead
+            | LimitClass::PushTarget
             | LimitClass::Follow
             | LimitClass::Block
             | LimitClass::Like
@@ -237,6 +243,7 @@ impl LimitClass {
             | LimitClass::CostRead
             | LimitClass::LegalRead
             | LimitClass::Staff
+            | LimitClass::OpenReport
             | LimitClass::ProfileSearch
             | LimitClass::PaymentWebhook => false,
         }
@@ -277,6 +284,7 @@ impl LimitClass {
             // protection from others, the conversations it is in, and from
             // `Health` on what no account signs.
             LimitClass::DeviceKeys
+            | LimitClass::PushTarget
             | LimitClass::AccountExport
             | LimitClass::AccountRead
             | LimitClass::Feed
@@ -294,6 +302,7 @@ impl LimitClass {
             | LimitClass::AccountDeletion
             | LimitClass::HandleLookup
             | LimitClass::PostRead
+            | LimitClass::OpenReport
             | LimitClass::KeyDirectory
             | LimitClass::CostRead
             | LimitClass::LegalRead
