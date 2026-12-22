@@ -5,6 +5,7 @@
 //! A module's `tests/common/mod.rs` includes this file by its path.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -210,20 +211,26 @@ pub struct TestBlockCheck;
 impl TestBlockCheck {
     pub async fn install(pool: &PgPool) {
         for sql in [
-            "CREATE SCHEMA test_social",
-            "CREATE TABLE test_social.blocks (blocker bytea, blocked bytea)",
+            "CREATE SCHEMA IF NOT EXISTS test_social",
+            "CREATE TABLE IF NOT EXISTS test_social.blocks (blocker bytea, blocked bytea)",
         ] {
             sqlx::query(sql).execute(pool).await.unwrap();
         }
     }
 
-    pub async fn block(pool: &PgPool, blocker: AccountId, blocked: AccountId) {
+    pub async fn block(pool: impl sqlx::PgExecutor<'_>, blocker: AccountId, blocked: AccountId) {
         sqlx::query("INSERT INTO test_social.blocks (blocker, blocked) VALUES ($1, $2)")
             .bind(&blocker.as_bytes()[..])
             .bind(&blocked.as_bytes()[..])
             .execute(pool)
             .await
             .unwrap();
+    }
+
+    /// Lifts every block.
+    pub async fn unblock(pool: impl sqlx::PgExecutor<'_>) {
+        let lifted = sqlx::query("DELETE FROM test_social.blocks");
+        lifted.execute(pool).await.unwrap();
     }
 }
 
@@ -249,6 +256,49 @@ impl BlockCheck for TestBlockCheck {
             .await?;
             Ok(rows.into_iter().map(AccountId::from_bytes).collect())
         })
+    }
+
+    /// Waits for a [`TestBlockCheck::block`] in progress.
+    fn lock_blocked_between<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        a: &'a AccountId,
+        b: &'a AccountId,
+    ) -> LookupFuture<'a, [bool; 2]> {
+        Box::pin(async move {
+            sqlx::query("LOCK TABLE test_social.blocks IN SHARE MODE")
+                .execute(&mut *conn)
+                .await?;
+            let (a_blocks, b_blocks) = sqlx::query_as(
+                "SELECT EXISTS (SELECT 1 FROM test_social.blocks WHERE (blocker, blocked) = ($1, $2)),
+                        EXISTS (SELECT 1 FROM test_social.blocks WHERE (blocker, blocked) = ($2, $1))",
+            )
+            .bind(&a.as_bytes()[..])
+            .bind(&b.as_bytes()[..])
+            .fetch_one(conn)
+            .await?;
+            Ok([a_blocks, b_blocks])
+        })
+    }
+}
+
+/// Waits until `n` backends of this test's database wait for a lock.
+pub async fn lock_waiters(pool: &PgPool, n: i64) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(DISTINCT l.pid) FROM pg_locks l
+             JOIN pg_stat_activity a ON a.pid = l.pid
+             WHERE a.datname = current_database() AND NOT l.granted",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        if waiting >= n {
+            return;
+        }
+        assert!(Instant::now() < deadline, "only {waiting} of {n} waited");
+        tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
 

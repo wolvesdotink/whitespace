@@ -3,10 +3,10 @@
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
-    AccountStanding, AccountSuspended, AccountSuspension, CommentRemoved, MediaDelisting,
-    PostRemoved, ProfileRemoved, PublishedComments, PublishedPosts, PublishedProfiles,
-    PublishedStories, ReportDecided, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
-    StaffResource, Standing, StoryRemoved,
+    AccountStanding, AccountSuspended, AccountSuspension, BlockCheck, CommentRemoved,
+    MediaDelisting, PostRemoved, ProfileRemoved, PublishedComments, PublishedPosts,
+    PublishedProfiles, PublishedStories, ReportDecided, StaffAction, StaffCaller, StaffId,
+    StaffLog, StaffLogEntry, StaffResource, Standing, StoryRemoved,
 };
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
@@ -182,6 +182,7 @@ pub(crate) struct Restrictions<'a> {
     pub(crate) profiles: &'a dyn PublishedProfiles,
     pub(crate) delisting: &'a dyn MediaDelisting,
     pub(crate) standing: &'a dyn AccountStanding,
+    pub(crate) blocks: &'a dyn BlockCheck,
     pub(crate) suspension: &'a dyn AccountSuspension,
     pub(crate) directory: &'a dyn ws_core::KeyDirectory,
 }
@@ -404,8 +405,9 @@ async fn lock_case(
 }
 
 /// Publishes the comment of an upheld appeal, or refuses with
-/// `cannot_publish` when the comment, its post or an account is gone, or
-/// comments are closed for the post.
+/// `cannot_publish` when the comment, its post or an account is gone, a
+/// block stands between its writer and the post's author, or comments are
+/// closed for the post. The answer does not name a block.
 async fn publish_appealed(
     conn: &mut PgConnection,
     with: &Restrictions<'_>,
@@ -415,18 +417,25 @@ async fn publish_appealed(
 ) -> Result<(), Failure> {
     let post_author = with.posts.lock_post(conn, post_id).await?;
     let held = match (writer, post_author) {
-        (Some(writer), Some(post_author)) => !with
-            .standing
-            .lock_standing(conn, &[writer, post_author])
-            .await?
-            .contains(&Standing::Deleted),
+        (Some(writer), Some(post_author)) => {
+            !with
+                .standing
+                .lock_standing(conn, &[writer, post_author])
+                .await?
+                .contains(&Standing::Deleted)
+                && !with
+                    .blocks
+                    .lock_blocked_between(conn, &writer, &post_author)
+                    .await?
+                    .contains(&true)
+        }
         (None, _) | (_, None) => false,
     };
     if !held {
         return Err(Failure::refuse(
             Code::CannotPublish,
-            "The post or an account is gone: the comment can no longer \
-             be published. Reject the appeal instead.",
+            "The post or an account is gone, or the writer can no longer comment \
+             there: the comment cannot be published. Reject the appeal instead.",
         ));
     }
     let published = with
