@@ -17,10 +17,11 @@ test("a stranger reads the terms, then signs up past the words about age and ter
   await openApp(page, "/legal-texts/terms");
   await expect(page.getByRole("heading", { name: "How moderation works", level: 2 })).toBeVisible();
   await expect(page).toHaveTitle(text("legal.terms"));
-  await expect(page.getByRole("link", { name: "write to us" })).toHaveAttribute(
-    "href",
-    "mailto:help@example.org",
-  );
+  const write = page.getByRole("link", { name: "write to us" });
+  await expect(write).toHaveAttribute("href", "mailto:help@example.org");
+  await write.click();
+  // No empty tab is left beside the mail program.
+  expect(page.context().pages()).toHaveLength(1);
   expect(sent).toEqual([{ method: "GET", path: "/legal/terms/en", signed: false }]);
   await expectNoHorizontalOverflow(page, "terms");
   await shoot(page, "terms");

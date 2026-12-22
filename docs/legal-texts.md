@@ -30,7 +30,7 @@ in it stays, so a postal address keeps its lines.
 - An item with [a link](https://example.org/page)
 ```
 
-- A link goes to an `https://`, `mailto:` or `tel:` address without spaces. A `)` in it is written `%29`.
+- A link goes to an `https://`, `mailto:` or `tel:` address in ASCII, without spaces, backslashes or a user name before the host. A `)` in it is written `%29`.
 - Everything else, HTML included, shows as it is written.
 - The app puts the document's name above the text, so a file needs no heading with it.
 - The hub reads the folder once, at start. A changed text needs a restart, and readers can see the old one for five more minutes.
@@ -55,8 +55,8 @@ The app shows the texts at `/legal-texts/legal-notice`, `/legal-texts/privacy`, 
   - The account id with the time of its deletion, and the ids of its device keys, stay for good.
   - A handle stays reserved for 30 days after a deletion.
   - Encrypted messages wait for a device for at most 30 days. The hub cannot read them, but it knows which accounts are in a group.
-  - A story ends after 24 hours. One that somebody reported stays while its case is open and for 184 days after the decision.
-  - Reports, complaints and decisions stay without a limit today, with the name and email address in a report of illegal content. So does the record about an account at the payment provider. The operator has to decide a limit.
+  - A story ends after 24 hours. One that somebody reported stays while its case is open, for 184 days after the decision, and while a complaint is open.
+  - Reports, complaints and decisions stay without a limit today, with the name and email address in a report of illegal content. So do the record about an account at the payment provider and the records of payments. The operator has to decide a limit.
 - **Network addresses.** The hub counts requests per address in memory and writes no address to its logs. What a proxy in front of it logs is the operator's to state.
 - **The comment review.** The text and the language of every comment go to a model, without the writer's name. The statement says who runs the model's server. This platform's promise is that the operator does, on their own servers: check that `WS_REVIEWER_URL` points there.
 - **Who else gets data:** the hosting company, the payment provider where payments are on, and the storage nodes people connect.

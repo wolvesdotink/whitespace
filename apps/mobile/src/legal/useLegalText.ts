@@ -1,7 +1,7 @@
 import { type components, createApiClient } from "@whitespace/api-client";
 import { useCallback, useEffect, useState } from "react";
 import { useIntl } from "react-intl";
-import { type Problem, problemOf } from "../session/problems";
+import { type Problem, problemOf, problemOfThrown } from "../session/problems";
 import { publicHubUrl } from "../session/publicHub";
 import { timedFetch } from "../session/transport";
 import type { LegalDocument } from "./routes";
@@ -42,9 +42,11 @@ export function useLegalText(document: LegalDocument): { state: LegalState; retr
   useEffect(() => {
     let live = true;
     setState(LOADING);
-    void read(document, language).then((next) => {
-      if (live) setState(next);
-    });
+    void read(document, language)
+      .catch((error: unknown): LegalState => ({ kind: "error", problem: problemOfThrown(error) }))
+      .then((next) => {
+        if (live) setState(next);
+      });
     return () => {
       live = false;
     };
