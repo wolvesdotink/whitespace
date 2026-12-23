@@ -166,6 +166,11 @@ impl Module for Payments {
                 "projects",
                 include_str!("../migrations/0016_projects.sql"),
             ),
+            Migration::new(
+                17,
+                "project_holds",
+                include_str!("../migrations/0017_project_holds.sql"),
+            ),
         ]
     }
 

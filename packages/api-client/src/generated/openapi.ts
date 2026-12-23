@@ -7984,7 +7984,10 @@ export interface components {
         };
         /** @description A payment as staff see it. It names neither of the two people. */
         PaymentCaseView: {
-            /** @description What staff did, the oldest first. */
+            /**
+             * @description What staff did, the oldest first: about this payment, and when they held
+             *     back or let go the money of the same recipient by another one.
+             */
             actions: components["schemas"]["PaymentActionTaken"][];
             /**
              * Format: int64
@@ -8010,7 +8013,10 @@ export interface components {
              */
             refund_owed: number;
             supporter?: components["schemas"]["SupportState"] | null;
-            /** @description Whether staff hold back the transfers to the recipient. */
+            /**
+             * @description Whether staff hold back the transfers to the recipient, or all those of
+             *     the project.
+             */
             suspended: boolean;
             transfer?: components["schemas"]["TransferState"] | null;
         };
@@ -9159,6 +9165,11 @@ export interface components {
              *     share that is not accepted, and the cents that rounding leaves.
              */
             fund: number;
+            /**
+             * @description Whether staff hold back the project's money. Then nobody gets any of it,
+             *     and nobody can support the project.
+             */
+            held: boolean;
             /** @description Whether supporters do not see it. */
             hidden: boolean;
             /**

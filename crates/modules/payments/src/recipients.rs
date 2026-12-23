@@ -3,6 +3,7 @@
 //! its money to the owners, so no other member reads or starts anything here.
 
 use sqlx::{PgConnection, Postgres, Transaction};
+use uuid::Uuid;
 use ws_core::{
     ActingRole, AppState, Delivery, Event, FormerOwnerLogin, OwnerLeft, PageStanding,
     SignedRequest, Subscription, acting_account, begin_write, lock_caller, publish,
@@ -93,7 +94,7 @@ pub(crate) async fn owners_if_open(
 }
 
 /// Whether `recipient` takes new money from `giver`, and if so whether they can
-/// be given it now: the provider pays them, staff hold nothing of theirs back,
+/// be given it now: the provider pays them, staff hold back nothing of theirs,
 /// and no block is in between.
 ///
 /// Of a project its owner has to be able to, who gets the fund and with it
@@ -128,9 +129,15 @@ pub(crate) async fn takes(
         }
         Recipient::Platform => return Ok((false, false)),
     };
+    let project = match recipient {
+        Recipient::Project(project) => Some(Uuid::from_bytes(project)),
+        Recipient::Account(_) | Recipient::Platform => None,
+    };
     let able = "SELECT EXISTS (SELECT FROM payments.payees \
-                    WHERE account = $1 AND state = 'enabled' AND NOT suspended)";
+                    WHERE account = $1 AND state = 'enabled' AND NOT suspended) \
+                AND NOT EXISTS (SELECT FROM payments.held_projects WHERE project = $2)";
     let able = sqlx::query_scalar(able).bind(&payee.as_bytes()[..]);
+    let able = able.bind(project);
     let mut able: bool = able.fetch_one(&mut *conn).await?;
     let missing = Failure::Internal("the app has no block check");
     let blocks = state.block_check().ok_or(missing)?;

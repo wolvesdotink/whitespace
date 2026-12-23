@@ -94,7 +94,8 @@ pub(crate) enum Act {
     SendTransfer,
     /// Ask 90 days more for a transfer the provider refused to take back.
     ReverseTransfer,
-    /// Hold back every transfer to the recipient, also of other payments.
+    /// Hold back every transfer to the recipient, also of other payments. For a
+    /// project that is each member's part and the fund.
     SuspendTransfers,
     ResumeTransfers,
     /// Note that the reasons are dealt with.

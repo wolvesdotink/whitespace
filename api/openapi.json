@@ -28932,7 +28932,7 @@
             "items": {
               "$ref": "#/components/schemas/PaymentActionTaken"
             },
-            "description": "What staff did, the oldest first."
+            "description": "What staff did, the oldest first: about this payment, and when they held\nback or let go the money of the same recipient by another one."
           },
           "amount": {
             "type": "integer",
@@ -28983,7 +28983,7 @@
           },
           "suspended": {
             "type": "boolean",
-            "description": "Whether staff hold back the transfers to the recipient."
+            "description": "Whether staff hold back the transfers to the recipient, or all those of\nthe project."
           },
           "transfer": {
             "oneOf": [
@@ -31069,13 +31069,18 @@
           "fund",
           "of",
           "shares",
-          "hidden"
+          "hidden",
+          "held"
         ],
         "properties": {
           "fund": {
             "type": "integer",
             "format": "int64",
             "description": "The declared share of the project's fund. The fund also gets every\nshare that is not accepted, and the cents that rounding leaves."
+          },
+          "held": {
+            "type": "boolean",
+            "description": "Whether staff hold back the project's money. Then nobody gets any of it,\nand nobody can support the project."
           },
           "hidden": {
             "type": "boolean",

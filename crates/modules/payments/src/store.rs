@@ -524,7 +524,8 @@ pub(crate) async fn book(conn: &mut PgConnection, id: Uuid) -> Result<Book, sqlx
              'claims', (SELECT coalesce(jsonb_object_agg(c.id, c.stage), '{}') \
                  FROM payments.claims c WHERE c.payment_id = p.id), \
              'intents', (SELECT coalesce(jsonb_agg(to_jsonb(i) || jsonb_build_object( \
-                     'left', r.deleted_at, 'suspended', coalesce(r.suspended, false), \
+                     'left', r.deleted_at, 'suspended', h.project IS NOT NULL \
+                         OR coalesce(r.suspended, false), \
                      'enabled', CASE WHEN r.payee IS NOT NULL \
                          THEN r.state IS NOT DISTINCT FROM 'enabled' END) \
                      ORDER BY i.id), '[]') \
@@ -534,8 +535,10 @@ pub(crate) async fn book(conn: &mut PgConnection, id: Uuid) -> Result<Book, sqlx
                  JOIN payments.payees y ON y.payee = s.giver WHERE s.payment = p.id), \
              'stopped_at', (SELECT m.ended_at FROM payments.support s \
                  JOIN payments.monthly m ON m.id = s.monthly WHERE s.payment = p.id), \
-             'payee_left', y.deleted_at, 'suspended', y.suspended) \
-         FROM payments.payments p LEFT JOIN payments.payees y USING (payee) WHERE p.id = $1",
+             'payee_left', y.deleted_at, 'suspended', CASE WHEN p.project IS NULL \
+                 THEN y.suspended ELSE h.project IS NOT NULL END) \
+         FROM payments.payments p LEFT JOIN payments.payees y USING (payee) \
+         LEFT JOIN payments.held_projects h ON h.project = p.project WHERE p.id = $1",
     )
     .bind(id)
     .fetch_one(conn)
