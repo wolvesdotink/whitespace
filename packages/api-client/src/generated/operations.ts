@@ -892,6 +892,14 @@ export const operationTable = {
       }
     }
   },
+  "/organisations/of/{account}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/organisations/search": {
     "get": {
       "signed": false,
@@ -987,6 +995,22 @@ export const operationTable = {
       "signed": true,
       "success": {
         "204": "none"
+      }
+    }
+  },
+  "/organisations/{id}/membership": {
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/organisations/{id}/shown-members": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
       }
     }
   },

@@ -90,6 +90,10 @@ pub struct OrganisationView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub role: Option<String>,
+    /// Whether the caller hides their membership. Only for a member.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub hidden: Option<bool>,
 }
 
 /// The body of `PUT /organisations/{id}/website`.
@@ -132,6 +136,8 @@ pub struct OrganisationEntry {
     /// now. Absent while it has another owner, or the caller is not one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_account_deletion: Option<OnAccountDeletion>,
+    /// Whether the caller hides their membership.
+    pub hidden: bool,
 }
 
 /// What becomes of an organisation when the account of its last owner is
@@ -207,6 +213,32 @@ pub struct MemberEntry {
     pub role: String,
     /// Seconds since the Unix epoch when the person joined.
     pub joined_at: i64,
+    /// Whether the person hides their membership: then only they, the owners
+    /// and the admins read this entry.
+    pub hidden: bool,
+}
+
+/// The body of `PUT /organisations/{id}/membership`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct MembershipInput {
+    /// Whether the caller hides their membership.
+    pub hidden: bool,
+}
+
+/// One member that a public page shows.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ShownMember {
+    /// The account, 32 lowercase hex digits.
+    pub account: String,
+}
+
+/// One page of the members that a public page shows.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ShownMemberPage {
+    /// The members of this page, by account id.
+    pub members: Vec<ShownMember>,
+    /// The cursor of the next page, or null on the last page.
+    pub next_cursor: Option<String>,
 }
 
 /// One page of an organisation's members.
@@ -266,10 +298,11 @@ pub struct FoundOrganisation {
     pub website: String,
 }
 
-/// The response of `GET /organisations/search`.
+/// The response of `GET /organisations/search` and `GET /organisations/of/{account}`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct FoundPage {
-    /// The matches, the newest verification first.
+    /// The matches of a search, the newest verification first, or the
+    /// organisations of a person, by id.
     pub organisations: Vec<FoundOrganisation>,
     /// The cursor of the next page, or null on the last page.
     pub next_cursor: Option<String>,

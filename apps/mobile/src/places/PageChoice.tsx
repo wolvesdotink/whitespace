@@ -26,7 +26,7 @@ const OFFERED: Record<PageKind, boolean> = {
 
 /** Who sees the post there, and who can take it off. */
 function meaning(
-  { name, readers, publicAt, takesPosts }: PlacePage,
+  { name, readers, publicAt, takesPosts, hidesMembership }: PlacePage,
   hidden: boolean,
   intl: IntlShape,
 ): string {
@@ -35,6 +35,7 @@ function meaning(
   const ids: readonly MessageId[] = [
     hidden && readers === "everyone" ? "places.hidden" : `places.${readers}`,
     ...(date ? ["places.until" as const] : []),
+    ...(hidesMembership ? ["places.hiddenMember" as const] : []),
     ...(takesPosts ? [] : ["places.stays" as const]),
   ];
   return ids.map((id) => intl.formatMessage({ id }, { name: isolate(name), date })).join(" ");

@@ -1,5 +1,5 @@
-//! Who belongs to an organisation: the list, role changes, removal and
-//! leaving.
+//! Who belongs to an organisation: the lists, whether a member shows it, role
+//! changes, removal and leaving.
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
@@ -10,19 +10,28 @@ use ws_core::{
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
+use crate::search::Match;
 use crate::store::{
     EXPORT_PAGE, ROLE_ADMIN, ROLE_OWNER, id, lock_for_member, membership, not_a_member,
-    require_member, tell_owner_left,
+    require_member, require_public, tell_owner_left, with_open_owner,
 };
 use crate::voice::acting_role;
 
 /// The cursor prefix of an organisation's members.
 pub(crate) const CURSOR: char = 'm';
 
-/// One member: the account, the role and when it joined.
-pub(crate) type Member = ([u8; 16], i16, OffsetDateTime);
+/// The cursor prefix of the members a public page shows.
+pub(crate) const CURSOR_SHOWN: char = 'p';
 
-/// The members of an organisation, newest first, for every member.
+/// The cursor prefix of the organisations a person shows.
+pub(crate) const CURSOR_OF: char = 'a';
+
+/// One member: the account, the role, when it joined and whether it hides
+/// that.
+pub(crate) type Member = ([u8; 16], i16, OffsetDateTime, bool);
+
+/// The members of an organisation, newest first, for every member. One below
+/// admin is shown none who hide it, apart from themselves.
 pub(crate) async fn list(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -32,10 +41,10 @@ pub(crate) async fn list(
     limit: usize,
 ) -> Result<Page<Member>, Failure> {
     let mut tx = begin_read_as::<Code>(pool, standing, caller).await?;
-    require_member(&mut tx, org, caller).await?;
+    let role = require_member(&mut tx, org, caller).await?;
     let rows: Vec<Member> = sqlx::query_as(
-        "SELECT account, role, joined_at FROM organisations.members
-         WHERE organisation = $1
+        "SELECT account, role, joined_at, hidden FROM organisations.members
+         WHERE organisation = $1 AND (NOT hidden OR $5 OR account = $6)
            AND (joined_at, account) < (coalesce($2, 'infinity'), coalesce($3, ''::bytea))
          ORDER BY joined_at DESC, account DESC
          LIMIT $4",
@@ -44,9 +53,11 @@ pub(crate) async fn list(
     .bind(after.map(|(at, _)| at))
     .bind(after.map(|(_, key)| key))
     .bind(ws_core::one_more(limit))
+    .bind(role >= ROLE_ADMIN)
+    .bind(id(caller))
     .fetch_all(&mut *tx)
     .await?;
-    Ok(Page::new(rows, limit, CURSOR, |&(account, _, at)| {
+    Ok(Page::new(rows, limit, CURSOR, |&(account, _, at, _)| {
         (at, account)
     }))
 }
@@ -59,7 +70,7 @@ pub(crate) async fn export_page(
     after: Option<[u8; 16]>,
 ) -> Result<Vec<Member>, Failure> {
     Ok(sqlx::query_as(
-        "SELECT account, role, joined_at FROM organisations.members
+        "SELECT account, role, joined_at, hidden FROM organisations.members
          WHERE organisation = $1 AND account > $2 ORDER BY account LIMIT $3",
     )
     .bind(&org[..])
@@ -67,6 +78,116 @@ pub(crate) async fn export_page(
     .bind(EXPORT_PAGE)
     .fetch_all(conn)
     .await?)
+}
+
+/// The position of a row in the lists that everyone reads, which stand in the
+/// order of ids. Their cursors name a row that the reader got and no time: when
+/// somebody joined is for the members.
+fn by_id(id: [u8; 16]) -> Position {
+    (OffsetDateTime::UNIX_EPOCH, id)
+}
+
+/// The members a public page shows to everyone, by account id: those who do
+/// not hide it and whose account the hub neither deleted nor closed.
+pub(crate) async fn shown(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    org: &[u8; 16],
+    after: Option<Position>,
+    limit: usize,
+) -> Result<Page<[u8; 16]>, Failure> {
+    let mut tx = begin_read_as::<Code>(pool, standing, caller).await?;
+    require_public(&mut tx, standing, org).await?;
+    let mut last = after.map(|(_, key)| key);
+    let mut shown = Vec::new();
+    loop {
+        let rows: Vec<[u8; 16]> = sqlx::query_scalar(
+            "SELECT account FROM organisations.members
+             WHERE organisation = $1 AND NOT hidden AND account > coalesce($2, ''::bytea)
+             ORDER BY account
+             LIMIT $3",
+        )
+        .bind(&org[..])
+        .bind(last)
+        .bind(ws_core::one_more(limit))
+        .fetch_all(&mut *tx)
+        .await?;
+        last = rows.last().copied();
+        let ended = rows.len() <= limit;
+        let accounts: Vec<_> = rows.into_iter().map(AccountId::from_bytes).collect();
+        let gone = standing.hidden(&mut tx, &accounts).await?;
+        let open = accounts.iter().filter(|account| !gone.contains(account));
+        shown.extend(open.map(|account| *account.as_bytes()));
+        if ended || shown.len() > limit {
+            return Ok(Page::new(shown, limit, CURSOR_SHOWN, |id| by_id(*id)));
+        }
+    }
+}
+
+/// The organisations a person's profile shows to everyone, by their id: those
+/// with a public page whose membership the person does not hide. None for an
+/// account that the hub deleted or a moderator closed.
+pub(crate) async fn shown_of(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    person: &AccountId,
+    after: Option<Position>,
+    limit: usize,
+) -> Result<Page<Match>, Failure> {
+    let mut tx = begin_read_as::<Code>(pool, standing, caller).await?;
+    let gone = standing.hidden(&mut tx, &[*person]).await?.contains(person);
+    let mut last = after.map(|(_, key)| key);
+    let mut shown: Vec<Match> = Vec::new();
+    loop {
+        let rows: Vec<Match> = sqlx::query_as(
+            "SELECT o.id, o.name, v.website, v.verified_at
+             FROM organisations.members m
+             JOIN organisations.organisations o ON o.id = m.organisation AND o.removed_by = '{}'
+             JOIN organisations.verified_websites v ON v.organisation = o.id
+             WHERE m.account = $1 AND NOT m.hidden AND NOT $4
+               AND m.organisation > coalesce($2, ''::bytea)
+             ORDER BY m.organisation
+             LIMIT $3",
+        )
+        .bind(id(person))
+        .bind(last)
+        .bind(ws_core::one_more(limit))
+        .bind(gone)
+        .fetch_all(&mut *tx)
+        .await?;
+        let orgs: Vec<_> = rows.iter().map(|org| org.0).collect();
+        last = orgs.last().copied();
+        let open = with_open_owner(&mut tx, standing, &orgs).await?;
+        shown.extend(rows.into_iter().filter(|org| open.contains(&org.0)));
+        if orgs.len() <= limit || shown.len() > limit {
+            return Ok(Page::new(shown, limit, CURSOR_OF, |org| by_id(org.0)));
+        }
+    }
+}
+
+/// The caller hides their own membership, or shows it again.
+pub(crate) async fn set_hidden(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    org: &[u8; 16],
+    hidden: bool,
+) -> Result<Member, Failure> {
+    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
+    let member: Option<Member> = sqlx::query_as(
+        "UPDATE organisations.members SET hidden = $3
+         WHERE organisation = $1 AND account = $2
+         RETURNING account, role, joined_at, hidden",
+    )
+    .bind(&org[..])
+    .bind(id(caller))
+    .bind(hidden)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    member.ok_or_else(not_a_member)
 }
 
 /// Refuses when no owner would remain without `leaving`. An owner whose
@@ -99,7 +220,7 @@ async fn require_other_owner(
     Ok(())
 }
 
-/// Sets the role of `target` and returns when it joined.
+/// Sets the role of `target` and returns the membership.
 ///
 /// An admin or owner gives a member whose role is not above their own a
 /// role up to their own. Any member lowers their own role, an owner only
@@ -114,7 +235,7 @@ pub(crate) async fn set_role(
     org: &[u8; 16],
     target: &AccountId,
     role: i16,
-) -> Result<OffsetDateTime, Failure> {
+) -> Result<Member, Failure> {
     let refuse = |code, detail| Err(Failure::refuse(code, detail));
     let caller = &signer.account();
     let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
@@ -129,7 +250,7 @@ pub(crate) async fn set_role(
             "Only an admin or an owner may change a role.",
         );
     }
-    let Some((current, joined_at)) = membership(&mut tx, org, target).await? else {
+    let Some((current, joined_at, hidden)) = membership(&mut tx, org, target).await? else {
         return refuse(
             Code::NotFound,
             "The account is not a member of this organisation.",
@@ -147,8 +268,9 @@ pub(crate) async fn set_role(
             "Only an owner may set the role to owner.",
         );
     }
+    let changed = (*target.as_bytes(), role, joined_at, hidden);
     if role == current {
-        return Ok(joined_at);
+        return Ok(changed);
     }
     if role >= ROLE_ADMIN || current == ROLE_OWNER {
         let device = signer.key_id();
@@ -176,7 +298,7 @@ pub(crate) async fn set_role(
         .end_shares(&mut tx, &org, target, acting_role(role))
         .await?;
     tx.commit().await?;
-    Ok(joined_at)
+    Ok(changed)
 }
 
 /// An admin or owner removes a member whose role is not above their own.
@@ -201,7 +323,7 @@ pub(crate) async fn remove(
             "Only an admin or an owner may remove a member.",
         ));
     }
-    let Some((role, _)) = membership(&mut tx, org, target).await? else {
+    let Some((role, ..)) = membership(&mut tx, org, target).await? else {
         return Ok(());
     };
     if role > caller_role {

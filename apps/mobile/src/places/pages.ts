@@ -16,6 +16,8 @@ export type PlacePage = {
   readonly publicAt: number | null;
   /** Whether the account can put a post there: once it left, or the project is archived, one that stands there only stays. */
   readonly takesPosts: boolean;
+  /** Whether the account hides its membership, which a post there tells. */
+  readonly hidesMembership?: boolean;
 };
 
 /** The pages a post shows on, at most one of each kind. */
@@ -81,8 +83,11 @@ export async function readPlacePage(
     problem = answer.problem;
   } else {
     const answer = await api.organisations.read(id);
-    if (answer.ok)
-      return found(answer.value.name, isPublic(answer.value) ? "everyone" : "nobody", true);
+    if (answer.ok) {
+      const { name, hidden } = answer.value;
+      const page = found(name, isPublic(answer.value) ? "everyone" : "nobody", true);
+      return { ok: true, value: { ...page.value, hidesMembership: hidden } };
+    }
     problem = answer.problem;
   }
   if (pageRefusal(problem) !== "not_found") return { ok: false, problem };

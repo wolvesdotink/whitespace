@@ -22,6 +22,7 @@ import { conversationHref } from "../messages/routes";
 import { RaisedPanel } from "../money/Raised";
 import { SupportLink } from "../money/SupportScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { ShownOrganisations } from "../organisations/FoundOrganisations";
 import { LikeControl, useDropGone, useShownPosts } from "../page/LikeControl";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
@@ -300,6 +301,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
         blockState.kind === "ready" &&
         !blocked && <RaisedPanel api={api} account={profile.account} />
       }
+      below={<ShownOrganisations api={api} account={profile.account} />}
       notice={
         <>
           {!blocked && <StateNotice store={followStore} account={profile.account} />}
@@ -338,7 +340,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
   );
 }
 
-/** The page of `profile` for every reader: its header with `links`, what it raised, its posts, and what `children` can do, with a `notice` above it. */
+/** The page of `profile` for every reader: its header with `links` `below` it more and what it `raised`, its posts, and what `children` can do, with a `notice` above it. */
 function PostsPage({
   profile,
   list,
@@ -347,6 +349,7 @@ function PostsPage({
   startRef,
   links,
   raised,
+  below,
   notice,
   children,
 }: Pick<TimelineProps, "items" | "startRef"> & {
@@ -355,6 +358,7 @@ function PostsPage({
   images: ImageStore;
   links?: ReactNode;
   raised: ReactNode;
+  below?: ReactNode;
   notice?: ReactNode;
   children?: ReactNode;
 }) {
@@ -371,7 +375,7 @@ function PostsPage({
         images={{ store: images, active: focused }}
         {...(startRef !== undefined && { startRef })}
         header={
-          <>
+          <View style={{ gap: theme.space.lg }}>
             <PageHeader
               testID="account-header"
               name={name}
@@ -396,8 +400,9 @@ function PostsPage({
                 </>
               }
             />
+            {below}
             {raised}
-          </>
+          </View>
         }
         items={items}
         rule={intl.formatMessage({ id: "timeline.rule.newestFirst" })}

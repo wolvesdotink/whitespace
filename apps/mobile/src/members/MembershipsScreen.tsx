@@ -48,7 +48,11 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
   list: PagedList<E>;
   testID: string;
   /** `open` takes the name and the standing. */
-  words: EntriesWords & Readonly<Record<"title" | "open" | "create", MessageId>>;
+  words: EntriesWords &
+    Readonly<Record<"title" | "open" | "create", MessageId>> & {
+      /** What accepting an invitation makes public. */
+      readonly joining?: MessageId;
+    };
   roles: RoleWords<R>;
   /** The line under an entry's name: the account's role in it, and what else matters. */
   standing: (entry: E) => string;
@@ -123,6 +127,7 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
                     key={invitation.id}
                     invitation={invitation}
                     words={roles}
+                    joining={words.joining}
                     change={change}
                     accept={() =>
                       void change.run(
@@ -176,12 +181,14 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
 function InvitationPanel<R extends string>({
   invitation: { name, role, inviter, invitedBy, publicAt },
   words,
+  joining,
   change: { busy, failed },
   accept,
   decline,
 }: {
   invitation: Invitation<R>;
   words: RoleWords<R>;
+  joining: MessageId | undefined;
   change: Change;
   accept: () => void;
   decline: () => void;
@@ -199,6 +206,7 @@ function InvitationPanel<R extends string>({
       <Text>
         {intl.formatMessage({ id: "organisations.invitedAs" }, { role: words.name(role, intl) })}
       </Text>
+      {joining !== undefined && <Text>{intl.formatMessage({ id: joining })}</Text>}
       {publicAt && (
         <Text>
           {intl.formatMessage(

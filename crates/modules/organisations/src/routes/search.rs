@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::extract::{RawQuery, State};
 use axum::response::{IntoResponse, Response};
-use ws_core::{AppState, Problem, Reader, hex, search_page_query, sign_in_required};
+use ws_core::{AppState, Page, Problem, Reader, hex, search_page_query, sign_in_required};
 
 use super::bodies::{FoundOrganisation, FoundPage};
 use super::standing;
@@ -48,8 +48,13 @@ pub(super) async fn search_organisations(
     }
     let (text, after, limit) = search_page_query(query.as_deref(), search::CURSOR, refused_search)?;
     let page = search::search(state.pool(), standing(&state)?, &text, after, limit).await?;
+    Ok(found(page).into_response())
+}
+
+/// Organisations that everyone who is signed in can open.
+pub(super) fn found(page: Page<search::Match>) -> Json<FoundPage> {
     let organisations = page.items.into_iter();
-    Ok(Json(FoundPage {
+    Json(FoundPage {
         organisations: organisations
             .map(|(id, name, website, _)| FoundOrganisation {
                 id: hex(&id),
@@ -59,5 +64,4 @@ pub(super) async fn search_organisations(
             .collect(),
         next_cursor: page.next,
     })
-    .into_response())
 }

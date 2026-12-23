@@ -19,7 +19,7 @@ import type {
   Post,
   PostsPage,
 } from "../session/controller";
-import { imagePost, memoryApi } from "../testing/memoryApi";
+import { imagePost, memoryApi, OWN } from "../testing/memoryApi";
 
 // Fixture content lives only in tests. Every name is made up.
 const LONG_NAME = "Aurelia Konstanze Quellenberg-Wintersonne von Hagedorn-Linde";
@@ -196,6 +196,20 @@ describe("the header", () => {
     expect(screen.queryByRole("link", { name: en["ownProfile.removedAction"] })).toBeNull();
     await fireEvent.press(goal);
     expect(screen).toHavePathname("/receive-money");
+  });
+
+  it("shows the organisations that others see on the account's page", async () => {
+    const studio = {
+      name: "Studio North",
+      description: "",
+      invitations: [],
+      website: "https://a.example",
+      verifiedAt: 1,
+      members: [{ account: OWN, role: "member" as const }],
+    };
+    const { organisations } = memoryApi({ organisations: new Map([[OWN, studio]]) }).api;
+    await renderProfile({ ...fakeApi({}).api, organisations });
+    expect(await screen.findByRole("link", { name: /Studio North/ })).toBeOnTheScreen();
   });
 
   it("shows the owner's numbers with a note that only the owner sees them", async () => {

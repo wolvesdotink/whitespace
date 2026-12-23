@@ -60,6 +60,7 @@ export type PagesMethod =
   | "setLegalNotice"
   | "setWebsite"
   | "checkWebsite"
+  | "setHidden"
   | `projects.${Method}`;
 
 type Hub<M> = {
@@ -95,10 +96,11 @@ export function memoryOrganisations(
     website: stored.website ?? null,
     verifiedAt: stored.verifiedAt ?? null,
     pageRemoved: stored.pageRemoved === true,
+    hidden: stored.members.some(({ account, hidden }) => account === hub.own && hidden === true),
   });
   /** Changes what the hub stores, also when only its answer is lost, as `change` below does. */
   const write = async <T>(
-    method: "deleteOrganisation" | "setLegalNotice" | "setWebsite" | "checkWebsite",
+    method: "deleteOrganisation" | "setLegalNotice" | "setWebsite" | "checkWebsite" | "setHidden",
     request: string,
     id: string,
     apply: (stored: StoredOrganisation) => T,
@@ -145,6 +147,35 @@ export function memoryOrganisations(
       );
       return answer ?? { ok: true, value: hub.page(found, cursor) };
     },
+    readShownMembers: async (id, cursor) => {
+      hub.requests.push(`GET /organisations/${id}/shown-members`);
+      const shown = pages.get(id)?.members.filter(({ hidden }) => hidden !== true) ?? [];
+      return {
+        ok: true,
+        value: hub.page(
+          shown.map(({ account }) => account),
+          cursor,
+        ),
+      };
+    },
+    readShownBy: async (person, cursor) => {
+      hub.requests.push(`GET /organisations/of/${person}`);
+      const shown = [...pages].flatMap(([id, { name, website, verifiedAt, members }]) =>
+        website &&
+        verifiedAt &&
+        members.some(({ account, hidden }) => account === person && hidden !== true)
+          ? [{ id, name, website }]
+          : [],
+      );
+      return { ok: true, value: hub.page(shown, cursor) };
+    },
+    setHidden: (id, hidden) =>
+      write("setHidden", `PUT /organisations/${id}/membership ${hidden}`, id, (stored) => {
+        stored.members = stored.members.map((member) =>
+          member.account === hub.own ? { ...member, hidden } : member,
+        );
+        return null;
+      }),
     delete: (id) =>
       write("deleteOrganisation", `DELETE /organisations/${id}`, id, () => {
         pages.delete(id);
@@ -342,7 +373,7 @@ function memoryPages<R extends string, V>(
       change("setMemberRole", "PUT", id, `members/${account} ${role}`, (stored) => {
         stored.members = stored.members.map((member) =>
           member.account === account
-            ? { account, role }
+            ? { ...member, role }
             : role === owner && member.role === owner
               ? { ...member, role: formerOwner }
               : member,

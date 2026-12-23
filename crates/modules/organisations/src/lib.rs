@@ -31,7 +31,10 @@
 //! | `POST /organisations/{id}/invitations` | An admin or owner invites an account with a role |
 //! | `GET /organisations/{id}/invitations` | The open invitations (admin or owner) |
 //! | `DELETE /organisations/{id}/invitations/{invitation_id}` | Decline or withdraw an invitation |
-//! | `GET /organisations/{id}/members` | The members (any member) |
+//! | `GET /organisations/{id}/members` | The members (any member), those who hide it only for owners and admins |
+//! | `GET /organisations/{id}/shown-members` | The members that a public page shows |
+//! | `GET /organisations/of/{account}` | The organisations that a person shows |
+//! | `PUT /organisations/{id}/membership` | A member hides their membership, or shows it again |
 //! | `GET /organisations/invitations` | The caller's own open invitations |
 //! | `POST /organisations/{id}/invitations/{invitation_id}/accept` | Accept an invitation |
 //! | `PUT /organisations/{id}/members/{account}` | An admin or owner sets a member's role, or a member steps down |
@@ -204,6 +207,11 @@ impl Module for Organisations {
                 9,
                 "the links of a page",
                 include_str!("../migrations/0009_links.sql"),
+            ),
+            Migration::new(
+                10,
+                "hidden memberships",
+                include_str!("../migrations/0010_hidden_memberships.sql"),
             ),
         ]
     }

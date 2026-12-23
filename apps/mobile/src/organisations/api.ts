@@ -1,4 +1,4 @@
-import type { ApiClient } from "@whitespace/api-client";
+import type { ApiClient, components } from "@whitespace/api-client";
 import {
   type Entry,
   isPageId,
@@ -40,6 +40,8 @@ export type WebsiteCode = {
 export type OrganisationEntry = Entry<Role> & {
   /** Only the account's list says it: null unless the account is the last owner. */
   readonly onAccountDeletion?: OnAccountDeletion | null;
+  /** Whether the account hides its membership from everyone but the owners and admins. */
+  readonly hidden: boolean;
 };
 export type Organisation = OrganisationEntry & {
   readonly description: string;
@@ -62,7 +64,7 @@ export type PublicPage = PublicWords & {
   readonly website: string;
   readonly verifiedAt: number;
 };
-/** A match of the search: an organisation everyone who is signed in can open. */
+/** An organisation in a list that everyone who is signed in can open, such as a match of the search. */
 export type FoundOrganisation = {
   readonly id: string;
   readonly name: string;
@@ -80,6 +82,12 @@ export interface OrganisationsApi extends PagesApi<Role, OrganisationEntry, Orga
     cursor: string | null,
     signal: AbortSignal,
   ): Promise<Outcome<Page<FoundOrganisation>>>;
+  /** One page of the accounts of the members the public page shows, newest first. */
+  readShownMembers(id: string, cursor: string | null): Promise<Outcome<Page<string>>>;
+  /** One page of the organisations a person shows on their profile, newest membership first. */
+  readShownBy(account: string, cursor: string | null): Promise<Outcome<Page<FoundOrganisation>>>;
+  /** Hides the account's own membership, or shows it again. Doing it twice is safe. */
+  setHidden(id: string, hidden: boolean): Promise<Outcome<null>>;
   /** Ends the organisation for everyone. Doing it twice is safe. */
   delete(id: string): Promise<Outcome<null>>;
   setLegalNotice(id: string, notice: LegalNotice): Promise<Outcome<Organisation>>;
@@ -94,11 +102,15 @@ const WEBSITE = /^https:\/\/([a-z0-9-]+\.)+[a-z][a-z0-9-]*$/;
 
 const failed = (problem: Problem) => ({ ok: false, problem }) as const;
 
-const entryOf = ({ id, name, on_account_deletion }: SentEntry, role: Role): OrganisationEntry => ({
+const entryOf = (
+  { id, name, on_account_deletion, hidden }: SentEntry,
+  role: Role,
+): OrganisationEntry => ({
   id,
   name,
   role,
   onAccountDeletion: on_account_deletion ?? null,
+  hidden: hidden === true,
 });
 
 const pageOf = (sent: SentPage & SentEntry, role: Role): Organisation => ({
@@ -111,7 +123,17 @@ const pageOf = (sent: SentPage & SentEntry, role: Role): Organisation => ({
   website: sent.website ?? null,
   verifiedAt: sent.verified_at ?? null,
   pageRemoved: isRemoved(sent),
+  hidden: sent.hidden === true,
 });
+
+/** Organisations with a public page, each with an address the app can show. */
+const foundFrom = ({
+  organisations: items,
+  next_cursor,
+}: components["schemas"]["FoundPage"]): Outcome<Page<FoundOrganisation>> =>
+  items.every(({ id, name, website }) => isPageId(id) && name && WEBSITE.test(website))
+    ? { ok: true, value: { items, nextCursor: next_cursor ?? null } }
+    : failed({ kind: "unexpected" });
 
 export function organisationsApi(hub: ApiClient): OrganisationsApi {
   const changed = (answer: Parameters<typeof pageFrom>[0]) =>
@@ -143,11 +165,33 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
         query: { q: query, ...(cursor !== null && { cursor }) },
         signal,
       });
-      if (!answer.ok) return failed(searchProblemOf(answer.error));
-      const { organisations: items, next_cursor } = answer.data;
-      if (!items.every(({ id, name, website }) => isPageId(id) && name && WEBSITE.test(website)))
-        return failed({ kind: "unexpected" });
+      return answer.ok ? foundFrom(answer.data) : failed(searchProblemOf(answer.error));
+    },
+    readShownMembers: async (id, cursor) => {
+      const answer = await hub.get("/organisations/{id}/shown-members", {
+        path: { id },
+        query: cursor === null ? {} : { cursor },
+      });
+      if (!answer.ok) return failed(problemOf(answer.error, "organisation"));
+      const { members, next_cursor } = answer.data;
+      const items = members.map(({ account }) => account);
       return { ok: true, value: { items, nextCursor: next_cursor ?? null } };
+    },
+    readShownBy: async (account, cursor) => {
+      const answer = await hub.get("/organisations/of/{account}", {
+        path: { account },
+        query: cursor === null ? {} : { cursor },
+      });
+      return answer.ok ? foundFrom(answer.data) : failed(problemOf(answer.error, "organisation"));
+    },
+    setHidden: async (id, hidden) => {
+      const answer = await hub.put("/organisations/{id}/membership", {
+        path: { id },
+        body: { hidden },
+      });
+      return answer.ok
+        ? { ok: true, value: null }
+        : failed(problemOf(answer.error, "organisation"));
     },
     delete: async (id) => {
       const answer = await hub.delete("/organisations/{id}", { path: { id } });

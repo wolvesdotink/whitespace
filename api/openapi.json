@@ -11426,6 +11426,116 @@
         "x-whitespace-limit-class": "account_read"
       }
     },
+    "/organisations/of/{account}": {
+      "get": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "The organisations a person shows.",
+        "description": "Everyone who is signed in reads which organisations with a public page a\nperson belongs to, in pages, by the id of the organisation. It leaves out\nmemberships that the person hides, whoever asks, and answers for an account\nthat nobody has as for one without organisations.",
+        "operationId": "list_organisations_of",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The person, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A cursor from the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 100, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FoundPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_cursor`, `invalid_limit` or `malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/organisations/search": {
       "get": {
         "tags": [
@@ -12554,7 +12664,7 @@
           "organisations"
         ],
         "summary": "The members of an organisation.",
-        "description": "Any member reads the members in pages, newest first.",
+        "description": "Any member reads the members in pages, newest first. A member below admin\nis not shown those who hide their membership.",
         "operationId": "list_members",
         "parameters": [
           {
@@ -12923,6 +13033,235 @@
           }
         ],
         "x-whitespace-limit-class": "invitation_write"
+      }
+    },
+    "/organisations/{id}/membership": {
+      "put": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Hide your membership.",
+        "description": "A member hides that they belong to the organisation, or shows it again. A\nhidden membership shows on no page and no profile, and only the owners and\nadmins still see it. A post that the member attaches to the organisation\nshows there under their name all the same, and whoever they invited sees who\nit was. A suspended account can hide its membership, and not show it.",
+        "operationId": "set_membership",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MembershipInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The membership after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
+    "/organisations/{id}/shown-members": {
+      "get": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "The members a public page shows.",
+        "description": "Everyone who is signed in reads who belongs to an organisation with a\npublic page, in pages, by account id. It leaves out those who hide their\nmembership, for a member of it too. It tells not when anybody joined, and no\nrole: a reader could guess from it who writes in the organisation's voice.",
+        "operationId": "list_shown_members",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A cursor from the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 100, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShownMemberPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_cursor`, `invalid_limit` or `malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: there is no public page.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
       }
     },
     "/organisations/{id}/voice-key/approval": {
@@ -26925,7 +27264,7 @@
       },
       "FoundPage": {
         "type": "object",
-        "description": "The response of `GET /organisations/search`.",
+        "description": "The response of `GET /organisations/search` and `GET /organisations/of/{account}`.",
         "required": [
           "organisations"
         ],
@@ -26942,7 +27281,7 @@
             "items": {
               "$ref": "#/components/schemas/FoundOrganisation"
             },
-            "description": "The matches, the newest verification first."
+            "description": "The matches of a search, the newest verification first, or the\norganisations of a person, by id."
           }
         }
       },
@@ -27844,12 +28183,17 @@
         "required": [
           "account",
           "role",
-          "joined_at"
+          "joined_at",
+          "hidden"
         ],
         "properties": {
           "account": {
             "type": "string",
             "description": "The account, 32 lowercase hex digits."
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "Whether the person hides their membership: then only they, the owners\nand the admins read this entry."
           },
           "joined_at": {
             "type": "integer",
@@ -27898,6 +28242,19 @@
               "null"
             ],
             "description": "The cursor of the next page, or null on the last page."
+          }
+        }
+      },
+      "MembershipInput": {
+        "type": "object",
+        "description": "The body of `PUT /organisations/{id}/membership`.",
+        "required": [
+          "hidden"
+        ],
+        "properties": {
+          "hidden": {
+            "type": "boolean",
+            "description": "Whether the caller hides their membership."
           }
         }
       },
@@ -29518,9 +29875,14 @@
         "required": [
           "id",
           "name",
-          "role"
+          "role",
+          "hidden"
         ],
         "properties": {
+          "hidden": {
+            "type": "boolean",
+            "description": "Whether the caller hides their membership."
+          },
           "id": {
             "type": "string",
             "description": "The id, 32 lowercase hex digits.",
@@ -29588,6 +29950,10 @@
           "description": {
             "type": "string",
             "description": "The description."
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "Whether the caller hides their membership. Only for a member."
           },
           "id": {
             "type": "string",
@@ -32540,6 +32906,42 @@
           "words": {
             "type": "string",
             "description": "What it is for."
+          }
+        }
+      },
+      "ShownMember": {
+        "type": "object",
+        "description": "One member that a public page shows.",
+        "required": [
+          "account"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account, 32 lowercase hex digits."
+          }
+        }
+      },
+      "ShownMemberPage": {
+        "type": "object",
+        "description": "One page of the members that a public page shows.",
+        "required": [
+          "members"
+        ],
+        "properties": {
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShownMember"
+            },
+            "description": "The members of this page, by account id."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page."
           }
         }
       },

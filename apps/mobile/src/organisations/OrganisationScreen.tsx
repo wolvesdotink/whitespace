@@ -1,3 +1,4 @@
+import { isolate } from "../i18n/isolate";
 import { MemberScreen } from "../members/MemberScreen";
 import { VOICES_OFFERED } from "../members/offered";
 import type { AccountApi } from "../session/controller";
@@ -14,21 +15,35 @@ const WORDS = {
   left: "organisation.left",
 } as const;
 
-/** One organisation as its members see it. An owner may leave while there is another, and delete it. */
+/**
+ * One organisation as its members see it. Each of them can hide that they
+ * are one. An owner may leave while there is another, and delete it.
+ */
 export function OrganisationScreen({ api, id }: { api: AccountApi; id: string }) {
+  const { organisations, announcer } = storesFor(api);
   return (
     <MemberScreen<Role, OrganisationEntry, Organisation>
       api={api}
       id={id}
       kind="organisation"
       requests={api.organisations}
-      entries={storesFor(api).organisations}
+      entries={organisations}
       words={WORDS}
       roles={ROLE_WORDS}
       invites={invites}
+      inviteNote={(page) => (page.hidden ? "organisation.inviteTells" : null)}
       offers={offers}
       note={(page, intl) =>
-        isPublic(page) ? null : intl.formatMessage({ id: "organisation.private" })
+        [
+          ...(isPublic(page) ? [] : ["organisation.private" as const]),
+          page.hidden
+            ? ("organisation.hidden" as const)
+            : isPublic(page)
+              ? ("organisation.shown" as const)
+              : ("organisation.willShow" as const),
+        ]
+          .map((id) => intl.formatMessage({ id }))
+          .join(" ")
       }
       editable={(page) =>
         page.role !== "owner"
@@ -48,7 +63,22 @@ export function OrganisationScreen({ api, id }: { api: AccountApi; id: string })
       givesUp={(role) =>
         ifDecides(api, role === "member" ? "voice.leaveDecides" : "voice.stepDownDecides", id)
       }
-      actions={({ role }, { leave, end }) => [
+      actions={({ role, name, hidden }, { change, leave, end, update, toNote }) => [
+        {
+          label: hidden ? "organisation.show" : "organisation.hide",
+          question: hidden ? "organisation.showConfirm" : "organisation.hideConfirm",
+          act: () =>
+            change.run(
+              () => api.organisations.setHidden(id, !hidden),
+              () => {
+                update((current) => ({ ...current, hidden: !hidden }));
+                toNote();
+                announcer.say(hidden ? "organisation.shownNow" : "organisation.hiddenNow", {
+                  name: isolate(name),
+                });
+              },
+            ),
+        },
         {
           label: "organisation.leave",
           question: "organisation.leaveConfirm",

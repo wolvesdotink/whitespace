@@ -432,7 +432,12 @@ describe("making the page public", () => {
       const page = { legalNotice: NOTICE, website: SITE, verifiedAt: 1, pageRemoved: true };
       await openOrganisation(hubWith(role, "owner", page));
       expect(screen.getByText(en["organisation.pageRemoved"])).toBeOnTheScreen();
-      expect(screen.getByText(en["organisation.private"])).toBeOnTheScreen();
+      expect(screen.getByTestId("organisation-note")).toHaveTextContent(
+        en["organisation.private"],
+        {
+          exact: false,
+        },
+      );
       expect(screen.queryByText(en["organisation.isPublic"])).toBeNull();
       expect(screen.queryByRole("link", { name: en["organisation.seePublicPage"] })).toBeNull();
       if (role !== "owner") return;
@@ -440,6 +445,37 @@ describe("making the page public", () => {
       expect(screen.queryByTestId("website-warning")).toBeNull();
     },
   );
+});
+
+it("lets a member hide the membership after a question that says who still sees it, and show it again", async () => {
+  const memory = hubWith("member", "owner", { legalNotice: NOTICE, website: SITE, verifiedAt: 1 });
+  await openOrganisation(memory);
+  const note = screen.getByTestId("organisation-note");
+  expect(note).toHaveTextContent(en["organisation.shown"]);
+  await press(en["organisation.hide"]);
+  expect(screen.getByTestId("confirm-question")).toHaveTextContent(
+    /owners and admins still see you/,
+  );
+  expect(memory.count("PUT")).toBe(0);
+  await confirm(en["organisation.hide"]);
+  await waitFor(() => expect(note).toHaveTextContent(en["organisation.hidden"]));
+  await press(en["organisation.show"]);
+  await confirm(en["organisation.show"]);
+  await waitFor(() => expect(note).toHaveTextContent(en["organisation.shown"]));
+  expect(memory.requests.filter((request) => request.startsWith("PUT"))).toEqual([
+    `PUT /organisations/${ID}/membership true`,
+    `PUT /organisations/${ID}/membership false`,
+  ]);
+});
+
+it("says before an invitation is accepted that the membership will show", async () => {
+  const memory = hubWith("member");
+  const invitation = { id: "9".repeat(32), account: OWN, role: "member" as const, invitedBy: MIRA };
+  const organisation = stored(memory);
+  organisation.members = organisation.members.filter(({ account }) => account !== OWN);
+  organisation.invitations.push(invitation);
+  await renderScreens(memory.api, { index: () => <OrganisationsScreen api={memory.api} /> });
+  expect(await screen.findByText(en["organisations.joining"])).toBeOnTheScreen();
 });
 
 describe("the public page", () => {
@@ -467,6 +503,22 @@ describe("the public page", () => {
       screen.getByRole("link", { name: `Report the page of ${inSentence("Studio North")}` }),
     );
     expect(screen).toHavePathname(`/report/organisation/${ID}`);
+  });
+
+  it("names the members when asked, without a role, and none who hides", async () => {
+    const members = [
+      { account: NOA, role: "editor" as const, hidden: true },
+      { account: MIRA, role: "owner" as const },
+    ];
+    await open(
+      hubWith("owner", "owner", { legalNotice: NOTICE, website: SITE, verifiedAt: 1, members }),
+    );
+    await fireEvent.press(
+      await screen.findByRole("button", { name: en["projectPage.showMembers"] }),
+    );
+    expect(await screen.findByText("Mira")).toBeOnTheScreen();
+    expect(screen.getAllByTestId("member")).toHaveLength(1);
+    expect(screen.queryByText(/role/i)).toBeNull();
   });
 
   const verified = {
@@ -536,6 +588,25 @@ describe("what a role is offered", () => {
     expect(labels("member-roles")).toEqual([editor, admin]);
     await press(en["organisation.invite"]);
     expect(labels("invite-role")).toEqual([member, editor, admin]);
+  });
+
+  it.each([true, false])("admin: what an invitation tells, hidden: %s", async (hidden) => {
+    const members = [
+      { account: MIRA, role: "member" as const },
+      { account: OWN, role: "admin" as const, hidden },
+    ];
+    await openOrganisation(hubWith("admin", "member", { members }));
+    await press(en["organisation.invite"]);
+    expect(screen.queryAllByText(en["organisation.inviteTells"])).toHaveLength(hidden ? 1 : 0);
+  });
+
+  it("admin: which member hides the membership", async () => {
+    const members = [
+      { account: MIRA, role: "member" as const, hidden: true },
+      { account: OWN, role: "admin" as const },
+    ];
+    await openOrganisation(hubWith("admin", "member", { members }));
+    expect(screen.getAllByText(en["organisation.memberHidden"])).toHaveLength(1);
   });
 
   it("admin: no menu for an owner", async () => {

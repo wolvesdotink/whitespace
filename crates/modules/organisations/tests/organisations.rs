@@ -30,6 +30,7 @@ async fn a_creator_owns_the_organisation_and_a_repeat_returns_it(pool: PgPool) {
             "website": null,
             "legal_notice": null,
             "role": "owner",
+            "hidden": false,
         })
     );
     let path = format!("/organisations/{id}");
@@ -224,6 +225,8 @@ async fn a_deleted_caller_gets_410_on_every_route(pool: PgPool) {
         ("GET", format!("/{org}")),
         ("GET", format!("/{org}/invitations")),
         ("GET", format!("/{org}/members")),
+        ("GET", format!("/{org}/shown-members")),
+        ("GET", format!("/of/{org}")),
         ("POST", format!("/{org}/leave")),
         ("POST", format!("/{org}/website/check")),
         ("POST", format!("{invitation}/accept")),
@@ -237,6 +240,13 @@ async fn a_deleted_caller_gets_410_on_every_route(pool: PgPool) {
     for reply in [
         site.set_words(1, &org, "New", "").await,
         site.set_notice(1, &org).await,
+        site.tell(
+            "PUT",
+            account(1),
+            &format!("/{org}/membership"),
+            json!({"hidden": true}),
+        )
+        .await,
         site.set_website(1, &org, "https://example.org").await,
         site.create(account(1), "New", "", 2).await,
         site.invite(account(1), &org, bob, "member").await,
@@ -250,6 +260,10 @@ async fn a_deleted_caller_gets_410_on_every_route(pool: PgPool) {
 async fn the_export_holds_the_memberships(pool: PgPool) {
     let site = Site::start(pool).await;
     let id = site.org_of(1).await;
+    let hide = json!({"hidden": true});
+    site.tell("PUT", account(1), &format!("/{id}/membership"), hide)
+        .await
+        .assert_status(StatusCode::OK);
     let records = site.export(account(1)).await;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0]["kind"], "membership");
@@ -257,6 +271,7 @@ async fn the_export_holds_the_memberships(pool: PgPool) {
         "organisation": id,
         "name": "Acme",
         "role": "owner",
+        "hidden": true,
         "website": null,
         "legal_notice": null,
     });
