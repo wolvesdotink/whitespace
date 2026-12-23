@@ -12,6 +12,9 @@ pub(crate) enum Kind {
     Charge,
     Fee,
     Commission,
+    /// A recipient's part of a payment to a project, and what they lose of it.
+    Split,
+    SplitReversal,
     Transfer,
     TransferReversal,
     ReversalFailed,
@@ -135,7 +138,8 @@ pub(crate) enum SupportState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum BackReason {
-    /// The account of the giver or of the recipient was deleted.
+    /// The account of the giver or of the recipient was deleted, or nobody owns
+    /// the project any more.
     AccountDeleted,
     /// The recipient could not receive it for 60 days.
     NotReceived,
@@ -174,6 +178,10 @@ pub(crate) enum Account {
     ProviderBalance,
     /// What the platform owes this payee.
     Payable(Uuid),
+    /// What it owes the owner of this project, as the project's fund.
+    Fund(Uuid),
+    /// What is not divided yet of this payment to a project.
+    Split(Uuid),
     RefundsOwed,
     CommissionEarned,
     SupportPlatform,
@@ -187,6 +195,8 @@ impl From<Account> for String {
         let name = match account {
             Account::ProviderBalance => "provider_balance",
             Account::Payable(payee) => return format!("payable:{payee}"),
+            Account::Fund(project) => return format!("fund:{project}"),
+            Account::Split(payment) => return format!("split:{payment}"),
             Account::RefundsOwed => "refunds_owed",
             Account::CommissionEarned => "commission_earned",
             Account::SupportPlatform => "support_platform",
@@ -202,7 +212,16 @@ impl TryFrom<String> for Account {
     type Error = &'static str;
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
-        let payee = text.strip_prefix("payable:").and_then(|p| p.parse().ok());
+        if let Some((name, id)) = text.split_once(':')
+            && let Ok(id) = id.parse()
+        {
+            return match name {
+                "payable" => Ok(Self::Payable(id)),
+                "fund" => Ok(Self::Fund(id)),
+                "split" => Ok(Self::Split(id)),
+                _ => Err("not an account of the ledger"),
+            };
+        }
         Ok(match text.as_str() {
             "provider_balance" => Self::ProviderBalance,
             "refunds_owed" => Self::RefundsOwed,
@@ -211,7 +230,7 @@ impl TryFrom<String> for Account {
             "fees_platform" => Self::FeesPlatform,
             "losses" => Self::Losses,
             "platform_bank" => Self::PlatformBank,
-            _ => Self::Payable(payee.ok_or("not an account of the ledger")?),
+            _ => return Err("not an account of the ledger"),
         })
     }
 }

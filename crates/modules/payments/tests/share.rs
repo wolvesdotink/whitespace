@@ -133,8 +133,15 @@ async fn what_others_are_owed_stays_on_the_balance(pool: PgPool) {
     site.provider.move_refund(&refund.id, status).unwrap();
     let refund = site.provider.read_refund(&refund.id).await.unwrap();
     site.see(Seen::Refund(refund), 9 * DAY).await;
+    // Nobody is owed what a dispute has of a project's money.
+    let project = [9; 16];
+    site.team.set(project, vec![common::member(1, 0)]);
+    let disputed = charged(&site, Recipient::Project(project), 1000, 0).await;
+    let dispute = site.provider.open_dispute(&disputed.charge, 1000, 0);
+    let dispute = site.provider.read_dispute(&dispute.unwrap()).await.unwrap();
+    site.see(Seen::Dispute(dispute), 9 * DAY).await;
 
-    // The ledger's share is 30.00 and the commission of 1.00.
+    // The ledger's share is 30.00 and two commissions of 1.00.
     assert_eq!(balance(&site, &BalanceOwner::Platform).await, 3600);
     pay(&site, FEBRUARY).await;
     assert_eq!(amounts(&site).await, [3600 - 900 - 500]);
@@ -143,7 +150,7 @@ async fn what_others_are_owed_stays_on_the_balance(pool: PgPool) {
     // More on the balance than the ledger knows of is not the platform's.
     move_balance(&site, 50_000);
     pay(&site, MARCH + 31 * DAY).await;
-    assert_eq!(amounts(&site).await, [2200, 3100 - 2200]);
+    assert_eq!(amounts(&site).await, [2200, 3200 - 2200]);
 }
 
 /// 50.00 for the platform are to go back. Only a commission of 1.00 is free.

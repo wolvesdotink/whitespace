@@ -1,8 +1,8 @@
 # ws-payments
 
-The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the reconciliation of step 13, the lists and terms of step 14, the export and deletion of step 15, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
+The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the reconciliation of step 13, the lists and terms of step 14, the export and deletion of step 15, the split and the fund of step 21, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
 
-No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app, `support_page` is `/from-provider/support`), the two caps on support, and the reserve that stays of the platform's share. It also puts in `SupportTerms`, the operator's texts for supporters, which `ws-api` does when the folder of the legal texts holds them. Without them `POST /payments/support` and `GET /payments/recipients/{account}` answer `payments_off`.
+No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the members of projects, which is `MemberRecords` of the projects module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app, `support_page` is `/from-provider/support`), the two caps on support, and the reserve that stays of the platform's share. It also puts in `SupportTerms`, the operator's texts for supporters, which `ws-api` does when the folder of the legal texts holds them. Without them `POST /payments/support` and `GET /payments/recipients/{account}` answer `payments_off`.
 
 | Route | Does | Answers |
 |---|---|---|
@@ -14,6 +14,9 @@ No live provider exists yet, so no hub takes payments. A hub that has one puts a
 | `GET /payments/support` | The payments the caller gave, newest first, in pages | 200, 400, 401, 410, 413, 429, 503 |
 | `GET /payments/received` | The payments the caller got, newest first, in pages | 200, 400, 401, 410, 413, 429, 503 |
 | `GET /payments/recipients/{account}` | Whether the caller can support an account, and on which terms | 200, 400, 401, 410, 413, 429, 503 |
+| `GET /payments/projects/{id}/split` | The split of a project's money, for its members | 200, 400, 401, 404, 410, 413, 429, 503 |
+| `PUT /payments/projects/{id}/split` | Declares it, for the owner | 200, 400, 401, 403, 404, 409, 410, 413, 429, 503 |
+| `POST /payments/projects/{id}/split/acceptance` | Accepts the caller's share | 200, 400, 401, 404, 409, 410, 413, 429, 503 |
 | `GET /payments/cases` | The payments staff must look at | 200, 401, 403, 429 |
 | `GET /payments/cases/{id}` | Any payment, for staff | 200, 400, 401, 403, 404, 429 |
 | `POST /payments/cases/{id}/actions` | Does what a staff member decided about a payment | 200, 400, 401, 403, 404, 409, 413, 429 |
@@ -107,13 +110,35 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 
 **What the provider learns** is the amount, the payment's id and one page for everybody. The log names no payment when a call for a session fails.
 
+## The split of a project's money
+
+Section 4 of the decision says who gets which part. `open_payment` takes a project as the recipient, but no request opens such a payment yet: that is step 22.
+
+The owner declares a share for each member and one for the fund, each up to 10 000, and a member's part is their share out of the sum of all. A member accepts by naming the share and the sum they read, so a change in between answers `split_changed` and is not accepted unread. They need a connected account the provider enabled.
+
+`payments.splits` holds each state of a split with the time it began, and no row changes. A charge takes the newest one that began before the supporter paid, less the shares of who does not belong to the project when the hub first hears of the charge. The payment keeps those shares, also if its fee comes later, and the ledger one account for each recipient.
+
+The worker makes the project's owner the payee of the fund each time it is about to send it, so the fund follows a hand-over and the deletion of an owner. If staff hold back the transfers of the owner, a hand-over sends the fund to the next one. An attempt that was stored as `sent` keeps its payee.
+
+**The part of a member who cannot receive it** goes to the fund when it would have been sent, for a deleted account, or 60 days after the charge. This holds while no refund and no dispute took money. After one, the part waits and staff see it as `waits_for_payee`: two rules that move the same money at once would need a third for what a later win gives back to whom.
+
+Not built:
+
+- What the owner says the fund is for, and the list of what it was spent on, which the plan proposes and the owner has not confirmed.
+- A payment to a project in the lists and the export. Its giver finds it in neither, since a list names an account as the recipient, and a member finds no part of one. Nobody can pay a project before step 22, which has to add both, and the words for a refund because nobody owns the project: until then its reason is `account_deleted`.
+- Whether supporters see the split. Only members read it.
+- The splits a person has a share in, and what they got by them, in their export.
+- A part for which the charge has too little left once somebody kept a large part they had to give back. The provider lets no transfer of this charge pay it, so it waits, and staff see it as `waits_for_payee` after 60 days. Paying it needs a transfer from the platform's balance that names no charge.
+- Staff can hold back nothing of a payment to a project, neither all of it nor the transfers of one recipient: `suspend_transfers` holds back a person, whom it finds by the payment. Step 22 has to add it before anybody can pay a project.
+- A project without an owner whose charge also lost a dispute over a part of it: the provider refunds nothing then, and the rest stays with staff as `refund_refused`.
+
 ## The transfer worker
 
 A task of `ws-worker` works on one intent at a time. It claims the intent that has waited longest for five minutes, in one statement, and holds no lock while it calls the provider. Every change to an intent happens in the book of its payment, under the payment's lock.
 
 | The intent | What the worker does |
 |---|---|
-| `scheduled` and due | Reads the payee's connected account at the provider. If it cannot receive, or there is none, the worker asks again after an hour. Otherwise it stores `sent` with the next attempt, and then calls. While the payee has nothing of the payment, it goes back instead, see "The refunds the hub asks for", when the payee's account was deleted before the transfer was due, or when the payee still cannot receive 60 days after the charge |
+| `scheduled` and due | Reads the payee's connected account at the provider. If it cannot receive, or there is none, the worker asks again after an hour. Otherwise it stores `sent` with the next attempt, and then calls. While the payee has nothing of the payment, it goes back instead, see "The refunds the hub asks for", when the payee's account was deleted before the transfer was due, or when the payee still cannot receive 60 days after the charge. It also waits while the charge has too little left for it: what others still have of the charge and what a lost dispute took count, so a part that grew with a loss goes out once the others gave back theirs. Rejected: waiting for everybody who has to give back, since one who cannot would keep the others from their parts for 90 days |
 | `sent` | Lists the payment's transfers and looks for the intent's id. Found: it applies the transfer. Not found: it makes the same call again in the first 30 minutes of the attempt, then only looks, and after 90 minutes sets the intent back to `scheduled`, which begins a new attempt under a new key |
 | `confirmed`, and the transfer has to go back (`reverse_from`) | Lists the transfers, and reverses what the ledger wants back of this one, unless it went back already. A refusal is entered and tried again each day for 90 days |
 
@@ -131,7 +156,7 @@ A refusal of a transfer makes the intent `failed`. The worker needs a `PaymentSe
 
 Staff who hold `enter_costs`, which is the role finance, sign requests to the three routes under `/payments/cases`, see `docs/protocol/staff.md`. The section Payments of the admin app uses them, and has a sentence for each reason and action below. An answer names neither the giver nor the recipient.
 
-`GET /payments/cases` lists what the hub cannot decide: a payment with a reason of `apply`, a `failed` intent (`transfer_refused`), a reversal refused for 90 days (`reversal_refused`), and money the payee has not received 60 days after the charge, which the hub does not refund by itself because they have another part of the payment or because staff chose to send it after a refused refund (`waits_for_payee`).
+`GET /payments/cases` lists what the hub cannot decide: a payment with a reason of `apply`, a `failed` intent (`transfer_refused`), a reversal refused for 90 days (`reversal_refused`), and money the payee has not received 60 days after the charge, which the hub does not refund by itself because somebody has another part of the payment, because the charge has too little left for it or because staff chose to send it after a refused refund (`waits_for_payee`).
 
 A reason of `apply` stays until staff close the case, because a later read does not show whether a person dealt with it. `refund_owed`, `refund_failed` and `refund_refused` go by themselves, in the transaction that enters the refund or stores what staff chose instead. Rejected: to leave them until somebody closes the case, because whoever reads one later pays the supporter again. The codes of `apply`:
 
@@ -173,7 +198,7 @@ When the provider refuses, the money is held and staff are told: they ask again,
 Once a month, on the first day in UTC or as soon as a worker runs after it, the hub pays the platform's share to the platform's bank. The amount is the smaller of two numbers, less `platform_reserve`:
 
 - What the ledger says is the platform's: commission and support to it, less fees and losses, less what its bank has already, plus what its bank put in or paid to a supporter.
-- The available balance at the provider, less everything the ledger owes others. Every account that is not the platform's own counts as owed, and so does what the platform has of a payment whose refund is asked for, was refused, is under way or failed with nothing given back. A payment whose payee has too much takes nothing off what another payee is owed.
+- The available balance at the provider, less everything the ledger owes others. Every account that is not the platform's own counts as owed, and so does what the platform has of a payment whose refund is asked for, was refused, is under way or failed with nothing given back. A payment whose payee has too much takes nothing off what another payee is owed. What a dispute took of a project's payment is off what its recipients are owed, as for a person.
 
 The first number keeps out money the hub does not know yet. The second keeps out money that is pending, or that a dispute took before the hub heard of it, so no payout uses what belongs to a payee or a supporter.
 
@@ -237,13 +262,13 @@ A dispute counts as won once its money is back, not when its status says so.
 
 `LedgerTotals` answers three totals of a period: the charges with their commission, the support to the platform, and what the platform bore. An entry counts on the UTC day it was entered. So a refund, a dispute or a late win counts when it happens, and the total of a past month never changes.
 
-A total is held back unless nothing moved, or at least ten parts make it up and none is more than half of it. A part is all that one recipient got, for the charges, and one payment for the other two. Parts that take money back count by their size.
+A total is held back unless nothing moved, or at least ten parts make it up and none is more than half of it. A part is all that one recipient got, for the charges, where a project is one recipient, and one payment for the other two. Parts that take money back count by their size.
 
 The hub stores who gives to a person, but nothing opens a payment to the platform yet. Until the change that does counts all gifts of one supporter to the platform as one part, ten of them would pass as ten.
 
 ## Accounts and deletion
 
-`payments.payees` maps an account to a random id and to its connected account, if it has one. It has a row for everybody who gave or set up to receive. No other row names an account: `payments.support` names a giver by that id.
+`payments.payees` maps an account to a random id and to its connected account, if it has one. It has a row for everybody who gave, set up to receive or has a share of a project's money. No other row names an account: `payments.support` names a giver by that id.
 
 **The export** has the section `payments` with one record of kind `recipient` for a person who made the statement: `stated_at`, `words`, `country`, `connected_account` and `state`. It leaves out the random id and the hub's bookkeeping of its calls. Then come the support payments, amounts in cents:
 
@@ -306,6 +331,10 @@ A reversal needs no step here: the next request finds the account open. A sessio
 | A total that could name one person | Held back by the number of its parts and by the largest | The number alone: one large gift among nine small ones shows as nearly the whole total. Rounding: a reader still learns about how much |
 | Volume at a rate of zero | Charges count whatever their commission was | Charges with a commission only: a quarter at zero would have no volume, and the next rate would be the ceiling |
 | An intent after a lost dispute below the charge | Cancelled, and a new one over what is left | Another amount in the same intent: a transfer of the old amount can turn up, and would then fit no intent |
+| A split that changes | A new row with the time it holds from | One row that changes, and a copy when the charge is entered: a charge whose event is late would take the split of a later day |
+| Which split a charge takes | By the provider's time of the charge | By the time the hub enters it. The hub's clock and the provider's can differ by seconds, which decides only about a change in those seconds |
+| A split that is declared again | Keeps the agreement of each member whose part of the whole is the same | Asking everybody again, which gives the fund their money until they answer. Keeping each share by its number, whose part another member's share makes smaller |
+| The clearing account | Named by the payment | Named by the charge, which is the same thing under a name that is no UUID |
 | Who acts on payments | Staff with `enter_costs`, which only the role finance holds beside the owner | A permission of its own, which no role would hold without the other |
 | Money staff hold back | A mark on the payee, read under the payment's lock before each attempt | Setting their intents to `held`, which the rules would schedule again, and which misses the next payment |
 | A reversal without a refund | Not offered: the payee is owed the money, so the ledger would send it again | An action that takes a transfer back and leaves the debt |

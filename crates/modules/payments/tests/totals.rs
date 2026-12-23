@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use common::{Paid, Site, eur};
 use sqlx::PgPool;
 use time::{Date, Month};
@@ -29,8 +31,9 @@ async fn totals(site: &Site, first: u8, last: u8) -> PaymentTotals {
 }
 
 async fn see(site: &Site, rate: u16, seen: Seen, after: u64) {
-    let rate = FixedRate::new(BasisPoints::new(rate).unwrap());
-    let applied = apply(&site.pool, &rate, None, &seen, site.at(after));
+    let mut service = site.service.clone();
+    service.rates = Arc::new(FixedRate::new(BasisPoints::new(rate).unwrap()));
+    let applied = apply(&site.pool, &service, None, &seen, site.at(after));
     applied.await.unwrap();
 }
 

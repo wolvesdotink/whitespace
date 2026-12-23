@@ -60,7 +60,7 @@ pub async fn reconcile_step(
     let refunds = ask(provider.list_refunds(since)).await?.into_iter();
     let disputes = ask(provider.list_disputes(since)).await?.into_iter();
     for seen in refunds.map(Seen::Refund).chain(disputes.map(Seen::Dispute)) {
-        if let Err(error) = enter(pool, &*service.rates, None, &seen, now, true).await {
+        if let Err(error) = enter(pool, service, None, &seen, now, true).await {
             warn!(error = %error.loggable(), "payments: cannot enter an object");
         }
     }
@@ -175,7 +175,7 @@ async fn read(
             // No event names a charge.
             let charge = ask(service.provider.read_charge(&ChargeId::new(id))).await?;
             let seen = Seen::Charge(charge);
-            return enter(pool, &*service.rates, None, &seen, now, true)
+            return enter(pool, service, None, &seen, now, true)
                 .await
                 .map(|_| ());
         }

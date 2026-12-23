@@ -852,6 +852,28 @@ export const operationTable = {
       }
     }
   },
+  "/payments/projects/{id}/split": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/payments/projects/{id}/split/acceptance": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/payments/received": {
     "get": {
       "signed": true,

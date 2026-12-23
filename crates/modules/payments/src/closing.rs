@@ -149,6 +149,6 @@ async fn close(
     }
     // The ledger takes it once its fee is known.
     let seen = Seen::Charge(ask(provider.read_charge(&charge)).await?);
-    apply(pool, &*service.rates, None, &seen, now).await?;
+    apply(pool, service, None, &seen, now).await?;
     Ok(Some(LEASE))
 }

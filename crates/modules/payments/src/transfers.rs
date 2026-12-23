@@ -25,7 +25,7 @@ use crate::closing::closing_step;
 use crate::reconcile::reconcile_step;
 use crate::refunds::refund_step;
 use crate::share::share_step;
-use crate::store::{Error, Seen, apply, book, change, claim, clock, postpone};
+use crate::store::{Error, Seen, apply, begin, book, change, claim, clock, postpone};
 use crate::words::State;
 use crate::{PaymentService, log_word};
 
@@ -67,11 +67,15 @@ pub async fn transfer_step(
     let Some(claimed) = claim(pool, now, LEASE).await? else {
         return Ok(false);
     };
+    let account = match (claimed.fund_of, claimed.state) {
+        (Some(project), State::Scheduled) => hold_fund(pool, service, claimed.id, project).await?,
+        _ => claimed.connected_account,
+    };
     let step = Step {
         pool,
         service,
         now,
-        account: claimed.connected_account.map(ConnectedAccountId::new),
+        account: account.map(ConnectedAccountId::new),
         intent: claimed.id,
         payment: claimed.payment_id,
     };
@@ -84,6 +88,32 @@ pub async fn transfer_step(
         }
     }
     Ok(true)
+}
+
+/// Makes whoever owns the project now the payee of its fund, or nobody if it
+/// has no owner. Answers their connected account. A fund that is `sent` keeps
+/// its payee: its attempt is a call to one account.
+async fn hold_fund(
+    pool: &PgPool,
+    service: &PaymentService,
+    intent: Uuid,
+    project: Uuid,
+) -> Result<Option<String>, Error> {
+    let mut tx = begin(pool).await?;
+    let members = service
+        .projects
+        .members(&mut tx, project.as_bytes())
+        .await?;
+    let owner = members.into_iter().find(|member| member.owner);
+    let hold = "WITH owner AS (SELECT * FROM payments.payees WHERE account = $2) \
+                UPDATE payments.transfer_intents SET payee = (SELECT payee FROM owner) \
+                WHERE id = $1 AND state = 'scheduled' \
+                RETURNING (SELECT connected_account FROM owner)";
+    let hold = sqlx::query_scalar(hold).bind(intent);
+    let hold = hold.bind(owner.map(|owner| owner.account.as_bytes().to_vec()));
+    let account: Option<Option<String>> = hold.fetch_optional(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(account.flatten())
 }
 
 /// One claimed intent.
@@ -193,7 +223,7 @@ impl Step<'_> {
     }
 
     async fn apply(&self, seen: Seen) -> Result<(), Error> {
-        let applied = apply(self.pool, &*self.service.rates, None, &seen, self.now).await;
+        let applied = apply(self.pool, self.service, None, &seen, self.now).await;
         applied.map(|_| ())
     }
 

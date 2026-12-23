@@ -65,6 +65,6 @@ pub async fn refund_step(
             }
         }
     };
-    apply(pool, &*service.rates, None, &Seen::Refund(refund), now).await?;
+    apply(pool, service, None, &Seen::Refund(refund), now).await?;
     Ok(true)
 }

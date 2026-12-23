@@ -68,6 +68,7 @@ impl Hub {
         let service = PaymentService {
             provider: provider.clone(),
             rates: Arc::new(FixedRate::new(BasisPoints::new(825).unwrap())),
+            projects: Arc::new(common::Team::default()),
             onboarding_page: String::new(),
             support_page: "https://app.example/given".to_owned(),
             giver_cap: 2500,

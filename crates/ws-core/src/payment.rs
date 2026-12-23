@@ -118,6 +118,8 @@ pub struct Charge {
     /// The `transfer_group` of the Checkout session, or `None` for a charge
     /// the hub did not ask for.
     pub transfer_group: Option<String>,
+    /// When it was made, in Unix seconds of the provider's clock.
+    pub created_at: i64,
 }
 
 /// The fee and balance transaction of a settled charge.

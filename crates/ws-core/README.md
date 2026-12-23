@@ -28,10 +28,11 @@ A module that needs another module's records takes a trait from this crate, impl
 | `PaymentProvider` | No provider yet: only the test double |
 | `CommissionRate` | The costs module (`StoredRate`) |
 | `PaymentCosts` | The payments module (`LedgerTotals`) |
+| `ProjectMembers` | The projects module (`MemberRecords`) |
 
 ## Payment traits
 
-Three traits for money, from steps 1 to 3 of `docs/decisions/0006-money.md`. The payments module uses `CommissionRate` and `PaymentProvider`. No hub has a provider yet.
+Four traits for money. Three are from steps 1 to 3 of `docs/decisions/0006-money.md`. The payments module uses `CommissionRate` and `PaymentProvider`, and `ProjectMembers` from step 21, which says who a project's money is divided between. No hub has a provider yet.
 
 ### PaymentProvider
 
@@ -44,7 +45,7 @@ Every call that creates something takes an idempotency key, except the ones for 
 An object carries its state, and one read answers it:
 
 - A Checkout session is open with its address, completed but unpaid, paid with its charge, or expired.
-- A charge whose fee the provider has not settled has `settled: None`. The caller reads it again later.
+- A charge whose fee the provider has not settled has `settled: None`. The caller reads it again later. `created_at` is when the supporter paid, by which the split of a project is chosen.
 - A transfer holds its reversals. `list_transfers` finds it by the hub's payment id, and its metadata names the intent.
 - A refund names the balance transaction that took its money, or `None` while it waits. A refund and a payout can fail after they succeeded.
 - A dispute lists the funds withdrawn, with the first fee, and the funds reinstated. An inquiry has none. `Lost` can still become `Won`. A fee for countering a dispute, or a later one of the card network, names no dispute: only `list_balance_transactions` shows it.

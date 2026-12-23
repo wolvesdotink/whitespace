@@ -27,7 +27,8 @@ use ws_core::{
 
 use crate::store::Seen;
 use crate::words::Account::{
-    CommissionEarned, FeesPlatform, Losses, PlatformBank, ProviderBalance, RefundsOwed,
+    CommissionEarned, FeesPlatform, Fund, Losses, Payable, PlatformBank, ProviderBalance,
+    RefundsOwed, SupportPlatform,
 };
 use crate::words::{
     Account, Act, BackReason, Kind, NoRefund, ReceivedState, Stage, State, SupportState,
@@ -97,10 +98,20 @@ impl Entry {
     }
 }
 
-/// An intent to transfer the payment's rest to its payee.
+/// An intent to transfer a part of the payment, or its rest, to a payee.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Intent {
     id: Uuid,
+    /// Who gets it: `None` for a fund whose owner the worker has not looked up.
+    payee: Option<Uuid>,
+    /// Whether it pays them the fund of the project.
+    fund: bool,
+    /// When the payee's account was deleted, if it was, and whether staff hold
+    /// back every transfer to them. Both are read with the book.
+    #[serde(default, skip_serializing)]
+    left: Option<i64>,
+    #[serde(default, skip_serializing)]
+    suspended: bool,
     amount: i64,
     state: State,
     /// How often the hub began to call the provider for it.
@@ -124,6 +135,34 @@ impl Intent {
     }
 }
 
+/// The shares that count for a payment to a project: what each member accepted
+/// while it was made. The rest is the fund's.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Split {
+    /// The sum of all shares that were declared.
+    pub(crate) declared: i64,
+    pub(crate) accepted: BTreeMap<Uuid, i64>,
+}
+
+impl Split {
+    /// What each member gets of `rest`, rounded down, and what the fund gets.
+    fn divide(&self, rest: i64) -> (Vec<(Uuid, i64)>, i64) {
+        let part = |share: i64| {
+            let whole = i128::from(rest).saturating_mul(share.into());
+            let part = whole.checked_div(self.declared.into()).unwrap_or(0);
+            i64::try_from(part).unwrap_or(0)
+        };
+        let shares = self.accepted.iter();
+        let parts: Vec<_> = shares
+            .map(|(member, share)| (*member, part(*share)))
+            .collect();
+        let given = parts
+            .iter()
+            .fold(0, |sum: i64, (_, part)| sum.saturating_add(*part));
+        (parts, rest.saturating_sub(given))
+    }
+}
+
 /// A call to the provider that sends an intent.
 pub(crate) struct Order {
     intent: Uuid,
@@ -135,8 +174,12 @@ pub(crate) struct Order {
 #[derive(Debug, Deserialize)]
 pub(crate) struct Book {
     id: Uuid,
-    /// `None` for support to the platform.
+    /// `None` for a payment to a project and for support to the platform.
     payee: Option<Uuid>,
+    pub(crate) project: Option<Uuid>,
+    /// `None` until the hub hears of the charge to a project, and after that
+    /// for one without an owner.
+    pub(crate) split: Option<Split>,
     pub(crate) amount: i64,
     pub(crate) opened_at: i64,
     /// The ISO 4217 code.
@@ -219,9 +262,11 @@ impl Book {
                 self.is_charged() && !is_refunding && !is_out
             }
             Act::SettleRefund => self.refunds_owed() > 0 && !is_refunding,
-            Act::SendTransfer => {
-                self.waits_after_refusal() || intents.any(|i| i.state == State::Failed)
-            }
+            Act::SendTransfer => intents.any(|i| match i.state {
+                State::Failed => true,
+                State::Held => self.no_refund == Some(NoRefund::Refused),
+                _ => false,
+            }),
             Act::ReverseTransfer => intents.any(|i| i.is_given_up(now)),
             Act::SuspendTransfers => self.suspended == Some(false),
             Act::ResumeTransfers => self.suspended == Some(true),
@@ -283,7 +328,9 @@ impl Book {
     /// Whether the payment holds money whose refund the provider refused.
     fn waits_after_refusal(&self) -> bool {
         let is_held = self.intents.iter().any(|i| i.state == State::Held);
-        self.no_refund == Some(NoRefund::Refused) && is_held
+        // A project without an owner has no intent that could hold it.
+        let has_nobody = self.project.is_some() && self.split.is_none() && self.entitled() > 0;
+        self.no_refund == Some(NoRefund::Refused) && (is_held || has_nobody)
     }
 
     /// Enters that staff pay the supporter of a failed refund in another way.
@@ -301,41 +348,52 @@ impl Book {
     /// Begins an attempt to send a scheduled intent, and answers the call to
     /// make. `to` is `None` while the payee cannot receive. `None` means that
     /// the intent waits, that something else got to it first, or that the
-    /// charge goes back: the payee's account was deleted before the money was
-    /// due, or could not receive it for too long. A refund takes the whole
-    /// charge, so it never starts here while the payee has a part of it.
+    /// money goes elsewhere: the payee's account was deleted before it was due,
+    /// or could not receive it for too long. Then the part of a member goes to
+    /// the project's fund, and any other charge goes back. A refund takes the
+    /// whole charge, so it never starts here while anybody has a part of it.
     pub(crate) fn send(
         &mut self,
         id: Uuid,
         to: Option<&ConnectedAccountId>,
         now: i64,
     ) -> Option<Order> {
-        let left = self.payee_left;
-        let to = self.unless_suspended(to);
+        let left = self.left();
         let mut intents = self.intents.iter();
         let can_go_back =
             self.no_refund.is_none() && intents.all(|i| i.state != State::Sent && self.has(i) == 0);
+        // A loss was divided by the shares, so after one they stay.
+        let can_go_to_fund = !self.any(|e| matches!(e.kind, Kind::Refund | Kind::Dispute));
         let intent = self.intent_in(id, State::Scheduled)?;
+        let to = to.filter(|_| !intent.suspended);
         let waited = now.saturating_sub(intent.due_at);
-        let is_over = left.is_some_and(|at| at < intent.due_at);
-        if can_go_back && (is_over || to.is_none() && waited >= GIVE_UP) {
-            self.go_back(if is_over {
-                BackReason::AccountDeleted
-            } else {
-                BackReason::NotReceived
-            });
-            self.settle(now);
-            return None;
+        let is_over = intent.left.is_some_and(|at| at < intent.due_at);
+        let member = intent.payee.filter(|_| !intent.fund);
+        if is_over || to.is_none() && waited >= GIVE_UP {
+            if let (Some(split), Some(member)) = (&mut self.split, member) {
+                if can_go_to_fund && split.accepted.remove(&member).is_some() {
+                    self.settle_split(&id.to_string());
+                    self.settle(now);
+                }
+                return None;
+            } else if can_go_back {
+                self.go_back(if is_over {
+                    BackReason::AccountDeleted
+                } else {
+                    BackReason::NotReceived
+                });
+                self.settle(now);
+                return None;
+            }
         }
+        // It waits while the charge lacks what others have to give back first.
+        let intent = self.intent_in(id, State::Scheduled)?;
+        let intent = (intent.amount <= left).then_some(intent)?;
         let to = to?;
         intent.state = State::Sent;
         intent.attempt = intent.attempt.saturating_add(1);
         intent.sent_at = now;
         self.order(id, to)
-    }
-
-    fn unless_suspended<T>(&self, to: Option<T>) -> Option<T> {
-        to.filter(|_| self.suspended != Some(true))
     }
 
     /// The call that sends an intent, the same for the whole attempt.
@@ -366,9 +424,10 @@ impl Book {
         listed: i64,
     ) -> Option<Order> {
         // The payee is to get less now, or has it from another transfer.
-        let (open, undecided) = (self.unpaid(), self.is_undecided());
-        let to = self.unless_suspended(to);
+        let to_whom = self.owed_to(self.intents.iter().find(|i| i.id == id)?);
+        let (open, undecided) = (self.unpaid(to_whom), self.is_undecided());
         let intent = self.intent_in(id, State::Sent)?;
+        let to = to.filter(|_| !intent.suspended);
         let stopped = undecided || open < intent.amount;
         let age = listed.saturating_sub(intent.sent_at);
         if age >= NOT_MADE {
@@ -439,11 +498,11 @@ impl Book {
         if !self.is_charged() {
             let (main, gross) = (self.main(), self.amount);
             let entry = Entry::new(Kind::Charge, id, (ProviderBalance, main), gross);
-            let person = self.payee.is_some();
-            let bearer = if person { main } else { FeesPlatform };
+            let is_support = main == SupportPlatform;
+            let bearer = if is_support { FeesPlatform } else { main };
             let named = settled.balance_transaction_id.as_str();
             self.enter(Entry::new(Kind::Fee, named, (bearer, ProviderBalance), fee).under(&entry));
-            if person {
+            if !is_support {
                 let amount = commission(gross, fee, rate);
                 let accounts = (main, CommissionEarned);
                 self.enter(Entry {
@@ -452,21 +511,29 @@ impl Book {
                 });
             }
             self.enter(entry);
+            // Nobody owns the project, so nobody gets its fund.
+            if self.project.is_some() && self.split.is_none() {
+                self.go_back(BackReason::AccountDeleted);
+            }
         }
     }
 
     /// Confirms the intent the transfer names, and enters the transfer and
     /// its reversal if there is one.
     fn transfer(&mut self, transfer: &Transfer) {
-        let (id, main) = (transfer.id.as_str(), self.main());
-        let Some(intent) = self.intent_of(transfer) else {
+        let id = transfer.id.as_str();
+        let Some(at) = self.intent_of(transfer) else {
             return self.tell("unknown_transfer");
+        };
+        let owed_to = self.intents.get(at).map(|i| self.owed_to(i));
+        let (Some(owed_to), Some(intent)) = (owed_to, self.intents.get_mut(at)) else {
+            return;
         };
         let amount = intent.amount;
         if intent.transfer_id.is_none() {
             intent.transfer_id = Some(id.to_owned());
             intent.state = State::Confirmed;
-            let accounts = (main, ProviderBalance);
+            let accounts = (owed_to, ProviderBalance);
             self.enter(Entry::new(Kind::Transfer, id, accounts, amount));
         }
         let Some(sent) = self.find(Kind::Transfer, id) else {
@@ -484,7 +551,7 @@ impl Book {
             }
             // A refused reversal settled the payee's account already.
             let refused = self.refusal(id).is_some();
-            let accounts = (ProviderBalance, if refused { Losses } else { main });
+            let accounts = (ProviderBalance, if refused { Losses } else { owed_to });
             let back = reversal.id.as_str();
             self.enter(Entry::new(Kind::TransferReversal, back, accounts, part).under(&sent));
         }
@@ -503,7 +570,7 @@ impl Book {
         };
         match self.find(Kind::ReversalFailed, id) {
             None => {
-                let accounts = (Losses, self.main());
+                let accounts = (Losses, sent.debit_account);
                 let failed = Entry::new(Kind::ReversalFailed, id, accounts, due);
                 self.enter(failed.under(&sent));
             }
@@ -650,6 +717,9 @@ impl Book {
         let back = by.is_some();
         self.settle_shares(by.as_deref());
         self.settle_excess();
+        let part = || self.lost_part().map(|e| e.object_id.clone());
+        let cause = by.or_else(part).or_else(|| self.charge_id.clone());
+        self.settle_split(&cause.unwrap_or_default());
         let waiting = if self.is_undecided() {
             State::Held
         } else {
@@ -660,7 +730,9 @@ impl Book {
                 intent.state = waiting;
             }
         }
-        self.pay_the_rest(waiting, now);
+        for (to, _) in self.parts() {
+            self.pay_the_rest(to, waiting, now);
+        }
         for at in 0..self.intents.len() {
             let transfer = self.intents.get(at).and_then(|i| i.transfer_id.clone());
             let due = transfer.as_deref().map_or(0, |id| self.to_reverse(id));
@@ -731,27 +803,38 @@ impl Book {
         }
     }
 
-    /// The payee gets what they are to have once: through transfers they still
+    /// A recipient gets what they are to have once: through transfers they still
     /// have, through an intent that is alive, or through a new intent. An
     /// intent over another amount is cancelled, never changed: its transfer
     /// can turn up.
-    fn pay_the_rest(&mut self, waiting: State, now: i64) {
+    fn pay_the_rest(&mut self, to: Account, waiting: State, now: i64) {
         let sent = self.intents.iter().filter(|i| i.state == State::Sent);
-        let mut open = sent.fold(self.unpaid(), |open, i| open.saturating_sub(i.amount));
-        for intent in &mut self.intents {
-            if matches!(intent.state, State::Scheduled | State::Held | State::Failed) {
-                if intent.amount == open {
-                    open = 0;
-                } else {
-                    intent.state = State::Cancelled;
-                }
+        let sent = sent.filter(|i| self.owed_to(i) == to);
+        let mut open = sent.fold(self.unpaid(to), |open, i| open.saturating_sub(i.amount));
+        for at in 0..self.intents.len() {
+            let is_theirs = self.intents.get(at).is_some_and(|i| self.owed_to(i) == to);
+            let intent = self.intents.get_mut(at).filter(|i| {
+                is_theirs && matches!(i.state, State::Scheduled | State::Held | State::Failed)
+            });
+            match intent {
+                Some(intent) if intent.amount == open => open = 0,
+                Some(intent) => intent.state = State::Cancelled,
+                None => {}
             }
         }
-        if self.payee.is_some() && open > 0 {
+        if open > 0 {
             // A transfer in place of another stays due when that was.
             let due_at = self.intents.first().map(|first| first.due_at);
             self.intents.push(Intent {
                 id: Uuid::now_v7(),
+                payee: if let Payable(payee) = to {
+                    Some(payee)
+                } else {
+                    None
+                },
+                fund: matches!(to, Fund(_)),
+                left: None,
+                suspended: false,
                 amount: open,
                 state: waiting,
                 attempt: 0,
@@ -761,6 +844,45 @@ impl Book {
                 reverse_from: None,
                 let_go: 0,
             });
+        }
+    }
+
+    /// Moves to each recipient of a split what they are to have and lack, and
+    /// back what they are not to have any more. `cause` names the entries:
+    /// the charge, what gave it back, or the intent nobody could receive.
+    fn settle_split(&mut self, cause: &str) {
+        let pot = self.main();
+        if !matches!(pot, Account::Split(_)) {
+            return;
+        }
+        for (to, part) in self.parts() {
+            let moved = |e: &Entry| match (e.debit_account, e.credit_account) {
+                (from, by) if (from, by) == (pot, to) => e.amount,
+                (from, by) if (from, by) == (to, pot) => e.amount.saturating_neg(),
+                _ => 0,
+            };
+            let has = |has: i64, e| has.saturating_add(moved(e));
+            let due = part.saturating_sub(self.entries.iter().fold(0, has));
+            // What a loss moved goes back, or moves again, as it was.
+            let same = self.entries.iter().find(|e| {
+                let holds = if self.stands(e) {
+                    moved(e)
+                } else {
+                    moved(e).saturating_neg()
+                };
+                let is_split = matches!(e.kind, Kind::Split | Kind::SplitReversal);
+                is_split && self.claims.contains_key(&e.object_id) && holds == due.saturating_neg()
+            });
+            if due == 0 {
+            } else if let Some(same) = same.cloned() {
+                self.undo(same);
+            } else {
+                let (kind, accounts) = match due {
+                    1.. => (Kind::Split, (pot, to)),
+                    _ => (Kind::SplitReversal, (to, pot)),
+                };
+                self.add(Entry::new(kind, cause, accounts, due.saturating_abs()));
+            }
         }
     }
 
@@ -824,7 +946,7 @@ impl Book {
         }
     }
 
-    /// What a recipient reads about a payment whose charge is entered.
+    /// What a person reads about a payment to them whose charge is entered.
     pub(crate) fn received_state(&self) -> ReceivedState {
         let at = |stage| self.claims.values().any(|s| *s == stage);
         let is_refused = self.transfer_state() == Some(State::Failed);
@@ -836,7 +958,7 @@ impl Book {
             ReceivedState::GoingBack
         } else if self.is_undecided() {
             ReceivedState::Held
-        } else if self.unpaid() <= 0 {
+        } else if self.unpaid(self.main()) <= 0 {
             ReceivedState::Transferred
         } else if self.suspended == Some(true) || is_refused {
             ReceivedState::Held
@@ -870,15 +992,46 @@ impl Book {
         taken.map_or(0, |e| e.amount)
     }
 
-    /// Where the newest transfer to the payee is.
+    /// Where the newest transfer of the payment is.
     pub(crate) fn transfer_state(&self) -> Option<State> {
         self.intents.last().map(|intent| intent.state)
     }
 
     /// The account in which the payment's money stands.
     fn main(&self) -> Account {
-        let payee = self.payee.map(Account::Payable);
-        payee.unwrap_or(Account::SupportPlatform)
+        match (self.payee, self.project) {
+            (Some(payee), _) => Payable(payee),
+            (None, Some(_)) => Account::Split(self.id),
+            (None, None) => SupportPlatform,
+        }
+    }
+
+    /// The account in which what an intent pays stands.
+    fn owed_to(&self, intent: &Intent) -> Account {
+        let fund = self.project.filter(|_| intent.fund).map(Fund);
+        fund.or(intent.payee.map(Payable)).unwrap_or(self.main())
+    }
+
+    /// The accounts of the recipients, with what each is to have in the end.
+    /// One who lost their share still has an intent, and is to have nothing.
+    fn parts(&self) -> Vec<(Account, i64)> {
+        let whole = self.entitled();
+        let mut parts = match (self.payee, self.project, &self.split) {
+            (Some(payee), _, _) => vec![(Payable(payee), whole)],
+            (None, Some(project), Some(split)) => {
+                let (members, fund) = split.divide(whole);
+                let members = members.into_iter().map(|(m, part)| (Payable(m), part));
+                members.chain([(Fund(project), fund)]).collect()
+            }
+            _ => Vec::new(),
+        };
+        for intent in &self.intents {
+            let to = self.owed_to(intent);
+            if parts.iter().all(|(known, _)| *known != to) {
+                parts.push((to, 0));
+            }
+        }
+        parts
     }
 
     /// Whether the charge is entered. Everything else waits for it.
@@ -917,7 +1070,7 @@ impl Book {
         shares.fold(self.amount, |rest, e| rest.saturating_sub(e.amount))
     }
 
-    /// What the payee is to have in the end.
+    /// What the recipients are to have in the end.
     pub(crate) fn entitled(&self) -> i64 {
         if self.given_back_by().is_some() {
             return 0;
@@ -935,18 +1088,38 @@ impl Book {
         back.fold(intent.amount, |has, e| has.saturating_sub(e.amount))
     }
 
-    /// What the payee is to have and does not have yet, below zero when they
+    /// What the charge still has for transfers, as the provider counts it: a
+    /// lost dispute took its part, and an attempt may have made its transfer.
+    fn left(&self) -> i64 {
+        let lost = self.lost_part().map_or(0, |e| e.amount);
+        let held = self.intents.iter().map(|i| match i.state {
+            State::Sent => i.amount,
+            _ => self.has(i),
+        });
+        held.fold(self.amount.saturating_sub(lost), i64::saturating_sub)
+    }
+
+    fn part(&self, of: Account) -> i64 {
+        let mut parts = self.parts().into_iter();
+        parts.find(|(to, _)| *to == of).map_or(0, |(_, part)| part)
+    }
+
+    /// What a recipient is to have and does not have yet, below zero when they
     /// have too much.
-    fn unpaid(&self) -> i64 {
-        let intents = self.intents.iter();
-        intents.fold(self.entitled(), |open, i| open.saturating_sub(self.has(i)))
+    fn unpaid(&self, to: Account) -> i64 {
+        let intents = self.intents.iter().filter(|i| self.owed_to(i) == to);
+        intents.fold(self.part(to), |open, i| open.saturating_sub(self.has(i)))
     }
 
     /// How much of a transfer has to go back and has not. Of two transfers
     /// the payee keeps the earlier one.
     fn to_reverse(&self, transfer: &str) -> i64 {
-        let mut keeps = self.entitled();
-        for intent in &self.intents {
+        let is_it = |i: &&Intent| i.transfer_id.as_deref() == Some(transfer);
+        let Some(to) = self.intents.iter().find(is_it).map(|i| self.owed_to(i)) else {
+            return 0;
+        };
+        let mut keeps = self.part(to);
+        for intent in self.intents.iter().filter(|i| self.owed_to(i) == to) {
             let has = self.has(intent);
             if intent.transfer_id.as_deref() == Some(transfer) {
                 return has.saturating_sub(keeps).max(0);
@@ -1023,16 +1196,15 @@ impl Book {
     }
 
     /// The intent the transfer names, if the two agree.
-    fn intent_of(&mut self, transfer: &Transfer) -> Option<&mut Intent> {
+    fn intent_of(&self, transfer: &Transfer) -> Option<usize> {
         let mut metadata = transfer.metadata.iter();
         let (_, named) = metadata.find(|(key, _)| key == INTENT_METADATA)?;
         let id = transfer.id.as_str();
-        let at = self.intents.iter().position(|i| {
+        self.intents.iter().position(|i| {
             i.id.to_string() == *named
                 && self.is_amount(transfer.amount, i.amount)
                 && i.transfer_id.as_deref().is_none_or(|known| known == id)
-        });
-        self.intents.get_mut(at?)
+        })
     }
 
     fn is_amount(&self, money: Money, amount: i64) -> bool {
@@ -1124,6 +1296,10 @@ mod tests {
     fn a_sent_intent_is_called_again_only_while_its_attempt_is_young_and_nobody_was_paid() {
         let intent = |state, transfer_id: Option<&str>| Intent {
             id: Uuid::now_v7(),
+            payee: Some(Uuid::nil()),
+            fund: false,
+            left: None,
+            suspended: false,
             amount: 900,
             state,
             attempt: 1,
@@ -1149,7 +1325,9 @@ mod tests {
             let id = sent.id;
             let mut book = Book {
                 id: Uuid::now_v7(),
-                payee: Some(Uuid::now_v7()),
+                payee: Some(Uuid::nil()),
+                project: None,
+                split: None,
                 amount: 1000,
                 opened_at: 0,
                 currency: "EUR".to_owned(),

@@ -404,10 +404,12 @@ impl InMemoryProvider {
                 return refused("the checkout has ended");
             }
         }
+        let now = state.now;
         let charge = state.store(
             |s| &mut s.charges,
             "ch",
             |id| Charge {
+                created_at: now,
                 id: ChargeId::new(id),
                 amount: session.params.amount,
                 settled: None,
