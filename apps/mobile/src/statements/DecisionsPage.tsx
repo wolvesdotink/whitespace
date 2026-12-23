@@ -40,7 +40,7 @@ export function DecisionsPage<T extends { readonly id: string }>({
   testID,
   children,
 }: {
-  list: PagedList<T>;
+  list: PagedList<T, unknown>;
   words: DecisionsWords;
   testID: string;
   /** One panel for each entry. */

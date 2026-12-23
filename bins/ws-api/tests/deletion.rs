@@ -21,7 +21,7 @@ use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::comments;
-use common::devices::{Device, Setup, hex, now, request};
+use common::devices::{Device, Setup, hex, now};
 use common::hub::{TempDir, root};
 use common::scan::{every_column, places, scan};
 use common::staff::{enrolled_owner, staff_call};
@@ -32,7 +32,6 @@ use sqlx::PgPool;
 use ws_api::config::STORAGE_PATH;
 use ws_core::{Dispatcher, DispatcherConfig};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_protocol::identity::AccountDeletion;
 use ws_protocol::post::{Block, Post, TextBlock};
 use ws_protocol::story::{Story, StoryContent};
 use ws_protocol::{ContentId, KeyId};
@@ -377,14 +376,7 @@ async fn a_closed_month_keeps_its_number_of_accounts_after_a_deletion(pool: PgPo
     // Two accounts more, and the first one deleted: three now.
     let _third = setup.device().await;
     let _fourth = setup.device().await;
-    let reply = setup
-        .send(request(
-            "POST",
-            &deletion_path(&first),
-            deletion_body(&setup, &first),
-            None,
-        ))
-        .await;
+    let reply = setup.send(setup.deletion(&first)).await;
     assert_status(&reply, StatusCode::ACCEPTED);
     run_outbox(&pool).await;
     assert_eq!(
@@ -420,13 +412,6 @@ async fn a_closed_month_keeps_its_number_of_accounts_after_a_deletion(pool: PgPo
     let refused = setup.send(get("/costs/months?before=2020")).await;
     assert_status(&refused, StatusCode::BAD_REQUEST);
     assert_eq!(refused.header("cache-control"), "no-store");
-}
-
-fn deletion_body(setup: &Setup, device: &Device) -> String {
-    let envelope = AccountDeletion::new(device.account, setup.audience, now())
-        .sign(&device.root)
-        .unwrap_or_else(|err| panic!("{err}"));
-    json!({ "deletion": URL_SAFE_NO_PAD.encode(envelope.as_bytes()) }).to_string()
 }
 
 fn deletion_path(device: &Device) -> String {
@@ -730,10 +715,7 @@ async fn deletion_leaves_only_what_it_keeps(pool: PgPool, by_operator: bool) {
         delete_as_operator(&setup, gone).await;
         logged = places(&[("staff.log.resource", &["account id"])]);
     } else {
-        let body = deletion_body(&setup, gone);
-        let reply = setup
-            .send(request("POST", &deletion_path(gone), body, None))
-            .await;
+        let reply = setup.send(setup.deletion(gone)).await;
         assert_status(&reply, StatusCode::ACCEPTED);
     }
 
@@ -1188,9 +1170,10 @@ async fn the_export_bundles_every_module(pool: PgPool) {
 
     // The other account's export names it no more once it is deleted, also
     // before the event of the deletion arrives.
-    let body = deletion_body(&setup, gone);
-    let deletion = request("POST", &deletion_path(gone), body, None);
-    assert_status(&setup.send(deletion).await, StatusCode::ACCEPTED);
+    assert_status(
+        &setup.send(setup.deletion(gone)).await,
+        StatusCode::ACCEPTED,
+    );
     let (_, bundle) = setup.export(&filled.other).await;
     let bundle = String::from_utf8(bundle.unwrap_or_default()).unwrap_or_default();
     let group = bundle
@@ -1221,14 +1204,7 @@ async fn another_accounts_quote_of_the_deleted_account_stays(pool: PgPool) {
         format!("{HANDLE} ({gone_hex}) wrote: Words of the deleted account. See {original}.");
     let quoting = publish(&setup, &other, &post(&other, &quote)).await;
 
-    let reply = setup
-        .send(request(
-            "POST",
-            &deletion_path(&gone),
-            deletion_body(&setup, &gone),
-            None,
-        ))
-        .await;
+    let reply = setup.send(setup.deletion(&gone)).await;
     assert_status(&reply, StatusCode::ACCEPTED);
     run_outbox(&pool).await;
 

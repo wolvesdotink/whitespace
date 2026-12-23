@@ -10,7 +10,7 @@ The hub signs a header with its directory key that names the account, the reques
 
 Inside, the file is JSON Lines: one JSON object per line. The first line names the format, the account, the hub and the time of the export. Then come the records, grouped by module, and a last line that counts them. A file without that last line, or whose count does not match, is incomplete. It holds:
 
-- Identity contains the account ID, its root public key, whether the account shows what it publishes only to people who are signed in, its signed device certificates, stored revocations and sign-outs, the case id and the end of each suspension that no complaint ended, without an end where it closed the account, and the replay records the hub still holds. It also contains the terms the person accepted when they created the account: the text, its version, the age they confirmed, the time, and the signed request that said so. No route shows this record to anyone else.
+- Identity contains the account ID, its root public key, whether the account shows what it publishes only to people who are signed in, its signed device certificates, stored revocations, also one that waits with the time it is due, sign-outs and root key changes, the case id and the end of each suspension that no complaint ended, without an end where it closed the account, and the replay records the hub still holds. It also contains the terms the person accepted when they created the account: the text, its version, the age they confirmed, the time, and the signed request that said so. No route shows this record to anyone else.
 - **Profiles**: the profile (handle, display name, bio, when it was created and changed), when the handle last changed, the handles held for the account after it gave them up, and each handle, display name and bio a moderator's decision removed, with its case id, also when the person has replaced it since.
 - **Social**: the accounts the person follows and the accounts that follow them, newest first; the posts the person likes; and for each of the person's posts, the accounts that like it, newest like first. Deleted accounts are left out.
 - **Posts**: every post as the person signed it, with the hub's publication record and times, and the publication request the hub stored with it. A deleted post shows its id, its times and its request, without the content.
@@ -34,7 +34,7 @@ The format, version 1, is described in [`crates/modules/identity/README.md`](../
 
 ## What deletion removes
 
-A person deletes their account with their root key, the key that created the account. A device key alone cannot do it. The recovery phrase holds the root key, and a signed-in device does not keep it once the person confirmed the phrase, so deleting the account takes the phrase (section 6.2 of the identity protocol). The app has no screen for the phrase yet: today the device that created the account still holds the root key and signs the deletion with it. The deletion names the hub. The hub accepts a correctly signed deletion when its clock is within 300 seconds of the signing time. Deletion status becomes `complete` once all deliveries for events naming the account are done and the dispatcher removes those events and their deliveries.
+A person deletes their account with their root key, the key that created the account. A device key alone cannot do it, and the root key alone cannot either: the device that sends the deletion must have been signed in for 14 days, or have created the account (section 9.7 of the identity protocol). This gives the person time to act if somebody else has their recovery phrase. A person who lost every device signs in on a new one and can delete the account from the fifteenth day; the app says from when. Until then they can export their data and delete single posts. The recovery phrase holds the root key, and a signed-in device does not keep it once the person confirmed the phrase, so deleting the account takes the phrase (section 6.2 of the identity protocol). The app has no screen for the phrase yet: today the device that created the account still holds the root key and signs the deletion with it. The deletion names the hub. The hub accepts a correctly signed deletion when its clock is within 300 seconds of the signing time. Deletion status becomes `complete` once all deliveries for events naming the account are done and the dispatcher removes those events and their deliveries.
 
 The deletion takes effect at once. There is no waiting period and no undo.
 
@@ -46,7 +46,7 @@ From the moment the hub accepts the deletion:
 
 A profile found by a public read may be stored by a cache only if the cache asks the hub again before each use (`Cache-Control: public, no-cache`). Answers cached before this rule, with a lifetime of 60 seconds, can be served until that lifetime ends. The posts and social reads are never cached (`no-store`).
 
-The deletion transaction removes the stored root public key and its changes, device keys and certificates, revocations, sign-outs, remembered requests, and the record of the accepted terms. It retains the account tombstone and unlinked device key IDs.
+The deletion transaction removes the stored root public key and its changes, device keys and certificates, revocations, also those that wait, sign-outs, remembered requests, and the record of the accepted terms. It retains the account tombstone and unlinked device key IDs.
 
 Then each other module removes its data in the background:
 
@@ -180,7 +180,7 @@ These are not covered yet:
 
 ## Decisions to confirm
 
-- The root key alone can delete an account, and a device key cannot.
+- A deletion needs the root key and a device of the account that is not new. Neither can delete the account alone.
 - When a post or its author is deleted, the comments under it go too, those of other writers included. Keeping them without their post would leave answers to nothing; handing them back to their writers would need a place to show them.
 - No waiting period and no undo.
 - A handle stays reserved for nobody for 30 days.

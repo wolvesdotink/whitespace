@@ -327,7 +327,6 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
     ["account_deleted", "signedOut.title", "signedOut.deletedBody"],
     ["unknown_account", "signedOut.title", "signedOut.goneBody"],
     ["deletion_accepted", "signedOut.deletionTitle", "signedOut.deletionBody"],
-    ["deletion_unknown", "signedOut.deletionTitle", "signedOut.goneBody"],
   ] as const)(
     "names the action and says only what the hub answered on %s",
     async (gone, title, body) => {

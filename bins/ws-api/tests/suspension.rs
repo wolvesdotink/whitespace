@@ -252,7 +252,8 @@ async fn a_suspended_account_publishes_nothing_and_keeps_its_reads_and_its_right
         assert_eq!(reply.json()["code"], "account_suspended");
         assert_eq!(reply.json()["until"], json!(until));
     }
-    // A report without a body gets past the check: the 400 is its route's.
+    let author = id(&site.author);
+    // A request without a body gets past the check: the 400 is its route's.
     for (method, path, status) in [
         ("GET", "/posts/feed".to_owned(), 200),
         ("GET", format!("/posts/{kept}"), 200),
@@ -260,6 +261,17 @@ async fn a_suspended_account_publishes_nothing_and_keeps_its_reads_and_its_right
         ("PUT", format!("/social/blocks/{reporter}"), 201),
         ("DELETE", format!("/social/following/{reporter}"), 204),
         ("POST", "/moderation/reports".to_owned(), 400),
+        (
+            "POST",
+            format!("/identity/accounts/{author}/root-key-changes"),
+            400,
+        ),
+        (
+            "POST",
+            format!("/identity/accounts/{author}/revocations"),
+            400,
+        ),
+        ("POST", format!("/identity/accounts/{author}/deletion"), 400),
     ] {
         let reply = site.setup.call(&site.author, method, &path).await;
         assert_eq!(reply.status, status, "{method} {path}: {:?}", reply.body);
@@ -512,6 +524,7 @@ async fn a_closed_account_reaches_only_what_it_reads_contests_and_leaves_with(po
     }
     let expected = [
         "GET /comments/withheld/{comment_id}",
+        "GET /identity/accounts/{account}/keys",
         "GET /moderation/statements",
         "GET /notifications/mine",
         "GET /posts/withheld/{post_id}",
@@ -519,7 +532,10 @@ async fn a_closed_account_reaches_only_what_it_reads_contests_and_leaves_with(po
         // These two check the keys of a new account or device by themselves.
         "POST /identity/accounts",
         "POST /identity/accounts/{account}/certificates",
+        "POST /identity/accounts/{account}/deletion",
         "POST /identity/accounts/{account}/export",
+        "POST /identity/accounts/{account}/revocations",
+        "POST /identity/accounts/{account}/root-key-changes",
         "POST /moderation/complaints",
     ];
     assert_eq!(open, BTreeSet::from(expected.map(str::to_owned)));
@@ -527,4 +543,6 @@ async fn a_closed_account_reaches_only_what_it_reads_contests_and_leaves_with(po
     assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
     let bundle = String::from_utf8_lossy(&bundle.unwrap_or_default()).into_owned();
     assert!(bundle.contains("\"ends_at\":null"), "{bundle}");
+    let deleted = site.setup.send(site.setup.deletion(&site.author)).await;
+    assert_eq!(deleted.status, StatusCode::ACCEPTED, "{:?}", deleted.body);
 }

@@ -275,6 +275,8 @@ export type Problem =
    * no deletion.
    */
   | { readonly kind: "account_busy" }
+  /** This device signed in too recently to delete the account (403 `device_too_new`). */
+  | { readonly kind: "device_too_new" }
   /** The account's storage at the hub is full (409 `storage_full`): a photo would pass its byte limit. */
   | { readonly kind: "storage_full" }
   /**
@@ -582,14 +584,24 @@ export function problemOfExport(error: ApiError): Problem {
 
 /**
  * What a refusal of the account deletion, `POST
- * /identity/accounts/{account}/deletion`, means. The route is not signed:
- * a 401 cannot come from it.
+ * /identity/accounts/{account}/deletion`, means.
  */
 export function problemOfDeletion(error: ApiError): Problem {
   if (error.kind === "problem" && error.status === 409 && error.is("account_busy")) {
     return { kind: "account_busy" };
   }
-  return problemOf(error);
+  if (error.kind === "problem" && error.is("device_too_new")) return { kind: "device_too_new" };
+  return problemOf(error, "signed");
+}
+
+/**
+ * Whether the hub can have deleted the account although a deletion ended in
+ * `error`: there was no answer of its own, or it knows this device's key no
+ * more. The deletion status tells.
+ */
+export function mayBeDeleted(error: ApiError): boolean {
+  if (error.kind !== "problem") return true;
+  return error.status >= 500 || error.is("wrong_signer") || error.is("account_deleted");
 }
 
 /**
@@ -724,6 +736,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.exportFailed" };
     case "account_busy":
       return { id: "problem.accountBusy" };
+    case "device_too_new":
+      return { id: "problem.deviceTooNew" };
     case "storage_full":
       return { id: "problem.storageFull" };
     case "post_settling":
