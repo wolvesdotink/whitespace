@@ -529,7 +529,7 @@ function useWidth(): [number | null, (event: LayoutChangeEvent) => void] {
  * name wraps beside the amount, and keeps at least half the line. When the two
  * do not fit, the amount moves below the name, at the line's end.
  */
-function Row({
+export function Row({
   name,
   detail,
   amount,

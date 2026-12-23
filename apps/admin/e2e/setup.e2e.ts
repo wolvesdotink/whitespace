@@ -1950,3 +1950,89 @@ test("a moderator removes an organisation's page, which says something else by t
   await expect(state("shown")).toBeVisible();
   expect(await isPublic()).toBe(true);
 });
+
+test("an owner reads a year's numbers beside the public ones and publishes them once, also when the answer is lost, and an auditor only reads", async ({
+  page,
+  admin,
+  shoot,
+}) => {
+  const { violations, unsigned } = await watch(page, admin);
+  const staffId = await signInMember(page, admin, ["owner"]);
+  // The hub publishes only a year that is over, so this one is not the hub's.
+  const tally = (total: number | null, kinds = {}, median: number | null = null) => ({
+    total,
+    kinds,
+    median_seconds: median,
+  });
+  const none = tally(0);
+  const reported = { reports: none, decisions: none, measures: none, complaint_decisions: none };
+  // Decided after the year was published.
+  const later = tally(1, { no_action: 1 }, 60);
+  const reviewer = { appeals: none, reviewer: none, reviewer_counted_from: "2027-01-01" };
+  const rest = { ...reported, ...reviewer, not_counted: [] };
+  const numbers = { ...rest, complaints: tally(12), appeal_decisions: tally(null) };
+  const exact = {
+    ...rest,
+    decisions: later,
+    complaints: tally(12, { author: 11, reporter: 1 }),
+    appeal_decisions: tally(1, { reversed: 1 }, 9000),
+  };
+  let posts = 0;
+  let refused = false;
+  await page.route("**/moderation/transparency/2027", (route) => {
+    const post = route.request().method() === "POST";
+    if (post) posts += 1;
+    if (posts === 1) return route.abort();
+    const published_at = posts > 0 ? 1_831_104_000 : null;
+    const headers = { "Access-Control-Allow-Origin": "*" };
+    if (post && refused) {
+      const json = { status: 403, code: "missing_permission" };
+      return route.fulfill({ status: 403, headers, contentType: "application/problem+json", json });
+    }
+    const json = post ? { year: 2027, numbers } : { exact, public: numbers };
+    return route.fulfill({ headers, json: { ...json, published_at } });
+  });
+  const show = async (year: string) => {
+    await link(page, en["transparency.title"]).click();
+    await page.getByRole("textbox", { name: en["transparency.field"] }).fill(year);
+    await page.getByRole("button", { name: en["transparency.show"] }).click();
+  };
+  await show("2999");
+  await expect(page.getByText(en["transparency.unknown"])).toBeVisible();
+  await show("2027");
+  await expectAnnounced(page, "announcement", en["transparency.shown"]);
+  for (const line of [
+    "Half of them decided: within 1 minute. Everybody reads: nothing.",
+    "In all: 12. Everybody reads: 12.",
+    "By the reporter: 1. Everybody reads: left out.",
+    "In all: 1. Everybody reads: fewer than 5.",
+    "Half of them decided: within 3 hours. Everybody reads: left out.",
+  ])
+    await expect(page.getByRole("listitem").getByText(line, { exact: true })).toBeVisible();
+  const publish = page.getByRole("button", { name: en["transparency.publish"] });
+  await publish.click();
+  await expect(page.getByText(/^Publish the numbers of 2027\? .* for good/)).toBeVisible();
+  await checkStep(page, "transparency question", shoot);
+  expect(posts).toBe(0);
+  await page.getByRole("button", { name: en["transparency.confirm"] }).click();
+  await expect(page.getByText(en["transparency.lost"])).toBeVisible();
+  await page.getByRole("button", { name: en["decide.retry"] }).click();
+  await expect(page.getByText(/^Published on January 10, 2028\./).locator("..")).toBeFocused();
+  await expect(publish).toHaveCount(0);
+
+  // The role ends while an answer is lost: nothing stays locked, and focus is not lost.
+  posts = 0;
+  await show("2027");
+  await publish.click();
+  await page.getByRole("button", { name: en["transparency.confirm"] }).click();
+  await expect(page.getByText(en["transparency.lost"])).toBeVisible();
+  refused = true;
+  const demoted = await admin.owner.setRoles(staffId, ["auditor"]);
+  if (!demoted.ok) throw new Error(demoted.error.message);
+  await page.getByRole("button", { name: en["decide.retry"] }).click();
+  await expect(page.getByText(/^Not published\. An owner can/).locator("..")).toBeFocused();
+  await expect(publish).toHaveCount(0);
+  await expect(page.getByRole("button", { name: en["transparency.show"] })).toBeEnabled();
+  expect(unsigned()).toEqual([]);
+  expect(violations).toEqual([]);
+});

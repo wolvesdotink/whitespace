@@ -60,6 +60,7 @@ export {
   SealedExportFramer,
   type SealedExportProblem,
 } from "./sealed.ts";
+export { kindsOf, roundedTime } from "./transparency.ts";
 export type {
   ApiFailure,
   ApiResult,

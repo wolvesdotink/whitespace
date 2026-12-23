@@ -31,6 +31,9 @@ export const LEGAL_PATH = "/legal-texts/";
 /** The page of our licence and those of the free software in the app. */
 export const FREE_SOFTWARE_PATH = "/free-software" satisfies Href;
 
+/** The page of what was reported and decided in a year. */
+export const TRANSPARENCY_PATH = "/transparency-report" satisfies Href;
+
 export function legalHref(document: LegalDocument): Href {
   return { pathname: "/legal-texts/[document]", params: { document } };
 }

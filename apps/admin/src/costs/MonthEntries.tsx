@@ -85,7 +85,7 @@ export function MonthEntries(props: {
 
   return (
     <Panel>
-      <View style={{ gap: theme.space.lg, alignItems: "flex-start" }}>
+      <View style={{ gap: theme.space.lg }}>
         <Text variant="title" level={2}>
           {t("costs.entries_title", { month: plain(shown.month) })}
         </Text>
@@ -97,13 +97,11 @@ export function MonthEntries(props: {
           autoCorrect={false}
           onSubmitEditing={show}
         />
-        <PillButton label={t("costs.entries_show")} onPress={show} />
+        <View style={{ alignItems: "flex-start" }}>
+          <PillButton label={t("costs.entries_show")} onPress={show} />
+        </View>
         {list.entries.length > 0 && (
-          <View
-            role="list"
-            testID="costs-entries"
-            style={{ alignSelf: "stretch", gap: theme.space.lg }}
-          >
+          <View role="list" testID="costs-entries" style={{ gap: theme.space.lg }}>
             {list.entries.map(({ id, category, note, entered_on, corrects, ...entry }) => (
               <View key={id} role="listitem" style={{ gap: theme.space.xs }}>
                 <Text variant="label">{id}</Text>
@@ -137,12 +135,14 @@ export function MonthEntries(props: {
         {/* "Show the month" reads again after a failure, and "Show older entries" the page that failed. */}
         {!loading && list.read !== "done" && <Notice text={t(list.read)} />}
         {list.next !== null && (
-          <PillButton
-            label={t("log.more")}
-            onPress={() => void readAfter(list)}
-            disabled={loading}
-            {...(loading && { describedBy: LOADING })}
-          />
+          <View style={{ alignItems: "flex-start" }}>
+            <PillButton
+              label={t("log.more")}
+              onPress={() => void readAfter(list)}
+              disabled={loading}
+              {...(loading && { describedBy: LOADING })}
+            />
+          </View>
         )}
         {list.next === null && list.entries.length > 0 && (
           <View ref={end} tabIndex={-1}>

@@ -11,6 +11,7 @@ const VISITOR_PAGES = ["u", "post-comments"];
 const PASSED_BY = [
   "platform-costs",
   "legal-texts",
+  "transparency-report",
   "report-content",
   "from-provider",
   "invitation",

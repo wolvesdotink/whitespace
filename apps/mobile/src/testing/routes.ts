@@ -43,6 +43,7 @@ import ReportStoryScreen from "../app/report/story/[story]";
 import OpenReportScreen from "../app/report-content";
 import ReportsScreen from "../app/reports";
 import SignInScreen from "../app/sign-in-with-phrase";
+import TransparencyScreen from "../app/transparency-report";
 import AccountPageScreen from "../app/u/[handle]";
 import WelcomeScreen from "../app/welcome";
 import WhoCanSeeScreen from "../app/who-can-see";
@@ -88,6 +89,7 @@ export const ROUTES = {
   account: AccountScreen,
   footprint: FootprintScreen,
   "platform-costs": CostsScreen,
+  "transparency-report": TransparencyScreen,
   invitation: InvitationScreen,
   "legal-texts/[document]": LegalRoute,
   "export-data": ExportDataScreen,

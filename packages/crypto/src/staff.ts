@@ -540,6 +540,28 @@ export class StaffClient {
       ...withSignal(signal),
     });
   }
+
+  /** `GET /moderation/transparency/{year}`: the numbers of a counted year. Requires `read_staff_log`. */
+  transparency(
+    year: string,
+    signal?: AbortSignal,
+  ): Answer<"get", "/moderation/transparency/{year}"> {
+    return this.#client.get("/moderation/transparency/{year}", {
+      path: { year },
+      ...withSignal(signal),
+    });
+  }
+
+  /** `POST /moderation/transparency/{year}`: publishes it for good; again, answers the first. Requires `manage_staff`. */
+  publishTransparency(
+    year: string,
+    signal?: AbortSignal,
+  ): Answer<"post", "/moderation/transparency/{year}"> {
+    return this.#client.post("/moderation/transparency/{year}", {
+      path: { year },
+      ...withSignal(signal),
+    });
+  }
 }
 
 /**

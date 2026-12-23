@@ -9,7 +9,7 @@ import { act, fireEvent, renderRouter, screen } from "expo-router/testing-librar
 import type { PropsWithChildren } from "react";
 import { COSTS_PATH } from "../costs/routes";
 import { storedDismissed } from "../devices/devices";
-import { FREE_SOFTWARE_PATH, legalHref } from "../legal/routes";
+import { FREE_SOFTWARE_PATH, legalHref, TRANSPARENCY_PATH } from "../legal/routes";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import { storedPushChoice } from "../push/push";
@@ -103,5 +103,8 @@ it("opens by its address while the session loads, and shows the months again wit
   expect(screen.queryByTestId("session-loading")).toBeNull();
   await act(() => router.push(FREE_SOFTWARE_PATH));
   expect(await screen.findByRole("heading", { name: en["freeSoftware.title"] })).toBeOnTheScreen();
+  expect(screen.queryByTestId("session-loading")).toBeNull();
+  await act(() => router.push(TRANSPARENCY_PATH));
+  expect(await screen.findByRole("heading", { name: en["transparency.title"] })).toBeOnTheScreen();
   expect(screen.queryByTestId("session-loading")).toBeNull();
 });
