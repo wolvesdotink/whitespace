@@ -1,25 +1,29 @@
 //! The rows of `notifications.notifications`, and the transactions that
 //! write and read them.
 //!
-//! A write takes, in this order: the account's standing through
-//! [`AccountStanding::lock_standing`], then the advisory lock of the
-//! account. So a deletion either committed before and the write adds
+//! A write takes, in this order: the standing of the accounts through
+//! [`AccountStanding::lock_standing`], then the account's row in
+//! `last_ids`. So a deletion either committed before and the write adds
 //! nothing, or waits for the write and its handler removes the row; and
 //! two writes for one account commit in the order of their `seq`.
 
 use sqlx::{PgConnection, PgPool};
-use ws_core::{AccountStanding, Standing};
+use ws_core::{AccountStanding, Standing, begin_write};
 use ws_protocol::AccountId;
 
 use crate::error::Failure;
 
-/// The first key of every advisory lock of this module, "ntfy" in ASCII.
-const LOCK_CLASS: i32 = 0x6e74_6679;
-
-/// How many notifications of an account the hub keeps, the newest by
-/// `seq`. Ten pages: a list nobody reads to its end, and a bound on the
-/// rows of an account once later kinds come more often than removals.
+/// How many notifications of decisions about an account the hub keeps, the
+/// newest by `seq`. Ten pages: a list nobody reads to its end.
 pub const KEPT: i64 = 500;
+
+/// How many notifications of each kind of [`ACTIVITY`] the hub keeps for an
+/// account, the newest by `seq`. The three kinds together stay below a
+/// [`PAGE`], so nobody can push the newest decision off the first one.
+pub const ACTIVITY_KEPT: i64 = 15;
+
+/// The kinds that other accounts cause, as often as they like.
+const ACTIVITY: [&str; 3] = ["post_commented", "followed", "organisation_invited"];
 
 /// How many notifications one page of the route holds.
 pub const PAGE: i64 = 50;
@@ -52,6 +56,12 @@ pub(crate) enum Subject {
     AccountSuspended([u8; 16]),
     /// A decision in the case with this id closed the account.
     AccountClosed([u8; 16]),
+    /// Another account commented under the account's post with this id.
+    PostCommented([u8; 33]),
+    /// The account with this id follows the account.
+    Followed([u8; 16]),
+    /// The organisation with this id invited the account.
+    OrganisationInvited([u8; 16]),
 }
 
 impl Subject {
@@ -66,6 +76,9 @@ impl Subject {
             Self::OrganisationRemoved(_) => "organisation_removed",
             Self::AccountSuspended(_) => "account_suspended",
             Self::AccountClosed(_) => "account_closed",
+            Self::PostCommented(_) => "post_commented",
+            Self::Followed(_) => "followed",
+            Self::OrganisationInvited(_) => "organisation_invited",
         }
     }
 
@@ -79,8 +92,19 @@ impl Subject {
             | Self::ProfileRemoved(id)
             | Self::OrganisationRemoved(id)
             | Self::AccountSuspended(id)
-            | Self::AccountClosed(id) => id,
+            | Self::AccountClosed(id)
+            | Self::Followed(id)
+            | Self::OrganisationInvited(id) => id,
+            Self::PostCommented(id) => id,
         }
+    }
+
+    /// The follower it names.
+    pub(crate) fn follower(&self) -> Option<AccountId> {
+        if let Self::Followed(id) = self {
+            return Some(AccountId::from_bytes(*id));
+        }
+        None
     }
 
     fn from_row(kind: &str, id: Vec<u8>) -> Result<Self, Failure> {
@@ -94,6 +118,13 @@ impl Subject {
             "organisation_removed" => Self::OrganisationRemoved,
             "account_suspended" => Self::AccountSuspended,
             "account_closed" => Self::AccountClosed,
+            "followed" => Self::Followed,
+            "organisation_invited" => Self::OrganisationInvited,
+            "post_commented" => {
+                return <[u8; 33]>::try_from(id)
+                    .map(Self::PostCommented)
+                    .map_err(|_| Failure::Internal("a stored post id is not 33 bytes"));
+            }
             _ => return Err(Failure::Internal("a stored kind is unknown")),
         };
         <[u8; 16]>::try_from(id)
@@ -124,78 +155,105 @@ fn stored(rows: Vec<Row>) -> Result<Vec<Stored>, Failure> {
         .collect()
 }
 
-/// Adds the notification of `subject` for `account`, made at `made_at`,
-/// unless the account has it already or is not an active account, and
-/// removes the account's rows beyond the newest [`KEPT`]. Returns whether
-/// it added a row.
+/// Adds the notification of `subject` for `account`, made at `made_at`, or
+/// moves the one of a post up for a later comment. Then removes what is
+/// beyond the bounds, [`ACTIVITY_KEPT`] and [`KEPT`]. A redelivery changes
+/// nothing. Neither does an event for an account that is not active, or of
+/// a follower that is not.
 pub(crate) async fn add(
     pool: &PgPool,
     standing: &dyn AccountStanding,
     account: &AccountId,
     subject: Subject,
     made_at: i64,
-) -> Result<bool, Failure> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-        .execute(&mut *tx)
-        .await?;
-    let standings = standing
-        .lock_standing(&mut tx, std::slice::from_ref(account))
-        .await?;
-    if standings != [Standing::Active] {
-        tx.commit().await?;
-        return Ok(false);
+) -> Result<(), Failure> {
+    let mut tx = begin_write(pool).await?;
+    let mut named = vec![*account];
+    named.extend(subject.follower());
+    let standings = standing.lock_standing(&mut tx, &named).await?;
+    if standings.iter().any(|s| *s != Standing::Active) {
+        return Ok(());
     }
-    let [a, b, c, d, ..] = *account.as_bytes();
-    sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
-        .bind(LOCK_CLASS)
-        .bind(i32::from_be_bytes([a, b, c, d]))
-        .execute(&mut *tx)
-        .await?;
-    let added = sqlx::query(
-        "INSERT INTO notifications.notifications (account, seq, kind, subject, made_at)
-         SELECT $1, coalesce(max(seq), 0) + 1, $2, $3, $4
-         FROM notifications.notifications WHERE account = $1
-         ON CONFLICT (account, kind, subject) DO NOTHING",
+    let seq: i64 = sqlx::query_scalar(
+        "INSERT INTO notifications.last_ids AS last (account, seq) VALUES ($1, 1)
+         ON CONFLICT (account) DO UPDATE SET seq = last.seq + 1 RETURNING seq",
     )
     .bind(account.as_bytes().as_slice())
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO notifications.notifications AS n (account, seq, kind, subject, made_at)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (account, kind, subject) DO UPDATE SET seq = $2, made_at = $5
+         WHERE n.kind = 'post_commented' AND n.made_at < $5",
+    )
+    .bind(account.as_bytes().as_slice())
+    .bind(seq)
     .bind(subject.kind())
     .bind(subject.id())
     .bind(made_at)
     .execute(&mut *tx)
-    .await?
-    .rows_affected();
+    .await?;
+    let is_activity = ACTIVITY.contains(&subject.kind());
     sqlx::query(
-        "DELETE FROM notifications.notifications
-         WHERE account = $1 AND seq <= (
-             SELECT max(seq) FROM notifications.notifications WHERE account = $1) - $2",
+        "DELETE FROM notifications.notifications WHERE account = $1 AND seq IN (
+             SELECT seq FROM notifications.notifications
+             WHERE account = $1 AND CASE WHEN $4 THEN kind = $2 ELSE kind <> ALL($3) END
+             ORDER BY seq DESC OFFSET $5)",
     )
     .bind(account.as_bytes().as_slice())
-    .bind(KEPT)
+    .bind(subject.kind())
+    .bind(ACTIVITY)
+    .bind(is_activity)
+    .bind(if is_activity { ACTIVITY_KEPT } else { KEPT })
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(added == 1)
+    Ok(())
 }
 
-/// Up to [`PAGE`] notifications of `account` with a `seq` above
-/// `newer_than` and below `older_than`, newest first.
-pub(crate) async fn page(
-    pool: &PgPool,
+/// The notifications of what other accounts did, with a `seq` above
+/// `newer_than` and below `older_than`: at most [`ACTIVITY_KEPT`] of each
+/// kind.
+pub(crate) async fn activity(
+    conn: &mut PgConnection,
     account: &AccountId,
     newer_than: i64,
     older_than: Option<i64>,
 ) -> Result<Vec<Stored>, Failure> {
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT seq, kind, subject, made_at FROM notifications.notifications
-         WHERE account = $1 AND seq > $2 AND seq < $3
+         WHERE account = $1 AND seq > $2 AND kind = ANY($3) AND seq < $4",
+    )
+    .bind(account.as_bytes().as_slice())
+    .bind(newer_than)
+    .bind(ACTIVITY)
+    .bind(older_than.unwrap_or(i64::MAX))
+    .fetch_all(conn)
+    .await?;
+    stored(rows)
+}
+
+/// Up to [`PAGE`] notifications of `account` with a `seq` above
+/// `newer_than`, below `older_than` and not in `without`, newest first.
+pub(crate) async fn page(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    newer_than: i64,
+    older_than: Option<i64>,
+    without: &[i64],
+) -> Result<Vec<Stored>, Failure> {
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT seq, kind, subject, made_at FROM notifications.notifications
+         WHERE account = $1 AND seq > $2 AND seq < $3 AND seq <> ALL($5)
          ORDER BY seq DESC LIMIT $4",
     )
     .bind(account.as_bytes().as_slice())
     .bind(newer_than)
     .bind(older_than.unwrap_or(i64::MAX))
     .bind(PAGE)
-    .fetch_all(pool)
+    .bind(without)
+    .fetch_all(conn)
     .await?;
     stored(rows)
 }
@@ -219,21 +277,23 @@ pub(crate) async fn export_page(
     stored(rows)
 }
 
-/// Removes every notification of `account`, at most [`KEPT`] rows, and the
-/// push targets of its devices, locked in device order like every step that
-/// takes several. A second run finds nothing.
+/// Removes every notification of `account`, those that name it as a
+/// follower, its last id, and the push targets of its devices, locked in
+/// device order like every step that takes several. A second run finds
+/// nothing.
 pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
-    sqlx::query("DELETE FROM notifications.notifications WHERE account = $1")
-        .bind(account.as_bytes().as_slice())
-        .execute(pool)
-        .await?;
-    sqlx::query(
+    for statement in [
+        "DELETE FROM notifications.notifications WHERE account = $1",
+        "DELETE FROM notifications.notifications WHERE kind = 'followed' AND subject = $1",
+        "DELETE FROM notifications.last_ids WHERE account = $1",
         "DELETE FROM notifications.push_targets WHERE device = ANY(ARRAY(
              SELECT device FROM notifications.push_targets
              WHERE account = $1 ORDER BY device FOR UPDATE))",
-    )
-    .bind(account.as_bytes().as_slice())
-    .execute(pool)
-    .await?;
+    ] {
+        sqlx::query(statement)
+            .bind(account.as_bytes().as_slice())
+            .execute(pool)
+            .await?;
+    }
     Ok(())
 }

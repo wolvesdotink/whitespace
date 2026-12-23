@@ -1862,11 +1862,14 @@ export interface paths {
          *     them, each a pointer to where they read it. The kinds are
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
-         *     `organisation_removed` and
-         *     `account_suspended`. Pass `cursor`
-         *     from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get only the
-         *     newer ones. The hub keeps no record of what the caller read, and
-         *     reading writes nothing.
+         *     `organisation_removed`, `account_suspended`, `account_closed`,
+         *     `post_commented`, `followed` and `organisation_invited`. The last three
+         *     are left out while the comments, the follow or the invitation do not
+         *     stand, a follow and an invitation also while a block stands between the
+         *     caller and the other account. Pass `cursor` from the last page for the
+         *     next. Pass `newer_than`, the highest `id` the device has shown, to get
+         *     only the newer ones. The hub keeps no record of what the caller read,
+         *     and reading writes nothing.
          */
         get: operations["list_own"];
         put?: never;
@@ -3497,6 +3500,21 @@ export interface components {
             case_id: string;
             /** @enum {string} */
             kind: "account_closed";
+        } | {
+            /** @enum {string} */
+            kind: "post_commented";
+            /** @description The post id, 66 lowercase hex digits. */
+            post_id: string;
+        } | {
+            /** @description The follower, 32 lowercase hex digits. */
+            account: string;
+            /** @enum {string} */
+            kind: "followed";
+        } | {
+            /** @enum {string} */
+            kind: "organisation_invited";
+            /** @description The organisation's id, 32 lowercase hex digits. */
+            organisation: string;
         };
         /** @description The result of accepting an invitation. */
         AcceptView: {

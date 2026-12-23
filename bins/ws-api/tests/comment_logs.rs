@@ -122,7 +122,11 @@ async fn no_log_line_and_no_event_names_a_comment_or_its_writer(pool: PgPool) {
             !payload.to_string().contains(&moss_id),
             "{topic}: {payload}"
         );
-        assert!(!topic.contains("comment"), "{topic}");
+        // One tells the post's author, and names the post and the author.
+        if topic.contains("comment") {
+            let author = hex(quill.account.as_bytes());
+            assert_eq!(*payload, json!({"post_id": post, "author": author}));
+        }
     }
 
     let logs = String::from_utf8_lossy(&captured.0.lock().unwrap_or_else(PoisonError::into_inner))

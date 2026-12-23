@@ -717,6 +717,15 @@ impl FollowGraph for TestGraph {
                 .collect())
         })
     }
+
+    fn followers_among<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _account: &'a AccountId,
+        _others: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 /// A creator: an account and one of its device keys.

@@ -11,6 +11,7 @@ use ws_core::{
     AppState, LimitClass, PROBLEM_JSON, Problem, SignedRequest, limited, open_to_closed,
 };
 
+use crate::activity;
 use crate::error::{Code, Failure};
 use crate::push;
 use crate::store::{self, Stored, Subject};
@@ -98,6 +99,24 @@ pub enum About {
         /// The case id, 32 lowercase hex digits.
         case_id: String,
     },
+    /// Others commented under one of the caller's posts: one notification
+    /// for the post, whose `id` and `made_at` are those of the newest
+    /// comment. The comments are at `GET /comments/by-post/{post_id}`.
+    PostCommented {
+        /// The post id, 66 lowercase hex digits.
+        post_id: String,
+    },
+    /// Another account follows the caller.
+    Followed {
+        /// The follower, 32 lowercase hex digits.
+        account: String,
+    },
+    /// An organisation invited the caller. The invitation is the one of
+    /// this `organisation` at `GET /organisations/invitations`.
+    OrganisationInvited {
+        /// The organisation's id, 32 lowercase hex digits.
+        organisation: String,
+    },
 }
 
 /// One notification of the caller.
@@ -156,6 +175,15 @@ pub(crate) fn view(stored: Stored) -> Notification {
         Subject::ComplaintDecided(complaint) => About::ComplaintDecided {
             complaint_id: hex(&complaint),
         },
+        Subject::PostCommented(post) => About::PostCommented {
+            post_id: hex(&post),
+        },
+        Subject::Followed(follower) => About::Followed {
+            account: hex(&follower),
+        },
+        Subject::OrganisationInvited(organisation) => About::OrganisationInvited {
+            organisation: hex(&organisation),
+        },
     };
     Notification {
         id: stored.seq,
@@ -197,11 +225,14 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// them, each a pointer to where they read it. The kinds are
 /// `post_removed`, `report_decided`, `comment_removed`,
 /// `complaint_decided`, `story_removed`, `profile_removed`,
-/// `organisation_removed` and
-/// `account_suspended`. Pass `cursor`
-/// from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get only the
-/// newer ones. The hub keeps no record of what the caller read, and
-/// reading writes nothing.
+/// `organisation_removed`, `account_suspended`, `account_closed`,
+/// `post_commented`, `followed` and `organisation_invited`. The last three
+/// are left out while the comments, the follow or the invitation do not
+/// stand, a follow and an invitation also while a block stands between the
+/// caller and the other account. Pass `cursor` from the last page for the
+/// next. Pass `newer_than`, the highest `id` the device has shown, to get
+/// only the newer ones. The hub keeps no record of what the caller read,
+/// and reading writes nothing.
 #[utoipa::path(
     get,
     path = "/mine",
@@ -223,13 +254,16 @@ async fn list_own(
 ) -> Result<Json<NotificationList>, Failure> {
     let older_than = position(&signed, b"cursor")?;
     let newer_than = position(&signed, b"newer_than")?.unwrap_or(0);
-    let page = store::page(
-        state.pool(),
-        &signed.caller().account(),
-        newer_than,
-        older_than,
-    )
-    .await?;
+    let account = signed.caller().account();
+    // One snapshot: a row that moves up in between is not shown unasked.
+    let mut tx = state.pool().begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let done = store::activity(&mut tx, &account, newer_than, older_than).await?;
+    let ended = activity::ended(&state, &mut tx, &account, &done).await?;
+    let page = store::page(&mut tx, &account, newer_than, older_than, &ended).await?;
+    tx.commit().await?;
     let next_cursor = match page.last() {
         Some(last) if i64::try_from(page.len()) == Ok(store::PAGE) => Some(last.seq.to_string()),
         _ => None,
