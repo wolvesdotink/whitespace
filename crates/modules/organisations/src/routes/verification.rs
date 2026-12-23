@@ -5,9 +5,9 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use ws_core::{AppState, PathId, Problem, SignedRequest, no_query};
+use ws_core::{AppState, LegalNotice, PathId, Problem, SignedRequest, no_query};
 
-use super::bodies::{LegalNotice, OrganisationView, WebsiteCode, WebsiteInput};
+use super::bodies::{OrganisationView, WebsiteCode, WebsiteInput};
 use super::{malformed, org_id, standing, view};
 use crate::error::{Code, Failure};
 use crate::text;
@@ -109,7 +109,8 @@ pub(super) async fn set_website(
 /// Check the website now.
 ///
 /// The hub fetches the file from the website of the organisation. If it
-/// holds the code, the organisation is verified and its page is public. An
+/// holds the code, the organisation is verified and its page is public, unless
+/// a moderator removed it. An
 /// organisation that is verified already is not checked again.
 #[utoipa::path(
     post, path = "/{id}/website/check", tag = "organisations",
@@ -155,7 +156,7 @@ pub(super) async fn check_website(
     let checked =
         verification::check(state.pool(), standing(&state)?, &*reader, &caller, &org).await?;
     Ok(match checked {
-        Checked::Verified(org) => Json(view(org)).into_response(),
+        Checked::Verified(org) => Json(view(*org)).into_response(),
         Checked::TooSoon(refusal) => refusal.into_response(),
     })
 }

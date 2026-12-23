@@ -683,6 +683,7 @@ export const moderationProblemCodes = [
   "no_prior_suspension",
   "story_not_found",
   "profile_not_found",
+  "organisation_not_found",
   "report_not_found",
 ] as const;
 

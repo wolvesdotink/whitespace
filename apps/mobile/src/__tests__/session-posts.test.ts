@@ -7,7 +7,7 @@
 import * as core from "@whitespace/crypto";
 import { loadCrypto, type PostBlock, ViewerState, type WhitespaceCrypto } from "@whitespace/crypto";
 import { readReportsPage } from "../reports/reports";
-import { type AccountApi, OWN_COMMENTS_PAGES, type SessionState } from "../session/controller";
+import { OWN_COMMENTS_PAGES, type SessionState } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { readStatementsPage } from "../statements/read";
 import { type FakeHub, fakeHub } from "../testing/fakeHub";
@@ -104,6 +104,17 @@ describe("posts of other accounts", () => {
     });
     expect(await api.readPostsOf(AUTHOR, null)).toEqual(feed);
     expect(rootKeyRequests(hub, AUTHOR)).toBe(1);
+  });
+
+  it("take no other post for the one that was asked for", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    const { posts, directory } = signedPage();
+    hub.queue("GET /posts/{post_id}", { status: 200, body: { ...posts[0], directory } });
+    expect(await api.readPost(IMAGE_POST_ID, new AbortController().signal)).toEqual({
+      ok: true,
+      value: { id: IMAGE_POST_ID, kind: "unverified" },
+    });
   });
 
   it("show a post signed by a revoked device key as unverified, in its place", async () => {
@@ -331,98 +342,44 @@ describe("comments", () => {
     expect(rootKeyRequests(hub, AUTHOR)).toBe(1);
   });
 
-  /** An entry of `GET /comments/mine` for a comment this device signed. */
-  function ownEntry(
-    api: AccountApi,
-    text: string,
-    state: string,
-    reason: string | null,
-    appeal?: string | null,
-  ) {
-    const signed = api.signComment(IMAGE_POST_ID, text, null);
-    if (!signed.ok) throw new Error("not signed");
-    return {
-      comment_id: signed.comment.commentIdText,
-      post_id: IMAGE_POST_ID,
-      state,
-      reason,
-      received_at: SIGNED_AT,
-      comment: signed.comment.body.comment,
-      ...(appeal !== undefined && { appeal }),
-    };
-  }
-
-  it("of the own account show a state, reason or appeal the app does not know as none it knows, and say that one did not open", async () => {
-    const { hub, api } = await signedIn();
-    const later = ownEntry(api, "Later state.", "on_appeal", null);
-    const odd = ownEntry(api, "Odd reason.", "held", "spam", "under_review");
-    const another = {
-      ...odd,
-      comment_id: "0".repeat(66),
-      comment: core.toBase64Url(new Uint8Array(80)),
-    };
-    hub.queue("GET /comments/mine", {
-      status: 200,
-      body: { comments: [later, odd, another], next_cursor: null },
+  it("of the own account show a state, reason or appeal the app does not know as none it knows, and say that one did not verify", async () => {
+    const own = (id: string, text: string, unsigned: object) => ({
+      comment: { commentIdText: id, postIdText: IMAGE_POST_ID, text },
+      reason: null,
+      appeal: null,
+      ...unsigned,
+    });
+    // The hub's words of a later version, around comments that verified.
+    const page = {
+      ok: true,
+      comments: [
+        own("1", "Later state.", { state: "on_appeal" }),
+        own("2", "Odd reason.", { state: "held", reason: "spam", appeal: "under_review" }),
+      ],
+      failed: 1,
+      failedIds: ["3"],
+      nextCursor: null,
+    } as unknown as Awaited<ReturnType<typeof core.readOwnComments>>;
+    const { api } = await signedIn({
+      loadCore: async () => ({ ...core, readOwnComments: async () => page }),
     });
     const signal = new AbortController().signal;
     expect(await api.readOwnComments(IMAGE_POST_ID, signal)).toEqual({
       ok: true,
       value: {
         comments: [
-          {
-            id: later.comment_id,
-            text: "Later state.",
-            state: "unknown",
-            reason: null,
-            appeal: null,
-          },
-          {
-            id: odd.comment_id,
-            text: "Odd reason.",
-            state: "held",
-            reason: null,
-            appeal: "unknown",
-          },
+          { id: "1", text: "Later state.", state: "unknown", reason: null, appeal: null },
+          { id: "2", text: "Odd reason.", state: "held", reason: null, appeal: "unknown" },
         ],
         failed: true,
       },
     });
   });
 
-  it("of the own account that a decision withheld show their text only when this device signed the comment asked for", async () => {
-    const { hub, api } = await signedIn();
-    const mine = ownEntry(api, "Withheld words.", "withheld", null);
-    const other = ownEntry(api, "Other words.", "withheld", null);
-    const served = (comment: string) => ({
-      status: 200,
-      body: {
-        case_id: "1".repeat(32),
-        comment,
-        comment_id: mine.comment_id,
-        post_id: IMAGE_POST_ID,
-      },
-    });
-    hub.queue(
-      "GET /comments/withheld/{post_id}",
-      served(mine.comment),
-      // Bytes nobody signed, then another comment of this device in its place.
-      served(core.toBase64Url(new Uint8Array(80))),
-      served(other.comment),
-    );
-    const read = () => api.readWithheldComment(mine.comment_id);
-    expect(await read()).toMatchObject({ value: { kind: "text", text: "Withheld words." } });
-    expect(await read()).toEqual({ ok: true, value: { kind: "unverified" } });
-    expect(await read()).toEqual({ ok: true, value: { kind: "unverified" } });
-    expect(await read()).toEqual({ ok: true, value: null });
-    expect(await api.readWithheldComment("not an id")).toEqual({ ok: true, value: null });
-    const sent = hub.requests.filter((r) => r.path.startsWith("/comments/withheld/"));
-    expect(sent).toHaveLength(4);
-  });
-
   it("of the own account are read no further than OWN_COMMENTS_PAGES pages", async () => {
     const { hub, api } = await signedIn();
-    const endless = { status: 200, body: { comments: [], next_cursor: "more" } };
+    const directory = { key_standings: [], hub_key_certificates: [] };
+    const endless = { status: 200, body: { comments: [], directory, next_cursor: "more" } };
     hub.queue(
       "GET /comments/mine",
       ...Array.from({ length: OWN_COMMENTS_PAGES + 1 }, () => endless),
@@ -602,6 +559,11 @@ describe("a malformed answer", () => {
       body: { posts: [{ post: 1 }], directory: null },
     });
     expect(await api.readPostsOf(AUTHOR, null)).toEqual({
+      ok: false,
+      problem: { kind: "unexpected" },
+    });
+    hub.queue("GET /comments/mine", { status: 200, body: { comments: [] } });
+    expect(await api.readOwnComments(IMAGE_POST_ID, new AbortController().signal)).toEqual({
       ok: false,
       problem: { kind: "unexpected" },
     });

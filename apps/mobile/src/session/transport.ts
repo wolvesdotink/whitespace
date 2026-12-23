@@ -104,6 +104,17 @@ export function timedFetch(
 }
 
 /**
+ * Wraps `fetch` so that a browser keeps no copy of an answer: its cache
+ * would tell the next person on the computer whose page somebody read. Not
+ * on iOS and Android, where `fetch` turns the option into a `_=<time>` query
+ * parameter, which the hub refuses, and the device is one person's.
+ */
+export function uncached(base: FetchFunction): FetchFunction {
+  if (Platform.OS !== "web") return base;
+  return (input, init) => base(input, { ...init, cache: "no-store" });
+}
+
+/**
  * A request that the cache on the way to the hub must not answer from its
  * copy. A browser revalidates with `cache: "no-cache"` and sends
  * `Cache-Control: max-age=0` by itself, which needs no preflight. React

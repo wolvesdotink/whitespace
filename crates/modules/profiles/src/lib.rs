@@ -188,7 +188,7 @@ pub use routes::{
     BODY_LIMIT_BYTES, HeldHandleView, NO_STORE, OwnProfileView, PROFILE_CACHE, PUBLIC_CACHE,
     ProfileInput, ProfileView, RemovedFieldView, SearchPage,
 };
-pub use store::{HANDLE_CHANGE_INTERVAL_SECS, HOLD_SECS, ProfileRecords};
+pub use store::{HANDLE_CHANGE_INTERVAL_SECS, HOLD_SECS, Holder, ProfileRecords, holder};
 
 /// The profiles module.
 pub struct Profiles {

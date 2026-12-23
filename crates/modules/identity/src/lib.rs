@@ -201,6 +201,14 @@ pub use terms::{CurrentTerms, TermsAcceptance};
 pub use text::parse_key_id;
 pub use verifier::IdentityVerifier;
 
+/// The account's own export and deletion without its signature, for a
+/// person who lost their keys. No route leads here, only commands of the
+/// hub binary on the server.
+pub mod operator {
+    pub use crate::export_route::export_unsealed;
+    pub use crate::store::{delete_unsigned, give_reason, recorded_at};
+}
+
 /// The identity module.
 pub struct Identity {
     env: Env,
@@ -297,6 +305,11 @@ impl Module for Identity {
                 12,
                 "invitations",
                 include_str!("../migrations/0012_invitations.sql"),
+            ),
+            Migration::new(
+                13,
+                "reasons of the operator's exports and deletions",
+                include_str!("../migrations/0013_operator_reasons.sql"),
             ),
         ]
     }

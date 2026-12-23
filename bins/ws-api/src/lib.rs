@@ -144,6 +144,7 @@ pub mod legal;
 mod media_key;
 pub mod metering;
 pub mod middleware;
+pub mod operator;
 pub mod rate_limit;
 
 use std::future::Future;
@@ -431,6 +432,7 @@ pub fn state(
             MediaRecords,
         ))
         .with_published_profiles(ws_profiles::ProfileRecords::new())
+        .with_published_organisations(ws_organisations::OrganisationRecords)
         .with_media_delisting(Delister(ws_stories::ChainedManifestUsers::new(
             ws_posts::PostsManifests,
             IdentityDirectory::new(),
