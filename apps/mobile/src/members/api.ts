@@ -19,6 +19,8 @@ export type OnAccountDeletion = "closes" | "passes_to_admin";
 export type ReceivedInvitation<R extends string> = Entry<R> & {
   readonly to: string;
   readonly invitedBy: string | null;
+  /** When the project goes or went public, in seconds since the Unix epoch, if its owner announced it. */
+  readonly publicAt?: number | null;
 };
 export type Membership<R extends string> = { readonly account: string; readonly role: R };
 /** An open invitation as those who may withdraw it see it. */
@@ -84,9 +86,16 @@ export type SentPage = Omit<SentEntry, "role"> & {
   } | null;
   /** Missing on the public page of a verified organisation the account is no member of. */
   readonly role?: string;
-  /** Of an organisation: the cases whose decision removed its page, while one does. */
+  /** The cases whose decisions removed the page, while one does. */
   readonly removed_by_cases?: readonly string[];
+  /** Of a project: when it goes or went public, and whether only its members read it now. */
+  readonly public_at?: number | null;
+  readonly is_private?: boolean;
 };
+
+/** The hub tells members alone of a removal, by the cases that decided it. */
+export const isRemoved = ({ removed_by_cases }: Pick<SentPage, "removed_by_cases">) =>
+  (removed_by_cases ?? []).length > 0;
 
 /** Whether the hub can have a page with this id. */
 export const isPageId = (id: string) => /^[0-9a-f]{32}$/.test(id);
@@ -176,6 +185,7 @@ export function pagesApi<R extends string, E, P>(
           name: entry.name,
           role,
           invitedBy: entry.invited_by ?? null,
+          publicAt: ("public_at" in entry && entry.public_at) || null,
         }),
       ),
     acceptInvitation: async (id, invitation_id) =>

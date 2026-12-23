@@ -1,0 +1,173 @@
+import type { MessageId } from "@whitespace/i18n";
+import { IconButton, Panel, Text, useTheme } from "@whitespace/ui";
+import { useIsFocused } from "expo-router";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { useIntl } from "react-intl";
+import { View } from "react-native";
+import { ActionScreen } from "../components/ActionScreen";
+import { BottomBar } from "../components/BottomBar";
+import type { FocusTarget } from "../components/focus";
+import { ProblemNotice } from "../components/ProblemNotice";
+import { useEntryItems } from "../feed/useEntryItems";
+import { isolate } from "../i18n/isolate";
+import { useDropGone } from "../page/LikeControl";
+import { listMore, listStatus } from "../page/lists";
+import { PageHeader } from "../page/PageHeader";
+import { Timeline } from "../page/Timeline";
+import { FollowControl, StateNotice } from "../people/FollowControl";
+import { useLeave } from "../people/useLeave";
+import type { AccountApi, Outcome } from "../session/controller";
+import { type PageKind, pageRefusal } from "../session/problems";
+import { ShareButton } from "../share/ShareButton";
+import {
+  entryAuthor,
+  entryList,
+  storesFor,
+  useLeaveOut,
+  useSnapshot,
+} from "../state/accountStores";
+import type { Words } from "./api";
+
+/**
+ * The public page of an organisation or project, the same for a member and
+ * for anyone else who is signed in: its words, what `children` adds for its
+ * kind, its posts, each with its author, and the way to follow it. One that
+ * is not public, one that a moderator removed and one that does not exist
+ * read the same.
+ */
+export function PublicPage<P extends Words>({
+  api,
+  id,
+  kind,
+  read,
+  words,
+  followable,
+  children,
+}: {
+  api: AccountApi;
+  id: string;
+  kind: PageKind;
+  /** The same function while the screen is open. */
+  read: (id: string) => Promise<Outcome<P>>;
+  words: Readonly<Record<"loading" | "missing", MessageId>>;
+  /** Whether the hub lets people follow a page of this kind. */
+  followable: boolean;
+  children: (page: P) => ReactNode;
+}) {
+  const intl = useIntl();
+  const leave = useLeave();
+  const [answer, setAnswer] = useState<Outcome<P> | null>(null);
+  const load = useCallback(async () => {
+    setAnswer(null);
+    setAnswer(await read(id));
+  }, [read, id]);
+  useEffect(() => void load(), [load]);
+  if (answer?.ok) {
+    return (
+      <Found api={api} id={id} kind={kind} page={answer.value} followable={followable}>
+        {children(answer.value)}
+      </Found>
+    );
+  }
+  return (
+    <ActionScreen testID={`${kind}-page`} back={leave}>
+      {answer === null ? (
+        <Text tone="muted" aria-live="polite">
+          {intl.formatMessage({ id: words.loading })}
+        </Text>
+      ) : pageRefusal(answer.problem) === "not_found" ? (
+        <Panel testID={`${kind}-page-missing`}>
+          <Text aria-live="polite">{intl.formatMessage({ id: words.missing })}</Text>
+        </Panel>
+      ) : (
+        <ProblemNotice
+          problem={answer.problem}
+          action={{
+            label: intl.formatMessage({ id: "common.tryAgain" }),
+            onPress: () => void load(),
+          }}
+        />
+      )}
+    </ActionScreen>
+  );
+}
+
+function Found({
+  api,
+  id,
+  kind,
+  page: { name, description },
+  followable,
+  children,
+}: {
+  api: AccountApi;
+  id: string;
+  kind: PageKind;
+  page: Words;
+  followable: boolean;
+  children: ReactNode;
+}) {
+  const intl = useIntl();
+  const theme = useTheme();
+  const leave = useLeave();
+  const focused = useIsFocused();
+  const { images, likes, blockStore, followStore } = storesFor(api);
+  const start = useRef<FocusTarget>(null);
+  // The posts live as long as the page: nothing keeps them after it closes.
+  const [list] = useState(() =>
+    entryList(api, (cursor) => api.readPagePosts(id, cursor), blockStore),
+  );
+  useLeaveOut(blockStore, list, entryAuthor);
+  useDropGone(likes, list, focused, start);
+  useEffect(() => void list.load(), [list]);
+  const snapshot = useSnapshot(list);
+  const items = useEntryItems(api, snapshot.items);
+  const refresh = () => void list.refresh();
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.colors.frame }} testID={`${kind}-page`}>
+      <Timeline
+        testID="page-timeline"
+        images={{ store: images, active: focused }}
+        startRef={start}
+        header={
+          <View style={{ gap: theme.space.lg }}>
+            <PageHeader
+              name={name}
+              description={description}
+              actions={
+                <>
+                  <ShareButton {...(kind === "project" ? { project: id } : { organisation: id })} />
+                  <View style={{ marginStart: "auto" }}>
+                    <IconButton
+                      icon="refresh"
+                      label={intl.formatMessage({ id: "accountPage.refresh" })}
+                      onPress={refresh}
+                    />
+                  </View>
+                </>
+              }
+            />
+            {children}
+          </View>
+        }
+        items={items}
+        rule={intl.formatMessage({ id: "timeline.rule.newestFirst" })}
+        label={intl.formatMessage({ id: "accountPage.postsLabel" }, { name: isolate(name) })}
+        readMore={intl.formatMessage({ id: "feed.readMore" })}
+        showLess={intl.formatMessage({ id: "feed.showLess" })}
+        empty={{
+          title: intl.formatMessage({ id: "timeline.emptyTitle" }),
+          body: intl.formatMessage({ id: "accountPage.emptyBody" }, { name: isolate(name) }),
+        }}
+        status={listStatus(snapshot, list, intl)}
+        more={listMore(snapshot, list, intl)}
+        refresh={{ refreshing: snapshot.refreshing, onRefresh: refresh }}
+      />
+      <BottomBar testID="page-actions">
+        {followable && <StateNotice store={followStore} account={id} />}
+        <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
+        {followable && <FollowControl api={api} account={id} name={name} />}
+      </BottomBar>
+    </View>
+  );
+}

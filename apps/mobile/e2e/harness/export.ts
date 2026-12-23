@@ -40,6 +40,8 @@ export interface BuildOptions {
   readonly recordings?: boolean;
   /** Whether the app offers messages (`EXPO_PUBLIC_MESSAGES`). */
   readonly messages?: boolean;
+  /** Whether projects can be made public and organisations followed (`src/members/offered.ts`). */
+  readonly pages?: boolean;
 }
 
 /**
@@ -47,19 +49,28 @@ export interface BuildOptions {
  * same key and address. Builds run one at a time across the suite's
  * processes, since they share Metro's cache.
  */
-export async function buildExport(options: BuildOptions): Promise<WebBuild> {
-  const { rootKey, hubUrl, ownComputer, recordings = false, messages = false } = options;
+export async function buildExport({
+  rootKey,
+  hubUrl,
+  ownComputer,
+  recordings = false,
+  messages = false,
+  pages = false,
+  dir: chosen,
+}: BuildOptions): Promise<WebBuild> {
   const offers = {
     EXPO_PUBLIC_OWN_COMPUTER: ownComputer ? "open" : "",
     EXPO_PUBLIC_RECORDINGS: recordings ? "on" : "",
     EXPO_PUBLIC_VIDEO_STORIES: recordings ? "on" : "",
     EXPO_PUBLIC_MESSAGES: messages ? "on" : "",
+    EXPO_PUBLIC_PROJECTS: pages ? "on" : "",
+    EXPO_PUBLIC_VOICES: pages ? "on" : "",
   };
   const id = createHash("sha256")
     .update(`${rootKey} ${hubUrl} ${Object.values(offers)}`)
     .digest("hex")
     .slice(0, 16);
-  const dir = options.dir ?? join(buildsDir, id);
+  const dir = chosen ?? join(buildsDir, id);
   mkdirSync(buildsDir, { recursive: true });
   const release = await lock(join(buildsDir, ".lock"));
   try {

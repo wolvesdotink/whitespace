@@ -5,9 +5,10 @@ import { View } from "react-native";
 import { type FocusTarget, focus } from "../components/focus";
 import { useUnloadGuard } from "../compose/UnloadGuard";
 import { FormButtons, Warning } from "../members/form";
+import { VOICES_OFFERED } from "../members/offered";
 import { Section } from "../members/Section";
 import { type Change, useEntered, useRefusedField } from "../members/useChange";
-import { useLinkTo } from "../navigation/useLinkTo";
+import { PageFollowers, WayToPage } from "../members/WayToPage";
 import { useConfirmation } from "../onboarding/Confirm";
 import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
@@ -33,7 +34,6 @@ type PartProps = {
 export function PublicPart(props: PartProps) {
   const { page } = props;
   const intl = useIntl();
-  const linkTo = useLinkTo();
   const start = useRef<FocusTarget>(null);
   const owner = page.role === "owner";
   if (!isPublic(page) && !owner && !page.pageRemoved) return null;
@@ -46,12 +46,8 @@ export function PublicPart(props: PartProps) {
       ) : isPublic(page) ? (
         <>
           <Text>{intl.formatMessage({ id: "organisation.isPublic" })}</Text>
-          <View style={{ flexDirection: "row" }}>
-            <PillButton
-              {...linkTo(organisationPageHref(page.id))}
-              label={intl.formatMessage({ id: "organisation.seePublicPage" })}
-            />
-          </View>
+          <WayToPage href={organisationPageHref(page.id)} />
+          {VOICES_OFFERED && <PageFollowers api={props.api} id={page.id} />}
         </>
       ) : (
         <View testID="organisation-missing">

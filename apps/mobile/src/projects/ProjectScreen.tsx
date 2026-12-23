@@ -1,11 +1,17 @@
+import type { MessageId } from "@whitespace/i18n";
+import { type IntlShape, useIntl } from "react-intl";
 import { isolate } from "../i18n/isolate";
 import type { AskedAction } from "../members/AskedActions";
 import type { HandOver } from "../members/MemberPanel";
 import { MemberScreen, type Tools } from "../members/MemberScreen";
-import type { AccountApi } from "../session/controller";
+import { PROJECTS_OFFERED } from "../members/offered";
+import { Section } from "../members/Section";
+import { PageFollowers, WayToPage } from "../members/WayToPage";
+import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import type { Project, ProjectEntry, Role } from "./api";
 import { editsWords, invites, offers, ROLE_WORDS } from "./roles";
+import { projectPageHref } from "./routes";
 
 const WORDS = {
   loading: "project.loading",
@@ -21,32 +27,92 @@ const HAND_OVER: HandOver<Role> = {
   done: "project.handedOver",
 };
 
+/** Who sees the project, from which day on, and that it is archived. */
+function note({ archived, isPrivate, publicAt, pageRemoved }: Project, intl: IntlShape): string {
+  const seen = pageRemoved
+    ? "project.pageRemoved"
+    : !isPrivate
+      ? "project.isPublic"
+      : publicAt !== null
+        ? "project.announced"
+        : "project.private";
+  const ids: readonly MessageId[] = !archived
+    ? [seen]
+    : seen === "project.private"
+      ? ["project.archived"]
+      : [seen, "project.archived"];
+  const values = { date: new Date((publicAt ?? 0) * 1000) };
+  return ids.map((id) => intl.formatMessage({ id }, values)).join(" ");
+}
+
 /**
  * One project as its members see it. It has one owner, who may leave only
  * after handing it over or archiving it: asked to leave, the app says so
  * and leads to the members, with the button that archives beside it.
  */
 export function ProjectScreen({ api, id }: { api: AccountApi; id: string }) {
+  const intl = useIntl();
   const { projects, announcer } = storesFor(api);
   const actions = (
-    { name, role, archived }: Project,
-    { change, leave, update, toNote, toMembers }: Tools<ProjectEntry>,
+    { name, role, archived, isPrivate, publicAt, pageRemoved }: Project,
+    { change, leave, update, edit, toNote, toMembers }: Tools<ProjectEntry, Project>,
   ): readonly AskedAction[] => {
     const label = "project.leave";
     if (archived) return [{ label, question: "project.leaveArchivedConfirm", act: leave }];
-    if (role !== "owner") return [{ label, question: "project.leaveConfirm", act: leave }];
-    const archive = () =>
-      change.run(
-        () => api.projects.archive(id),
-        () => {
-          update((current) => ({ ...current, archived: true }));
-          toNote();
-          announcer.say("project.archivedNow", { name: isolate(name) });
+    if (role !== "owner")
+      return [
+        {
+          label,
+          question: isPrivate ? "project.leaveConfirm" : "project.leavePublicConfirm",
+          act: leave,
         },
-      );
+      ];
+    /** Sends a change and shows what the hub makes of the project. */
+    const run = (send: () => Promise<Outcome<Project>>, said: MessageId) =>
+      change.run(send, (now) => {
+        edit(() => now);
+        update((current) => ({ ...current, archived: now.archived }));
+        toNote();
+        announcer.say(said, { name: isolate(name) });
+      });
+    // It may have gone public while this screen was open, so the page is read again.
+    const archive = async () => {
+      const done = await api.projects.archive(id);
+      return done.ok ? api.projects.read(id) : done;
+    };
+    const announced = isPrivate && !pageRemoved && publicAt !== null;
+    const publication: readonly AskedAction[] =
+      !isPrivate || pageRemoved
+        ? []
+        : announced
+          ? [
+              {
+                label: "project.callOff",
+                question: "project.callOffConfirm",
+                act: () => run(() => api.projects.callOff(id), "project.calledOff"),
+              },
+            ]
+          : PROJECTS_OFFERED
+            ? [
+                {
+                  label: "project.announce",
+                  question: "project.announceConfirm",
+                  act: () => run(() => api.projects.announce(id), "project.announcedNow"),
+                },
+              ]
+            : [];
     return [
       { label, question: "project.ownerStays", goTo: "project.toMembers", act: toMembers },
-      { label: "project.archive", question: "project.archiveConfirm", act: archive },
+      {
+        label: "project.archive",
+        question: !isPrivate
+          ? "project.archivePublicConfirm"
+          : announced
+            ? "project.archiveAnnouncedConfirm"
+            : "project.archiveConfirm",
+        act: () => run(archive, "project.archivedNow"),
+      },
+      ...publication,
     ];
   };
   return (
@@ -61,8 +127,18 @@ export function ProjectScreen({ api, id }: { api: AccountApi; id: string }) {
       invites={invites}
       offers={offers}
       handOver={HAND_OVER}
-      note={({ archived }) => (archived ? "project.archived" : "project.private")}
-      editable={(page) => (editsWords(page) ? "project.wordsShow" : null)}
+      note={note}
+      editable={(page) =>
+        !editsWords(page) ? null : page.isPrivate ? "project.wordsShow" : "organisation.wordsShow"
+      }
+      part={({ isPrivate }) =>
+        !isPrivate && (
+          <Section title={intl.formatMessage({ id: "organisation.publicPage" })}>
+            <WayToPage href={projectPageHref(id)} />
+            <PageFollowers api={api} id={id} />
+          </Section>
+        )
+      }
       actions={actions}
     />
   );

@@ -35,6 +35,7 @@ import PhotoComputerRoute from "../app/photo-computer";
 import CostsScreen from "../app/platform-costs";
 import CommentsScreen from "../app/post-comments/[post]";
 import ProjectScreen from "../app/project/[project]";
+import ProjectPageScreen from "../app/project-page/[project]";
 import RecoveryPhraseScreen from "../app/recovery-phrase";
 import ReportScreen from "../app/report/[post]";
 import ReportOrganisationScreen from "../app/report/organisation/[organisation]";
@@ -86,6 +87,7 @@ export const ROUTES = {
   "your-projects": ProjectsScreen,
   "new-project": NewProjectScreen,
   "project/[project]": ProjectScreen,
+  "project-page/[project]": ProjectPageScreen,
   account: AccountScreen,
   footprint: FootprintScreen,
   "platform-costs": CostsScreen,

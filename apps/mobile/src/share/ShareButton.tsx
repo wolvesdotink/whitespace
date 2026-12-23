@@ -6,6 +6,7 @@ import { Platform, View } from "react-native";
 import { handOver } from "../organisations/CopyButton";
 import { organisationPageHref } from "../organisations/routes";
 import { commentsHref, pageHref } from "../people/routes";
+import { projectPageHref } from "../projects/routes";
 import { isClosedToVisitors } from "../report/openReport";
 import { webAddress } from "./webAddress";
 
@@ -23,19 +24,25 @@ async function share(address: string): Promise<MessageId | null> {
   return handOver(address);
 }
 
-type Content = { post: string } | { handle: string } | { organisation: string };
+type Content =
+  | { post: string }
+  | { handle: string }
+  | { organisation: string }
+  | { project: string };
 
 const pageOf = (content: Content) =>
   "post" in content
     ? commentsHref(content.post)
     : "handle" in content
       ? pageHref(content.handle)
-      : organisationPageHref(content.organisation);
+      : "organisation" in content
+        ? organisationPageHref(content.organisation)
+        : projectPageHref(content.project);
 
 /**
- * Shares the web address of a post, of an account's page or of a verified
- * organisation's. The first press asks the hub whether everybody can open it;
- * an organisation's page is always for signed-in people. If not, or without
+ * Shares the web address of a post, of an account's page, or of a verified
+ * organisation's or public project's. The first press asks the hub whether everybody can open it;
+ * a page of those two is always for signed-in people. If not, or without
  * an answer, the button says so and only the next press shares. Nothing is
  * shared once the button left the screen or stands for another address.
  */
@@ -55,7 +62,10 @@ function AddressButton({ address, content }: { address: string; content: Content
   const busy = useRef(false);
   const run = async (): Promise<MessageId | null> => {
     if (!checked.current) {
-      const closed = "organisation" in content || (await isClosedToVisitors(content, stop.signal));
+      const closed =
+        "organisation" in content ||
+        "project" in content ||
+        (await isClosedToVisitors(content, stop.signal));
       if (stop.signal.aborted) return null;
       checked.current = true;
       if (closed !== false) return closed ? "share.closed" : "share.unchecked";

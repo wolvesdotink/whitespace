@@ -10,7 +10,7 @@ import type {
   Role as OrganisationRole,
   OrganisationsApi,
 } from "../organisations/api";
-import type { Role as ProjectRole, ProjectsApi } from "../projects/api";
+import type { Project, Role as ProjectRole, ProjectsApi, PublicProject } from "../projects/api";
 import type { Outcome } from "../session/controller";
 import type { PageKind } from "../session/problems";
 import type { Page } from "../state/pagedList";
@@ -18,8 +18,9 @@ import type { Page } from "../state/pagedList";
 type StoredPage<R extends string> = {
   name: string;
   description: string;
-  /** Only a project can be. */
+  /** Only a project can be, and has a day to go public. */
   archived?: boolean;
+  publicAt?: number;
   /** Newest first, as the hub lists them. */
   members: Membership<R>[];
   invitations: { id: string; account: string; role: R; invitedBy: string | null }[];
@@ -30,7 +31,11 @@ export type StoredOrganisation = StoredPage<OrganisationRole> & {
   verifiedAt?: number;
   pageRemoved?: boolean;
 };
-export type StoredProject = StoredPage<ProjectRole>;
+export type StoredProject = StoredPage<ProjectRole> & {
+  /** Whether the day in `publicAt` came, and no moderator removed the page. */
+  isPublic?: boolean;
+  pageRemoved?: boolean;
+};
 
 type Method = keyof ProjectsApi;
 /** The requests about organisations a test queues answers for under a longer name. */
@@ -148,18 +153,45 @@ export function memoryProjects(
   hub: Hub<PagesMethod>,
 ): ProjectsApi {
   const queued = <T>(method: Method) => hub.queued<T>(`projects.${method}`);
-  return memoryPages(
-    "project",
-    "owner",
-    pages,
-    { ...hub, queued },
-    (entry, stored) => ({
+  const gone = { ok: false, problem: { kind: "project", code: "not_found" } } as const;
+  const viewOf = (entry: Entry<ProjectRole>): Project => {
+    const stored = pages.get(entry.id);
+    return {
       ...entry,
-      description: stored.description,
-      archived: stored.archived === true,
-    }),
-    "admin",
-  );
+      description: stored?.description ?? "",
+      archived: stored?.archived === true,
+      isPrivate: stored?.isPublic !== true,
+      publicAt: stored?.publicAt ?? null,
+      pageRemoved: stored?.pageRemoved === true,
+    };
+  };
+  const publish = async (
+    method: "announce" | "callOff",
+    verb: "PUT" | "DELETE",
+    id: string,
+    at?: number,
+  ): Promise<Outcome<Project>> => {
+    hub.requests.push(`${verb} /projects/${id}/publication`);
+    const answer = await queued<Project>(method);
+    const stored = pages.get(id);
+    if (answer !== undefined || stored === undefined) return answer ?? gone;
+    if (at === undefined) delete stored.publicAt;
+    else stored.publicAt = at;
+    return { ok: true, value: viewOf({ id, name: stored.name, role: "owner" }) };
+  };
+  return {
+    ...memoryPages("project", "owner", pages, { ...hub, queued }, viewOf, "admin"),
+    announce: (id) => publish("announce", "PUT", id, 1_800_000_000),
+    callOff: (id) => publish("callOff", "DELETE", id),
+    readPublicPage: async (id) => {
+      hub.requests.push(`GET /projects/${id}`);
+      const stored = pages.get(id);
+      const answer = await queued<PublicProject>("readPublicPage");
+      if (answer !== undefined || stored?.isPublic !== true) return answer ?? gone;
+      const { name, description, archived = false } = stored;
+      return { ok: true, value: { name, description, archived } };
+    },
+  };
 }
 
 function memoryPages<R extends string, V>(
@@ -243,10 +275,12 @@ function memoryPages<R extends string, V>(
       }),
     readReceivedInvitations: (cursor) =>
       read("readReceivedInvitations", "/invitations", () => {
-        const received = [...pages].flatMap(([to, { name, invitations }]) =>
+        const received = [...pages].flatMap(([to, { name, invitations, publicAt = null }]) =>
           invitations
             .filter(({ account }) => account === own)
-            .map(({ account: _, ...rest }): ReceivedInvitation<R> => ({ ...rest, to, name })),
+            .map(
+              ({ account: _, ...rest }): ReceivedInvitation<R> => ({ ...rest, to, name, publicAt }),
+            ),
         );
         return { ok: true, value: page(received, cursor) };
       }),

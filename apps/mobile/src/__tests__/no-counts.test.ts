@@ -351,6 +351,31 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     reason: "The like store, for the account's own like control on each post of a mixed list.",
   },
   {
+    file: "apps/mobile/src/members/PublicPage.tsx",
+    name: "likes",
+    reason: "The like store, to take a post that is gone off the page.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "readPageFollowers",
+    reason: "Signs GET /social/pages/{page}, which answers only members of the page.",
+  },
+  {
+    file: "apps/mobile/src/session/controller.ts",
+    name: "follower_count",
+    reason: "The hub's PageView, from the same answer.",
+  },
+  {
+    file: "apps/mobile/src/members/WayToPage.tsx",
+    name: "readPageFollowers",
+    reason: "How many follow a page, on the screen only its members open.",
+  },
+  {
+    file: "apps/mobile/src/members/WayToPage.tsx",
+    name: "count",
+    reason: "The value of that number in its sentence.",
+  },
+  {
     file: "apps/mobile/src/comments/PostAbove.tsx",
     name: "likes",
     reason: "The like store, for the account's own like control on the post of the page.",

@@ -50,6 +50,8 @@ export interface StackOptions {
   readonly recordings?: boolean;
   /** Whether the app offers messages. */
   readonly messages?: boolean;
+  /** Whether projects can be made public and organisations followed. */
+  readonly pages?: boolean;
 }
 
 /**
@@ -81,6 +83,7 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
       ownComputer: options.ownComputer === true,
       recordings: options.recordings === true,
       messages: options.messages === true,
+      pages: options.pages === true,
     });
     const server = await serveApp(build.dir, other ? null : hub.url);
     return {

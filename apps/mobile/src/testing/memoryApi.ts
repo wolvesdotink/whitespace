@@ -674,6 +674,11 @@ export function memoryApi(
       const { items, nextCursor } = page(state.posts.get(account) ?? [], cursor);
       return { ok: true, value: { posts: items, nextCursor } };
     },
+    readPagePosts: (page, cursor) => api.readPostsOf(page, cursor),
+    readPageFollowers: async (page) => {
+      requests.push(`GET /social/pages/${page}`);
+      return queued<number>("readPageFollowers") ?? { ok: true, value: state.followers.length };
+    },
     readPost: async (postId, signal) => {
       commentSignals.push(signal);
       const post = [...state.posts.values()].flat().find((one) => one.id === postId);

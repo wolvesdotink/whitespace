@@ -174,7 +174,7 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
 }
 
 function InvitationPanel<R extends string>({
-  invitation: { name, role, inviter, invitedBy },
+  invitation: { name, role, inviter, invitedBy, publicAt },
   words,
   change: { busy, failed },
   accept,
@@ -199,6 +199,14 @@ function InvitationPanel<R extends string>({
       <Text>
         {intl.formatMessage({ id: "organisations.invitedAs" }, { role: words.name(role, intl) })}
       </Text>
+      {publicAt && (
+        <Text>
+          {intl.formatMessage(
+            { id: "projects.invitedPublic" },
+            { date: new Date(publicAt * 1000) },
+          )}
+        </Text>
+      )}
       {inviter === null ? (
         <Text tone="muted">{intl.formatMessage({ id: "organisations.inviterDeleted" })}</Text>
       ) : (

@@ -1,7 +1,7 @@
 import type { MessageId } from "@whitespace/i18n";
 import { Panel, Text } from "@whitespace/ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { useIntl } from "react-intl";
+import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, focus } from "../components/focus";
@@ -27,7 +27,7 @@ import { Section } from "./Section";
 import { type Change, ChangeNotice, useChange } from "./useChange";
 import { WordsPanel } from "./WordsPanel";
 
-const MEMBER_WORDS = {
+export const MEMBER_WORDS = {
   loading: "people.loading",
   // There is always a member, so no one reads this.
   empty: "people.emptyTitle",
@@ -36,7 +36,7 @@ const MEMBER_WORDS = {
 } as const;
 
 /** Reads the profile of each account of a page for its row. */
-async function withNames<R extends string>(
+export async function withNames<R extends string>(
   api: AccountApi,
   answer: Outcome<Page<Membership<R> & { readonly id?: string }>>,
 ): Promise<Outcome<Page<Named<R>>>> {
@@ -56,7 +56,7 @@ async function withNames<R extends string>(
 type Described = { readonly description: string };
 
 /** What an action of the bar can do to the screen. */
-export type Tools<E> = {
+export type Tools<E, P> = {
   readonly change: Change;
   /** Ends the person's own membership. */
   readonly leave: () => void;
@@ -64,6 +64,8 @@ export type Tools<E> = {
   readonly end: (send: () => Promise<Outcome<null>>, said: MessageId) => void;
   /** Shows what a change made of the page, here and in the account's list. */
   readonly update: (edit: <T extends E>(current: T) => T) => void;
+  /** The same for what only the page itself says. */
+  readonly edit: (edit: (current: P) => P) => void;
   /** Move focus to the sentence of `note`, and to the heading of the members. */
   readonly toNote: () => void;
   readonly toMembers: () => void;
@@ -108,12 +110,12 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   offers: (page: P, member: R, self: boolean) => Offers<R>;
   handOver?: HandOver<R>;
   /** Who sees the page, or null where there is nothing to say. */
-  note: (page: P) => MessageId | null;
+  note: (page: P, intl: IntlShape) => string | null;
   /** Who will see a new name and description, for whoever may change them, otherwise null. */
   editable: (page: P) => MessageId | null;
   /** What only this kind of page has, between the note and the members. `edit` shows what a change made of the page. */
   part?: (page: P, change: Change, edit: (edit: (current: P) => P) => void) => ReactNode;
-  actions: (page: P, tools: Tools<E>) => readonly AskedAction[];
+  actions: (page: P, tools: Tools<E, P>) => readonly AskedAction[];
 }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
@@ -193,7 +195,8 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
 
   const byline = (named: Named<R>) =>
     bylineOf(named.byline, intl, (handle) => linkTo(pageHref(handle, named.account)));
-  const update: Tools<E>["update"] = (edit) => {
+  const edit: Tools<E, P>["edit"] = (edit) => page.update(id, edit);
+  const update: Tools<E, P>["update"] = (edit) => {
     page.update(id, edit);
     entries.update(id, edit);
   };
@@ -228,12 +231,12 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
         announcer.say("organisation.removed", { name: isolate(byline(member).name) });
       },
     );
-  const end: Tools<E>["end"] = (send, said) =>
+  const end: Tools<E, P>["end"] = (send, said) =>
     void change.run(send, () => {
       entries.filter((entry) => entry.id !== id);
       setEnded(said);
     });
-  const said = note(shown);
+  const said = note(shown, intl);
   const warning = editable(shown);
   const offered = invites(shown);
   return (
@@ -251,6 +254,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
               leave: () => end(() => requests.leave(id), words.left),
               end,
               update,
+              edit,
               toNote: () => focus(noteStart.current),
               toMembers: () => focus(membersStart.current),
             })}
@@ -268,7 +272,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
       />
       {said !== null && (
         <View ref={noteStart} tabIndex={-1} testID={`${kind}-note`}>
-          <Text tone="muted">{intl.formatMessage({ id: said })}</Text>
+          <Text tone="muted">{said}</Text>
         </View>
       )}
       {failedRead}
@@ -286,7 +290,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
           }}
         />
       )}
-      {part?.(shown, change, (edit) => page.update(id, edit))}
+      {part?.(shown, change, edit)}
       {offered.length > 0 && (
         <InvitationsPart
           api={api}

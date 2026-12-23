@@ -1,7 +1,6 @@
 // What can harm a person in the organisation screens: an answer that is
 // lost, a refusal, and a control their role does not have.
 
-import { createApiClient } from "@whitespace/api-client";
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { Linking, Share } from "react-native";
@@ -10,6 +9,7 @@ import { NewOrganisationScreen } from "../organisations/NewOrganisationScreen";
 import { OrganisationScreen } from "../organisations/OrganisationScreen";
 import { OrganisationsScreen } from "../organisations/OrganisationsScreen";
 import { PublicPageScreen } from "../organisations/PublicPageScreen";
+import { answering } from "../testing/answering";
 import { inSentence } from "../testing/fixtures";
 import { memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
 import type { StoredOrganisation } from "../testing/memoryPages";
@@ -48,15 +48,6 @@ function hubWith(role: Role, mira: Role = "member", more: Partial<StoredOrganisa
     ]),
   });
 }
-
-/** A client whose hub answers every request with `body`. */
-const answering = (body: object) =>
-  createApiClient({
-    baseUrl: "https://hub.test",
-    fetch: async () =>
-      new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }),
-    signer: () => "AAAA",
-  });
 
 /** The organisation as the hub holds it. */
 function stored(memory: ReturnType<typeof memoryApi>) {
@@ -464,6 +455,8 @@ describe("the public page", () => {
     screen.getByText(en["organisationPage.verified"]);
     expect(screen.queryByText("Mira")).toBeNull();
     expect(screen.queryByText(/role/i)).toBeNull();
+    // The hub lets nobody follow an organisation yet.
+    expect(screen.queryByTestId("follow-control")).toBeNull();
     expect(opened).not.toHaveBeenCalled();
     await fireEvent.press(
       screen.getByRole("link", { name: `Open ${inSentence(SITE)} in the browser` }),

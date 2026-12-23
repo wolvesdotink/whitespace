@@ -1,5 +1,15 @@
 import type { ApiClient } from "@whitespace/api-client";
-import { type Entry, type PagesApi, pagesApi, type SentEntry } from "../members/api";
+import {
+  type Entry,
+  isPageId,
+  isRemoved,
+  type PagesApi,
+  pageFrom,
+  pagesApi,
+  type SentEntry,
+  type SentPage,
+  type Words,
+} from "../members/api";
 import type { Outcome } from "../session/controller";
 import { problemOf } from "../session/problems";
 
@@ -8,10 +18,26 @@ export const ROLES = ["contributor", "admin", "owner"] as const;
 export type Role = (typeof ROLES)[number];
 
 export type ProjectEntry = Entry<Role> & { readonly archived: boolean };
-export type Project = ProjectEntry & { readonly description: string };
+export type Project = ProjectEntry & {
+  readonly description: string;
+  /** Whether only its members read it now. */
+  readonly isPrivate: boolean;
+  /** When it goes or went public, in seconds since the Unix epoch, if its owner announced it. */
+  readonly publicAt: number | null;
+  /** Whether a moderator's decision removed the public page, which then only members see. */
+  readonly pageRemoved: boolean;
+};
+/** What everyone who is signed in sees of a public project, apart from its members. */
+export type PublicProject = Words & { readonly archived: boolean };
 export interface ProjectsApi extends PagesApi<Role, ProjectEntry, Project> {
   /** Archives a project for good. Doing it twice is safe. */
   archive(id: string): Promise<Outcome<null>>;
+  /** Announces that the project goes public in 7 days, for good. Doing it twice is safe. */
+  announce(id: string): Promise<Outcome<Project>>;
+  /** Calls that off. Doing it twice is safe, until the project is public. */
+  callOff(id: string): Promise<Outcome<Project>>;
+  /** Reads the public page. One that is not public is gone, also for a member. */
+  readPublicPage(id: string): Promise<Outcome<PublicProject>>;
 }
 
 const entryOf = ({ id, name, archived_at }: SentEntry, role: Role): ProjectEntry => ({
@@ -21,17 +47,45 @@ const entryOf = ({ id, name, archived_at }: SentEntry, role: Role): ProjectEntry
   archived: typeof archived_at === "number",
 });
 
+const pageOf = (sent: SentPage & SentEntry, role: Role): Project => ({
+  ...entryOf(sent, role),
+  description: sent.description,
+  isPrivate: sent.is_private !== false,
+  publicAt: sent.public_at ?? null,
+  pageRemoved: isRemoved(sent),
+});
+
 export function projectsApi(hub: ApiClient): ProjectsApi {
   return {
-    ...pagesApi(hub, "project", ROLES, entryOf, (sent, role) => ({
-      ...entryOf(sent, role),
-      description: sent.description,
-    })),
+    ...pagesApi(hub, "project", ROLES, entryOf, pageOf),
     archive: async (id) => {
       const answer = await hub.post("/projects/{id}/archive", { path: { id } });
       return answer.ok
         ? { ok: true, value: null }
         : { ok: false, problem: problemOf(answer.error, "project") };
+    },
+    announce: async (id) =>
+      pageFrom(
+        await hub.put("/projects/{id}/publication", { path: { id } }),
+        "project",
+        ROLES,
+        pageOf,
+      ),
+    callOff: async (id) =>
+      pageFrom(
+        await hub.delete("/projects/{id}/publication", { path: { id } }),
+        "project",
+        ROLES,
+        pageOf,
+      ),
+    readPublicPage: async (id) => {
+      const gone = { ok: false, problem: { kind: "project", code: "not_found" } } as const;
+      if (!isPageId(id)) return gone;
+      const answer = await hub.get("/projects/{id}", { path: { id } });
+      if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "project") };
+      const { name, description, archived_at, is_private } = answer.data;
+      if (is_private) return gone;
+      return { ok: true, value: { name, description, archived: typeof archived_at === "number" } };
     },
   };
 }

@@ -4,7 +4,12 @@ import type { Href } from "expo-router";
 export const PROJECTS_PATH = "/your-projects";
 export const NEW_PROJECT_PATH = "/new-project";
 
-/** One project, by id. */
+/** The page of a public project, which everyone who is signed in can read, by id. */
+export function projectPageHref(id: string): Href {
+  return { pathname: "/project-page/[project]", params: { project: id } };
+}
+
+/** One project as its members see it, by id. */
 export function projectHref(id: string): Href {
   return { pathname: "/project/[project]", params: { project: id } };
 }

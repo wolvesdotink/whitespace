@@ -1,0 +1,122 @@
+// The public page of a project: what everyone with an account reads of it,
+// its posts by several people, and following it.
+
+import { MESSAGES } from "@whitespace/i18n";
+import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import { projectsApi } from "../projects/api";
+import { ProjectPageScreen } from "../projects/ProjectPageScreen";
+import { answering } from "../testing/answering";
+import { inSentence } from "../testing/fixtures";
+import { memoryApi, OWN, profileOf, refused, textPost } from "../testing/memoryApi";
+import { renderScreens } from "../testing/screens";
+
+const en = MESSAGES.en;
+const ID = "1".repeat(32);
+const MIRA = "b".repeat(32);
+const NOA = "c".repeat(32);
+
+/** A public project of Mira's, in which the own account is no member and Mira and Noa posted. */
+function hub() {
+  return memoryApi({
+    profiles: new Map([
+      [OWN, profileOf(OWN, "quill", "Quill")],
+      [MIRA, profileOf(MIRA, "mira", "Mira")],
+      [NOA, profileOf(NOA, "noa", "Noa")],
+    ]),
+    posts: new Map([
+      [
+        ID,
+        [
+          textPost("2".repeat(64), NOA, "The last night", 2),
+          textPost("1".repeat(64), MIRA, "Dusk", 1),
+        ],
+      ],
+    ]),
+    projects: new Map([
+      [
+        ID,
+        {
+          name: "Night Shift",
+          description: "A film shot between dusk and dawn.",
+          members: [
+            { account: NOA, role: "contributor" as const },
+            { account: MIRA, role: "owner" as const },
+          ],
+          invitations: [],
+          isPublic: true,
+        },
+      ],
+    ]),
+  });
+}
+
+const open = async ({ api }: ReturnType<typeof memoryApi>) =>
+  renderScreens(api, { index: () => <ProjectPageScreen api={api} id={ID} /> });
+const press = (name: string) => fireEvent.press(screen.getByRole("button", { name }));
+
+it("shows a stranger the words, the owner, the posts with their authors, and the members when asked", async () => {
+  const memory = hub();
+  await open(memory);
+  expect(await screen.findByRole("heading", { name: "Night Shift" })).toBeOnTheScreen();
+  expect(screen.getByText("A film shot between dusk and dawn.")).toBeOnTheScreen();
+  expect(await screen.findByText(`Owner: ${inSentence("Mira")}`)).toBeOnTheScreen();
+  expect(await screen.findByText("The last night")).toBeOnTheScreen();
+  expect(screen.getAllByText("Noa")).toHaveLength(1);
+  await press(en["projectPage.showMembers"]);
+  const members = screen.getAllByTestId("member");
+  expect(members.map((member) => within(member).queryByText("Noa") !== null)).toEqual([
+    true,
+    false,
+  ]);
+  expect(screen.getByText("Role: Contributor")).toBeOnTheScreen();
+});
+
+it("leaves out the posts of somebody the reader blocks", async () => {
+  const memory = hub();
+  memory.world.blocked.push(NOA);
+  await open(memory);
+  expect(await screen.findByText("Dusk")).toBeOnTheScreen();
+  expect(screen.queryByText("The last night")).toBeNull();
+});
+
+it("follows the project, and says why when it is not public any more", async () => {
+  const memory = hub();
+  memory.queue("setFollow", refused({ kind: "page_gone" }));
+  await open(memory);
+  await screen.findByTestId("follow-control");
+  await press(en["follow.follow"]);
+  expect(await screen.findByText(en["follow.pageGone"])).toBeOnTheScreen();
+  await press(en["follow.follow"]);
+  expect(await screen.findByRole("button", { name: en["follow.unfollow"] })).toBeOnTheScreen();
+  expect(memory.world.following).toEqual([ID]);
+});
+
+it("reads the page again after a read that failed", async () => {
+  const memory = hub();
+  memory.queue("projects.readPublicPage", refused({ kind: "unreachable" }));
+  await open(memory);
+  await screen.findByText(en["problem.unreachable"]);
+  await press(en["common.tryAgain"]);
+  expect(await screen.findByRole("heading", { name: "Night Shift" })).toBeOnTheScreen();
+});
+
+it("says that there is no public page, also to a member of a private project", async () => {
+  const memory = hub();
+  const project = memory.world.projects.get(ID);
+  project?.members.push({ account: OWN, role: "contributor" });
+  if (project !== undefined) project.isPublic = false;
+  await open(memory);
+  await waitFor(() =>
+    expect(screen.getByTestId("project-page-missing")).toHaveTextContent(en["projectPage.missing"]),
+  );
+});
+
+it("takes the hub's word for who may read it, not the caller's role", async () => {
+  const sent = { id: ID, name: "Night Shift", description: "", created_at: 1, archived_at: 2 };
+  const read = (more: object) => projectsApi(answering({ ...sent, ...more })).readPublicPage(ID);
+  expect(await read({ is_private: true, role: "owner" })).toMatchObject({ ok: false });
+  expect(await read({ is_private: false, role: "owner" })).toEqual({
+    ok: true,
+    value: { name: "Night Shift", description: "", archived: true },
+  });
+});
