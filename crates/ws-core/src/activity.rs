@@ -1,6 +1,6 @@
-//! What one account did to another, for the notifications module: the
-//! events, and whether an invitation still stands. That a follow or a
-//! comment does, [`FollowGraph`](crate::FollowGraph) and
+//! What one account did to another, and what became of a comment, for the
+//! notifications module: the events, and whether an invitation still stands.
+//! That a follow or a comment does, [`FollowGraph`](crate::FollowGraph) and
 //! [`PublishedComments`](crate::PublishedComments) say.
 
 use std::any::Any;
@@ -51,6 +51,28 @@ impl Event for CommentPublished {
 
     fn accounts(&self) -> Vec<AccountId> {
         parse_account(&self.author).into_iter().collect()
+    }
+}
+
+/// `comments.comment_decided`: the review did not publish a comment of
+/// `writer`, or a moderator decided the writer's appeal. The comments module
+/// publishes it in the transaction that records either, and none for a
+/// comment that a review publishes. It names neither the post nor the
+/// outcome: the notifications module asks for both through
+/// [`PublishedComments::decided_comments`](crate::PublishedComments::decided_comments).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommentDecided {
+    /// The comment id, as 66 lowercase hex digits.
+    pub comment_id: String,
+    /// The comment's writer, as 32 lowercase hex digits.
+    pub writer: String,
+}
+
+impl Event for CommentDecided {
+    const TOPIC: &'static str = "comments.comment_decided";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.writer).into_iter().collect()
     }
 }
 

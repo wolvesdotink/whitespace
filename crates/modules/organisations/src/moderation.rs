@@ -39,6 +39,12 @@ impl PublishedOrganisations for OrganisationRecords {
         organisation: &'a [u8; 16],
     ) -> LookupFuture<'a, Option<OrganisationWords>> {
         Box::pin(async move {
+            // Asked before the lock too, which a page nobody is shown must not
+            // wait for.
+            let open = with_open_owner(conn, &*self.0, &[*organisation]).await?;
+            if open.is_empty() {
+                return Ok(None);
+            }
             // Every write of the page locks this row first. Without the lock
             // there are no words, also when the page became public since.
             let locked = sqlx::query(

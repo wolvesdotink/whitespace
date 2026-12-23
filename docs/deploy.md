@@ -111,7 +111,7 @@ cp -r ~/whitespace-keys/{hub,database} /media/stick/
 
 ### Pushes and the comment reviewer
 
-The hub opens without these, and you can add each one later. What is no secret goes into the site file. A secret is a file in `~/whitespace-keys/secrets` on the offline machine, under the name below, and `pack` refuses a site file that holds one. The franking keys of an earlier time, which the README's "Changing the franking key" keeps in `WS_HUB_RETIRED_FRANKING_KEYS`, go into `franking.retired`.
+The hub opens without these, and you can add each one later. What is no secret goes into the site file. A secret is a file in `~/whitespace-keys/secrets` on the offline machine, under the name below, and `pack` refuses a site file that holds one.
 
 | Part | File in `secrets` | In the site file | Without it |
 | --- | --- | --- | --- |
@@ -239,6 +239,19 @@ ssh root@<server> 'resize2fs "$(findmnt -nro SOURCE /srv/whitespace)"'
 ```
 
 A volume never shrinks again. How many accounts fill one depends on `WS_STORAGE_MAX_ACCOUNT_BYTES`: the site file has the arithmetic.
+
+## Change the franking key
+
+The key tags each encrypted message, so that a receiver can report it. No date asks for a new one. [Changing the franking key](../README.md#changing-the-franking-key) in the README says what each key does. The keys before the current one stay in `franking.retired`, one on each line: without them nobody can report the messages of their time.
+
+```sh
+# offline machine
+umask 077
+cat ~/whitespace-keys/secrets/franking.key >> ~/whitespace-keys/secrets/franking.retired
+openssl rand -hex 32 > ~/whitespace-keys/secrets/franking.key
+```
+
+Then copy `~/whitespace-keys` to the second disk again, and run `pack` and the commands after it as for a renewal, without `certify`. One round is enough, since one hub process runs. If the current key leaked, leave out the `cat`. If a retired key leaked, change nothing else and delete its line in `franking.retired`.
 
 ## Change a legal text
 

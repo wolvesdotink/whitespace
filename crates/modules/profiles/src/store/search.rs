@@ -18,9 +18,6 @@ pub(crate) const MAX_SEARCH_PAGE: u32 = 50;
 /// The default page size.
 pub(crate) const DEFAULT_SEARCH_PAGE: u32 = 20;
 
-/// The most rows one batch of [`search`] reads.
-const MAX_SEARCH_BATCH: i64 = 1024;
-
 /// After how many matches a search ends that has not filled its page. The
 /// identity module's README says what reading more of them costs.
 const MAX_MATCHES: i64 = 1000;
@@ -183,7 +180,7 @@ pub(crate) async fn search(
         if live.len() > take || ended {
             break;
         }
-        batch = (batch * 2).min(MAX_SEARCH_BATCH);
+        batch = (batch * 2).min(MAX_MATCHES - read);
     }
 
     let more = live.len() > take;
@@ -215,20 +212,21 @@ macro_rules! named_shown {
 /// where an empty one matches none, after the place `$after`, in the order
 /// `$order`, at most `$3`.
 ///
-/// `near` looks for names among the next 1000 profiles of the order, which
-/// fills a page of a common name. If it does not, the index of the names gives
-/// every match. `OFFSET 0` keeps that branch from walking the order, which
-/// Postgres chooses for a rare name when it cannot tell that it is rare, and
-/// which then reads every profile.
+/// `near` looks for names among `ahead`, the next 1000 profiles of the order,
+/// which fills a page of a common name. If it does not and more profiles
+/// follow, the index of the names gives every match. `OFFSET 0` keeps that
+/// branch from walking the order, which Postgres chooses for a rare name when
+/// it cannot tell that it is rare, and which then reads every profile.
 macro_rules! search_sql {
     ($after:literal, $order:literal) => {
         concat!(
-            "WITH near AS MATERIALIZED (
-                 SELECT * FROM (SELECT * FROM profiles.profiles WHERE ",
+            "WITH ahead AS MATERIALIZED (
+                 SELECT * FROM profiles.profiles WHERE ",
             $after,
             " ORDER BY ",
             $order,
-            " LIMIT 1000) AS profiles WHERE ",
+            " LIMIT 1000),
+             near AS MATERIALIZED (SELECT * FROM ahead AS profiles WHERE ",
             named!(),
             " AND ",
             named_shown!(),
@@ -250,7 +248,8 @@ macro_rules! search_sql {
                  UNION
                  (SELECT * FROM (SELECT * FROM profiles.profiles WHERE ",
             named!(),
-            " AND NOT EXISTS (SELECT FROM near OFFSET $3 - 1) OFFSET 0) AS profiles WHERE ",
+            " AND NOT EXISTS (SELECT FROM near OFFSET $3 - 1)
+                       AND EXISTS (SELECT FROM ahead OFFSET 999) OFFSET 0) AS profiles WHERE ",
             named_shown!(),
             " AND ",
             $after,

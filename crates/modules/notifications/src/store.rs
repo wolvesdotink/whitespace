@@ -18,12 +18,18 @@ use crate::error::Failure;
 pub const KEPT: i64 = 500;
 
 /// How many notifications of each kind of [`ACTIVITY`] the hub keeps for an
-/// account, the newest by `seq`. The three kinds together stay below a
+/// account, the newest by `seq`. The four kinds together stay below a
 /// [`PAGE`], so nobody can push the newest decision off the first one.
-pub const ACTIVITY_KEPT: i64 = 15;
+pub const ACTIVITY_KEPT: i64 = 12;
 
-/// The kinds that other accounts cause, as often as they like.
-const ACTIVITY: [&str; 3] = ["post_commented", "followed", "organisation_invited"];
+/// The kinds that people cause as often as they like: other accounts, and
+/// with the comments it sends the account itself.
+const ACTIVITY: [&str; 4] = [
+    "post_commented",
+    "followed",
+    "organisation_invited",
+    "comment_decided",
+];
 
 /// How many notifications one page of the route holds.
 pub const PAGE: i64 = 50;
@@ -58,6 +64,9 @@ pub(crate) enum Subject {
     AccountClosed([u8; 16]),
     /// Another account commented under the account's post with this id.
     PostCommented([u8; 33]),
+    /// The review did not publish the account's comment with this id, or a
+    /// moderator decided the account's appeal: the comments module says which.
+    CommentDecided([u8; 33]),
     /// The account with this id follows the account.
     Followed([u8; 16]),
     /// The organisation with this id invited the account.
@@ -77,6 +86,7 @@ impl Subject {
             Self::AccountSuspended(_) => "account_suspended",
             Self::AccountClosed(_) => "account_closed",
             Self::PostCommented(_) => "post_commented",
+            Self::CommentDecided(_) => "comment_decided",
             Self::Followed(_) => "followed",
             Self::OrganisationInvited(_) => "organisation_invited",
         }
@@ -95,7 +105,7 @@ impl Subject {
             | Self::AccountClosed(id)
             | Self::Followed(id)
             | Self::OrganisationInvited(id) => id,
-            Self::PostCommented(id) => id,
+            Self::PostCommented(id) | Self::CommentDecided(id) => id,
         }
     }
 
@@ -120,10 +130,14 @@ impl Subject {
             "account_closed" => Self::AccountClosed,
             "followed" => Self::Followed,
             "organisation_invited" => Self::OrganisationInvited,
-            "post_commented" => {
+            "post_commented" | "comment_decided" => {
+                let make = match kind {
+                    "post_commented" => Self::PostCommented,
+                    _ => Self::CommentDecided,
+                };
                 return <[u8; 33]>::try_from(id)
-                    .map(Self::PostCommented)
-                    .map_err(|_| Failure::Internal("a stored post id is not 33 bytes"));
+                    .map(make)
+                    .map_err(|_| Failure::Internal("a stored content id is not 33 bytes"));
             }
             _ => return Err(Failure::Internal("a stored kind is unknown")),
         };
@@ -156,7 +170,8 @@ fn stored(rows: Vec<Row>) -> Result<Vec<Stored>, Failure> {
 }
 
 /// Adds the notification of `subject` for `account`, made at `made_at`, or
-/// moves the one of a post up for a later comment. Then removes what is
+/// moves the one of a post up for a later comment, and the one of a comment
+/// for the decision of its appeal. Then removes what is
 /// beyond the bounds, [`ACTIVITY_KEPT`] and [`KEPT`]. A redelivery changes
 /// nothing. Neither does an event for an account that is not active, or of
 /// a follower that is not.
@@ -185,7 +200,7 @@ pub(crate) async fn add(
         "INSERT INTO notifications.notifications AS n (account, seq, kind, subject, made_at)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (account, kind, subject) DO UPDATE SET seq = $2, made_at = $5
-         WHERE n.kind = 'post_commented' AND n.made_at < $5",
+         WHERE n.kind IN ('post_commented', 'comment_decided') AND n.made_at < $5",
     )
     .bind(account.as_bytes().as_slice())
     .bind(seq)
@@ -212,7 +227,7 @@ pub(crate) async fn add(
     Ok(())
 }
 
-/// The notifications of what other accounts did, with a `seq` above
+/// The notifications of the kinds of [`ACTIVITY`], with a `seq` above
 /// `newer_than` and below `older_than`: at most [`ACTIVITY_KEPT`] of each
 /// kind.
 pub(crate) async fn activity(

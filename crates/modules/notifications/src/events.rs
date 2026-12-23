@@ -10,10 +10,10 @@ use sqlx::PgConnection;
 use tracing::warn;
 use ws_core::{
     AccountDeleted, AccountExport, AccountInvited, AccountKeysChanged, AccountStanding,
-    AccountSuspended, AppState, BlockCheck, CommentPublished, CommentRemoved, ComplaintDecided,
-    Delivery, DeviceRevoked, Event, ExportError, ExportFuture, ExportSink, Followed, HandlerError,
-    OrganisationRemoved, PostRemoved, ProfileRemoved, ReportDecided, StoryRemoved, Subscription,
-    parse_hex,
+    AccountSuspended, AppState, BlockCheck, CommentDecided, CommentPublished, CommentRemoved,
+    ComplaintDecided, Delivery, DeviceRevoked, Event, ExportError, ExportFuture, ExportSink,
+    Followed, HandlerError, OrganisationRemoved, PostRemoved, ProfileRemoved, ReportDecided,
+    StoryRemoved, Subscription, parse_hex,
 };
 use ws_protocol::AccountId;
 
@@ -41,6 +41,13 @@ impl Notice for CommentPublished {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let post_id = parse_hex(self.post_id.as_bytes())?;
         Some((account(&self.author)?, Subject::PostCommented(post_id)))
+    }
+}
+
+impl Notice for CommentDecided {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let comment_id = parse_hex(self.comment_id.as_bytes())?;
+        Some((account(&self.writer)?, Subject::CommentDecided(comment_id)))
     }
 }
 
@@ -165,7 +172,8 @@ impl<E: Notice> Event for Raw<E> {
 /// `moderation.complaint_decided` comes once per complaint whose
 /// complainant's account still stands.
 /// `comments.comment_published` for a later comment under the same post
-/// moves the row up instead.
+/// moves the row up instead, and so does `comments.comment_decided` for the
+/// appeal of a comment whose review has one.
 pub(crate) fn notify<E: Notice>(name: &'static str) -> Subscription {
     Subscription::new(
         name,
@@ -273,7 +281,7 @@ async fn write(
             if stored.subject.follower().is_some_and(|f| gone.contains(&f)) {
                 continue;
             }
-            sink.record("notification", &view(stored)).await?;
+            sink.record("notification", &view(stored, &[])).await?;
         }
         if !full {
             break;
