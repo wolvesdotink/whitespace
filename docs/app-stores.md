@@ -40,9 +40,9 @@ An app belongs to the hub it was built for. `release.sh ios-unsigned` needs only
 
 ## Links that open the app
 
-`https://<web app>/u/…`, `https://<web app>/post-comments/…` and `https://<web app>/organisation-page/…` open the app where it is installed. These are the pages people send each other: a person's page, a post with its comments, and the public page of an organisation.
+`https://<web app>/u/…`, `https://<web app>/post-comments/…`, `https://<web app>/organisation-page/…` and `https://<web app>/project-page/…` open the app where it is installed. These are the pages people send each other: a person's page, a post with its comments, and the public page of an organisation or a project.
 
-The phone compares only the start of an address. The app then looks at all of it (`src/app/+native-intent.tsx`) and opens nothing but these three pages of its own web app; with any other address it opens the feed. An address scheme of its own, which any other app could use, only the development build has. On an iPhone Expo registers two more, the bundle id and `exp+whitespace`; an address with them opens the feed too.
+The phone compares only the start of an address. The app then looks at all of it (`src/app/+native-intent.tsx`) and opens nothing but these four pages of its own web app; with any other address it opens the feed. An address scheme of its own, which any other app could use, only the development build has. On an iPhone Expo registers two more, the bundle id and `exp+whitespace`; an address with them opens the feed too.
 
 Everything else stays in the browser:
 

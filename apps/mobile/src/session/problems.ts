@@ -329,6 +329,8 @@ export type Problem =
   | { readonly kind: "not_taken_off" }
   /** The organisation a report named has no public page (404 `organisation_not_found`). */
   | { readonly kind: "organisation_gone" }
+  /** The project a report named has no public page (404 `project_not_found`). */
+  | { readonly kind: "project_gone" }
   /**
    * The comment can no longer be appealed (404 `comment_not_found`): it
    * was published, deleted or replaced. A repeat of an open or rejected
@@ -685,6 +687,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (context === "report" && error.status === 404 && code === "organisation_not_found") {
         return { kind: "organisation_gone" };
       }
+      if (context === "report" && error.status === 404 && code === "project_not_found") {
+        return { kind: "project_gone" };
+      }
       const field = data.pointer === null ? undefined : FIELDS[data.pointer];
       if (field !== undefined && isFieldCode(code)) {
         const retryAt = retryAtOf(data.headers.get("Retry-After"));
@@ -872,6 +877,7 @@ export function messageOf(problem: Problem): {
     case "not_taken_off":
       return { id: "pagePost.notAllowed" };
     case "organisation_gone":
+    case "project_gone":
       return { id: "report.organisationGone" };
     case "appeal_gone":
       return { id: "comments.appealGone" };

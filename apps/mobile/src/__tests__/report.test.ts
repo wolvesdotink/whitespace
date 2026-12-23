@@ -101,6 +101,17 @@ describe("the body of a report", () => {
       },
       { kind: "organisation", organisation: "0f".repeat(16) },
     ],
+    [
+      "a project: its id alone",
+      { ground: "guideline" },
+      {
+        project_id: "0f".repeat(16),
+        category: "harassment",
+        ground: "guideline",
+        explanation: SENT.explanation,
+      },
+      { kind: "project", project: "0f".repeat(16) },
+    ],
   ])("%s", (_, change, expected, subject = { kind: "post", post: POST }) => {
     expect(reportBody(subject, { ...FILLED, ...change })).toEqual(expected);
     expect(missingIn({ ...FILLED, ...change })).toBeNull();

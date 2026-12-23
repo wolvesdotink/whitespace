@@ -37,6 +37,7 @@ async function renderList(
     {
       _layout: () => <Stack screenOptions={{ headerShown: false }} />,
       index: () => <PeopleList api={memory.api} list={list} />,
+      "project-page/[project]": () => null,
     },
     "/",
     look,
@@ -173,13 +174,34 @@ describe("the following list", () => {
     expect(memory.requests[0]).toBe("GET /social/following");
   });
 
-  it("unfollows an account without a page from its row, and says so", async () => {
-    const memory = memoryApi({ ...world(), following: [C, D] });
+  it("names a followed project, says what it is, and leads to its page", async () => {
+    const id = "e".repeat(32);
+    const project = { description: "", members: [], invitations: [], isPublic: true };
+    const memory = memoryApi({
+      ...world(),
+      following: [id, C],
+      projects: new Map([[id, { ...project, name: "Night Shift" }]]),
+    });
+    await renderList(memory, "following");
+    const row = await screen.findByRole("link", { name: /Night Shift.*Project, open the page/ });
+    expect(screen.getByText(RTL_NAME)).toBeOnTheScreen();
+    expect(screen.queryByText(en["people.noProfile"])).toBeNull();
+    await fireEvent.press(row);
+    expect(screen).toHavePathname(`/project-page/${id}`);
+  });
+
+  it.each([
+    ["an account without a page", D, en["people.noProfile"]],
+    ["a project whose page is gone", "e".repeat(32), en["people.project"]],
+  ])("unfollows %s from its row, and says so", async (_, id, name) => {
+    const gone = { name: "Night Shift", description: "", members: [], invitations: [] };
+    const projects = new Map([["e".repeat(32), gone]]);
+    const memory = memoryApi({ ...world(), following: [C, id], projects });
     await renderList(memory, "following");
     const moved = jest.spyOn(AccessibilityInfo, "sendAccessibilityEvent").mockClear();
     await fireEvent.press(await screen.findByRole("button", { name: en["follow.unfollow"] }));
     expect(await screen.findByTestId("announcements")).toHaveTextContent(
-      `You no longer follow ${inSentence(en["people.noProfile"])}.`,
+      `You no longer follow ${inSentence(name)}.`,
     );
     expect(memory.world.following).toEqual([C]);
     expect(screen.getByText(RTL_NAME)).toBeOnTheScreen();

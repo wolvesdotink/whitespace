@@ -94,6 +94,7 @@ import {
   isCommentTextCode,
   isPostTextCode,
   mayBeDeleted,
+  type PageKind,
   type Problem,
   problemOf,
   problemOfDeletion,
@@ -208,6 +209,8 @@ export type StatementsPage = {
   readonly profileStatements: readonly Statement[];
   /** The statements about the pages of this account's organisations on the same page, newest first. */
   readonly organisationStatements: readonly Statement[];
+  /** The statements about the pages of this account's projects on the same page, newest first. */
+  readonly projectStatements: readonly Statement[];
   readonly nextCursor: string | null;
 };
 
@@ -220,7 +223,8 @@ export type OwnReport =
   | components["schemas"]["OwnReport"]
   | components["schemas"]["OwnStoryReport"]
   | components["schemas"]["OwnProfileReport"]
-  | components["schemas"]["OwnOrganisationReport"];
+  | components["schemas"]["OwnOrganisationReport"]
+  | components["schemas"]["OwnProjectReport"];
 
 export type ReportsPage = {
   /** The reports of posts, newest first. */
@@ -233,6 +237,8 @@ export type ReportsPage = {
   readonly profileReports: readonly OwnReport[];
   /** The reports of organisations on the same page, newest first, each with `organisation_id`. */
   readonly organisationReports: readonly OwnReport[];
+  /** The reports of projects on the same page, newest first, each with `project_id`. */
+  readonly projectReports: readonly OwnReport[];
   readonly nextCursor: string | null;
 };
 
@@ -281,6 +287,8 @@ export type PeopleList = "followers" | "following";
 /** One page of accounts, by id, newest first. */
 export type AccountsPage = {
   readonly accounts: readonly string[];
+  /** Which of them are organisations or projects. The others are people. */
+  readonly pages?: ReadonlyMap<string, PageKind>;
   readonly nextCursor: string | null;
 };
 
@@ -2460,6 +2468,7 @@ export class SessionController {
           story_statements,
           profile_statements,
           organisation_statements,
+          project_statements,
           next_cursor,
         } = answer.data;
         return {
@@ -2467,10 +2476,11 @@ export class SessionController {
           value: {
             statements,
             commentStatements: comment_statements,
-            // A hub from before reports of stories, profiles or organisations sends no such list.
+            // A hub from before reports of stories, profiles or pages sends no such list.
             storyStatements: story_statements ?? [],
             profileStatements: profile_statements ?? [],
             organisationStatements: organisation_statements ?? [],
+            projectStatements: project_statements ?? [],
             nextCursor: next_cursor ?? null,
           },
         };
@@ -2486,6 +2496,7 @@ export class SessionController {
           story_reports,
           profile_reports,
           organisation_reports,
+          project_reports,
           next_cursor,
         } = answer.data;
         return {
@@ -2497,6 +2508,7 @@ export class SessionController {
             storyReports: story_reports ?? [],
             profileReports: profile_reports ?? [],
             organisationReports: organisation_reports ?? [],
+            projectReports: project_reports ?? [],
             nextCursor: next_cursor ?? null,
           },
         };
@@ -2532,7 +2544,11 @@ export class SessionController {
         if (organisation !== null && !isPageId(organisation)) {
           return { ok: false, problem: { kind: "organisation_gone" } };
         }
-        const other = story ?? profile ?? organisation;
+        const project = report.project_id ?? null;
+        if (project !== null && !isPageId(project)) {
+          return { ok: false, problem: { kind: "project_gone" } };
+        }
+        const other = story ?? profile ?? organisation ?? project;
         if (other === null && !isPostId(report.post_id ?? "")) {
           return { ok: false, problem: { kind: "post_gone" } };
         }
@@ -4164,13 +4180,26 @@ function checkedAccounts(page: {
   readonly accounts: unknown;
   readonly next_cursor?: string | null;
 }): Outcome<AccountsPage> {
-  const accounts = Array.isArray(page.accounts)
-    ? page.accounts.map((entry: { readonly account?: unknown } | null) => entry?.account)
-    : null;
-  if (accounts === null || !accounts.every(isAccountIdValue)) {
+  const entries:
+    | readonly ({ readonly account?: unknown; readonly kind?: unknown } | null)[]
+    | null = Array.isArray(page.accounts) ? page.accounts : null;
+  const accounts = entries?.map((entry) => entry?.account);
+  if (entries === null || accounts === undefined || !accounts.every(isAccountIdValue)) {
     return { ok: false, problem: { kind: "unexpected" } };
   }
-  return { ok: true, value: { accounts, nextCursor: page.next_cursor ?? null } };
+  const pages = new Map<string, PageKind>();
+  accounts.forEach((account, at) => {
+    const kind = entries[at]?.kind;
+    if (kind === "organisation" || kind === "project") pages.set(account, kind);
+  });
+  return {
+    ok: true,
+    value: {
+      accounts,
+      ...(pages.size > 0 && { pages }),
+      nextCursor: page.next_cursor ?? null,
+    },
+  };
 }
 
 /**

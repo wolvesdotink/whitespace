@@ -24,7 +24,8 @@ type Named =
   | { post_id: string; comment_id?: string }
   | { story_id: string }
   | { account: string }
-  | { organisation_id: string };
+  | { organisation_id: string }
+  | { project_id: string };
 const OF_COMMENT: Named = { post_id: POST, comment_id: COMMENT };
 const OF_STORY: Named = { story_id: STORY };
 const ADA = "a".repeat(32);
@@ -395,6 +396,7 @@ it("leads to what still stands and has an address, and to nothing that a decisio
     report(null),
     report(decided(), REPORT, OF_COMMENT),
     report(null, REPORT, OF_ORGANISATION),
+    report(null, REPORT, { project_id: ORGANISATION }),
     report(null, REPORT, OF_PROFILE),
     report(null, REPORT, OF_STORY),
     report(removed),
@@ -410,6 +412,7 @@ it("leads to what still stands and has an address, and to nothing that a decisio
     post,
     ["comments.open", `/post-comments/${POST}`],
     ["reports.openOrganisation", `/organisation-page/${ORGANISATION}`],
+    ["reports.openProject", `/project-page/${ORGANISATION}`],
     null,
     null,
     null,

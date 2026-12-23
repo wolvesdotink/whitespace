@@ -3,7 +3,7 @@
 // app.config.js declares the same ones to the phone, but the phone compares
 // the start of a path only.
 
-const PAGE = /^\/(u|post-comments|organisation-page)\/[\w.@-]+$/;
+const PAGE = /^\/(u|post-comments|organisation-page|project-page)\/[\w.@-]+$/;
 
 /** Another address opens the feed, and changes nothing in an app that runs. */
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }) {

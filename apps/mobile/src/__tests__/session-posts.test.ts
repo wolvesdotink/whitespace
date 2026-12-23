@@ -580,6 +580,25 @@ describe("searchProfiles", () => {
   });
 });
 
+it("reads the statements and the reports about projects", async () => {
+  const { hub, api } = await signedIn();
+  const lists = ["", "comment_", "story_", "profile_", "organisation_"];
+  for (const [route, of] of [
+    ["GET /moderation/statements", "statements"],
+    ["GET /moderation/reports", "reports"],
+  ] as const) {
+    const none = Object.fromEntries(lists.map((list) => [`${list}${of}`, []]));
+    const body = { ...none, [`project_${of}`]: [{ project_id: B }], next_cursor: null };
+    hub.queue(route, { status: 200, body });
+  }
+  expect(await api.readStatements(null)).toMatchObject({
+    value: { projectStatements: [{ project_id: B }] },
+  });
+  expect(await api.readReports(null)).toMatchObject({
+    value: { projectReports: [{ project_id: B }] },
+  });
+});
+
 it("reads the reports and the statements of a hub from before reports of stories", async () => {
   const { api } = await signedIn();
   for (const read of [readReportsPage, readStatementsPage]) {
@@ -593,6 +612,7 @@ it("reads the reports and the statements of a hub from before reports of stories
 it.each([
   ["a profile", "account", "profile_gone"],
   ["an organisation", "organisation_id", "organisation_gone"],
+  ["a project", "project_id", "project_gone"],
 ])(
   "sends a report of %s by its id alone, and none for an id that is not one",
   async (_, member, kind) => {
@@ -655,6 +675,15 @@ describe("a malformed answer", () => {
     expect(await api.readPeople("following", null)).toEqual({
       ok: true,
       value: { accounts: [], nextCursor: null },
+    });
+    const accounts = [
+      { account: B, kind: "project" },
+      { account: C, kind: "person" },
+    ];
+    hub.queue("GET /social/following", { status: 200, body: { accounts, next_cursor: null } });
+    expect(await api.readPeople("following", null)).toEqual({
+      ok: true,
+      value: { accounts: [B, C], pages: new Map([[B, "project"]]), nextCursor: null },
     });
   });
 

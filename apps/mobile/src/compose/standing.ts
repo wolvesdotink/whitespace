@@ -11,6 +11,7 @@ function standingBy(page: StatementsPage, now: number): Problem | null {
     ...page.storyStatements,
     ...page.profileStatements,
     ...page.organisationStatements,
+    ...page.projectStatements,
   ].filter((decision) => (decision.reversed_at ?? null) === null);
   if (decisions.some((decision) => (decision.account_closed ?? null) !== null)) {
     return { kind: "account_closed" };

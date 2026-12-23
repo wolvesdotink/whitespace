@@ -71,9 +71,9 @@ const NO_HUB = { ok: false, problem: { kind: "unexpected" } } as const;
 
 /**
  * What an address reports without an account: a story has none of its own, and
- * the page of an organisation shows only to people who are signed in.
+ * the page of an organisation or a project shows only to people who are signed in.
  */
-export type Addressed = Exclude<Subject, { kind: "story" | "organisation" }>;
+export type Addressed = Exclude<Subject, { kind: "story" | "organisation" | "project" }>;
 
 /** The content the address of one of the app's pages names, or null. */
 export function namedBy(

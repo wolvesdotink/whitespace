@@ -326,7 +326,7 @@ grep -q '^setup.sh: ANDROID_CERTS in site.env is missing' "$work/hub.log"
 on hub sh -c "echo ANDROID_CERTS=$certs >>/etc/whitespace/site.env"
 back
 diff - <(links) <<EOF
-{"applinks":{"details":[{"appIDs":["TEAM123456.org.example.app"],"components":[{"/":"/u/*"},{"/":"/post-comments/*"},{"/":"/organisation-page/*"}]}]}}
+{"applinks":{"details":[{"appIDs":["TEAM123456.org.example.app"],"components":[{"/":"/u/*"},{"/":"/post-comments/*"},{"/":"/organisation-page/*"},{"/":"/project-page/*"}]}]}}
 200 application/json
 [{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"org.example.app","sha256_cert_fingerprints":["${certs//,/\",\"}"]}}]
 200 application/json

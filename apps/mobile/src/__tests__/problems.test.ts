@@ -276,6 +276,7 @@ describe("reporting", () => {
     [404, "comment_not_found", undefined, { kind: "comment_gone" }],
     [404, "story_not_found", undefined, { kind: "story_gone" }],
     [404, "organisation_not_found", undefined, { kind: "organisation_gone" }],
+    [404, "project_not_found", undefined, { kind: "project_gone" }],
     [410, "account_deleted", undefined, { kind: "account_deleted" }],
     [403, "reports_set_aside", undefined, { kind: "reports_set_aside" }],
     [401, "wrong_signer", undefined, { kind: "device_not_accepted" }],

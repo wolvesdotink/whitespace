@@ -32,6 +32,8 @@ export const NAMED_LABELS = {
   reportProfile: { label: "report.open", name: "report.openProfileName" },
   /** The link that reports the page of an organisation, with its name in its name. */
   reportOrganisation: { label: "report.open", name: "report.openOrganisationName" },
+  /** The same for the page of a project. */
+  reportProject: { label: "report.open", name: "report.openOrganisationName" },
   /** The buttons that hide a comment under the own post and show it again, with its writer in their names. */
   hideComment: { label: "comments.hide", name: "comments.hideName" },
   showComment: { label: "comments.showAgain", name: "comments.showAgainName" },

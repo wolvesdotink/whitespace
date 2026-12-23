@@ -70,7 +70,7 @@ export function ReportPageLink({
   name,
 }: {
   href: Href;
-  labels: "reportComment" | "reportProfile" | "reportOrganisation";
+  labels: "reportComment" | "reportProfile" | "reportOrganisation" | "reportProject";
   name: string;
 }) {
   const intl = useIntl();

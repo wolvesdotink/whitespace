@@ -1,5 +1,5 @@
 import { type ComponentRef, type Ref, useCallback } from "react";
-import { Platform, Pressable } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
 import { webElement } from "../web";
@@ -62,7 +62,8 @@ export type PillButtonProps = PillButtonCommon &
 
 /**
  * A button with a text label in a pill. It is one target of at least 44 by
- * 44 pt, and its label wraps instead of being cut off.
+ * 44 pt, and its label wraps instead of being cut off. The ends stay as round
+ * as those of one line: a rounder box would cut into the first and last lines.
  */
 export function PillButton(props: PillButtonProps) {
   const {
@@ -123,7 +124,7 @@ export function PillButton(props: PillButtonProps) {
         alignItems: "center",
         paddingHorizontal: theme.space.xl,
         paddingVertical: theme.space.sm,
-        borderRadius: theme.radius.pill,
+        borderRadius: theme.touch.min / 2,
         borderWidth: theme.borderWidth.thin,
         borderColor: disabled || (primary && pressed) ? surface.muted : surface.foreground,
         // A press darkens the primary fill towards the muted colour, and lays
@@ -137,13 +138,16 @@ export function PillButton(props: PillButtonProps) {
             : undefined,
       })}
     >
-      <Text
-        variant="label"
-        align="center"
-        tone={primary ? "inverse" : disabled ? "muted" : "default"}
-      >
-        {label}
-      </Text>
+      {/* A word wider than the button, such as an address, breaks only inside a box with a width. */}
+      <View style={{ maxWidth: "100%" }}>
+        <Text
+          variant="label"
+          align="center"
+          tone={primary ? "inverse" : disabled ? "muted" : "default"}
+        >
+          {label}
+        </Text>
+      </View>
     </Pressable>
   );
 }

@@ -503,6 +503,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "report.organisationTitle" }) }}
         />
         <Stack.Screen
+          name="report/project/[project]"
+          options={{ title: intl.formatMessage({ id: "report.projectTitle" }) }}
+        />
+        <Stack.Screen
           name="receive-money"
           options={{ title: intl.formatMessage({ id: "money.receive.title" }) }}
         />

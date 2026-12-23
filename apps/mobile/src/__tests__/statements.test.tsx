@@ -491,6 +491,29 @@ describe("the page", () => {
     expect(memory.requests).toEqual(["GET /moderation/statements"]);
   });
 
+  it("shows the words of a removed page of a project, and no word of a legal notice", async () => {
+    const memory = memoryApi({
+      statements: [
+        statement({
+          content: { kind: "project", author: null, project_id: "0f".repeat(16) },
+          project: { name: "Night Shift", description: "A film." },
+          media_delisted: false,
+        }),
+      ],
+    });
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    const panel = within(await screen.findByTestId("statement"));
+    for (const words of [
+      "Night Shift",
+      "A film.",
+      /^Whitespace removed your project's public page on/,
+      en["statements.projectWayBack"],
+    ])
+      expect(panel.getByText(words)).toBeOnTheScreen();
+    expect(panel.queryByText(en["statements.organisationNotice"])).toBeNull();
+    expect(panel.queryByText(en["statements.incomplete"])).toBeNull();
+  });
+
   it.each<[string, WithheldComment | null, Problem | null, string]>([
     ["read", { kind: "text", text: "A sharp reply.", language: "en" }, null, "A sharp reply."],
     ["gone", null, null, en["statements.commentGone"]],
