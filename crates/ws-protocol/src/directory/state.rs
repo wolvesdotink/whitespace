@@ -113,7 +113,7 @@ use ws_crypto::VerifyingKey;
 
 use crate::{
     AccountId, ContentId, Error, KeyId, UnixTime,
-    comment::PublishedComment,
+    comment::{PublishedComment, SignedComment, VerifiedComment},
     directory::{
         HubKeyring, Revocation, RootKeyPins, SignedKeyStanding, SignedRootKeyStatement,
         VerifiedKeyStanding, VerifiedRootKeyStatement,
@@ -947,6 +947,26 @@ impl DirectoryState {
     ) -> Result<PublishedComment, Error> {
         let resolved = self.resolve(standings, now)?;
         PublishedComment::verify_bytes(record, comment, &resolved.answers(), requested_post, now)
+    }
+
+    /// Verifies a comment of the viewer's own `account`, which the hub
+    /// serves without a record: section 9.1 of `docs/protocol/comments.md`.
+    /// `received_at` is the hub's unsigned word.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ClockWentBack`] if `now` is earlier than the clock floor,
+    /// then the errors of [`SignedComment::verify`](crate::Signed::verify).
+    pub fn verify_own_comment<'b>(
+        &mut self,
+        comment: &[u8],
+        standings: impl IntoIterator<Item = &'b [u8]>,
+        account: &AccountId,
+        received_at: UnixTime,
+        now: UnixTime,
+    ) -> Result<VerifiedComment, Error> {
+        let resolved = self.resolve(standings, now)?;
+        SignedComment::from_bytes(comment)?.verify(&resolved.answers(), account, received_at, now)
     }
 }
 
