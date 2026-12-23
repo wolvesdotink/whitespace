@@ -64,7 +64,8 @@ impl Hub {
         let reply = self.site.ask("GET", who, "/onboarding").await;
         assert_eq!(reply.header("cache-control"), Some("no-store"));
         let view = reply.assert_status(axum::http::StatusCode::OK);
-        assert_eq!(view.as_object().unwrap().len(), 1, "{view}");
+        assert_eq!(view.as_object().unwrap().len(), 2, "{view}");
+        assert!(view["countries"].as_array().unwrap().contains(&json!("DE")));
         view["state"].clone()
     }
 

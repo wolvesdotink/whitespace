@@ -5,6 +5,7 @@ import { ExpoRoot } from "expo-router";
 import { getMockContext } from "expo-router/build/testing-library/mock-config";
 import { act, type ComponentType, type PropsWithChildren, type ReactNode } from "react";
 import { storedDismissed } from "../devices/devices";
+import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import { storedPushChoice } from "../push/push";
 import type { SessionEnvironment } from "../session/environment-types";
@@ -252,6 +253,7 @@ describe("the cover while the session loads", () => {
       seen: storedSeen(undefined),
       dismissed: storedDismissed(undefined),
       pushChoice: storedPushChoice(undefined),
+      payment: storedPayment(undefined),
       hub: {
         baseUrl: "https://hub.example",
         hubRootKey: new Uint8Array(),

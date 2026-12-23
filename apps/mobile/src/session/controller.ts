@@ -1024,6 +1024,7 @@ export class SessionController {
     this.#ready?.dismissed.clear(account);
     this.#ready?.pushChoice.clear(account);
     this.#ready?.removeRecordings?.().catch(() => {});
+    this.#ready?.payment.clear(account);
   }
 
   /** Loads the client core and reads the stored record. Safe to call more than once. */
@@ -2225,6 +2226,7 @@ export class SessionController {
     const whileLive = <T>(stored: AccountValue<T>): AccountValue<T> => ({
       read: stored.read,
       write: (value) => live() && stored.write(value),
+      clear: stored.clear,
     });
     /**
      * Runs a call that can store a change of the recovery phrase, a new root
@@ -2260,7 +2262,7 @@ export class SessionController {
     const api: AccountApi = {
       organisations: organisationsApi(hub),
       projects: projectsApi(hub),
-      money: moneyApi(hub),
+      money: moneyApi(hub, whileLive(env.payment.of(account))),
       account,
       readProfile: async () => {
         const answer = await hub.get("/profiles/me");

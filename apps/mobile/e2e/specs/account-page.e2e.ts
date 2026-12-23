@@ -84,6 +84,8 @@ test("following an account found on the Explore tab brings its posts into the fe
       // Whether this account follows or blocks that one is the viewer's own state.
       `GET /social/following/${account} signed`,
       `GET /social/blocks/${account} signed`,
+      // So is whether it can support that one.
+      `GET /payments/recipients/${account} signed`,
       // So is whether it likes each post the page shows.
       `GET /social/post-likes?post_ids=${postIds.join(",")} signed`,
     ].sort(),

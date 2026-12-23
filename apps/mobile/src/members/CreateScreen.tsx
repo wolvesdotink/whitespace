@@ -16,7 +16,7 @@ import { ChangeNotice, useChange } from "./useChange";
 import { WordsFields } from "./WordsFields";
 
 /** 16 random bytes in hex, which name what a form makes. */
-function newCreationKey(): string {
+export function newCreationKey(): string {
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
   return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }

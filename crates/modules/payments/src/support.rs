@@ -31,7 +31,7 @@ use crate::{PaymentService, log_word};
 const WORDS: i32 = 1;
 
 /// The smallest amount in cents: section 12 of `docs/decisions/0006-money.md`.
-const MINIMUM: u32 = 200;
+pub(crate) const MINIMUM: u32 = 200;
 
 /// How many seconds a checkout session is open: the 30 minutes that are the
 /// provider's shortest, and five for the call and for a clock that is behind.
@@ -71,6 +71,9 @@ struct SupportCheckout {
 
 #[derive(Serialize, ToSchema)]
 struct SupportView {
+    /// The account it is for, 32 lowercase hex digits, or `null` if it is deleted.
+    recipient: Option<String>,
+    visibility: Visibility,
     /// The amount in euro cents.
     amount: i64,
     state: SupportState,
@@ -199,9 +202,11 @@ async fn read_support(
     Ok(Json(SupportView {
         amount: found.amount,
         state: found.state(&mut tx).await?,
+        visibility: found.visibility,
         opened_at: found.opened_at,
         expires_at: found.expires_at,
         paid_at: found.paid_at,
+        recipient: found.other,
     }))
 }
 

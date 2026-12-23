@@ -10818,6 +10818,105 @@
         "x-whitespace-limit-class": "payment_setup"
       }
     },
+    "/payments/recipients/{account}": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Read whether an account can be supported.",
+        "description": "`can_receive` is one answer for an unknown, deleted or closed account, the\ncaller's own, one that cannot receive money, and one with a block in either\ndirection. A recipient who reached the limit of a day still counts as able.",
+        "operationId": "read_recipient",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The account, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The answer and the terms.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecipientView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/payments/support": {
       "post": {
         "tags": [
@@ -21830,7 +21929,17 @@
       },
       "OnboardingView": {
         "type": "object",
+        "required": [
+          "countries"
+        ],
         "properties": {
+          "countries": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Where a person can live to receive money, ISO 3166-1 alpha-2."
+          },
           "state": {
             "oneOf": [
               {
@@ -23772,6 +23881,40 @@
           }
         }
       },
+      "RecipientView": {
+        "type": "object",
+        "description": "Whether the caller can support an account now, and on which terms.",
+        "required": [
+          "can_receive",
+          "minimum",
+          "maximum",
+          "commission_basis_points"
+        ],
+        "properties": {
+          "can_receive": {
+            "type": "boolean",
+            "description": "Whether the caller can support this account. `false` never says why."
+          },
+          "commission_basis_points": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The commission a payment made now carries, in hundredths of a percent.",
+            "minimum": 0
+          },
+          "maximum": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The most an account can give in 24 hours, in euro cents.",
+            "minimum": 0
+          },
+          "minimum": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The smallest amount in euro cents.",
+            "minimum": 0
+          }
+        }
+      },
       "RemovedFieldView": {
         "type": "object",
         "description": "A field of the caller's profile that a moderation decision removed.",
@@ -24736,6 +24879,7 @@
       "SupportView": {
         "type": "object",
         "required": [
+          "visibility",
           "amount",
           "state",
           "opened_at",
@@ -24765,8 +24909,18 @@
             "format": "int64",
             "description": "When the hub entered the payment, in Unix seconds. `null` until then,\nwhich can be a short time after the giver paid."
           },
+          "recipient": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account it is for, 32 lowercase hex digits, or `null` if it is deleted."
+          },
           "state": {
             "$ref": "#/components/schemas/SupportState"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/Visibility"
           }
         }
       },

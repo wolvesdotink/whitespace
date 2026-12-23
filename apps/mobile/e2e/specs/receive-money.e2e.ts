@@ -16,7 +16,8 @@ test("a person goes to the payment provider's page and comes back signed in, to 
 }) => {
   let state: string | null = null;
   await page.route("**/payments/onboarding", async (route) => {
-    if (route.request().method() === "GET") return route.fulfill({ json: { state } });
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: { state, countries: ["DE"] } });
     expect(route.request().postDataJSON()).toEqual({
       adult: true,
       legal_notice_read: true,

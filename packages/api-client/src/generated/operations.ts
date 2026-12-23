@@ -844,6 +844,14 @@ export const operationTable = {
       }
     }
   },
+  "/payments/recipients/{account}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/payments/support": {
     "post": {
       "signed": true,

@@ -44,6 +44,7 @@ mod refunds;
 mod share;
 mod store;
 mod support;
+mod terms;
 mod totals;
 mod transfers;
 mod webhook;
