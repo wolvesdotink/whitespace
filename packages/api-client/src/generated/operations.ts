@@ -627,6 +627,15 @@ export const operationTable = {
       }
     }
   },
+  "/organisations/search": {
+    "get": {
+      "signed": false,
+      "pass": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/organisations/{id}": {
     "get": {
       "signed": true,

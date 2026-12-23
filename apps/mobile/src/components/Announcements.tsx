@@ -18,7 +18,8 @@ export function Announcements({ api }: { api: AccountApi }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: `text` follows `id`; a new locale alone says nothing new.
   useEffect(() => {
     if (Platform.OS === "ios" && id !== null && text !== "") {
-      AccessibilityInfo.announceForAccessibility(text);
+      // Queued: two searches can answer at once, and each is heard.
+      AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
     }
   }, [id]);
   return (

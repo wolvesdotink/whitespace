@@ -40,7 +40,7 @@ An app belongs to the hub it was built for. `release.sh ios-unsigned` needs only
 
 ## Links that open the app
 
-`https://<web app>/u/…` and `https://<web app>/post-comments/…` open the app where it is installed. These are the pages people send each other: a person's page, and the comments on a post. The second does not show the post itself yet.
+`https://<web app>/u/…`, `https://<web app>/post-comments/…` and `https://<web app>/organisation-page/…` open the app where it is installed. These are the pages people send each other: a person's page, a post with its comments, and the public page of an organisation.
 
 The phone compares only the start of an address. The app then looks at all of it (`src/app/+native-intent.tsx`) and opens nothing but these two pages of its own web app; with any other address it opens the feed. An address scheme of its own, which any other app could use, only the development build has. On an iPhone Expo registers two more, the bundle id and `exp+whitespace`; an address with them opens the feed too.
 
@@ -284,5 +284,5 @@ Du musst mindestens 16 Jahre alt sein. Der Quellcode ist öffentlich.
 | How Apple signs | A key of App Store Connect, with which Xcode makes the certificate | An account signed in to Xcode: it changes the Mac for all projects. A certificate by hand: more steps, and it runs out unnoticed |
 | Who signs the Android app | Google, with an upload key of ours | A key of ours alone: Google takes no new app without its own signing, and a lost key would end the app |
 | Which processors | 64-bit ARM alone | 32-bit ARM too: the client core is built and tested for 64 bits, and a phone without it could not start the app |
-| Which links open the app | Two paths | All paths: the pages above would leave the browser, where they belong |
+| Which links open the app | Three paths | All paths: the pages above would leave the browser, where they belong |
 | Which iPhone app opens them | The one the hub sends pushes to | Settings of their own: the team id would stand in the site file twice. The cost: no links to an iPhone app without its push key |
