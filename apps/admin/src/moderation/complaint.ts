@@ -217,7 +217,8 @@ function happens(
  * that another complaint reversed the decision since. Then `readAgain`
  * reads the case once, giving what `reversed` does by that read or `null`
  * when it failed, and the sentence is the one true of the case as read
- * again, or that the case changed.
+ * again, or that the case changed. `own_decision` reads it too, for the names
+ * of who can decide the complaint, which then stand in place of the form.
  */
 export async function complaintSentOf(
   error: ApiError,
@@ -225,6 +226,10 @@ export async function complaintSentOf(
   readAgain: () => Promise<Reversal | null>,
 ): Promise<Sent<ComplaintField>> {
   const refused = (refusal: AdminMessageId): Sent<ComplaintField> => ({ kind: "refused", refusal });
+  if (error.kind === "problem" && error.is("own_decision")) {
+    await readAgain();
+    return refused("complaint.own_decision");
+  }
   const sent = sentWith<ComplaintField>(error, (problem) => {
     if (problem.is("complaint_decided")) return { kind: "first" };
     if (problem.is("busy")) return refused("complaint.busy");

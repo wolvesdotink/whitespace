@@ -203,6 +203,11 @@ pub(super) async fn get_case(
         }),
         author_record: case.earlier.map(author_record),
         owner_removals: case.owner_removals,
+        complaints_left_to: case
+            .complaints_left_to
+            .iter()
+            .map(|staff| hex(staff.as_bytes()))
+            .collect(),
     }))
 }
 
@@ -939,6 +944,8 @@ pub(super) async fn list_complaints(
 /// `complaint_decide` to the staff log, after the entries of the removal's
 /// decision. The same moderator sending the same decision again gets the
 /// first, unchanged; any other decision of a decided complaint is refused.
+/// Whoever made the contested decision is refused while another member can
+/// decide the complaint; `complaints_left_to` of the case names who can.
 #[utoipa::path(
     post,
     path = "/complaints/{complaint_id}/decision",
@@ -953,7 +960,7 @@ pub(super) async fn list_complaints(
         (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the decision's log entry.", body = Problem, content_type = PROBLEM),
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`complaint_not_found`: no complaint has this id.", body = Problem, content_type = PROBLEM),
-        (status = 409, description = "`complaint_decided`: a moderator decided this complaint before, other than this.", body = Problem, content_type = PROBLEM),
+        (status = 409, description = "`complaint_decided`: a moderator decided this complaint before, other than this. `own_decision`: the signer made the contested decision and another member can decide the complaint; nothing changes.", body = Problem, content_type = PROBLEM),
         (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.", body = Problem, content_type = PROBLEM),
         (status = 503, description = "`busy`: the open case of the post or the comment changed on every attempt; ask again after `Retry-After`.", body = Problem, content_type = PROBLEM),
     ),

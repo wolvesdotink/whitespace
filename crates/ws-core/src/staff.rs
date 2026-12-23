@@ -496,6 +496,18 @@ pub trait StaffLog: Send + Sync + 'static {
         since: StaffAction,
         within_secs: i64,
     ) -> LookupFuture<'a, Option<(StaffId, i64)>>;
+
+    /// The members other than `staff` who hold `permission` and can sign,
+    /// since neither they nor every key of theirs is revoked, in the order
+    /// of their ids. Asked after [`append`](Self::append) in the same
+    /// transaction, the answer holds until that transaction ends: no change
+    /// of staff commits before.
+    fn others_with<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        staff: StaffId,
+        permission: Permission,
+    ) -> LookupFuture<'a, Vec<StaffId>>;
 }
 
 /// The extractor for routes that require a staff request whose signer

@@ -58,3 +58,22 @@ export async function signInMember(
   await expect(heading(page, en["home.title"])).toBeVisible();
   return enrolled.data.staff;
 }
+
+/**
+ * Forgets the member who is signed in on the page and signs in a new one with
+ * `roles`, on the moderation page: a hub with an owner lets nobody decide a
+ * complaint about their own decision. Answers the staff id.
+ */
+export async function signInAnother(
+  page: Page,
+  admin: Admin,
+  roles: Parameters<typeof signInMember>[2],
+): Promise<string> {
+  await page.getByRole("button", { name: en["forget.ask"] }).click();
+  await page.getByRole("button", { name: en["forget.confirm"] }).click();
+  await expect(heading(page, en["key.title"])).toBeVisible();
+  const staffId = await signInMember(page, admin, roles);
+  await link(page, en["moderation.title"]).click();
+  await expect(heading(page, en["moderation.title"])).toBeVisible();
+  return staffId;
+}

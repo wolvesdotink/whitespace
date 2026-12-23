@@ -22,6 +22,7 @@ pub(crate) enum Code {
     DecisionNotFound,
     ComplaintNotFound,
     ComplaintDecided,
+    OwnDecision,
     ReversalNotBuilt,
     CommentNotFound,
     CannotPublish,
@@ -55,6 +56,7 @@ impl Code {
             Self::DecisionNotFound => "decision_not_found",
             Self::ComplaintNotFound => "complaint_not_found",
             Self::ComplaintDecided => "complaint_decided",
+            Self::OwnDecision => "own_decision",
             Self::ReversalNotBuilt => "reversal_not_built",
             Self::CommentNotFound => "comment_not_found",
             Self::CannotPublish => "cannot_publish",
@@ -97,8 +99,10 @@ impl Code {
             | Self::DecisionNotFound
             | Self::ComplaintNotFound
             | Self::YearNotCounted => StatusCode::NOT_FOUND,
-            Self::CaseClosed | Self::ComplaintDecided => StatusCode::CONFLICT,
-            Self::CannotPublish
+            Self::CaseClosed
+            | Self::ComplaintDecided
+            | Self::OwnDecision
+            | Self::CannotPublish
             | Self::NoPriorWarning
             | Self::NoRepeatedBreaches
             | Self::NoPriorSuspension

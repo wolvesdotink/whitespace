@@ -196,6 +196,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
                   complaint={complaint}
                   focus={done !== null}
                   first={done?.first === true}
+                  leftTo={read.complaints_left_to ?? []}
                   form={
                     content === null ||
                     read.decision == null ||
@@ -502,6 +503,7 @@ function ComplaintPanel({
   complaint,
   focus,
   first,
+  leftTo,
   form,
 }: {
   /** What the case names, `null` for a kind this version does not know. */
@@ -509,6 +511,8 @@ function ComplaintPanel({
   complaint: ComplaintView;
   focus: boolean;
   first: boolean;
+  /** The staff ids of who decides the open complaint in place of the signed-in member, who made the case's decision; empty when that member can. */
+  leftTo: readonly string[];
   /** The form for an open complaint, given which complaint it is in words. */
   form: ((who: string) => ReactNode) | null;
 }) {
@@ -544,7 +548,12 @@ function ComplaintPanel({
           </Text>
         </>
       )}
-      {decision == null && form?.(t("complaint.who", words))}
+      {decision == null &&
+        (leftTo.length > 0 ? (
+          <Text>{t("complaint.left_to", { staff: intl.formatList(leftTo) })}</Text>
+        ) : (
+          form?.(t("complaint.who", words))
+        ))}
     </Panel>
   );
 }

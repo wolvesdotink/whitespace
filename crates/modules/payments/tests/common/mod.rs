@@ -267,6 +267,15 @@ impl StaffLog for Log {
     ) -> LookupFuture<'a, Option<(StaffId, i64)>> {
         Box::pin(async { Ok(None) })
     }
+
+    fn others_with<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: StaffId,
+        _: Permission,
+    ) -> LookupFuture<'a, Vec<StaffId>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 /// Sends a request of a staff member to `/cases` and what is below it.

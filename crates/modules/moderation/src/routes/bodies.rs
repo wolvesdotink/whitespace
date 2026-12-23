@@ -506,6 +506,12 @@ pub struct CaseView {
     /// a closed case and an appeal.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub owner_removals: i64,
+    /// The staff ids of who can decide the open complaints of this case,
+    /// 32 lowercase hex digits each, when the reader cannot because they made
+    /// the decision. Absent when the reader can decide them, and without an
+    /// open complaint.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub complaints_left_to: Vec<String>,
 }
 
 #[expect(
@@ -665,7 +671,7 @@ pub struct ComplaintDecisionView {
     /// lowercase hex digits.
     pub staff: String,
     /// Whether that moderator also made the decision the complaint
-    /// contests. The hub does not refuse it; see the module README.
+    /// contests, which the hub takes only while no other member can decide.
     pub same_moderator: bool,
     /// When the hub recorded it, in seconds since the Unix epoch.
     pub decided_at: i64,
