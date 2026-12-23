@@ -302,6 +302,16 @@ const DEFINITIONS = {
       ret: FfiType.Void,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_clone_organisationkey": {
+      args: [FfiType.Handle],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_free_organisationkey": {
+      args: [FfiType.Handle],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_clone_rootkey": {
       args: [FfiType.Handle],
       ret: FfiType.Handle,
@@ -512,6 +522,46 @@ const DEFINITIONS = {
       ret: FfiType.Void,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_constructor_organisationkey_generate_root": {
+      args: [FfiType.RustBuffer],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_constructor_organisationkey_generate_voice": {
+      args: [FfiType.RustBuffer],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_organisationkey_key_id": {
+      args: [FfiType.Handle],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_organisationkey_root_key": {
+      args: [FfiType.Handle],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_organisationkey_session": {
+      args: [FfiType.Handle, FfiType.Handle],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_organisationkey_share_with": {
+      args: [FfiType.Handle, FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_organisationkey_share_with_self": {
+      args: [FfiType.Handle, FfiType.Handle],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_organisationkey_verifying_key": {
+      args: [FfiType.Handle],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_constructor_rootkey_generate": {
       args: [],
       ret: FfiType.Handle,
@@ -595,6 +645,16 @@ const DEFINITIONS = {
     "uniffi_ws_ffi_fn_method_session_is_signed_out": {
       args: [FfiType.Handle],
       ret: FfiType.Int8,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_session_open_share": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_session_receiving_key": {
+      args: [FfiType.Handle, FfiType.UInt64],
+      ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
     "uniffi_ws_ffi_fn_method_session_sign_comment": {
@@ -932,6 +992,46 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_ffi_checksum_constructor_organisationkey_generate_root": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_constructor_organisationkey_generate_voice": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_organisationkey_key_id": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_organisationkey_root_key": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_organisationkey_session": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_organisationkey_share_with": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_organisationkey_share_with_self": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_organisationkey_verifying_key": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
     "uniffi_ws_ffi_checksum_constructor_rootkey_generate": {
       args: [],
       ret: FfiType.UInt16,
@@ -1013,6 +1113,16 @@ const DEFINITIONS = {
       hasRustCallStatus: false,
     },
     "uniffi_ws_ffi_checksum_method_session_is_signed_out": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_session_open_share": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_session_receiving_key": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
@@ -1254,6 +1364,8 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_free_messenger(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_clone_objectcheck(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_free_objectcheck(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_ffi_fn_clone_organisationkey(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_ffi_fn_free_organisationkey(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_clone_rootkey(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_free_rootkey(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_clone_session(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
@@ -1296,6 +1408,14 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_method_objectcheck_finish(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_method_objectcheck_received(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_method_objectcheck_update(uniffiSelf: bigint, data: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_ffi_fn_constructor_organisationkey_generate_root(organisation: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_ffi_fn_constructor_organisationkey_generate_voice(organisation: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_ffi_fn_method_organisationkey_key_id(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_organisationkey_root_key(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_ffi_fn_method_organisationkey_session(uniffiSelf: bigint, device: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_ffi_fn_method_organisationkey_share_with(uniffiSelf: bigint, viewer: bigint, account: Uint8Array, standing: Uint8Array, receivingKey: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_organisationkey_share_with_self(uniffiSelf: bigint, device: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_organisationkey_verifying_key(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_constructor_rootkey_generate(uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_method_rootkey_certify_device(uniffiSelf: bigint, account: Uint8Array, deviceKey: Uint8Array, issuedAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_rootkey_change(uniffiSelf: bigint, account: Uint8Array, hubRootKey: Uint8Array, newRootKey: bigint, previousChange: Uint8Array, keep: Uint8Array, end: Uint8Array, signedAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
@@ -1313,6 +1433,8 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_method_session_device_key(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_device_key_id(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_is_signed_out(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): number;
+    uniffi_ws_ffi_fn_method_session_open_share(uniffiSelf: bigint, organisation: Uint8Array, expected: Uint8Array, share: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_ffi_fn_method_session_receiving_key(uniffiSelf: bigint, issuedAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_sign_comment(uniffiSelf: bigint, postId: Uint8Array, text: Uint8Array, language: Uint8Array, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_sign_image_story(uniffiSelf: bigint, image: Uint8Array, manifest: Uint8Array, language: Uint8Array, paidPartnership: number, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_sign_manifest(uniffiSelf: bigint, draft: Uint8Array, provider: Uint8Array, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
@@ -1380,6 +1502,14 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_method_objectcheck_finish(): number;
     uniffi_ws_ffi_checksum_method_objectcheck_received(): number;
     uniffi_ws_ffi_checksum_method_objectcheck_update(): number;
+    uniffi_ws_ffi_checksum_constructor_organisationkey_generate_root(): number;
+    uniffi_ws_ffi_checksum_constructor_organisationkey_generate_voice(): number;
+    uniffi_ws_ffi_checksum_method_organisationkey_key_id(): number;
+    uniffi_ws_ffi_checksum_method_organisationkey_root_key(): number;
+    uniffi_ws_ffi_checksum_method_organisationkey_session(): number;
+    uniffi_ws_ffi_checksum_method_organisationkey_share_with(): number;
+    uniffi_ws_ffi_checksum_method_organisationkey_share_with_self(): number;
+    uniffi_ws_ffi_checksum_method_organisationkey_verifying_key(): number;
     uniffi_ws_ffi_checksum_constructor_rootkey_generate(): number;
     uniffi_ws_ffi_checksum_method_rootkey_certify_device(): number;
     uniffi_ws_ffi_checksum_method_rootkey_change(): number;
@@ -1397,6 +1527,8 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_method_session_device_key(): number;
     uniffi_ws_ffi_checksum_method_session_device_key_id(): number;
     uniffi_ws_ffi_checksum_method_session_is_signed_out(): number;
+    uniffi_ws_ffi_checksum_method_session_open_share(): number;
+    uniffi_ws_ffi_checksum_method_session_receiving_key(): number;
     uniffi_ws_ffi_checksum_method_session_sign_comment(): number;
     uniffi_ws_ffi_checksum_method_session_sign_image_story(): number;
     uniffi_ws_ffi_checksum_method_session_sign_manifest(): number;

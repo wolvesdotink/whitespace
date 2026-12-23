@@ -68,6 +68,7 @@ export {
   type NewRevocationBody,
   type NewSignOutBody,
   type NewStoryBody,
+  OrganisationKey,
   type PhraseFault,
   type PhraseReading,
   type PostBlock,

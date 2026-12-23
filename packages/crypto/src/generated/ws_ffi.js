@@ -423,6 +423,150 @@ export class ObjectCheck {
 if (Symbol.dispose) ObjectCheck.prototype[Symbol.dispose] = ObjectCheck.prototype.free;
 
 /**
+ * The root key or the voice key of an organisation.
+ */
+export class OrganisationKey {
+    static __wrap(ptr) {
+        const obj = Object.create(OrganisationKey.prototype);
+        obj.__wbg_ptr = ptr;
+        OrganisationKeyFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        OrganisationKeyFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_organisationkey_free(ptr, 0);
+    }
+    /**
+     * A new root key for `organisation`.
+     * @param {Uint8Array | number[]} organisation
+     * @returns {OrganisationKey}
+     */
+    static generateRoot(organisation) {
+        const ptr0 = passArray8ToWasm0(organisation, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.organisationkey_generateRoot(ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return OrganisationKey.__wrap(ret[0]);
+    }
+    /**
+     * A new voice key for `organisation`.
+     * @param {Uint8Array | number[]} organisation
+     * @returns {OrganisationKey}
+     */
+    static generateVoice(organisation) {
+        const ptr0 = passArray8ToWasm0(organisation, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.organisationkey_generateVoice(ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return OrganisationKey.__wrap(ret[0]);
+    }
+    /**
+     * The key id.
+     * @returns {Uint8Array}
+     */
+    keyId() {
+        const ret = wasm.organisationkey_keyId(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * The root key.
+     * @returns {RootKey}
+     */
+    rootKey() {
+        const ret = wasm.organisationkey_rootKey(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return RootKey.__wrap(ret[0]);
+    }
+    /**
+     * A session of the organisation on the hub of `device`.
+     * @param {Session} device
+     * @returns {Session}
+     */
+    session(device) {
+        _assertClass(device, Session);
+        const ret = wasm.organisationkey_session(this.__wbg_ptr, device.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Session.__wrap(ret[0]);
+    }
+    /**
+     * The key as a share for the device itself.
+     * @param {Session} device
+     * @returns {Uint8Array}
+     */
+    shareWithSelf(device) {
+        _assertClass(device, Session);
+        const ret = wasm.organisationkey_shareWithSelf(this.__wbg_ptr, device.__wbg_ptr);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * The key as a share for one device of `account`.
+     * @param {ViewerState} viewer
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} standing
+     * @param {Uint8Array | number[]} receiving_key
+     * @param {number} system_time
+     * @returns {Uint8Array}
+     */
+    shareWith(viewer, account, standing, receiving_key, system_time) {
+        _assertClass(viewer, ViewerState);
+        const val4 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(standing, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(receiving_key, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.organisationkey_shareWith(this.__wbg_ptr, viewer.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val4);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v5 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v5;
+    }
+    /**
+     * The encoded verifying key.
+     * @returns {Uint8Array}
+     */
+    verifyingKey() {
+        const ret = wasm.organisationkey_verifyingKey(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+}
+if (Symbol.dispose) OrganisationKey.prototype[Symbol.dispose] = OrganisationKey.prototype.free;
+
+/**
  * Why a text is not a recovery phrase.
  */
 export class PhraseFault {
@@ -1217,6 +1361,48 @@ export class Session {
             throw takeFromExternrefTable0(ret[1]);
         }
         return MessengerKeys.__wrap(ret[0]);
+    }
+    /**
+     * Opens a share of a key of `organisation`.
+     * @param {Uint8Array | number[]} organisation
+     * @param {Uint8Array | number[]} expected
+     * @param {Uint8Array | number[]} share
+     * @returns {OrganisationKey}
+     */
+    openShare(organisation, expected, share) {
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passArray8ToWasm0(organisation, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(expected, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(share, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.session_openShare(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return OrganisationKey.__wrap(ret[0]);
+    }
+    /**
+     * The receiving key envelope of the device.
+     * @param {number} issued_at
+     * @returns {Uint8Array}
+     */
+    receivingKey(issued_at) {
+        const ret = wasm.session_receivingKey(this.__wbg_ptr, issued_at);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
     }
     /**
      * Loads a session from its stored form. The buffer is wiped.
@@ -3450,6 +3636,9 @@ const MessengerKeysFinalization = (typeof FinalizationRegistry === 'undefined')
 const ObjectCheckFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_objectcheck_free(ptr, 1));
+const OrganisationKeyFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_organisationkey_free(ptr, 1));
 const PhraseFaultFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_phrasefault_free(ptr, 1));

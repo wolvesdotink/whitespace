@@ -208,6 +208,18 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `signOut(deviceTime)` | The body of `POST /identity/accounts/{account}/sign-outs`. It drops this handle's device key; `markSignedOut` handles the stored copy (see "Creating an account safely"). |
 | `exportForDeviceStorage()` | The secret key with its account and hub, in its stored form. |
 | `dispose()` | Frees the key. |
+| `receivingKey(issuedAt)` | The envelope of the key to which others encrypt an organisation's keys for this device (identity protocol section 20.3), for `PUT /identity/receiving-key`. It comes from the device key, so it is the same on every call. |
+| `openShare(organisation, expected, share)` | An `OrganisationKey` out of a share sealed to this device. `expected` is the root key pinned for the organisation, or a voice key that this root key certified. |
+
+`OrganisationKey`, the root key or the voice key of an organisation, made by `generateOrganisationRootKey(organisation)` and `generateVoiceKey(organisation)` of `WhitespaceCrypto` or by `openShare`:
+
+| Member | What it does |
+|---|---|
+| `verifyingKey`, `keyId` | The public key and its id. |
+| `rootKey()`, `session(device)` | The `RootKey` that certifies and revokes voice keys, or the `Session` that acts for the organisation. The other kind of key fails with `wrong_key_kind`. Both are ordinary handles, whose `exportForDeviceStorage()` and `phrase()` give out the organisation's key. An app must neither store nor show those. |
+| `shareWithSelf(device)` | The key as a share that only this device opens: the one form in which an app may store it. |
+| `shareWith({ viewer, account, standing, receivingKey })` | The key as a share for the device of `standing`. It fails unless the root key that `viewer` pinned for the account certified the device, nothing revoked it, and it signed `receivingKey`. Whose account it is, a person must have confirmed. |
+| `dispose()` | Frees the key. |
 
 Every string that is signed (the text, the language, the method, path and query of a request) must be well-formed UTF-16. A lone surrogate fails with `invalid_input` before the module sees the string, because encoding it would replace it with U+FFFD and sign another text.
 
@@ -745,13 +757,14 @@ The Rust side is tested in `crates/ws-ffi`: against the protocol's test vectors 
 
 ## The interface of ws-ffi
 
-`crates/ws-ffi` is written for binding generators. The binding interface uses byte slices, strings, integers, options, booleans, collections, handles and plain records; there is no async, no I/O and no global state. The Rust handles expose synchronous instance methods taking `&self`, with the platform's secure random source used by cryptographic operations. `RootKey` and `StaffKey` are immutable, `Session`, `ViewerState`, `ObjectCheck`, `ExportRequest` and `Messenger` protect mutable state with a `Mutex`, and all of them are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock, the storage and, behind the trait `CopyHost`, the two files of a clean copy, whose refusals are a set of their own (`CopyRefusal`). So are the faults of a recovery phrase (`PhraseFault`), one of which carries a position.
+`crates/ws-ffi` is written for binding generators. The binding interface uses byte slices, strings, integers, options, booleans, collections, handles and plain records; there is no async, no I/O and no global state. The Rust handles expose synchronous instance methods taking `&self`, with the platform's secure random source used by cryptographic operations. `RootKey`, `OrganisationKey` and `StaffKey` are immutable, `Session`, `ViewerState`, `ObjectCheck`, `ExportRequest` and `Messenger` protect mutable state with a `Mutex`, and all of them are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock, the storage and, behind the trait `CopyHost`, the two files of a clean copy, whose refusals are a set of their own (`CopyRefusal`). So are the faults of a recovery phrase (`PhraseFault`), one of which carries a position.
 
 `Messenger` runs `ws_mls::Messenger` for `src/messages.ts`. Its methods take and return strings, some of them JSON, so `wasm-bindgen` and UniFFI are on the same methods. Rejected: a type for each answer with an adapter for each binding, which would repeat the interface twice.
 
 The crate refuses the unsafe-by-accident cases itself:
 
 - A key has one purpose. A `RootKey` certifies, revokes and deletes the account; a `Session` signs requests and posts; a `StaffKey` signs staff requests; an `ExportRequest` opens one export. Stored forms carry their kind, so restoring a root key as a session fails with `wrong_key_kind`.
+- Only an `OrganisationKey` goes to another device. Rejected: the calls on `RootKey` and `Session`, which would hand out a person's own key by mistake.
 - A session is fixed to one account and one hub. It takes the hub's root key, not an audience, and refuses an encoded key of the wrong kind.
 - Every signature has its context: the request signature covers the audience and the time, and the envelopes carry their structure types and context strings.
 - The enrolment body builders verify the certificate against the supplied root key, the account and the device key. The caller signs the HTTP request separately.

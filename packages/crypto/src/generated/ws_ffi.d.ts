@@ -171,6 +171,47 @@ export class ObjectCheck {
 }
 
 /**
+ * The root key or the voice key of an organisation.
+ */
+export class OrganisationKey {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * A new root key for `organisation`.
+     */
+    static generateRoot(organisation: Uint8Array | number[]): OrganisationKey;
+    /**
+     * A new voice key for `organisation`.
+     */
+    static generateVoice(organisation: Uint8Array | number[]): OrganisationKey;
+    /**
+     * The key id.
+     */
+    keyId(): Uint8Array;
+    /**
+     * The root key.
+     */
+    rootKey(): RootKey;
+    /**
+     * A session of the organisation on the hub of `device`.
+     */
+    session(device: Session): Session;
+    /**
+     * The key as a share for the device itself.
+     */
+    shareWithSelf(device: Session): Uint8Array;
+    /**
+     * The key as a share for one device of `account`.
+     */
+    shareWith(viewer: ViewerState, account: Uint8Array | number[], standing: Uint8Array | number[], receiving_key: Uint8Array | number[], system_time: number): Uint8Array;
+    /**
+     * The encoded verifying key.
+     */
+    verifyingKey(): Uint8Array;
+}
+
+/**
  * Why a text is not a recovery phrase.
  */
 export class PhraseFault {
@@ -391,6 +432,14 @@ export class Session {
      * The keys of the messenger, with a new MLS identity for a `new` state.
      */
     messengerKeys(_new: boolean, now: bigint): MessengerKeys;
+    /**
+     * Opens a share of a key of `organisation`.
+     */
+    openShare(organisation: Uint8Array | number[], expected: Uint8Array | number[], share: Uint8Array | number[]): OrganisationKey;
+    /**
+     * The receiving key envelope of the device.
+     */
+    receivingKey(issued_at: number): Uint8Array;
     /**
      * Loads a session from its stored form. The buffer is wiped.
      *
@@ -951,6 +1000,7 @@ export interface InitOutput {
     readonly __wbg_exportrequest_free: (a: number, b: number) => void;
     readonly __wbg_messengerkeys_free: (a: number, b: number) => void;
     readonly __wbg_objectcheck_free: (a: number, b: number) => void;
+    readonly __wbg_organisationkey_free: (a: number, b: number) => void;
     readonly __wbg_phrasefault_free: (a: number, b: number) => void;
     readonly __wbg_postblock_free: (a: number, b: number) => void;
     readonly __wbg_postdraft_free: (a: number, b: number) => void;
@@ -999,6 +1049,14 @@ export interface InitOutput {
     readonly objectcheck_new: (a: number, b: number, c: number) => [number, number, number];
     readonly objectcheck_received: (a: number) => number;
     readonly objectcheck_update: (a: number, b: number, c: number) => [number, number];
+    readonly organisationkey_generateRoot: (a: number, b: number) => [number, number, number];
+    readonly organisationkey_generateVoice: (a: number, b: number) => [number, number, number];
+    readonly organisationkey_keyId: (a: number) => [number, number];
+    readonly organisationkey_rootKey: (a: number) => [number, number, number];
+    readonly organisationkey_session: (a: number, b: number) => [number, number, number];
+    readonly organisationkey_shareWith: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number, number];
+    readonly organisationkey_shareWithSelf: (a: number, b: number) => [number, number, number, number];
+    readonly organisationkey_verifyingKey: (a: number) => [number, number];
     readonly phrasefault_kind: (a: number) => [number, number];
     readonly phrasefault_position: (a: number) => number;
     readonly postIdText: (a: number, b: number) => [number, number, number, number];
@@ -1044,6 +1102,8 @@ export interface InitOutput {
     readonly session_generate: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly session_isSignedOut: (a: number) => number;
     readonly session_messengerKeys: (a: number, b: number, c: bigint) => [number, number, number];
+    readonly session_openShare: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
+    readonly session_receivingKey: (a: number, b: number) => [number, number, number, number];
     readonly session_restore: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly session_signComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly session_signImageStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number];

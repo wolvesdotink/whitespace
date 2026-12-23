@@ -73,6 +73,9 @@ export type Module = Calls<
     [Symbol.hasInstance](value: unknown): boolean;
   };
   readonly Session: Calls<Pick<typeof wasm.Session, "generate" | "restore">>;
+  readonly OrganisationKey: Calls<
+    Pick<typeof wasm.OrganisationKey, "generateRoot" | "generateVoice">
+  >;
   readonly StaffKey: Calls<Pick<typeof wasm.StaffKey, "generate" | "restore">>;
   readonly ExportRequest: Calls<Pick<typeof wasm.ExportRequest, "generate">>;
   readonly ViewerState: Calls<Pick<typeof wasm.ViewerState, "restore">> &
@@ -1127,6 +1130,36 @@ export class Session {
     return call(() => open(this.#session, names, values, BigInt(deviceTime)));
   }
 
+  /**
+   * The receiving key of this device (identity protocol section 20.3), the
+   * envelope for `PUT /identity/receiving-key`. It comes from the device key,
+   * so it is the same on every call.
+   */
+  receivingKey(issuedAt: UnixSeconds): Uint8Array {
+    const time = unixSeconds(issuedAt);
+    return call(() => this.#session.receivingKey(time));
+  }
+
+  /**
+   * Opens a share of a key of `organisation` that is sealed to this device
+   * (identity protocol section 20.4). `expected` is the root key pinned for
+   * the organisation, or a voice key that this root key certified. A share
+   * sealed to another device fails with `bad_signature`, one of another key
+   * with `wrong_signer`.
+   */
+  openShare(organisation: Uint8Array, expected: Uint8Array, share: Uint8Array): OrganisationKey {
+    return new OrganisationKey(
+      token,
+      call(() => this.#session.openShare(organisation, expected, share)),
+      this.#module,
+    );
+  }
+
+  /** @internal For the calls of an `OrganisationKey` that take the device. */
+  use<T>(run: (session: wasm.Session) => T): T {
+    return call(() => run(this.#session));
+  }
+
   /** True after a successful `signOut`: this handle's device key is gone. */
   get isSignedOut(): boolean {
     return call(() => this.#session.isSignedOut());
@@ -1391,6 +1424,99 @@ export class Session {
 }
 
 /**
+ * The root key or the voice key of an organisation (identity protocol section
+ * 20.1). It gives its secret out only as a share that one device opens. A
+ * `RootKey` and a `Session` have no such call, so a person's own keys cannot be
+ * shared by mistake. But `rootKey()` and `session()` return ordinary handles,
+ * whose `exportForDeviceStorage` and `phrase` give out the organisation's key.
+ * An app must neither store nor show those.
+ */
+export class OrganisationKey {
+  #key: wasm.OrganisationKey;
+  #module: Module;
+
+  /** @internal */
+  constructor(given: symbol, key: wasm.OrganisationKey, module: Module) {
+    check(given);
+    this.#key = key;
+    this.#module = module;
+  }
+
+  /** The encoded verifying key. */
+  get verifyingKey(): Uint8Array {
+    return call(() => this.#key.verifyingKey());
+  }
+
+  /** The key id, 32 bytes. */
+  get keyId(): Uint8Array {
+    return call(() => this.#key.keyId());
+  }
+
+  /**
+   * The root key, to certify and revoke voice keys. Never store or show what it
+   * exports. A voice key fails with `wrong_key_kind`.
+   */
+  rootKey(): RootKey {
+    return new RootKey(
+      token,
+      call(() => this.#key.rootKey()),
+    );
+  }
+
+  /**
+   * A session that acts for the organisation with its voice key, on the hub of
+   * `device`. Never store what it exports. A root key fails with
+   * `wrong_key_kind`.
+   */
+  session(device: Session): Session {
+    return new Session(
+      token,
+      device.use((own) => this.#key.session(own)),
+      this.#module,
+    );
+  }
+
+  /**
+   * The key as a share that only `device` opens, for the device's storage. The
+   * hub takes the same bytes as the share of this device.
+   */
+  shareWithSelf(device: Session): Uint8Array {
+    return device.use((own) => this.#key.shareWithSelf(own));
+  }
+
+  /**
+   * The key as a share for one device of `account` (identity protocol section
+   * 20.4). A person must have confirmed whose account it is. Fails unless the
+   * root key that `viewer` pinned for the account certified the device of
+   * `standing`, nothing revoked it, and it signed `receivingKey`.
+   */
+  shareWith(input: {
+    readonly viewer: ViewerState;
+    readonly account: Uint8Array;
+    readonly standing: Uint8Array;
+    readonly receivingKey: Uint8Array;
+  }): Uint8Array {
+    const { account, standing, receivingKey } = input;
+    return input.viewer.use((state, now) =>
+      this.#key.shareWith(state, account, standing, receivingKey, now),
+    );
+  }
+
+  /** Disposal frees the underlying handle, after which operations that require it fail. */
+  dispose(): void {
+    this.#key.free();
+  }
+
+  toJSON(): { readonly type: "OrganisationKey"; readonly keyId: string } {
+    return { type: "OrganisationKey", keyId: toHex(this.keyId) };
+  }
+
+  [inspect](): string {
+    return `OrganisationKey { keyId: ${toHex(this.keyId)} }`;
+  }
+}
+
+/**
  * What one viewer knows of the key directory of one hub: hub keys, pinned
  * root keys, revocations and a time floor. Store it with
  * `exportForDeviceStorage` and restore it only from storage this device
@@ -1418,6 +1544,12 @@ export class ViewerState {
 
   #now(): UnixSeconds {
     return unixSeconds(this.#clock());
+  }
+
+  /** @internal For `OrganisationKey.shareWith`. */
+  use<T>(run: (state: wasm.ViewerState, now: UnixSeconds) => T): T {
+    const now = this.#now();
+    return call(() => run(this.#state, now));
   }
 
   exportForDeviceStorage(): Uint8Array {
@@ -1851,6 +1983,24 @@ export class WhitespaceCrypto {
     return new Session(
       token,
       withSecret(stored, (copy) => call(() => this.#module.Session.restore(hub, copy))),
+      this.#module,
+    );
+  }
+
+  /** Generates a root key for `organisation` from the platform's secure random source. */
+  generateOrganisationRootKey(organisation: Uint8Array): OrganisationKey {
+    return new OrganisationKey(
+      token,
+      call(() => this.#module.OrganisationKey.generateRoot(organisation)),
+      this.#module,
+    );
+  }
+
+  /** Generates a voice key for `organisation` from the platform's secure random source. */
+  generateVoiceKey(organisation: Uint8Array): OrganisationKey {
+    return new OrganisationKey(
+      token,
+      call(() => this.#module.OrganisationKey.generateVoice(organisation)),
       this.#module,
     );
   }
