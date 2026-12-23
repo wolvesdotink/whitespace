@@ -59,7 +59,13 @@ it("verifies the account's own comment with the root key it holds, without askin
     if (++tries > 100) throw new Error("the comment was not published");
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+  // By its id too, for a list whose pages read so far do not hold it.
+  const { commentIdText: id } = comment;
+  const published = { ok: true, value: { id, text: "Answering myself." } };
+  expect(await api.readPublishedComment(id, signal)).toEqual(published);
   expect(paths.filter((path) => path.endsWith("/root-key"))).toEqual([]);
+  expect(await api.deleteComment(id)).toEqual({ ok: true, value: null });
+  expect(await api.readPublishedComment(id, signal)).toEqual({ ok: true, value: null });
 });
 
 it("lists a comment the reviewer sent back among the account's own, with its reason, and as removed only when it is the one asked for", async () => {
@@ -104,6 +110,10 @@ it("lists a comment the reviewer sent back among the account's own, with its rea
     if (++tries > 100) throw new Error("the comment was not reviewed");
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+  expect(await api.readPublishedComment(comment.commentIdText, signal)).toEqual({
+    ok: true,
+    value: null,
+  });
   const asked = (id: string) => api.readWithheldComment(id);
   expect(await asked(comment.commentIdText)).toEqual({
     ok: true,

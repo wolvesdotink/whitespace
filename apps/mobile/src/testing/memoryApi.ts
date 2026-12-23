@@ -940,6 +940,14 @@ export function memoryApi(
         value: { comments: [...(state.ownComments.get(postId) ?? [])], failed: false },
       };
     },
+    readPublishedComment: async (commentId) => {
+      requests.push(`GET /comments/${commentId}`);
+      const answer = queued<Pick<OwnComment, "id" | "text"> | null>("readPublishedComment");
+      if (answer !== undefined) return answer;
+      const all = [...state.comments.values()].flat();
+      const found = all.find(({ id }) => id === commentId && !state.hiddenComments.has(id));
+      return { ok: true, value: found ? { id: found.id, text: found.text } : null };
+    },
     preparePost: (post, from) => {
       if (from !== null && (from.abandoned || from.post !== null)) {
         return {

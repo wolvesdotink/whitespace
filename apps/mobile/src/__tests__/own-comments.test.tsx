@@ -5,7 +5,7 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { AppState, type AppStateStatus } from "react-native";
-import type { Outcome, OwnComments } from "../session/controller";
+import type { Outcome, OwnComment, OwnComments } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { Announcer } from "../state/announcer";
 import {
@@ -212,6 +212,93 @@ describe("a comment that waits for review", () => {
     expect(await screen.findByText("New one.")).toBeOnTheScreen();
     expect(screen.queryByTestId("own-comment")).toBeNull();
     expect(said.mock.calls).toEqual([["comments.sent"], ["comments.published"]]);
+  });
+
+  /** The own comment `o1`, waiting when the screen opens, whose review is over while the list shows 2 of 3 or 4 comments. */
+  async function reviewed(end: "published" | "deleted", ...beside: OwnComment[]) {
+    const memory = memoryApi(
+      { ...world(), ownComments: new Map([[P, [own("o1", "waiting"), ...beside]]]) },
+      { pageSize: 2 },
+    );
+    await renderComments(memory);
+    await screen.findByText("Words of o1.");
+    memory.world.ownComments.set(P, beside);
+    if (end === "published") {
+      memory.world.comments.get(P)?.push(comment("o1", OWN, "Words of o1."));
+    }
+    return memory;
+  }
+  const card = () => screen.queryByTestId("published-comment");
+
+  it("stands above the list once it is published on a page not read yet, until the list holds it", async () => {
+    await reviewed("published");
+    await pass(3);
+    expect(screen.queryByTestId("own-comment")).toBeNull();
+    expect(card()).toHaveTextContent(`${en["comments.state.published"]}Words of o1.`);
+    expect(said.mock.calls).toEqual([["comments.published"]]);
+    await press(en["comments.loadMore"]);
+    expect(await screen.findByText("No profile here.")).toBeOnTheScreen();
+    expect(screen.getAllByText("Words of o1.")).toHaveLength(1);
+    expect(card()).toBeNull();
+  });
+
+  it("leaves without a word when it was deleted on another device", async () => {
+    await reviewed("deleted");
+    await pass(3);
+    expect(screen.queryByText("Words of o1.")).toBeNull();
+    expect(said).not.toHaveBeenCalled();
+  });
+
+  it("is asked for again with the next read after no answer came", async () => {
+    const memory = await reviewed("published");
+    memory.queue("readPublishedComment", refused({ kind: "unreachable" }));
+    await pass(3);
+    expect(card()).toBeNull();
+    await write("Another.");
+    await press(en["comments.send"]);
+    expect(card()).toHaveTextContent(/Words of o1\.$/);
+  });
+
+  it("stands above the list once when it is sent again after a lost answer", async () => {
+    const memory = await reviewed("published", own("comment-1", "waiting"));
+    memory.queue("sendComment", refused({ kind: "unreachable" }));
+    await write("Once only.");
+    await press(en["comments.send"]);
+    memory.world.ownComments.set(P, []);
+    memory.world.comments.get(P)?.push(comment("comment-1", OWN, "Once only."));
+    await pass(3);
+    expect(screen.getAllByTestId("published-comment")).toHaveLength(2);
+    memory.queue("readOwnComments", { ok: true, value: { comments: [], failed: false } });
+    await press(en["comments.sendAgain"]);
+    await pass(1);
+    expect(memory.count("GET /comments/comment-1")).toBe(2);
+    expect(screen.getAllByTestId("published-comment")).toHaveLength(2);
+  });
+
+  it("no longer says that it is published once the hub lists it as hidden", async () => {
+    const memory = await reviewed("published");
+    await pass(3);
+    expect(card()).toBeOnTheScreen();
+    memory.world.ownComments.set(P, [own("o1", "hidden")]);
+    await write("Another.");
+    await press(en["comments.send"]);
+    expect(screen.getByText(en["comments.state.hidden"])).toBeOnTheScreen();
+    expect(card()).toBeNull();
+  });
+
+  it.each([
+    ["from above the list", false],
+    ["while the hub is asked for it", true],
+  ])("leaves for good when it is deleted %s, and so does another", async (_, during) => {
+    const memory = await reviewed("published", own("o2", "waiting"));
+    const answer = deferred<Outcome<{ id: string; text: string }>>();
+    if (during) memory.queue("readPublishedComment", answer.promise);
+    await pass(3);
+    await deleteFirst();
+    await deleteFirst();
+    answer.resolve({ ok: true, value: { id: "o1", text: "Words of o1." } });
+    await pass(1);
+    expect(screen.queryByText(/^Words of/)).toBeNull();
   });
 
   it("is asked for less and less often, only in front, and then no more", async () => {

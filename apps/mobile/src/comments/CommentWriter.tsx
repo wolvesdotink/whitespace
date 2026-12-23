@@ -1,4 +1,4 @@
-import type { CommentState, SignedComment } from "@whitespace/crypto";
+import type { SignedComment } from "@whitespace/crypto";
 import { PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { useLocales } from "expo-localization";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -63,7 +63,7 @@ export function useCommentMode(
   api: AccountApi,
   post: string,
   signal: AbortSignal,
-  onSent: (state: CommentState, id: string) => void,
+  onSent: (id: string) => void,
   onNotReplaceable: () => void,
 ) {
   const locales = useLocales();
@@ -123,14 +123,8 @@ export function useCommentMode(
     setText("");
     setSending(OPEN);
     setReplacing(null);
-    announcer.say(
-      answer.value === "published"
-        ? "comments.published"
-        : request.replaces !== undefined
-          ? "comments.replaced"
-          : "comments.sent",
-    );
-    onSent(answer.value, request.comment.commentIdText);
+    announcer.say(request.replaces !== undefined ? "comments.replaced" : "comments.sent");
+    onSent(request.comment.commentIdText);
   }, [sending, text, replacing, api, post, language, signal, fail, announcer, onSent]);
 
   /** Drops the problem and the kept request, unless a send runs. */

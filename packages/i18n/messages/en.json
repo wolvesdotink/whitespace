@@ -713,6 +713,7 @@
   "comments.replacingAnnounce": "Replacing this comment. Write in the field above.",
   "comments.replaced": "Comment sent in place of the earlier one. Others see it only if the review passes it.",
   "comments.ownRule": "Your comments that others do not see",
+  "comments.state.published": "Published. It stands further down, after the older comments.",
   "comments.state.waiting": "Waiting for review. Others see it only if the review passes it.",
   "comments.state.rephrase": "Sent back to you. Others do not see it.",
   "comments.state.held": "Held. Others do not see it.",

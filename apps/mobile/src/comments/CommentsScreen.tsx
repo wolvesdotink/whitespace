@@ -34,6 +34,7 @@ import { CommentWriter, useCommentMode } from "./CommentWriter";
 import {
   canAppeal,
   canReplace,
+  OwnCard,
   OwnComments,
   type OwnCommentsState,
   useOwnComments,
@@ -239,7 +240,8 @@ export function useCommentRows(entries: readonly Entry[], action: RowAction) {
  *
  * Above the list, the account writes a comment (`CommentWriter`) and sees
  * its own comments that others do not (`OwnComments`); one that the review
- * publishes meanwhile moves into the list by itself. For the post's
+ * publishes meanwhile moves into the list by itself, or stands above it,
+ * marked as published, until the pages read so far hold it. For the post's
  * `author`, when it is this account, each comment of another account
  * offers "Hide" beside "Report", and `AuthorControls` stands above. After
  * an action that takes a comment or its control off the screen, focus goes
@@ -297,8 +299,8 @@ export function CommentsScreen({
   const onReviewed = useCallback(
     async (ids: readonly string[]) => {
       await list.refresh();
-      // One that is in neither list was deleted on another device or removed.
-      return list.getSnapshot().items.some(({ id }) => ids.includes(id));
+      const listed = new Set(list.getSnapshot().items.map(({ id }) => id));
+      return ids.filter((id) => listed.has(id));
     },
     [list],
   );
@@ -317,10 +319,7 @@ export function CommentsScreen({
     api,
     post,
     stop.signal,
-    (state, id) => {
-      void (state === "waiting" ? own.reloadSent(id) : own.reload());
-      if (state === "published") void list.refresh();
-    },
+    (id) => void own.reloadSent(id),
     () => void own.reload(),
   );
 
@@ -473,6 +472,18 @@ export function CommentsScreen({
               </View>
             )}
             {settled && !gone && !closed && above !== null && <CommentWriter mode={mode} />}
+            {!gone &&
+              own.published
+                .filter(({ id }) => !snapshot.items.some((entry) => entry.id === id))
+                .map(({ id, text }) => (
+                  <OwnCard
+                    key={id}
+                    testID="published-comment"
+                    state="comments.state.published"
+                    text={text}
+                    onDelete={() => deleteComment(id)}
+                  />
+                ))}
             {settled && (
               <OwnComments
                 state={ownShown}
