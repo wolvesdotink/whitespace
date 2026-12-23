@@ -37,6 +37,7 @@ impl Duration {
 }
 
 /// What the tables of a video or an audio track say.
+#[derive(Clone)]
 pub(crate) struct Track {
     /// The sum of the sample durations.
     pub played: Duration,
@@ -52,12 +53,14 @@ pub(crate) struct Track {
 }
 
 /// How a player decodes a track.
+#[derive(Clone)]
 pub(crate) enum Codec {
     Picture(Picture),
     Sound(aac::Sound),
 }
 
 /// What the edit list of a track says.
+#[derive(Clone)]
 pub(crate) struct Edit {
     /// How long an empty edit makes the track wait, in ticks of the movie.
     pub wait: u64,
@@ -77,6 +80,7 @@ impl Edit {
 }
 
 /// What only a video track has.
+#[derive(Clone)]
 pub(crate) struct Picture {
     pub rotation: Rotation,
     pub format: avc::Format,

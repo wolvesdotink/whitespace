@@ -5,7 +5,7 @@
 //! code. It decodes no frame. The client core calls [`clean_copy`]; the
 //! media module runs [`repackage`] in the hub.
 //!
-//! # Four entry points
+//! # Entry points
 //!
 //! [`describe`] reads the box tree and returns a [`VideoDesc`] that includes
 //! the box types outside the allowlist. The client core uses it to understand
@@ -22,16 +22,20 @@
 //! [`repackage`] is [`inspect`] and then the segments and playlists that a
 //! player streams. The hub stores and signs them.
 //!
-//! The module [`audio`] has the same four for a file of sound alone.
+//! [`repackage_with`] also takes smaller versions of the video that another
+//! program made, checks them, and lets a player choose. [`cuts`] says where
+//! these need their key pictures.
+//!
+//! The module [`audio`] has the first four for a file of sound alone.
 //!
 //! # Bound on bytes read
 //!
 //! The parser reads through [`VideoInput`]: the header of each box of the
 //! file, at most 256 of them, and one `moov` of at most [`MAX_MOOV_BYTES`].
 //! `inspect` reads up to the samples a second time, then the sound, and in the
-//! video samples what lies between the slices. Only `clean_copy` and `repackage`
-//! read all of `mdat`, through a buffer of fixed size. The README gives the
-//! bounds.
+//! video samples what lies between the slices. Only `clean_copy`, `repackage` and
+//! `repackage_with` read all of `mdat`, through a buffer of fixed size. The
+//! README gives the bounds.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -62,13 +66,16 @@ mod error;
 mod moov;
 mod parse;
 mod playlist;
+mod renditions;
 mod segments;
 mod units;
 
 pub use error::{Limit, Refusal};
+pub use renditions::Rendition;
 pub use segments::{Object, ObjectKind};
 
 use parse::{Codec, Medium, Parsed, Picture};
+use segments::Version;
 
 /// The moov box is read into memory whole; a larger one is refused.
 pub const MAX_MOOV_BYTES: usize = 4 * 1024 * 1024;
@@ -342,9 +349,64 @@ pub fn repackage<I: VideoInput + ?Sized>(
     max_duration_secs: u32,
     store: impl FnMut(&Object<'_, I>) -> std::io::Result<[u8; 33]>,
 ) -> Result<VideoDesc, Refusal> {
+    repackage_with(input, original, max_duration_secs, &[], store)
+}
+
+/// [`repackage`], with smaller versions for a player to choose from. Each gets
+/// the sound of `input`, byte for byte, in segments that start when those of
+/// `input` do.
+///
+/// The objects of each rendition come first, in the order of `renditions`, and
+/// then those [`repackage`] gives for `input` alone, but for the multivariant
+/// playlist, which comes last. It names the versions in the same order: a
+/// player may start with the first, and `input` itself is the last.
+///
+/// A rendition that is not as asked, or does not fit `input`, is refused
+/// before the first object, as is what is too much for one derivation. Inputs
+/// of two types go in as `dyn` [`VideoInput`].
+pub fn repackage_with<I: VideoInput + ?Sized>(
+    input: &I,
+    original: &[u8; 33],
+    max_duration_secs: u32,
+    renditions: &[Rendition<'_, I>],
+    store: impl FnMut(&Object<'_, I>) -> std::io::Result<[u8; 33]>,
+) -> Result<VideoDesc, Refusal> {
     let (parsed, cut) = judge(input, Medium::Video, max_duration_secs)?;
-    segments::write(input, original, &parsed.movie, &cut, store)?;
+    let fitted = renditions
+        .iter()
+        .map(|rendition| rendition.fit(&parsed.movie, &cut, max_duration_secs))
+        .collect::<Result<Vec<_>, _>>()?;
+    let pictures = renditions.iter().map(|rendition| rendition.pictures);
+    let mut versions: Vec<_> = fitted
+        .iter()
+        .zip(pictures)
+        .map(|((movie, cut), pictures)| Version {
+            movie,
+            cut,
+            inputs: [pictures, input],
+        })
+        .collect();
+    versions.push(Version {
+        movie: &parsed.movie,
+        cut: &cut,
+        inputs: [input, input],
+    });
+    segments::write(original, &versions, store)?;
     parsed.video()
+}
+
+/// Where a rendition of `input` needs a key picture: when each segment that
+/// [`repackage`] writes but the first starts, in microseconds from the first
+/// picture `input` holds, rounded down. Where its edit list starts later,
+/// whoever makes the rendition has to pass over that list.
+///
+/// It reads no samples, so it is for a file that [`inspect`] accepted.
+pub fn cuts(
+    input: &(impl VideoInput + ?Sized),
+    max_duration_secs: u32,
+) -> Result<Vec<u64>, Refusal> {
+    let (parsed, cut) = check(input, Medium::Video, max_duration_secs)?;
+    Ok(renditions::cuts(&parsed.movie, &cut))
 }
 
 /// Every rule of [`inspect`]. Returns the file and how it becomes segments.

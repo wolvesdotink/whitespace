@@ -2,6 +2,7 @@
 
 use core::iter::once;
 use core::ops::Range;
+use std::sync::Arc;
 
 use crate::audio::AudioDesc;
 use crate::error::{Limit, Refusal};
@@ -44,17 +45,19 @@ pub(crate) struct Movie {
     /// The pictures of a video, or the sound of an audio file.
     pub main: Track,
     /// The sound of a video.
-    pub sound: Option<Track>,
+    /// Each rendition shares it with the original: its rows can take tens of
+    /// megabytes.
+    pub sound: Option<Arc<Track>>,
 }
 
 impl Movie {
     /// Every track, in the order of the copy.
     pub fn tracks(&self) -> impl Iterator<Item = &Track> {
-        once(&self.main).chain(&self.sound)
+        once(&self.main).chain(self.sound.as_deref())
     }
 
     pub fn tracks_mut(&mut self) -> impl Iterator<Item = &mut Track> {
-        once(&mut self.main).chain(&mut self.sound)
+        once(&mut self.main).chain(self.sound.as_mut().map(Arc::make_mut))
     }
 }
 
@@ -242,7 +245,7 @@ fn parse_moov(
     let movie = Movie {
         timescale: movie.timescale,
         main,
-        sound,
+        sound: sound.map(Arc::new),
     };
     for track in movie.tracks() {
         durations.extend([track.played, track.media]);
@@ -292,7 +295,7 @@ impl Parsed {
             timescale: track.played.timescale,
             profile: picture.format.profile,
             level: picture.format.level,
-            audio: sound.and_then(|track| match track.codec {
+            audio: sound.and_then(|track| match &track.codec {
                 Codec::Sound(sound) => Some(sound.info),
                 Codec::Picture(_) => None,
             }),

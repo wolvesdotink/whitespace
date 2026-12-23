@@ -6,6 +6,7 @@
 
 use core::ops::Range;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use crate::VideoInput;
 use crate::error::{Limit, Refusal};
@@ -50,7 +51,7 @@ pub(crate) fn filter(
     let codec = &main.codec;
     let mut walk = Walk::new(input, codec);
     samples.extend(main.samples.iter_mut().map(|sample| (codec, sample)));
-    if let Some(track) = sound {
+    if let Some(track) = sound.as_mut().map(Arc::make_mut) {
         let codec = &track.codec;
         samples.extend(track.samples.iter_mut().map(|sample| (codec, sample)));
         samples.sort_by_key(|(_, sample)| sample.at);

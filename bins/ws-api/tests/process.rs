@@ -972,7 +972,7 @@ async fn the_hub_scans_a_reported_video(pool: PgPool) {
     migrate(&pool).await;
     sqlx::query(
         "INSERT INTO media.video_scans (content_id, media_type, parser, state, account)
-         VALUES ($1, 16, 'ws-video r1', 'waiting', $2)",
+         VALUES ($1, 16, 'ws-video r2', 'waiting', $2)",
     )
     .bind(&ws_protocol::ContentId::of(b"gone").to_bytes()[..])
     .bind(vec![1u8; 16])

@@ -7,6 +7,7 @@ use crate::units::unescape;
 use crate::{ColourDesc, H264Profile};
 
 /// What a player decodes the video track as.
+#[derive(Clone)]
 pub(crate) struct Format {
     pub width: u32,
     pub height: u32,

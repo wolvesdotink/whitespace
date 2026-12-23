@@ -5,6 +5,7 @@ use crate::AudioInfo;
 use crate::error::Refusal;
 
 /// How a player decodes the audio track.
+#[derive(Clone)]
 pub(crate) struct Sound {
     pub info: AudioInfo,
     /// The AudioSpecificConfig, of which [`read_config`] judges every bit.
