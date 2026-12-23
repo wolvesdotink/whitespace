@@ -289,6 +289,11 @@ impl Module for Identity {
                 include_str!("../migrations/0006_readers.sql"),
             ),
             Migration::new(
+                9,
+                "closed accounts",
+                include_str!("../migrations/0009_closed_accounts.sql"),
+            ),
+            Migration::new(
                 12,
                 "invitations",
                 include_str!("../migrations/0012_invitations.sql"),

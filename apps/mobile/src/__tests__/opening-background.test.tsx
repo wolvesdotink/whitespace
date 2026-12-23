@@ -38,5 +38,5 @@ it("ends the opening when the app goes to the background while it shows", async 
     for (const [, listener] of listeners) listener("active");
   });
   expect(opening()).toBeNull();
-  expect(screen.getByRole("button", { name: "Home, tab, 1 of 5" })).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Home, tab, 1 of 4" })).toBeOnTheScreen();
 });

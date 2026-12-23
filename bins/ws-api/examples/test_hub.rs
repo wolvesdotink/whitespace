@@ -38,8 +38,8 @@
 //! a hub without a reviewer; another value refuses to start.
 //! `WS_API_LEGAL_TEXTS_DIR` names the operator's legal texts, as for
 //! `ws-api`. Without it, or with `none`, the hub publishes none.
-//! `WS_WEB_PUSH_KEY` and `WS_WEB_PUSH_CONTACT` turn web push on, as for
-//! `ws-api`. A push goes out only with `--handlers`.
+//! The `WS_WEB_PUSH`, `WS_APPLE_PUSH` and `WS_GOOGLE_PUSH` settings turn
+//! pushes on, as for `ws-api`. A push goes out only with `--handlers`.
 //! `WS_STAFF_FIRST_OWNER_KEY` is the staff key of the first owner, as for
 //! `ws-api`: the hub enrols it in its fresh database before it serves and
 //! prints the owner's staff id in `first_owner`, where `ws-api` logs it.

@@ -25,7 +25,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
     AccountStanding, AppState, HubDirectory, HubRecordSigner, KeyDirectory, LimitClass,
-    PublishedPosts, limited,
+    PublishedPosts, limited, open_to_closed,
 };
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 
@@ -55,10 +55,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             routes!(write::put_comment, write::delete_comment),
         ))
         .routes(limited(LimitClass::AccountRead, routes!(read::get_comment)))
-        .routes(limited(
+        .routes(open_to_closed(limited(
             LimitClass::AccountRead,
             routes!(read::get_withheld),
-        ))
+        )))
         .routes(limited(LimitClass::AccountRead, routes!(read::list_mine)))
         .routes(limited(
             LimitClass::PostRead,

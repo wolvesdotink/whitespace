@@ -18,7 +18,15 @@ import {
   unseenOf,
 } from "./decision";
 import type { Stage } from "./form";
-import { type CaseView, fieldValues, type Kind, kindOf, reversedOf, type Shown } from "./words";
+import {
+  type CaseView,
+  type Decision,
+  fieldValues,
+  type Kind,
+  kindOf,
+  reversedOf,
+  type Shown,
+} from "./words";
 
 export type ComplaintSummary = components["schemas"]["ComplaintSummary"];
 export type ComplaintView = components["schemas"]["ComplaintView"];
@@ -57,6 +65,14 @@ export function reversalOf(view: CaseView, party: Party): Reversal {
       return reversedOf(view) ? "repeat" : "remove";
     }
   }
+}
+
+/** What a decision did to the account of the content's author, which a reversal ends. */
+export type Sanction = "suspension" | "closing" | null;
+
+export function sanctionOf(decision: Decision | null): Sanction {
+  if (decision?.account_closed != null) return "closing";
+  return decision?.suspended_until == null ? null : "suspension";
 }
 
 /** A body the question was asked about, with what `reversed` did on the complaint then. */
@@ -138,8 +154,8 @@ export function complaintUnseenOf(
 
 /**
  * What the question before the decision says: what happens to the content
- * of `kind`, that a reversal ends the suspension the case's decision made
- * when it `suspended` the author, that the moderator made that decision
+ * of `kind`, that a reversal ends the `sanction` of the case's decision,
+ * the suspension or the closing of the author's account, that the moderator made that decision
  * themselves when `firstModerator`, and that it is final.
  */
 export function complaintQuestionOf(
@@ -149,11 +165,11 @@ export function complaintQuestionOf(
   reversal: Reversal,
   firstModerator: boolean,
   kind: Kind,
-  suspended: boolean,
+  sanction: Sanction,
 ): string {
   const parts = [happens(t, body, party, reversal, kind)];
-  if (suspended && body.outcome === "reversed" && reversal === "lift")
-    parts.push(t("complaint.question_reversed_suspension", { kind }));
+  if (sanction !== null && body.outcome === "reversed" && reversal === "lift")
+    parts.push(t(`complaint.question_reversed_${sanction}`, { kind }));
   if (firstModerator) parts.push(t("complaint.question_first"));
   parts.push(t("complaint.question_once"));
   return parts.join(" ");

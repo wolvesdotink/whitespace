@@ -219,8 +219,8 @@ pub(crate) fn may_serve(
 }
 
 /// The comments of `rows` the hub may serve, in their order: the writer
-/// is not deleted and does not keep them from `reader`, and its signing key
-/// may serve them by [`may_serve`] and is named by no hub key certificate this process loaded.
+/// is not deleted or closed and does not keep them from `reader`, and its
+/// signing key may serve them by [`may_serve`] and is named by no hub key certificate this process loaded.
 async fn servable(
     conn: &mut PgConnection,
     directory: &dyn KeyDirectory,
@@ -232,9 +232,9 @@ async fn servable(
     let mut writers: Vec<AccountId> = rows.iter().map(|row| row.account).collect();
     writers.sort_unstable();
     writers.dedup();
-    let deleted = standing.deleted(conn, &writers).await?;
+    let hidden = standing.hidden(conn, &writers).await?;
     let closed = reader.closed_to(conn, &writers).await?;
-    rows.retain(|row| !deleted.contains(&row.account) && !closed.contains(&row.account));
+    rows.retain(|row| !hidden.contains(&row.account) && !closed.contains(&row.account));
     if rows.is_empty() {
         return Ok(rows);
     }
@@ -282,8 +282,8 @@ pub(crate) enum Listed {
 
 /// One page of the comments of `post_id` that `listed` names, oldest
 /// first, after the position `after`, or `None` if the hub serves no such
-/// post: it never published it, deleted it, or deleted its account. For
-/// [`Listed::HiddenFor`] also `None` when the post is another account's,
+/// post: it never published it, deleted it, or deleted its account, or a
+/// moderator closed that. For [`Listed::HiddenFor`] also `None` when the post is another account's,
 /// and `account_deleted` when the caller is deleted. Fails with
 /// `sign_in_required` when the post's author keeps it from the reader.
 ///
@@ -334,7 +334,7 @@ pub(crate) async fn page(
         return Ok(None);
     }
     if !standing
-        .deleted(&mut tx, std::slice::from_ref(author))
+        .hidden(&mut tx, std::slice::from_ref(author))
         .await?
         .is_empty()
     {

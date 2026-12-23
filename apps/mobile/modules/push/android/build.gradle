@@ -1,0 +1,42 @@
+import groovy.json.JsonSlurper
+
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'ink.wolves.whitespace'
+version = '0.0.0'
+
+def words = new JsonSlurper().parse(file("../../../../../packages/i18n/messages/en.json"))
+// The google-services.json of the Firebase project, in base64. Without it the
+// app builds and runs, and says that it cannot be notified.
+def firebase = providers.environmentVariable("WS_FIREBASE_CONFIG").getOrElse("")
+
+android {
+  namespace "ink.wolves.whitespace.push"
+  buildFeatures { resValues = true }
+  defaultConfig {
+    // For a phone in neither language. The app has both (app.config.js).
+    resValue "string", "push_title", words["push.title"]
+    resValue "string", "push_body", words["push.body"]
+    resValue "string", "push_channel", words["push.heading"]
+    if (firebase) {
+      def config = new JsonSlurper().parse(firebase.decodeBase64())
+      def app = config.client.find {
+        it.client_info.android_client_info.package_name == "ink.wolves.whitespace"
+      }
+      if (app == null) throw new GradleException("WS_FIREBASE_CONFIG names another app")
+      // The names under which Firebase looks for them as the app starts.
+      resValue "string", "google_app_id", app.client_info.mobilesdk_app_id
+      resValue "string", "google_api_key", app.api_key[0].current_key
+      resValue "string", "gcm_defaultSenderId", config.project_info.project_number
+      resValue "string", "project_id", config.project_info.project_id
+    }
+  }
+}
+
+dependencies {
+  // Knows installation ids, which the hub sends to (crates/ws-phone-push).
+  implementation "com.google.firebase:firebase-messaging:25.1.2"
+}

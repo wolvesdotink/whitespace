@@ -17,7 +17,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
     AccountStanding, AppState, LimitClass, ProfileWords, PublishedComments, PublishedPosts,
-    PublishedProfiles, PublishedStories, StaffLog, limited,
+    PublishedProfiles, PublishedStories, StaffLog, limited, open_to_closed,
 };
 
 use crate::error::Failure;
@@ -70,15 +70,18 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::Staff, routes!(staff::get_case_story)))
         .routes(limited(LimitClass::Staff, routes!(staff::get_case_profile)))
         .routes(limited(LimitClass::Staff, routes!(staff::decide_case)))
-        .routes(limited(
+        .routes(open_to_closed(limited(
             LimitClass::AccountRead,
             routes!(people::list_statements),
-        ))
+        )))
         .routes(limited(
             LimitClass::AccountRead,
             routes!(people::list_own_reports),
         ))
-        .routes(limited(LimitClass::Report, routes!(people::post_complaint)))
+        .routes(open_to_closed(limited(
+            LimitClass::Report,
+            routes!(people::post_complaint),
+        )))
         .routes(limited(LimitClass::Staff, routes!(staff::list_complaints)))
         .routes(limited(LimitClass::Staff, routes!(staff::decide_complaint)))
 }

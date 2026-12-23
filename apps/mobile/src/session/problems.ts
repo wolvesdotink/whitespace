@@ -2,6 +2,7 @@
 // problem through its message id and never a raw code, status or stack.
 
 import {
+  ACCOUNT_CLOSED,
   ACCOUNT_SUSPENDED,
   type ApiError,
   type OrganisationProblemCode,
@@ -212,6 +213,8 @@ export type Problem =
    * the Unix epoch, where the answer reached the screen whole.
    */
   | { readonly kind: "account_suspended"; readonly until?: number }
+  /** A moderator closed the account (403 `account_closed`). */
+  | { readonly kind: "account_closed" }
   /**
    * The hub answered 404 `unknown_account` to a request about an account:
    * it says it has none with this id. The answer is unsigned.
@@ -436,6 +439,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       }
       if (CLOCK_CODES.has(code)) return { kind: "clock" };
       if (error.status === 410 && code === "account_deleted") return { kind: "account_deleted" };
+      if (code === ACCOUNT_CLOSED) return { kind: "account_closed" };
       if (code === ACCOUNT_SUSPENDED) {
         return { kind: "account_suspended", ...(data.until !== null && { until: data.until }) };
       }
@@ -671,6 +675,8 @@ export function messageOf(problem: Problem): {
       return { id: `signIn.error.${problem.why}` };
     case "account_deleted":
       return { id: "problem.accountDeleted" };
+    case "account_closed":
+      return { id: "problem.accountClosed" };
     case "account_suspended":
       return problem.until === undefined
         ? { id: "problem.accountSuspended" }

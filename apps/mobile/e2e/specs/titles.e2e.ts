@@ -19,13 +19,7 @@ import { text } from "../support/messages";
 // on the web." `DocumentTitle` writes it, for every screen of the stack and
 // of the tabs.
 
-const TABS: readonly TabLabel[] = [
-  "tabs.home",
-  "tabs.explore",
-  "tabs.create",
-  "tabs.messages",
-  "tabs.profile",
-];
+const TABS: readonly TabLabel[] = ["tabs.home", "tabs.explore", "tabs.create", "tabs.profile"];
 
 async function expectTitle(page: Page, id: MessageId, locale: Locale = "en") {
   await expect(page).toHaveTitle(text(id, undefined, locale));
