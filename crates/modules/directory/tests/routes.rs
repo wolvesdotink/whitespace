@@ -12,6 +12,7 @@ use ws_directory::ProviderSetting;
 use ws_protocol::directory::{
     HubKeyRole, HubKeyState, SignedProviderEntry, SignedRootKeyStatement,
 };
+use ws_protocol::identity::DeviceState;
 use ws_protocol::post::KeyStatus;
 use ws_protocol::{AccountId, Error, KeyId};
 
@@ -219,7 +220,8 @@ async fn a_root_key_statement_pins_the_recorded_root_key(pool: PgPool) {
     site.set_clock(START + 8).await;
     let path = format!("/directory/accounts/{}/root-key", hex(quill.id.as_bytes()));
     let reply = site.get(&path).await;
-    assert_eq!(reply.cache_control(), "public, max-age=43200");
+    // A shared cache keeps the answer from before a change for 5 minutes only.
+    assert_eq!(reply.cache_control(), "public, max-age=43200, s-maxage=300");
     let statement = SignedRootKeyStatement::from_bytes(&reply.bytes("statement"))
         .unwrap_or_else(|err| panic!("{err}"));
     let mut viewer = site.viewer(&quill, START + 8).await;
@@ -229,6 +231,7 @@ async fn a_root_key_statement_pins_the_recorded_root_key(pool: PgPool) {
     assert_eq!(pinned.contents().root_key(), quill.root.verifying_key());
     assert_eq!(pinned.contents().recorded_at(), t(START + 5));
     assert_eq!(pinned.contents().answered_at(), t(START + 8));
+    assert_eq!(reply.ok()["changes"], serde_json::json!([]));
     // Reused while fresh.
     site.set_clock(START + 9).await;
     assert_eq!(
@@ -557,6 +560,8 @@ async fn a_cache_keeps_no_answer_past_the_signing_window(pool: PgPool) {
         site.standing(&laptop).await.cache_control(),
         "public, max-age=1"
     );
+    let path = format!("/directory/accounts/{}/root-key", hex(quill.id.as_bytes()));
+    assert_eq!(site.get(&path).await.cache_control(), "public, max-age=1");
 }
 
 /// An account with more keys than one request signs: the first request
@@ -635,6 +640,87 @@ async fn a_record_a_verifier_would_refuse_is_not_signed(pool: PgPool) {
         StatusCode::INTERNAL_SERVER_ERROR
     );
     assert_eq!(site.stored_standings().await, 1);
+}
+
+/// After two root key changes a viewer that pinned the first root key, and
+/// one that knows none, take the current one from the hub's answer, although
+/// a statement from before the changes was stored a second ago. Both verify
+/// the answers of a device that went on, of those that ended, with a change
+/// or with a revocation from before it, and of one that signed in between.
+#[sqlx::test(migrations = false)]
+async fn a_root_key_change_leaves_every_listed_device_verifiable(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let mut quill = site.account(1).await;
+    let phone = site.device(&quill, 11).await;
+    let tablet = site.device(&quill, 12).await;
+    let laptop = site.device(&quill, 13).await;
+    let mut follower = site.viewer(&quill, START).await;
+
+    site.set_clock(START + 1).await;
+    site.revoke(&quill, &laptop).await;
+    site.set_clock(START + 2).await;
+    let listed = [
+        (&phone, DeviceState::GoesOn),
+        (&tablet, DeviceState::Ended),
+        (&laptop, DeviceState::Ended),
+    ];
+    let first = site.change_root_key(&mut quill, 31, &listed).await;
+    let watch = site.device(&quill, 14).await;
+    site.set_clock(START + 3).await;
+    let listed = [(&phone, DeviceState::GoesOn), (&watch, DeviceState::Ended)];
+    let second = site.change_root_key(&mut quill, 32, &listed).await;
+
+    let served = site.pin(&mut follower, &quill, START + 3).await;
+    assert_eq!(served.list("changes"), [first.clone(), second.clone()]);
+    let mut stranger = site.viewer(&quill, START + 3).await;
+    let ended = |at: u64| KeyStatus::RevokedAt(t(START + at));
+    for (device, status, revocation) in [
+        (&phone, KeyStatus::Active, None),
+        (&tablet, ended(2), Some(first)),
+        (&laptop, ended(1), None),
+        (&watch, ended(3), Some(second)),
+    ] {
+        let answer = site.standing(device).await.bytes("answer");
+        for viewer in [&mut follower, &mut stranger] {
+            let verified = viewer
+                .verify_standing(&answer, t(START + 3))
+                .unwrap_or_else(|err| panic!("{err}"));
+            assert_eq!(verified.status(), status);
+            if let Some(change) = &revocation {
+                let carried = verified.contents().revocation().map(|(_, r)| r.as_bytes());
+                assert_eq!(carried, Some(change.as_slice()));
+            }
+        }
+    }
+}
+
+/// A device key that a root key change does not list gets no answer, also
+/// if it was revoked before and its answer of a second ago is stored, while
+/// the account's other keys are answered as before.
+#[sqlx::test(migrations = false)]
+async fn a_key_a_root_key_change_leaves_out_gets_no_answer(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let mut quill = site.account(1).await;
+    let phone = site.device(&quill, 11).await;
+    let revoked = site.device(&quill, 12).await;
+    let active = site.device(&quill, 13).await;
+    site.revoke(&quill, &revoked).await;
+    let path = format!(
+        "/directory/accounts/{}/key-standings",
+        hex(quill.id.as_bytes())
+    );
+    assert_eq!(site.get(&path).await.list("answers").len(), 3);
+    let kept = site.standing(&phone).await.bytes("answer");
+
+    site.set_clock(START + 1).await;
+    site.change_root_key(&mut quill, 31, &[(&phone, DeviceState::GoesOn)])
+        .await;
+    for device in [&revoked, &active] {
+        site.standing(device)
+            .await
+            .assert_refused(StatusCode::NOT_FOUND, "unknown_key");
+    }
+    assert_eq!(site.get(&path).await.list("answers"), [kept]);
 }
 
 fn provider(seed: u8) -> ProviderSetting {

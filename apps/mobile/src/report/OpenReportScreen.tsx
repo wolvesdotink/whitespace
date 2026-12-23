@@ -1,4 +1,4 @@
-import { IconButton, Panel, PillButton, Text, TextField } from "@whitespace/ui";
+import { Panel, PillButton, Text, TextField } from "@whitespace/ui";
 import { useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
@@ -50,8 +50,7 @@ export function OpenReportScreen() {
     );
   }
   return (
-    <ActionScreen testID="open-report">
-      <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
+    <ActionScreen testID="open-report" back={leave}>
       <View ref={heading} tabIndex={-1}>
         <Text variant="title" level={1}>
           {intl.formatMessage({ id: "openReport.title" })}

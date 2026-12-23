@@ -48,7 +48,11 @@ test("creating an account leads through recovery and the profile step to the tab
   // The footprint screen opens from the account screen and shows its heading.
   await openAccount(page);
   await page.getByRole("button", { name: text("footprint.link") }).click();
-  await expect(page.getByRole("heading", { name: text("footprint.title") })).toBeVisible();
+  const heading = page.getByRole("heading", { name: text("footprint.title") });
+  await expect(heading).toBeVisible();
+  const back = page.getByRole("button", { name: text("common.back"), exact: true });
+  const [arrow, line] = [await back.boundingBox(), await heading.boundingBox()];
+  expect([arrow?.x, arrow?.width], "the arrow at the start").toEqual([line?.x, arrow?.height]);
   await expectAccessible(page, "footprint");
   await walkScreen(page, "footprint");
 });

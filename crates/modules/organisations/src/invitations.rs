@@ -186,7 +186,7 @@ pub(crate) async fn invite(
     .fetch_one(&mut *tx)
     .await?;
     let event = AccountInvited {
-        invitation_id: hex(&inv_id),
+        organisation: hex(org),
         account: hex(id(target)),
     };
     publish(&mut tx, &event).await.map_err(|err| match err {
@@ -397,8 +397,8 @@ impl OpenInvitations for InvitationRecords {
         Box::pin(async move {
             let ids: Vec<&[u8]> = ids.iter().map(|id| &id[..]).collect();
             let rows: Vec<([u8; 16], Option<[u8; 16]>)> = sqlx::query_as(
-                "SELECT id, invited_by FROM organisations.invitations
-                 WHERE account = $1 AND id = ANY($2)",
+                "SELECT organisation, invited_by FROM organisations.invitations
+                 WHERE account = $1 AND organisation = ANY($2)",
             )
             .bind(id(account))
             .bind(&ids)

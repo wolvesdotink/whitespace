@@ -1,4 +1,4 @@
-import { FreeSoftware, IconButton, Text } from "@whitespace/ui";
+import { FreeSoftware, Text } from "@whitespace/ui";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { useLeave } from "../people/useLeave";
@@ -7,12 +7,7 @@ import { useLeave } from "../people/useLeave";
 export default function FreeSoftwareScreen() {
   const intl = useIntl();
   return (
-    <ActionScreen testID="free-software">
-      <IconButton
-        icon="back"
-        label={intl.formatMessage({ id: "common.back" })}
-        onPress={useLeave()}
-      />
+    <ActionScreen testID="free-software" back={useLeave()}>
       <Text variant="title" level={1}>
         {intl.formatMessage({ id: "freeSoftware.title" })}
       </Text>

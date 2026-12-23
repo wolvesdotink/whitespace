@@ -53,11 +53,7 @@ function NotificationPanel({ entry, account }: { entry: NotificationEntry; accou
         />
       )}
       {links.map((l) => (
-        <PillButton
-          key={String(l.href)}
-          label={intl.formatMessage({ id: l.label })}
-          {...linkTo(l.href)}
-        />
+        <PillButton key={l.label} label={intl.formatMessage({ id: l.label })} {...linkTo(l.href)} />
       ))}
     </Panel>
   );

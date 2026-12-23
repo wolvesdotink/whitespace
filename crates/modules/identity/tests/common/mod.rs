@@ -18,15 +18,15 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 use ws_core::{AppState, ExportHeaderSigner, ModuleRegistry};
-use ws_crypto::{DecapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey};
+use ws_crypto::{ContentHash, DecapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey};
 use ws_identity::{
     CurrentTerms, Identity, IdentityDirectory, IdentityVerifier, ManualClock, SignUp,
 };
 use ws_protocol::directory::{HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring};
 use ws_protocol::identity::{
-    AccountDeletion, Audience, DeviceCertificate, DeviceRevocation, ExpectedExport, ExportHeader,
-    ExportOpenError, HttpRequest, RequestNonce, RequestSignature, SignOut, SignedExportHeader,
-    open_sealed_export, request_id,
+    AccountDeletion, Audience, DeviceCertificate, DeviceRevocation, DeviceState, ExpectedExport,
+    ExportHeader, ExportOpenError, HttpRequest, RequestNonce, RequestSignature, RootKeyChange,
+    RootKeyChangeFields, SignOut, SignedExportHeader, open_sealed_export, request_id,
 };
 use ws_protocol::{AccountId, KeyId, StructureType, UnixTime};
 
@@ -391,19 +391,32 @@ impl Hub {
         (parts.status, parts.headers, bytes.to_vec())
     }
 
-    /// Sends the deletion `envelope` for `account`.
-    pub async fn delete(&self, account: AccountId, envelope: &[u8]) -> Reply {
-        self.post(
-            &format!("/identity/accounts/{}/deletion", hex(account.as_bytes())),
-            json!({"deletion": b64(envelope)}),
+    /// The deletion `envelope` of `account`, in a request signed by `signer`.
+    pub fn deletion_request(
+        &self,
+        account: &Account,
+        envelope: &[u8],
+        signer: &SigningKey,
+    ) -> Request<Body> {
+        self.signed_post(
+            &format!("/identity/accounts/{}/deletion", account.hex()),
+            &json!({"deletion": b64(envelope)}),
+            signer,
+            account.id,
         )
-        .await
+    }
+
+    /// Sends the deletion `envelope` from the device that created the
+    /// account, which is never new.
+    pub async fn delete(&self, account: &Account, envelope: &[u8]) -> Reply {
+        let request = self.deletion_request(account, envelope, &account.device);
+        self.send(request).await
     }
 
     /// Deletes `account` with a deletion signed now by its root key.
     pub async fn delete_account(&self, account: &Account) -> Reply {
         let envelope = deletion(&account.root, account.id, &self.audience, self.now());
-        self.delete(account.id, &envelope).await
+        self.delete(account, &envelope).await
     }
 
     /// The signed export request of `account`'s data, signed by `device` of
@@ -632,12 +645,83 @@ impl Hub {
             .assert_status(StatusCode::CREATED);
     }
 
-    pub async fn revoke(&self, account: &Account, envelope: &[u8]) -> Reply {
-        self.post(
+    /// The request with which `signer` asks for the revocation `envelope`.
+    pub fn revocation_request(
+        &self,
+        account: &Account,
+        envelope: &[u8],
+        signer: &SigningKey,
+    ) -> Request<Body> {
+        self.signed_post(
             &format!("/identity/accounts/{}/revocations", account.hex()),
-            json!({"revocation": b64(envelope)}),
+            &json!({"revocation": b64(envelope)}),
+            signer,
+            account.id,
         )
-        .await
+    }
+
+    /// Sends the revocation `envelope` from the device that created the
+    /// account, which is never new.
+    pub async fn revoke(&self, account: &Account, envelope: &[u8]) -> Reply {
+        let request = self.revocation_request(account, envelope, &account.device);
+        self.send(request).await
+    }
+
+    /// Adds two new devices, of which the first blocks the second. Returns
+    /// the second, which is paused, and the revocation that waits.
+    pub async fn add_paused_device(&self, account: &Account) -> (SigningKey, Vec<u8>) {
+        let mut devices = [(); 2].map(|()| device_key());
+        devices.sort_by_key(key_id);
+        for device in &devices {
+            self.add_device(account, device).await;
+        }
+        let [signer, paused] = devices;
+        let envelope = revocation(&account.root, account.id, key_id(&paused), self.now());
+        let request = self.revocation_request(account, &envelope, &signer);
+        self.send(request).await.assert_status(StatusCode::ACCEPTED);
+        (paused, envelope)
+    }
+
+    /// A change of the account's root key to `new_root`, signed now, after
+    /// the change `previous`.
+    pub fn root_key_change(
+        &self,
+        account: &Account,
+        new_root: &SigningKey,
+        previous: Option<&[u8]>,
+        kept: &[&SigningKey],
+        ended: &[&SigningKey],
+    ) -> Vec<u8> {
+        let kept = kept.iter().map(|key| (key_id(key), DeviceState::GoesOn));
+        let ended = ended.iter().map(|key| (key_id(key), DeviceState::Ended));
+        let fields = RootKeyChangeFields {
+            account: account.id,
+            audience: self.audience,
+            previous_change: previous.map(ContentHash::of),
+            signed_at: UnixTime::from_secs(self.now()),
+            devices: kept.chain(ended).collect(),
+            extensions: Vec::new(),
+        };
+        RootKeyChange::sign(fields, &account.root, new_root)
+            .unwrap_or_else(|err| panic!("{err}"))
+            .as_bytes()
+            .to_vec()
+    }
+
+    /// Sends the root key change `envelope` in a request signed by `signer`.
+    pub async fn change_root_key(
+        &self,
+        account: &Account,
+        envelope: &[u8],
+        signer: &SigningKey,
+    ) -> Reply {
+        let request = self.signed_post(
+            &format!("/identity/accounts/{}/root-key-changes", account.hex()),
+            &json!({"change": b64(envelope)}),
+            signer,
+            account.id,
+        );
+        self.send(request).await
     }
 
     pub async fn sign_out(&self, account: &Account, envelope: &[u8]) -> Reply {

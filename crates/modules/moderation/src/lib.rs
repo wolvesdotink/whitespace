@@ -158,7 +158,7 @@ closed_set! {
     /// What closing an author's account rests on.
     Closing {
         /// A suspension of the account that stands and began before the case
-        /// opened.
+        /// opened and before the author sent its content.
         AfterSuspension = "after_suspension",
         /// The moderator's word that the content is so grave that no warning
         /// is due.

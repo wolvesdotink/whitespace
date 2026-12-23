@@ -24,7 +24,7 @@ import {
   unixSeconds,
   type WhitespaceCrypto,
 } from "./core.ts";
-import { addCertificates } from "./directory.ts";
+import { addCertificates, pinServedRootKey } from "./directory.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
 import type { SecretStore } from "./store.ts";
 
@@ -109,6 +109,12 @@ export interface AccountRecord {
   readonly rootKey: RootKeyPlace;
   /** The account id, 32 lowercase hex digits. */
   readonly account: string;
+  /**
+   * Whether the record holds a root key change whose result is not known
+   * yet: either phrase can hold, and `resumeReplacement` sends the change
+   * again. Only a `finalized` record does.
+   */
+  readonly replacing: boolean;
 }
 
 /** Why an answer to the creation request was not taken as an acknowledgement. */
@@ -225,6 +231,11 @@ export type SignInResult =
    * account looks the same.
    */
   | { readonly ok: false; readonly step: "no_account" }
+  /**
+   * The phrase was the account's until a newer one replaced it, as the root
+   * key change says that both phrases signed. `at` is when they signed it.
+   */
+  | { readonly ok: false; readonly step: "replaced"; readonly at: number }
   /**
    * The hub's signed statement does not confirm the account it named:
    * another hub answers at `baseUrl`, the device clock is wrong, or the
@@ -406,10 +417,13 @@ async function findAccount(
     return { ok: false, step: "no_account" };
   }
   const { account } = found.data;
-  const keys = await client.get("/directory/hub-keys");
+  // A browser can keep an answer from before the words were replaced for 12 hours.
+  const cache = "reload";
+  const keys = await client.get("/directory/hub-keys", { cache });
   if (!keys.ok) return lookup(keys.error);
   const statement = await client.get("/directory/accounts/{account}/root-key", {
     path: { account },
+    cache,
   });
   if (!statement.ok) return lookup(statement.error);
 
@@ -418,8 +432,9 @@ async function findAccount(
   try {
     addCertificates(viewer, keys.data.certificates);
     viewer.pinOwnRootKey(id, rootKey.verifyingKey);
-    viewer.pinRootKey(id, fromBase64(statement.data.statement));
-    return id;
+    pinServedRootKey(viewer, id, statement.data);
+    const at = viewer.rootKeyReplacedAt(id, rootKey.verifyingKey);
+    return at === null ? id : { ok: false, step: "replaced", at };
   } catch (error: unknown) {
     if (!(error instanceof CryptoError)) throw error;
     return { ok: false, step: "unverified", code: error.code };
@@ -695,7 +710,8 @@ export async function markSignedOut(
     if (state === "signed_out") return { done: parsed.info };
     if (state !== "finalized") return { done: null };
     if (rootKey === "phrase_only") return { write: null };
-    return { write: reencode(parsed, { state: "signed_out", device: new Uint8Array() }) };
+    const device = new Uint8Array();
+    return { write: reencode(parsed, { state: "signed_out", device, replacement: null }) };
   });
 }
 
@@ -735,7 +751,7 @@ export async function forgetRootKey(
  * the next version, or `null` to remove the record, and `done` ends without
  * a write.
  */
-async function rewrite(
+export async function rewrite(
   store: SecretStore,
   record: AccountRecord,
   step: (
@@ -866,7 +882,7 @@ export async function openRootKey(
 }
 
 /** What `read` takes from the stored record, or `null` if there is none. */
-async function withRecord<T>(
+export async function withRecord<T>(
   store: SecretStore,
   read: (parsed: Parsed) => T | null,
 ): Promise<T | null> {
@@ -954,7 +970,7 @@ function fromRecord<T>(restore: () => T, alsoDamage?: ErrorCode): T {
  * The encoded public half of a parsed record's root key, in a copy. A stored
  * key that does not load makes the record damaged.
  */
-function rootPublicOf(crypto: WhitespaceCrypto, parsed: Parsed): Uint8Array {
+export function rootPublicOf(crypto: WhitespaceCrypto, parsed: Parsed): Uint8Array {
   if (parsed.info.rootKey === "phrase_only") {
     fromRecord(() => keyIdOf(crypto, parsed.root), "invalid_input");
     return parsed.root.slice();
@@ -968,7 +984,7 @@ function rootPublicOf(crypto: WhitespaceCrypto, parsed: Parsed): Uint8Array {
 }
 
 /** The key id of an encoded root key. A hub's audience is its root key's key id. */
-function keyIdOf(crypto: WhitespaceCrypto, rootPublic: Uint8Array): string {
+export function keyIdOf(crypto: WhitespaceCrypto, rootPublic: Uint8Array): string {
   return toHex(crypto.hubAudience(rootPublic));
 }
 
@@ -985,7 +1001,7 @@ interface Keys {
  * names, so the certificate is signed by this root key for this account and
  * this device key.
  */
-function openKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Parsed): Keys {
+export function openKeys(crypto: WhitespaceCrypto, hubRootKey: Uint8Array, parsed: Parsed): Keys {
   const rootPublic = rootPublicOf(crypto, parsed);
   if (parsed.info.state === "signed_out") return { rootPublic, session: null };
   let session: Session | undefined;
@@ -1265,7 +1281,7 @@ function acknowledgementMismatch(data: unknown, held: Held): AcknowledgementReas
 // | Bytes | Field |
 // |-------|-------|
 // | 4 | magic, ASCII `wsac` |
-// | 1 | format version, 3 |
+// | 1 | format version, 4 |
 // | 1 | state: 1 pending, 2 acknowledged, 3 finalized, 4 signed out |
 // | 16 | record id |
 // | 4 | revision |
@@ -1275,6 +1291,7 @@ function acknowledgementMismatch(data: unknown, held: Held): AcknowledgementReas
 // | 4 + n | the root key's stored form if held, else its encoded public half |
 // | 4 + n | the session's stored form; empty once signed out |
 // | 4 + n | the enrolment body (`EnrolmentBody`), UTF-8 JSON; empty once finalized |
+// | 4 + n | the root key change under way (`StoredReplacement`), UTF-8 JSON, or empty |
 // | 4 | CRC-32 of every byte before it |
 //
 // Lengths, the revision, the attempts and the checksum are big-endian
@@ -1287,7 +1304,7 @@ function acknowledgementMismatch(data: unknown, held: Held): AcknowledgementReas
 // one, so nothing converts it.
 
 const magic = [0x77, 0x73, 0x61, 0x63];
-const formatVersion = 3;
+const formatVersion = 4;
 const headerLength = 4 + 1 + 1 + 16 + 4 + 4 + 16 + 1;
 const checksumLength = 4;
 const states: readonly AccountState[] = ["pending", "acknowledged", "finalized", "signed_out"];
@@ -1299,7 +1316,8 @@ const maxCounter = 0xffff_ffff;
  * and one more while it holds the root key, which signs out or forgets the
  * root key. Every write keeps that many revisions free, so an attempt can
  * never use up the revisions that the later ones need. Without the root key
- * the last one is not needed: signing out then removes the record.
+ * the last one is not needed: signing out then removes the record. A record
+ * with a root key change needs one more, which drops it.
  */
 const laterWrites: Readonly<Record<AccountState, number>> = {
   pending: 3,
@@ -1334,7 +1352,7 @@ function crc32(bytes: Uint8Array): number {
   return (c ^ 0xffff_ffff) >>> 0;
 }
 
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   let difference = 0;
   for (let i = 0; i < a.length; i++) difference |= (a[i] ?? 0) ^ (b[i] ?? 0);
@@ -1374,14 +1392,24 @@ function encodeRecord(
   try {
     root = header.rootKey === "held" ? rootKey.exportForDeviceStorage() : rootKey.verifyingKey;
     device = session.exportForDeviceStorage();
-    return encode(header, [root, device, new TextEncoder().encode(JSON.stringify(body))]);
+    return encode(header, [root, device, jsonOf(body), new Uint8Array()]);
   } finally {
     root?.fill(0);
     device?.fill(0);
   }
 }
 
-interface Parsed {
+/** A signed root key change, from before it is sent until the directory decides. No secret. */
+export interface StoredReplacement {
+  /** The envelope, base64url. */
+  readonly change: string;
+  /** The key id of the new root key, 64 lowercase hex digits. */
+  readonly root_key_id: string;
+  /** The signed at of the envelope. */
+  readonly signed_at: number;
+}
+
+export interface Parsed {
   readonly info: AccountRecord;
   readonly header: Header;
   /** Views into the parsed bytes. */
@@ -1390,18 +1418,25 @@ interface Parsed {
   readonly json: Uint8Array;
   /** The enrolment body, or `null` once finalized. */
   readonly body: EnrolmentBody | null;
+  /** The bytes of `replacement`, a view as well. */
+  readonly replacing: Uint8Array;
+  readonly replacement: StoredReplacement | null;
 }
 
 function partsOf(parsed: Parsed): Uint8Array[] {
-  return [parsed.root, parsed.device, parsed.json];
+  return [parsed.root, parsed.device, parsed.json, parsed.replacing];
+}
+
+function jsonOf(value: EnrolmentBody | StoredReplacement): Uint8Array {
+  return new TextEncoder().encode(JSON.stringify(value));
 }
 
 /**
  * The next version of a parsed record: the next revision, with the given
  * changes. `attempt` counts one more attempt, and `rootPublic` takes the
- * root key's place.
+ * root key's place. `replacement` stores a root key change, or drops it.
  */
-function reencode(
+export function reencode(
   parsed: Parsed,
   change: {
     readonly state?: AccountState;
@@ -1409,6 +1444,7 @@ function reencode(
     readonly rootPublic?: Uint8Array;
     readonly device?: Uint8Array;
     readonly json?: Uint8Array;
+    readonly replacement?: StoredReplacement | null;
   },
 ): Uint8Array {
   const { header } = parsed;
@@ -1416,7 +1452,14 @@ function reencode(
   const revision = header.revision + 1;
   const attempts = header.attempts + (change.attempt === true ? 1 : 0);
   const rootKey = change.rootPublic === undefined ? header.rootKey : "phrase_only";
-  const later = laterWrites[state] - (rootKey === "held" ? 0 : 1);
+  const replacing =
+    change.replacement === undefined
+      ? parsed.replacing
+      : change.replacement === null
+        ? new Uint8Array()
+        : jsonOf(change.replacement);
+  const later =
+    laterWrites[state] - (rootKey === "held" ? 0 : 1) + (replacing.length === 0 ? 0 : 1);
   if (revision + later > maxCounter || attempts > maxCounter) {
     throw new RangeError("the account record's counters are at their limit");
   }
@@ -1425,6 +1468,7 @@ function reencode(
     change.rootPublic ?? parsed.root,
     change.device ?? parsed.device,
     change.json ?? parsed.json,
+    replacing,
   ]);
 }
 
@@ -1454,6 +1498,19 @@ function parseJson(json: Uint8Array): unknown {
     if (isNamed(error, "SyntaxError")) throw new AccountRecordDamagedError();
     throw error;
   }
+}
+
+function isReplacement(value: unknown): value is StoredReplacement {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "change" in value &&
+    typeof value.change === "string" &&
+    "root_key_id" in value &&
+    typeof value.root_key_id === "string" &&
+    "signed_at" in value &&
+    Number.isSafeInteger(value.signed_at)
+  );
 }
 
 function infoOf(bytes: Uint8Array): AccountRecord {
@@ -1486,17 +1543,15 @@ function parseRecord(bytes: Uint8Array): Parsed {
   };
   const parts: Uint8Array[] = [];
   let at = headerLength;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     if (at + 4 > checked) throw damaged();
     const partLength = view.getUint32(at);
     if (at + 4 + partLength > checked) throw damaged();
     parts.push(bytes.subarray(at + 4, at + 4 + partLength));
     at += 4 + partLength;
   }
-  const [root, device, json] = parts;
-  if (at !== checked || root === undefined || device === undefined || json === undefined) {
-    throw damaged();
-  }
+  const [root, device, json, replacing] = parts;
+  if (at !== checked || !root || !device || !json || !replacing) throw damaged();
   if (root.length === 0 || (device.length === 0) !== (state === "signed_out")) throw damaged();
   const account = toHex(header.account);
   let body: EnrolmentBody | null = null;
@@ -1510,6 +1565,13 @@ function parseRecord(bytes: Uint8Array): Parsed {
     if ("account" in fields && fields.account !== account) throw damaged();
     body = value as EnrolmentBody;
   }
+  let replacement: StoredReplacement | null = null;
+  if (replacing.length !== 0) {
+    if (state !== "finalized") throw damaged();
+    const value = parseJson(replacing);
+    if (!isReplacement(value)) throw damaged();
+    replacement = value;
+  }
   const info: AccountRecord = Object.freeze({
     id: toHex(header.id),
     revision: header.revision,
@@ -1517,6 +1579,7 @@ function parseRecord(bytes: Uint8Array): Parsed {
     state,
     rootKey,
     account,
+    replacing: replacement !== null,
   });
-  return { info, header, root, device, json, body };
+  return { info, header, root, device, json, body, replacing, replacement };
 }

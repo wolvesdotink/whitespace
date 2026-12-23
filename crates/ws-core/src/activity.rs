@@ -54,13 +54,13 @@ impl Event for CommentPublished {
     }
 }
 
-/// `organisations.account_invited`: an organisation invited `account`. The
+/// `organisations.account_invited`: `organisation` invited `account`. The
 /// organisations module publishes it in the transaction that adds the
 /// invitation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountInvited {
-    /// The invitation id, as 32 lowercase hex digits.
-    pub invitation_id: String,
+    /// The organisation's id, as 32 lowercase hex digits.
+    pub organisation: String,
     /// The invited account, as 32 lowercase hex digits.
     pub account: String,
 }
@@ -76,8 +76,9 @@ impl Event for AccountInvited {
 /// Which invitations of an account still wait for its answer. The
 /// organisations module implements it.
 pub trait OpenInvitations: Any + Send + Sync + 'static {
-    /// The invitations of `ids` that `account` can still accept, each with
-    /// the account that sent it, or `None` when the hub deleted that one.
+    /// The organisations of `ids` with an invitation that `account` can
+    /// still accept, each with the account that sent it, or `None` when the
+    /// hub deleted that one.
     /// Whether a block hides one is a question for
     /// [`BlockCheck`](crate::BlockCheck). Runs in the caller's transaction
     /// and locks nothing.

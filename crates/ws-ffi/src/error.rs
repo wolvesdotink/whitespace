@@ -93,6 +93,9 @@ codes! {
     RevocationMismatch => "revocation_mismatch",
     /// The directory names another root key than the one pinned.
     RootKeyChanged => "root_key_changed",
+    /// The root key changes served for an account do not form one chain that
+    /// leads to its root key.
+    BrokenChain => "broken_chain",
     /// A hub key certificate names a key held for another role.
     RoleConflict => "role_conflict",
     /// A directory time went back. [`ViewerState`](crate::ViewerState)
@@ -225,6 +228,7 @@ impl From<ws_protocol::Error> for ClientError {
             E::WrongAccount => ErrorCode::WrongAccount,
             E::RevocationMismatch => ErrorCode::RevocationMismatch,
             E::RootKeyChanged => ErrorCode::RootKeyChanged,
+            E::BrokenChain => ErrorCode::BrokenChain,
             E::RoleConflict => ErrorCode::RoleConflict,
             E::ClockWentBack => ErrorCode::ClockWentBack,
             E::MissingSignature => ErrorCode::MissingSignature,
@@ -330,6 +334,7 @@ mod tests {
             E::WrongAccount,
             E::RevocationMismatch,
             E::RootKeyChanged,
+            E::BrokenChain,
             E::RoleConflict,
             E::ClockWentBack,
             E::MissingSignature,

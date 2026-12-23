@@ -212,6 +212,18 @@ async fn one_accounts_limit_does_not_touch_another(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_device_key_cannot_use_up_what_another_needs_for_the_keys_of_the_account(pool: PgPool) {
+    let (setup, _clock) = start(pool, limits(&[(LimitClass::OwnKeys, account(1, 60))])).await;
+    let thief = setup.device().await;
+    let owner = setup.second_device(&thief).await;
+    let path = path_for("/identity/accounts/{account}/keys", &thief);
+    let read = async |device: &Device| setup.send(setup.signed(device, "GET", &path, "")).await;
+    assert_eq!(read(&thief).await.status, StatusCode::OK);
+    assert_limited(&read(&thief).await, 60);
+    assert_eq!(read(&owner).await.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrations = false)]
 async fn one_group_gets_a_fifth_of_the_messages_an_account_may_send(pool: PgPool) {
     let budget = [(LimitClass::MessageSend, account(10, 3600))];
     let (setup, _clock) = start(pool, limits(&budget)).await;
@@ -623,6 +635,13 @@ async fn unmatched_paths_and_the_api_document_are_limited_too(pool: PgPool) {
     assert_limited(&reply, 30);
 }
 
+/// Whether a 429 says that the budget of the signer can refuse too.
+fn names_the_signer(description: &str) -> bool {
+    ["its account did", "its device key did"]
+        .iter()
+        .any(|signer| description.contains(signer))
+}
+
 #[test]
 fn every_documented_route_has_a_class_and_documents_429() {
     let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
@@ -651,7 +670,7 @@ fn every_documented_route_has_a_class_and_documents_429() {
             // the account in its 429.
             let spends = signed && class.has_account_budget();
             assert_eq!(
-                response.description.contains("its account did"),
+                names_the_signer(&response.description),
                 spends,
                 "{method} {path}: {}",
                 response.description
@@ -733,7 +752,7 @@ async fn every_route_that_names_the_account_spends_its_budget(pool: PgPool) {
             else {
                 continue;
             };
-            if !response.description.contains("its account did") {
+            if !names_the_signer(&response.description) {
                 continue;
             }
             let device = setup.device().await;

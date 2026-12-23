@@ -12,21 +12,24 @@ const UNWIRED: Failure = Failure::Internal("the app lacks a source of what other
 
 /// The `seq` of each of `rows`, the activity of `account`, that its list
 /// leaves out now: a post without a published comment of another account,
-/// a follow that ended, an invitation that is no longer open, and each of
-/// these when only accounts stand behind it that a block separates from
-/// `account` or, but for an invitation, that are deleted or closed.
+/// a follow that ended, an invitation that is no longer open, comments and
+/// a follow of accounts that are deleted or closed, and a follow and an
+/// invitation of an account that a block separates from `account`. No block
+/// is asked about for a comment: the comments module hides it when `account`
+/// blocks its writer, and it stays public under the writer's own block,
+/// which leaving it out would tell.
 pub(crate) async fn ended(
     state: &AppState,
     conn: &mut PgConnection,
     account: &AccountId,
     rows: &[Stored],
 ) -> Result<Vec<i64>, Failure> {
-    let (mut posts, mut followers, mut invitations) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut posts, mut followers, mut inviting) = (Vec::new(), Vec::new(), Vec::new());
     for row in rows {
         match row.subject {
             Subject::PostCommented(id) => posts.extend(ContentId::from_bytes(&id).ok()),
             Subject::Followed(id) => followers.push(AccountId::from_bytes(id)),
-            Subject::OrganisationInvited(id) => invitations.push(id),
+            Subject::OrganisationInvited(id) => inviting.push(id),
             // A decision always stands.
             _ => {}
         }
@@ -59,9 +62,9 @@ pub(crate) async fn ended(
         let hidden = standing.hidden(conn, &others).await?;
         stands.retain(|(_, by)| by.is_none_or(|by| !hidden.contains(&by)));
     }
-    if !invitations.is_empty() {
+    if !inviting.is_empty() {
         let open = state.open_invitations().ok_or(UNWIRED)?;
-        let open = open.open_invitations(conn, account, &invitations).await?;
+        let open = open.open_invitations(conn, account, &inviting).await?;
         stands.extend(
             open.into_iter()
                 .map(|(id, by)| (Subject::OrganisationInvited(id), by)),
@@ -69,7 +72,11 @@ pub(crate) async fn ended(
     }
     if !stands.is_empty() {
         let blocks = state.block_check().ok_or(UNWIRED)?;
-        stands = without_blocked(conn, blocks, account, stands, |(_, by)| *by).await?;
+        let other = |(subject, by): &(Subject, Option<AccountId>)| match subject {
+            Subject::PostCommented(_) => None,
+            _ => *by,
+        };
+        stands = without_blocked(conn, blocks, account, stands, other).await?;
     }
     Ok(rows
         .iter()

@@ -297,7 +297,7 @@ test("a page on another origin publishes an image, and another page verifies and
     path: { account: created.session.accountText },
   });
   if (!rootKey.ok) throw new Error(rootKey.error.message);
-  viewer.pinRootKey(created.session.account, fromBase64(rootKey.data.statement));
+  viewer.pinRootKey(created.session.account, fromBase64(rootKey.data.statement), []);
   if (answer.data.manifest == null) throw new Error("the post names no manifest");
   const post = viewer.verifyPost({
     record: fromBase64(answer.data.publication),

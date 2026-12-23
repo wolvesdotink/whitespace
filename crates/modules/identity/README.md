@@ -9,13 +9,38 @@ The crate docs (`cargo doc -p ws-identity --open`) hold the full rules, the erro
 <!-- check-allow(route-table): only the deletion and export routes; the root README lists the others. -->
 | Route | Signed | Answers |
 |---|---|---|
-| `POST /identity/accounts/{account}/deletion` | no, the body holds a deletion signed by the root key | 202 recorded, 200 deleted before, 400, 403, 404, 409, 422 |
+| `POST /identity/accounts/{account}/deletion` | yes, by a device key of this account that is not new; the body holds a deletion signed by the root key | 202 recorded, 400, 401, 403, 409, 410, 422 |
 | `GET /identity/accounts/{account}/deletion` | no | 200 deleted, 400, 404 `not_deleted` |
 | `POST /identity/accounts/{account}/export` | yes, by a device key of this account | 200 sealed export, 400, 401, 403, 409, 410, 429, 503 |
 
-Rate limit classes of `ws-api`: reservations and account creation are `account_creation`, limited per client only, since no account exists yet. The lookup of an account by its root key is `key_directory`, with the two reads of the directory that a sign-in makes after it. Certificates, revocations and sign-outs are `device_keys`; an enrolment spends the account budget once its own signature check passed, and only for a device key the account does not have yet, so a replayed enrolment costs nothing of it, and revocations, which the root key signs in the body, and sign-outs, which the device key signs in the body, have only the client budget, so no budget can delay them. Both deletion routes are `account_deletion`, limited per client only, so no budget can delay a deletion; the export is `account_export`, and `GET /identity/accounts/{account}/keys` is `account_read`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: reservations and account creation are `account_creation`, limited per client only, since no account exists yet. The lookup of an account by its root key is `key_directory`, with the two reads of the directory that a sign-in makes after it. Certificates and sign-outs are `device_keys`; an enrolment spends the account budget once its own signature check passed, and only for a device key the account does not have yet, so a replayed enrolment costs nothing of it, and sign-outs, which the device key signs in the body, have only the client budget, so no budget can delay them. The deletion status is `account_deletion`, limited per client only; the export is `account_export`, and `GET /identity/accounts/{account}/keys`, `POST /identity/accounts/{account}/root-key-changes`, `POST /identity/accounts/{account}/revocations` and `POST /identity/accounts/{account}/deletion` are `own_keys`, which counts each device key for itself, so a stranger who signed in with the recovery phrase cannot use up what the owner needs. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
-The routes for an account's keys, certificates, revocations and sign-outs answer 410 `account_deleted` for a deleted account. A request signed by a key of a deleted account gets 401 `wrong_signer`, like a key the hub never knew.
+The routes for certificates, revocations, sign-outs, root key changes and deletions answer 410 `account_deleted` for a deleted account. A request signed by a key of a deleted account gets 401 `wrong_signer`, like a key the hub never knew.
+
+## The list of an account's device keys
+
+`GET /identity/accounts/{account}/keys` answers with `devices`, at most 1024 of them, and `next_cursor`, which the next request names as `cursor`, or null on the last page (section 9.7 of the identity protocol). A key that a root key change ended is not in it, and still works as a cursor, so a change between two pages does not break the read.
+
+- **Only the account's own devices read it.** Every other request is 403 `wrong_account`, whether or not the hub knows the account it names. How many devices a person has and when they signed in is nobody else's business, and no client needs it: the key directory answers for one key at a time. Rejected: 404 `unknown_account`, which for an account that exists would be untrue.
+- **`new_until` is null once the key is not new.** The hub decides that with its own clock. Rejected: the end of the 14 days for every key, which the app would compare with a clock that can be wrong.
+- **No certificate, revocation or root key.** They would take 30 MB for the most devices a thief can add. The key directory answers with them, signed, for one key or account at a time.
+
+## A root key change
+
+`POST /identity/accounts/{account}/root-key-changes` replaces the account's root key and ends every device key that the change does not keep (section 9.6 of the identity protocol). The body is `{"change": "<base64url>"}`, the answer `{"recorded_at": C}`: 201 when this request recorded the change, 200 when the hub had recorded it before. A device key of the account signs the request.
+
+- **A repeat gets the first answer, also after a later change.** The hub looks for the envelope among all changes of the account before it checks anything else about it. Only the time is in the answer: the app reads the new root key from the key directory, signed.
+- **An ended key has the change as its revocation.** `POST .../revocations` for such a key, signed by the new root key, and its sign-out answer 200 with kind `root_key_change` and C. A revocation that the old root key signed gets 403 `wrong_signer`, also a repeat of one that was recorded before the change; the list above no longer shows its key.
+- **The locks.** The step holds the account row and every device key row of it, so each other step of the account comes before the change or after it. An export does not hold it up: it reads one snapshot, and its lock on the account row stops only a deletion. Rejected: a lock that stops both, with 409 `account_busy` for the change. Somebody who signed in with the recovery phrase could then hold up the owner with a slow export.
+- **Events.** One `identity.device_revoked` for each key that the change revokes, which gets a last push, and one `identity.account_keys_changed` that names the device that asked, which gets none. A repeat publishes nothing.
+
+## A revocation that waits
+
+`POST /identity/accounts/{account}/revocations` with `{"revocation": "<base64url>"}`, signed by another device key of the account, answers 201 when this request revoked the key, 200 with the first record when it was revoked before, and 202 with `key_id` and `due_at` when the device that asks is new (section 9.7 of the identity protocol). Then the revocation waits in `waiting_revocations`, and the key is paused.
+
+- **A paused key** gets 403 `device_paused` for every signed request, unless the route is wrapped in `ws_core::open_to_paused`: a root key change and the list above. A sign-out checks the key itself and stays open. Rejected: a rule by rate limit class, because the revocation shares its class with those two.
+- **Due is due without the worker.** Each step compares `due_at` with its own clock reading. The task `write_due_revocations` looks every 60 seconds, and only then the key has an R: the key directory goes on answering that it acts until then, and its messaging groups keep it. A revocation, a sign-out or a root key change that meets a due one writes it down itself, with R at that moment. Content is the exception: `KeyDirectory::lock_device_key` gives the due time as R once it has come, so no module takes content of the key afterwards, whichever device sends it. Before that it takes it: the device that sends it could sign the same itself. Rejected: refusing it from the pause on, which stops nobody.
+- **Events.** `identity.account_keys_changed` when a key is paused, with the device that asked, which gets no push. `identity.device_revoked` when the revocation is written down, not before.
 
 ## Who can create an account
 
@@ -67,21 +92,21 @@ Decisions:
 
 ## A new device
 
-When the hub adds a device to an account that exists, it publishes `identity.account_keys_changed` (`ws_core::AccountKeysChanged`) in the same transaction, with the account and the new key id. The [notifications module](../notifications/README.md) wakes the account's other devices by it. The first device of an account publishes nothing, nor does an enrolment that is repeated. The event does not say what changed, so that a later change of the keys can use it. Rejected: an event per change, which every handler would treat alike.
+When the hub adds a device to an account that exists, it publishes `identity.account_keys_changed` (`ws_core::AccountKeysChanged`) in the same transaction, with the account and the new key id. The [notifications module](../notifications/README.md) wakes the account's other devices by it. The first device of an account publishes nothing, nor does an enrolment that is repeated. The event does not say what changed, so a root key change and a pause use it too. Rejected: an event per change, which every handler would treat alike.
 
 ## Account deletion
 
-**Who.** The account's root key signs an account deletion, structure type 21 (section 9.5 of the identity protocol). It names the account and this hub, and is valid for 300 seconds on each side of its signing time. A device key cannot delete an account, so a stolen phone cannot end its owner's account. A person who lost every device still holds the root key and can delete.
+**Who.** The account's root key signs an account deletion, structure type 21 (section 9.5 of the identity protocol). It names the account and this hub, and is valid for 300 seconds on each side of its signing time. A device key that is not new signs the request (section 9.7). So a stolen phone cannot end its owner's account, and somebody who only has the recovery phrase cannot end it before the owner had 14 days to notice. A person who lost every device signs in on a new one and can delete from the fifteenth day; until then that device can export the data, delete single posts and block the lost devices. Rejected: the root key alone, with which a thief of the phrase ends the account at once.
 
 **When.** At once. There is no delay and no way to cancel. Only the root key can ask, a delay would keep data the person asked to remove, and a cancel would need another root-key statement for little gain.
 
-**A retry.** A deletion for an account the hub already deleted answers 200 with the same `deleted_at`, whoever signed it, because the hub no longer has the root key to check it. The body says whether the cleanup is `complete`.
+**A retry.** The hub no longer knows the keys of an account it deleted, so it refuses the repeated request with 401 `wrong_signer`. A device that got this answer or none reads `GET /identity/accounts/{account}/deletion`, which gives `deleted_at` and whether the cleanup is `complete`.
 
-**What happens.** The hub reads the root key and clock without taking row locks, then verifies the deletion. An invalid signature is refused before the hub attempts to lock the account. A correctly signed but expired deletion records the clock reading used to refuse it. Then one transaction, under a lock timeout of 5 seconds, or a shorter one the session inherits, locks the account, confirms that the root key is still the one it verified with, locks the device keys, reads the hub clock, and:
+**What happens.** The hub reads the root key and clock without taking row locks, then verifies the deletion. An invalid signature is refused before the hub attempts to lock the account. A correctly signed but expired deletion records the clock reading used to refuse it. Then one transaction, under a lock timeout of 5 seconds, or a shorter one the session inherits, locks the account, confirms that the root key is still the one it verified with and answers 403 `wrong_signer` if a root key change replaced it, locks the device keys, reads the hub clock, checks again that the asking device acts and is not new, and:
 
 1. records the account in `deleted_accounts` with the clock reading;
 2. copies the key ids into `retired_keys`, without the account;
-3. deletes the account's replay records, suspensions, revocations, device keys, accepted terms and account row, and clears when the id was handed out;
+3. deletes the account's replay records, suspensions, revocations, also those that wait, root key changes, device keys, accepted terms and account row, and clears when the id was handed out;
 4. publishes `identity.account_deleted` and records the erasure in `ws_core.erasures`.
 
 The export reflects the snapshot of its successful export transaction. Once deletion commits, new origin reads of the account's profile, posts and follows withhold them. Reads already using an earlier snapshot and bytes already generated by an export can still finish delivery. Cached profiles from before the revalidation rule can remain fresh for their original lifetime. The worker resumes pending cleanup after restart. No request of its keys is accepted after the commit. The other modules remove their data in their handlers of the event: profiles, social, posts, directory, which removes the key standing answers and root key statements it stored about the account, and media, which removes the account's manifests, leases and grants and ends the account at the hub's storage provider. Each handler is idempotent. [`docs/data-export-and-deletion.md`](../../../docs/data-export-and-deletion.md) says what happens to the stored bytes. Once every handler is done with every event that names the account, the dispatcher deletes those events too, and the deletion is `complete`.
@@ -91,7 +116,7 @@ The export reflects the snapshot of its successful export transaction. Once dele
 | What | Where | Why | How long |
 |---|---|---|---|
 | The account id | `identity.account_ids`, `identity.deleted_accounts` | The hub must never hand the id out again (section 5.1), and answers 410 and the deletion status from it | For good |
-| When the hub deleted it | `identity.deleted_accounts` | The deletion status and its retry answer | For good |
+| When the hub deleted it | `identity.deleted_accounts` | The deletion status | For good |
 | The key ids of its device keys, without the account | `identity.retired_keys` | A key id is never certified again (section 6) | For good |
 | The text of the terms it accepted, without the account | `identity.terms_texts` | It names no account, and other accounts may have accepted the same text | For good |
 | The ids of its upload grants, without the account | `storage.revoked_grants`, the hub's storage provider | No upload under such a grant completes after the deletion | Until the provider clock passes the grant's expiry plus 300 seconds; the provider's sweep then removes them |
@@ -108,16 +133,16 @@ Post ids are not kept, deleted ones included: a publication needs an accepted re
 
 A moderator's decision can suspend an account for a time (`crates/modules/moderation/README.md`). `suspensions` holds one row for the case that decided it, and an account is suspended while a row of its ends after the hub clock.
 
-`IdentityVerifier` refuses a signed request of a suspended account with 403 `account_suspended` and the end as `until`, unless the request's rate limit class is open to suspended accounts (`LimitClass::open_to_suspended` in ws-core). A new class does not compile without that answer, and a request that reaches the verifier without a class is refused. A route that is open and lets some requests reach others refuses those itself, with `Caller::refuse_suspended`. What the account's keys and not its signature header sign, a revocation, a sign-out or the deletion, does not pass there and is never refused for it.
+`IdentityVerifier` refuses a signed request of a suspended account with 403 `account_suspended` and the end as `until`, unless the request's rate limit class is open to suspended accounts (`LimitClass::open_to_suspended` in ws-core) or its route is wrapped in `ws_core::open_to_suspended`. A new class does not compile without that answer, and a request that reaches the verifier without a class is refused. A route that is open and lets some requests reach others refuses those itself, with `Caller::refuse_suspended`. A sign-out, which the device key signs in the body and not in the header, does not pass there and is never refused for it. The deletion does pass there, and its class is open to suspended accounts.
 
 A request that passed the check just before the decision does not publish after it: `suspend` waits for the keys' locks that every publication of a post, a comment or a story holds, and one that takes its lock later gets 503 `busy`, whose retry gets the 403. Only the account itself gets that 503: an envelope that names a key of someone else gets the same answer whether or not they are suspended. A like, a follow or a profile change under way in that moment can still arrive.
 
-- **One gate, by rate limit class.** Rejected: a check in each module, which a new route can forget; and a second declaration for each route beside its class.
+- **One gate, by rate limit class.** Rejected: a check in each module, which a new route can forget; and a second declaration for each route beside its class, which only an exception carries.
 - **Reports, complaints and blocks stay open.** Everyone may report illegal content (article 16 of the Digital Services Act), and the budget of `report` bounds a flood. Rejected: closing reports, which would leave a person without protection.
 - **Who may read what the account published stays its choice, in both directions.** The suspension leaves what was published before where it is, and what a decision withheld stays withheld whatever the setting says. The cost: a suspended account can still open to everybody what only signed-in people could read. Rejected: allowing only the closing, which would keep a person until the end of the suspension on a choice made by mistake.
 - **Encrypted conversations go on, and reach nobody new.** A suspended account starts no group, brings no other account into one and fetches no key packages of others, since that reaches people who did not ask for it. It still adds and removes its own devices, removes members and leaves. Rejected: closing messages too, which would cut a person off from the people they already talk to for something they published.
 - **`DELETE` is open in the classes that `LimitClass::open_to_suspended` names**, where it takes back what the account put there. In an organisation or a project the account ends its own membership, declines an invitation and withdraws one it sent, and touches no other member or invitation. Rejected: every `DELETE`, which let a suspended owner remove other people.
-- **`POST /{id}/leave` waits for the end of the suspension**, as it shares its class with inviting. Rejected: a class of its own, one more setting for a small gain.
+- **`POST /{id}/leave` is open by its route**, since its class, which it shares with inviting, is closed: leaving publishes nothing. Rejected: a class of its own, one more setting for a small gain; and waiting for the end of the suspension, which holds a person in a group they want to leave.
 
 ## Closed accounts
 
@@ -206,8 +231,9 @@ The last line is the end line. A bundle without it is incomplete:
 |---|---|
 | `account` (one) | `account`, `root_key`, `root_key_id`, `recorded_at` (when the hub recorded the root key), `id_issued_at` (when the hub handed out the id), `signed_in_only` (whether the account shows what it publishes only to people who are signed in) |
 | `terms` (one, or none if the hub published no terms) | `version`, `text` (the answer whose SHA-256 the version is), `minimum_age`, `accepted_at`, `request`: `body` and `signature` (the `Whitespace-Signature` header) of the request that created the account |
-| `device` (one per device key, by key id) | `key_id`, `certificate` (the envelope as received), `recorded_at`, `revocation`: `null` or `kind` (`device_revocation` or `sign_out`), `envelope`, `recorded_at` (R) |
+| `device` (one per device key, by key id) | `key_id`, `certificate` (the envelope as received), `recorded_at`, `revocation`: `null` or `kind` (`device_revocation`, `sign_out` or `root_key_change`), `envelope` (`null` for a root key change), `change` (the number of the root key change, else `null`), `recorded_at` (R); `waiting_revocation`: `null` or `envelope` and `due_at` |
 | `suspension` (one per suspension or closing that no complaint ended) | `case_id`, `ends_at`, null for a closing |
+| `root_key_change` (one per change, in their order) | `number`, from 1, `envelope` (as received), `recorded_at` (C) |
 | `replay_record` (one per accepted request still remembered) | `key_id`, `nonce`, `expires_at` |
 
 The other sections are described in the README of their module: `crates/modules/profiles`, `crates/modules/social`, `crates/modules/posts`, `crates/modules/media` and `crates/modules/costs`.

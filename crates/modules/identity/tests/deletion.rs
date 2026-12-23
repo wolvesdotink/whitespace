@@ -11,6 +11,7 @@ use ws_core::{AppState, Dispatcher, DispatcherConfig, ModuleRegistry};
 use ws_identity::Identity;
 use ws_protocol::StructureType;
 use ws_protocol::identity::Audience;
+use ws_protocol::limits::NEW_DEVICE_SECS;
 
 /// Works off the outbox once, so that a finished erasure is finished.
 async fn run_outbox(pool: &PgPool) {
@@ -41,7 +42,7 @@ async fn count(pool: &PgPool, sql: &'static str, bytes: &[u8]) -> i64 {
 #[sqlx::test(migrations = false)]
 async fn a_deletion_removes_the_account_and_refuses_everything_after(pool: PgPool) {
     let hub = Hub::start(pool.clone()).await;
-    let account = hub.create_account().await;
+    let mut account = hub.create_account().await;
     let second = device_key();
     hub.add_device(&account, &second).await;
     hub.revoke(
@@ -54,6 +55,13 @@ async fn a_deletion_removes_the_account_and_refuses_everything_after(pool: PgPoo
         .await
         .assert_status(StatusCode::OK);
     let other = hub.create_account().await;
+    let new_root = root_key();
+    let change = hub.root_key_change(&account, &new_root, None, &[&account.device], &[]);
+    let changed = hub.change_root_key(&account, &change, &account.device);
+    changed.await.assert_status(StatusCode::CREATED);
+    account.root = new_root;
+
+    hub.add_paused_device(&account).await;
 
     let reply = hub.delete_account(&account).await;
     let body = reply.assert_status(StatusCode::ACCEPTED);
@@ -62,29 +70,15 @@ async fn a_deletion_removes_the_account_and_refuses_everything_after(pool: PgPoo
         &json!({"account": account.hex(), "deleted_at": hub.now(), "complete": false})
     );
 
-    // No request of its keys is accepted, and nothing of it is served.
+    // No request of its keys is accepted, and no key is added.
     hub.read_keys(&account, &account.device)
         .await
         .assert_refused(StatusCode::UNAUTHORIZED, "wrong_signer");
-    hub.send(hub.signed_keys_request(other.id, &other.device, account.id, hub.now()))
-        .await
-        .assert_refused(StatusCode::GONE, "account_deleted");
     let third = device_key();
     hub.add_certificate(
         &account,
         &certificate(&account.root, account.id, &third, hub.now()),
         &third,
-    )
-    .await
-    .assert_refused(StatusCode::GONE, "account_deleted");
-    hub.revoke(
-        &account,
-        &revocation(
-            &account.root,
-            account.id,
-            key_id(&account.device),
-            hub.now(),
-        ),
     )
     .await
     .assert_refused(StatusCode::GONE, "account_deleted");
@@ -97,6 +91,8 @@ async fn a_deletion_removes_the_account_and_refuses_everything_after(pool: PgPoo
     for sql in [
         "SELECT count(*) FROM identity.accounts WHERE account = $1",
         "SELECT count(*) FROM identity.device_keys WHERE account = $1",
+        "SELECT count(*) FROM identity.root_key_changes WHERE account = $1",
+        "SELECT count(*) FROM identity.waiting_revocations WHERE $1 IS NOT NULL",
         "SELECT count(*) FROM identity.reservations WHERE account = $1",
         "SELECT count(*) FROM identity.account_ids WHERE account = $1 AND issued_at IS NOT NULL",
     ] {
@@ -146,18 +142,10 @@ async fn a_deletion_removes_the_account_and_refuses_everything_after(pool: PgPoo
         &json!({"account": account.hex(), "deleted_at": T0, "complete": true})
     );
 
-    // A retry is answered without verification, the same way each time.
-    hub.clock.advance(3600);
-    for envelope in [
-        deletion(&account.root, account.id, &hub.audience, T0),
-        deletion(&root_key(), account.id, &hub.audience, hub.now()),
-    ] {
-        let reply = hub.delete(account.id, &envelope).await;
-        assert_eq!(
-            reply.assert_status(StatusCode::OK),
-            &json!({"account": account.hex(), "deleted_at": T0, "complete": true})
-        );
-    }
+    // The hub knows none of its keys any more, so a retry reads the status.
+    hub.delete_account(&account)
+        .await
+        .assert_refused(StatusCode::UNAUTHORIZED, "wrong_signer");
     hub.send(get_request(&format!(
         "/identity/accounts/{}/deletion",
         other.hex()
@@ -254,32 +242,40 @@ async fn only_a_valid_deletion_by_the_root_key_for_this_hub_is_recorded(pool: Pg
         ),
     ];
     for (envelope, status, code) in cases {
-        hub.delete(account.id, &envelope)
+        hub.delete(&account, &envelope)
             .await
             .assert_refused(status, code);
         hub.read_keys(&account, &account.device)
             .await
             .assert_status(StatusCode::OK);
     }
-    hub.delete(
-        ws_protocol::AccountId::from_bytes([7; 16]),
-        &deletion(&account.root, account.id, &hub.audience, T0),
-    )
-    .await
-    .assert_refused(StatusCode::NOT_FOUND, "unknown_account");
+    // The root key signed it, and the device that sends it is new.
+    let new = device_key();
+    hub.add_device(&account, &new).await;
+    let valid = deletion(&account.root, account.id, &hub.audience, T0);
+    hub.send(hub.deletion_request(&account, &valid, &new))
+        .await
+        .assert_refused(StatusCode::FORBIDDEN, "device_too_new");
+    // The device that sends it is not new, and of another account.
+    let other = hub.create_account().await;
+    let path = format!("/identity/accounts/{}/deletion", account.hex());
+    let body = json!({"deletion": b64(&valid)});
+    hub.send(hub.signed_post(&path, &body, &other.device, other.id))
+        .await
+        .assert_refused(StatusCode::FORBIDDEN, "wrong_account");
     let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM identity.deleted_accounts")
         .fetch_one(&pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(recorded, 0, "no refused deletion recorded anything");
 
-    // Exactly 300 seconds old by the system clock is still valid.
-    hub.delete(
-        account.id,
-        &deletion(&account.root, account.id, &hub.audience, T0 - 300),
-    )
-    .await
-    .assert_status(StatusCode::ACCEPTED);
+    // Once the device is not new, and exactly 300 seconds old by the system
+    // clock, it is valid.
+    hub.clock.advance(NEW_DEVICE_SECS);
+    let valid = deletion(&account.root, account.id, &hub.audience, hub.now() - 300);
+    hub.send(hub.deletion_request(&account, &valid, &new))
+        .await
+        .assert_status(StatusCode::ACCEPTED);
 }
 
 #[sqlx::test(migrations = false)]
@@ -287,9 +283,9 @@ async fn the_hub_clock_decides_expiry_when_it_is_ahead(pool: PgPool) {
     let hub = Hub::start(pool.clone()).await;
     let account = hub.create_account().await;
     let envelope = deletion(&account.root, account.id, &hub.audience, T0);
-    // The system clock says T0, so the deletion verifies. The hub clock
-    // stored a later reading before, and the step that records the
-    // deletion compares with it.
+    // By the system clock the deletion verifies. The hub clock stored a later
+    // reading before, and the step that records the deletion compares with it.
+    hub.clock.advance(150);
     let set_clock = |value: u64| {
         let pool = pool.clone();
         async move {
@@ -301,7 +297,7 @@ async fn the_hub_clock_decides_expiry_when_it_is_ahead(pool: PgPool) {
         }
     };
     set_clock(T0 + 301).await;
-    hub.delete(account.id, &envelope)
+    hub.delete(&account, &envelope)
         .await
         .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "expired");
     assert_eq!(stored_clock(&pool).await, T0 + 301);
@@ -309,7 +305,7 @@ async fn the_hub_clock_decides_expiry_when_it_is_ahead(pool: PgPool) {
     hub.read_keys(&account, &account.device)
         .await
         .assert_status(StatusCode::OK);
-    let reply = hub.delete(account.id, &envelope).await;
+    let reply = hub.delete(&account, &envelope).await;
     assert_eq!(
         reply.assert_status(StatusCode::ACCEPTED)["deleted_at"],
         T0 + 300
@@ -337,9 +333,10 @@ fn get_request(path: &str) -> axum::http::Request<axum::body::Body> {
 #[sqlx::test(migrations = false)]
 async fn the_export_holds_every_key_record_of_the_account(pool: PgPool) {
     let hub = Hub::start(pool).await;
-    let account = hub.create_account().await;
-    let second = device_key();
+    let mut account = hub.create_account().await;
+    let (second, ended) = (device_key(), device_key());
     hub.add_device(&account, &second).await;
+    hub.add_device(&account, &ended).await;
     let revoked = hub
         .revoke(
             &account,
@@ -347,8 +344,14 @@ async fn the_export_holds_every_key_record_of_the_account(pool: PgPool) {
         )
         .await;
     revoked.assert_status(StatusCode::CREATED);
+    let new_root = root_key();
+    let change = hub.root_key_change(&account, &new_root, None, &[&account.device], &[]);
+    let changed = hub.change_root_key(&account, &change, &account.device);
+    changed.await.assert_status(StatusCode::CREATED);
+    account.root = new_root;
+    let (paused, waiting) = hub.add_paused_device(&account).await;
     // Enough requests that the replay records take more than one page.
-    for _ in 0..100 {
+    for _ in 0..99 {
         hub.read_keys(&account, &account.device)
             .await
             .assert_status(StatusCode::OK);
@@ -428,27 +431,45 @@ async fn the_export_holds_every_key_record_of_the_account(pool: PgPool) {
     );
     assert_eq!(accounts[0]["data"]["id_issued_at"], T0);
     let devices = of_kind("device");
-    assert_eq!(devices.len(), 2);
-    let revoked_device = devices
-        .iter()
-        .find(|d| d["data"]["key_id"] == hex(key_id(&second).as_bytes()))
-        .unwrap_or_else(|| panic!("the revoked device is missing"));
+    assert_eq!(devices.len(), 5);
+    let member_of = |key: &_, member: &str| {
+        let id = hex(key_id(key).as_bytes());
+        let device = devices.iter().find(|d| d["data"]["key_id"] == id);
+        device.unwrap_or_else(|| panic!("the device is missing"))["data"][member].clone()
+    };
     assert_eq!(
-        revoked_device["data"]["revocation"]["kind"],
+        member_of(&second, "revocation")["kind"],
         "device_revocation"
     );
-    // The creation, 100 reads, and the export's own request. The records of
-    // the revoked key went with its revocation.
+    assert_eq!(
+        member_of(&ended, "revocation"),
+        json!({"kind": "root_key_change", "envelope": null, "change": 1, "recorded_at": T0})
+    );
+    assert_eq!(
+        member_of(&paused, "waiting_revocation"),
+        json!({
+            "envelope": b64(&waiting),
+            "due_at": T0 + NEW_DEVICE_SECS,
+        })
+    );
+    let changes = of_kind("root_key_change");
+    assert_eq!(changes.len(), 1);
+    assert_eq!(
+        changes[0]["data"],
+        json!({"number": 1, "envelope": b64(&change), "recorded_at": T0})
+    );
+    // The creation, the revocation, the root key change, 99 reads, three of the new devices, and the export's own request. The records of
+    // the revoked keys went with their revocations.
     let replay = of_kind("replay_record");
-    assert_eq!(replay.len(), 102);
+    assert_eq!(replay.len(), 106);
     let mut nonces: Vec<&str> = replay
         .iter()
         .map(|r| r["data"]["nonce"].as_str().unwrap_or_default())
         .collect();
     nonces.sort_unstable();
     nonces.dedup();
-    assert_eq!(nonces.len(), 102, "no record twice across pages");
-    assert_eq!(records.len(), 1 + 2 + 102);
+    assert_eq!(nonces.len(), 106, "no record twice across pages");
+    assert_eq!(records.len(), 1 + 1 + 5 + 106);
     // Nothing of the other account.
     assert!(!String::from_utf8_lossy(&body).contains(&other.hex()));
 
@@ -484,17 +505,11 @@ async fn a_deletion_needs_one_connection_of_the_pool(pool: PgPool) {
 
     // Signed too long ago: refused, with its clock reading stored.
     let old = deletion(&account.root, account.id, &hub.audience, hub.now() - 400);
-    bounded("an expired deletion", hub.delete(account.id, &old))
+    bounded("an expired deletion", hub.delete(&account, &old))
         .await
         .assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "expired");
     let first = bounded("a deletion", hub.delete_account(&account)).await;
-    let deleted_at = first.assert_status(StatusCode::ACCEPTED)["deleted_at"].clone();
-    // The retry reads the tombstone on the same single connection.
-    let retry = bounded("a retried deletion", hub.delete_account(&account)).await;
-    assert_eq!(
-        retry.assert_status(StatusCode::OK)["deleted_at"],
-        deleted_at
-    );
+    first.assert_status(StatusCode::ACCEPTED);
     let status_path = format!("/identity/accounts/{}/deletion", account.hex());
     bounded("the deletion status", hub.send(get_request(&status_path)))
         .await

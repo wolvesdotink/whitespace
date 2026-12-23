@@ -44,8 +44,8 @@ impl Earlier {
     /// What a suspension with a removal on `ground` rests on, if the author
     /// can be suspended: for illegal content one earlier removal of illegal
     /// content, and otherwise, as for the guidelines, repeated breaches.
-    /// `fields` are those a removal of a profile names, or none while nobody
-    /// chose them.
+    /// `fields` are those a removal of a profile names, and none for other
+    /// content.
     pub(crate) fn suspension(&self, ground: Ground, fields: &[ProfileField]) -> Option<Footing> {
         if ground == Ground::Illegal && names(&self.after_illegal, fields) {
             return Some(Footing::IllegalRemoval);
@@ -54,8 +54,8 @@ impl Earlier {
     }
 }
 
-/// Whether a removal of `fields` takes something of `after`, or can while
-/// nobody chose the fields.
+/// Whether a removal takes something of `after`: one of `fields` of a profile,
+/// or other content, which has none.
 pub(super) fn names(after: &Option<Vec<ProfileField>>, fields: &[ProfileField]) -> bool {
     let of = |after: &Vec<_>| fields.is_empty() || fields.iter().any(|f| after.contains(f));
     after.as_ref().is_some_and(of)
@@ -93,8 +93,8 @@ const FIELDS: [ProfileField; 3] = [
 
 impl Sent {
     /// When the author sent each part. A profile has one time for all its
-    /// fields, so words that one of `cases` shows in any field are at least as
-    /// old as its opening, whatever that time says.
+    /// fields, so a field whose words one of `cases` shows in the same field is
+    /// at least as old as its opening, whatever that time says.
     fn parts(&self, cases: &[&Sent]) -> Parts {
         let Some(at) = self.at else {
             return Vec::new();
@@ -102,13 +102,12 @@ impl Sent {
         let Some(words) = &self.words else {
             return vec![(None, at)];
         };
-        let shows = |case: &Sent, value: &str| {
-            let old = case.words.as_ref();
-            old.is_some_and(|old| FIELDS.iter().any(|field| old.of(*field) == Some(value)))
-        };
         let part = |field: &ProfileField| {
             let value = words.of(*field)?;
-            let shown = cases.iter().filter(|case| shows(case, value));
+            let shown = cases.iter().filter(|case| {
+                let words = case.words.as_ref();
+                words.is_some_and(|words| words.of(*field) == Some(value))
+            });
             let times = shown.map(|case| case.opened_at).chain([at]);
             Some((Some(*field), times.min()?))
         };
@@ -166,7 +165,7 @@ pub(super) async fn earlier(
     .bind(COMPLAINT_SECS)
     .fetch_all(conn)
     .await?;
-    let (mut illegal, mut suspended, mut removals) = (None, None, Vec::new());
+    let (mut illegal, mut suspended, mut measures) = (None, None, Vec::new());
     let mut present = None;
     for row in &rows {
         let mut sent = Sent {
@@ -188,14 +187,16 @@ pub(super) async fn earlier(
         let decided_at: i64 = row.try_get("decided_at")?;
         let suspends: bool = row.try_get("suspends")?;
         suspended = suspended.or(suspends.then_some(decided_at));
-        if row.try_get("withheld")? {
-            illegal = illegal.or((ground == Ground::Illegal).then_some(decided_at));
-            removals.push((ground, sent, decided_at, row.try_get::<bool, _>("recent")?));
+        let withheld: bool = row.try_get("withheld")?;
+        illegal = illegal.or((withheld && ground == Ground::Illegal).then_some(decided_at));
+        if withheld || suspends {
+            let counts = withheld && row.try_get("recent")?;
+            measures.push((ground, sent, decided_at, counts));
         }
     }
     let present = present.ok_or(Failure::Internal("the case has no author"))?;
-    let cases: Vec<&Sent> = removals.iter().map(|(_, sent, ..)| sent).collect();
-    let recent = removals.iter().filter(|(.., recent)| *recent);
+    let cases: Vec<&Sent> = measures.iter().map(|(_, sent, ..)| sent).collect();
+    let recent = measures.iter().filter(|(.., counts)| *counts);
     let recent = recent.map(|(ground, sent, at, _)| (*ground, sent.parts(&cases), *at));
     let removals = counted(&recent.collect::<Vec<_>>());
     let last = removals.last().filter(|_| removals.len() >= REPEATED);

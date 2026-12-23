@@ -132,10 +132,6 @@ async fn create_an_account_add_a_device_publish_verify_and_sign_out(pool: PgPool
         &call(&setup, Some(&second), "GET", &keys_path, "").await,
         StatusCode::OK,
     );
-    assert_eq!(
-        keys["root_key"],
-        URL_SAFE_NO_PAD.encode(root.verifying_key())
-    );
     assert_eq!(keys["devices"].as_array().map(Vec::len), Some(2));
     let reply = call(
         &setup,
@@ -201,7 +197,12 @@ async fn create_an_account_add_a_device_publish_verify_and_sign_out(pool: PgPool
             .await,
         StatusCode::OK,
     );
-    ok(viewer.pin_root_key(&account, &unb64(&statement["statement"]), hub_now.as_secs()));
+    ok(viewer.pin_root_key(
+        &account,
+        &unb64(&statement["statement"]),
+        vec![],
+        hub_now.as_secs(),
+    ));
     for certificate in list(&read["directory"]["hub_key_certificates"]) {
         ok(viewer.add_hub_key_certificate(&certificate, hub_now.as_secs()));
     }
@@ -233,11 +234,11 @@ async fn create_an_account_add_a_device_publish_verify_and_sign_out(pool: PgPool
         Err(ErrorCode::WrongSigner)
     );
 
-    // 7. The root key revokes the second device. The route is unsigned.
+    // 7. The root key revokes the second device, and the first one asks.
     let revocation = ok(root.revoke_device(&account, &second.device_key_id(), now().as_secs()));
     let path = format!("/identity/accounts/{}/revocations", first.account_text());
     let receipt = assert_status(
-        &call(&setup, None, "POST", &path, &revocation.body).await,
+        &call(&setup, Some(&first), "POST", &path, &revocation.body).await,
         StatusCode::CREATED,
     );
     assert_eq!(receipt["key_id"], hex(&second.device_key_id()));
