@@ -554,6 +554,12 @@ async fn assert_retained(pool: &PgPool, gone: &Device, deleted_at: i64) {
             .await
             .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(recorded, deleted_at);
+    // An organisation whose key it had keeps the day, not the time.
+    let lost: i64 = sqlx::query_scalar("SELECT since FROM identity.voice_losses")
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(lost, deleted_at - deleted_at % 86_400);
     let retired: i64 = sqlx::query_scalar("SELECT count(*) FROM identity.retired_keys")
         .fetch_one(pool)
         .await

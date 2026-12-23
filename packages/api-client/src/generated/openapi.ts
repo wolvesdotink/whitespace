@@ -1080,7 +1080,13 @@ export interface paths {
         get: operations["key_shares"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Say that a key of an organisation did not open on this device.
+         * @description The hub deletes the share, so that the owners and admins see that the device
+         *     has none, and share the key again. A share of another key stays, such as
+         *     one of the next voice key that came meanwhile.
+         */
+        delete: operations["drop_key_share"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1268,7 +1274,8 @@ export interface paths {
         };
         /**
          * Read which voice key is the current one of an organisation.
-         * @description For its owners, who name it when they approve the next one.
+         * @description For its owners, who name it when they approve the next one, and whom it
+         *     tells since when a next one is due.
          */
         get: operations["voice_key"];
         put?: never;
@@ -5913,6 +5920,17 @@ export interface components {
         CurrentVoiceKey: {
             /** @description Its key id, 64 lowercase hex digits. */
             key_id: string;
+            /**
+             * Format: int64
+             * @description Since which day it should be replaced, as the start of that day in UTC,
+             *     in seconds since the Unix epoch. The hub knows of a device to which this
+             *     key was shared, and that was blocked since, or whose person left, may no
+             *     longer publish in the voice, or has no account any more. Null says only
+             *     that the hub knows of none. It does not count a person suspended until a
+             *     date, a device that signed out before its person left, or one that has
+             *     the key without a share, such as the device that made it.
+             */
+            replace_since?: number | null;
         };
         /**
          * @description A decision as the hub holds it: what the moderator gave, and what the
@@ -8718,6 +8736,11 @@ export interface components {
             account: string;
             /** @description The key id of the device, 64 lowercase hex digits. */
             key_id: string;
+            /**
+             * @description Whether the member is an owner, whose devices can also get the root key.
+             *     The hub says so, and a person confirms it before a device seals that key.
+             */
+            owner: boolean;
             /**
              * @description Its receiving key envelope in base64url without padding. Verify it, and
              *     the device's certificate, against the root key of the member.
@@ -12512,6 +12535,59 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    drop_key_share: {
+        parameters: {
+            query: {
+                /** @description The organisation, 32 hex digits. */
+                organisation: string;
+                /** @description The key id in the share, 64 hex digits. */
+                key_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hub has no share of this key for this device. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_suspended`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `organisation_not_found`: the caller does not have the role, the organisation has no
+             *     account of its own or does not exist, or organisations have no voice on this hub yet.
+             */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

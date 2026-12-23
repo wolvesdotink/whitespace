@@ -359,6 +359,12 @@ export const operationTable = {
       "success": {
         "200": "json"
       }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
     }
   },
   "/identity/key-shares/{device}": {

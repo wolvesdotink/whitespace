@@ -13,7 +13,7 @@ use ws_core::{ActingRole, AppState, Caller, KeyShared, hex, may_act};
 use ws_crypto::{ContentHash, VerifyingKey};
 use ws_protocol::identity::{KeyShare, SharedKey, SignedReceivingKey};
 use ws_protocol::post::KeyStatus;
-use ws_protocol::{AccountId, KeyId};
+use ws_protocol::{AccountId, KeyId, UnixTime};
 
 use super::organisations::{NO_ROLES, lookup_failure};
 use super::{
@@ -25,6 +25,8 @@ use crate::error::{Code, Failure, Place};
 
 /// How many devices one page lists: each has an envelope of 5 KB.
 pub(crate) const RECIPIENT_PAGE: i64 = 20;
+
+const DAY: u64 = 86_400;
 
 /// Every key of an organisation that is shared.
 pub(crate) const BOTH: &[SharedKey] = &[SharedKey::Voice, SharedKey::Root];
@@ -67,7 +69,7 @@ async fn recipient(
 
 /// Stores the receiving key that the caller's device signed, in place of the
 /// one before. What was sealed to another key goes: the device cannot open it
-/// any more.
+/// any more. The rows stay, because the device may still have the keys.
 pub(crate) async fn put_receiving_key(
     pool: &PgPool,
     caller: &Caller,
@@ -108,7 +110,11 @@ pub(crate) async fn put_receiving_key(
     .execute(&mut *tx)
     .await?;
     if recipient(&mut tx, &device, env).await? != before {
-        delete_shares(&mut tx, None, Some(&[id.to_vec()]), BOTH).await?;
+        lock_shares(&mut tx, &[id.to_vec()]).await?;
+        sqlx::query("UPDATE identity.key_shares SET share = NULL WHERE device = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
     }
     tx.commit().await?;
     Ok(())
@@ -145,7 +151,8 @@ pub(crate) async fn recipients(
     let rows: Vec<RecipientRow> = sqlx::query_as(
         "SELECT d.account, d.key_id, d.recorded_at, r.envelope,
                 ARRAY(SELECT s.kind FROM identity.key_shares s
-                      WHERE s.device = d.key_id AND s.organisation = $1 ORDER BY s.kind)
+                      WHERE s.device = d.key_id AND s.organisation = $1
+                        AND s.share IS NOT NULL ORDER BY s.kind)
          FROM identity.receiving_keys r JOIN identity.device_keys d ON d.key_id = r.key_id
          WHERE d.account = ANY($2)
            AND ($3::bytea IS NULL OR d.key_id > $3) AND ($4::bytea IS NULL OR d.key_id = $4)
@@ -258,13 +265,21 @@ pub(crate) async fn put_share(
     let person = std::slice::from_ref(person);
     let found = recipients(&mut tx, &organisation, person, None, Some(device), env).await?;
     let names = Some(share.recipient());
-    let found = match found.first() {
-        Some(found) if recipient(&mut tx, device, env).await? == names => found,
-        _ => return refuse(Code::NotARecipient, not_a_recipient),
-    };
+    if found.is_empty() || recipient(&mut tx, device, env).await? != names {
+        return refuse(Code::NotARecipient, not_a_recipient);
+    }
     let clock = peek_hub_clock(&mut tx, env).await?;
-    let first = !found.shares.contains(&number(share.kind()));
-    if first && is_new(&mut tx, device, clock).await? {
+    // Also one that the device could not open counts as had.
+    let had: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM identity.key_shares
+                        WHERE device = $1 AND organisation = $2 AND kind = $3)",
+    )
+    .bind(id)
+    .bind(&organisation.as_bytes()[..])
+    .bind(number(share.kind()))
+    .fetch_one(&mut *tx)
+    .await?;
+    if !had && is_new(&mut tx, device, clock).await? {
         let told = acts_for.holders(&mut tx, &organisation, ActingRole::Admin);
         let told = told.await.map_err(lookup_failure)?;
         let events = told.iter().map(|account| KeyShared {
@@ -298,12 +313,60 @@ pub(crate) async fn shares(
 ) -> Result<Vec<Vec<u8>>, Failure> {
     Ok(sqlx::query_scalar(
         "SELECT share FROM identity.key_shares WHERE device = $1 AND organisation = $2
-         ORDER BY kind",
+             AND share IS NOT NULL ORDER BY kind",
     )
     .bind(&device.as_bytes()[..])
     .bind(&organisation.as_bytes()[..])
     .fetch_all(conn)
     .await?)
+}
+
+/// Drops the share of the key `shared` of `organisation` that `device` could not
+/// open. Its row stays, for [`put_share`] and for a loss. A share names its key
+/// in the 32 bytes from offset 22 (section 20.4).
+pub(crate) async fn drop_share(
+    conn: &mut PgConnection,
+    device: &KeyId,
+    organisation: &AccountId,
+    shared: &KeyId,
+) -> Result<(), Failure> {
+    sqlx::query(
+        "UPDATE identity.key_shares SET share = NULL
+         WHERE device = $1 AND organisation = $2 AND substring(share FROM 23 FOR 32) = $3",
+    )
+    .bind(&device.as_bytes()[..])
+    .bind(&organisation.as_bytes()[..])
+    .bind(&shared.as_bytes()[..])
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Since which day the voice key of `organisation` is due to be replaced, or
+/// `None` while the hub knows of nobody with a share of it who is gone.
+pub(crate) async fn lost_since(
+    conn: &mut PgConnection,
+    organisation: &AccountId,
+) -> Result<Option<u64>, Failure> {
+    let since: Option<i64> =
+        sqlx::query_scalar("SELECT since FROM identity.voice_losses WHERE organisation = $1")
+            .bind(&organisation.as_bytes()[..])
+            .fetch_optional(conn)
+            .await?;
+    since.map(from_db).transpose()
+}
+
+/// Forgets the loss of a voice key of `organisation`: the caller replaced the
+/// key and deleted its shares, or ends the organisation.
+pub(crate) async fn forget_loss(
+    conn: &mut PgConnection,
+    organisation: &AccountId,
+) -> Result<(), Failure> {
+    sqlx::query("DELETE FROM identity.voice_losses WHERE organisation = $1")
+        .bind(&organisation.as_bytes()[..])
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// Locks the shares for `devices` in the order of [`delete_shares`], for a
@@ -323,36 +386,51 @@ pub(crate) async fn lock_shares(
 }
 
 /// Deletes the shares of the keys `kinds`, of `organisation` and for `devices`
-/// alone where given, and takes their rows in the order of the primary key.
+/// alone where given, and takes their rows in the order of the primary key. With
+/// `lost`, a reading of the hub clock, somebody who may no longer have the keys
+/// still knows them, so the voice key of each organisation among them is due to
+/// be replaced since that day, or since an earlier loss. The time is the start of
+/// the day in UTC: the exact one would match the time at which the hub deleted
+/// an account or blocked a device, and so say whose it was.
 pub(crate) async fn delete_shares(
     conn: &mut PgConnection,
     organisation: Option<&AccountId>,
     devices: Option<&[Vec<u8>]>,
     kinds: &[SharedKey],
+    lost: Option<UnixTime>,
 ) -> Result<(), Failure> {
     let kinds: Vec<i16> = kinds.iter().map(|kind| number(*kind)).collect();
     sqlx::query(
-        "DELETE FROM identity.key_shares WHERE (device, organisation, kind) IN (
-             SELECT device, organisation, kind FROM identity.key_shares
-             WHERE ($1::bytea IS NULL OR organisation = $1)
-               AND ($2::bytea[] IS NULL OR device = ANY($2)) AND kind = ANY($3)
-             ORDER BY device, organisation, kind FOR UPDATE)",
+        "WITH gone AS (
+             DELETE FROM identity.key_shares WHERE (device, organisation, kind) IN (
+                 SELECT device, organisation, kind FROM identity.key_shares
+                 WHERE ($1::bytea IS NULL OR organisation = $1)
+                   AND ($2::bytea[] IS NULL OR device = ANY($2)) AND kind = ANY($3)
+                 ORDER BY device, organisation, kind FOR UPDATE)
+             RETURNING organisation, kind)
+         INSERT INTO identity.voice_losses (organisation, since)
+         SELECT DISTINCT organisation, $4::bigint FROM gone
+         WHERE kind = $5 AND $4 IS NOT NULL ORDER BY organisation
+         ON CONFLICT (organisation) DO NOTHING",
     )
     .bind(organisation.map(|id| id.as_bytes().to_vec()))
     .bind(devices)
     .bind(&kinds)
+    .bind(lost.map(|at| to_db(at.as_secs() / DAY * DAY)).transpose()?)
+    .bind(number(SharedKey::Voice))
     .execute(conn)
     .await?;
     Ok(())
 }
 
 /// Deletes the shares of the devices of `person` that `role` does not allow, of
-/// `organisation` alone where given.
+/// `organisation` alone where given. `clock` is a reading of the hub clock.
 pub(crate) async fn end_shares(
     conn: &mut PgConnection,
     organisation: Option<&AccountId>,
     person: &AccountId,
     role: ActingRole,
+    clock: UnixTime,
 ) -> Result<(), Failure> {
     let kinds = match role {
         ActingRole::Owner => return Ok(()),
@@ -364,7 +442,7 @@ pub(crate) async fn end_shares(
             .bind(&person.as_bytes()[..])
             .fetch_all(&mut *conn)
             .await?;
-    delete_shares(conn, organisation, Some(&devices), kinds).await
+    delete_shares(conn, organisation, Some(&devices), kinds, Some(clock)).await
 }
 
 /// The device, organisation and kind of each share the hub keeps for `devices`,
