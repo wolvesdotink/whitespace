@@ -603,6 +603,15 @@ Decisions:
 - `pinAccounts` in `src/directory.ts` reads every root key a page needs: a few at a time, and again after a pause, a bounded number of times, for those the hub answers `busy`. Rejected: asking for all at once, which fills the few places of the hub's directory with one reader; and a pause for each key, which would hold a page up longer the more writers it has.
 - The signed body leaves out `replaces`, and `sendComment` adds it. Rejected: signing with `replaces` in the core's body, which would tie one signed comment to one send.
 
+## Terms of a collaboration
+
+`src/terms.ts` reads the terms of an accepted request (`crates/modules/collaborations/README.md`, collaborations protocol section 8). `readTermsOf` answers the versions the hub serves, newest first, each with what its exact bytes say and with the state of each side's signature: `missing`, `verified`, `failed`, or `gone` once the hub deleted the account that signed. `holds` is the highest version under which both signatures verified, not the one the hub names. A version whose bytes do not parse, or that belongs to another request, number or pair of accounts, has `terms: null`, and no signature under it counts. `signTermsOf` signs the exact bytes of a version that `readTermsOf` answered and sends the signature with the number of that version. It throws for a version without `terms`.
+
+Decisions:
+
+- A missing answer, of the hub or its directory, fails the whole read. Rejected: showing the versions with those signatures as `failed`, which would call a true signature false for want of a connection.
+- A signature that a member gave for an organisation is `failed`, because no side is an organisation yet. Rejected: accepting it, since nothing here checks that the member may sign.
+
 ## Stories
 
 `src/stories.ts` moves stories over the hub's API (`crates/modules/stories/README.md`):

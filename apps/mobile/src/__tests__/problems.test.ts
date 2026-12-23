@@ -317,3 +317,12 @@ it("says what a new device may not do to an organisation or a project, not to an
   const project = await refusal(403, "device_too_new", "project");
   expect(sentence(project)).toBe(MESSAGES.en["projects.error.deviceTooNew"]);
 });
+
+it("says why a request to work together was not answered", async () => {
+  const gone = await refusal(404, "request_not_found", "collaboration");
+  expect(sentence(gone)).toBe(MESSAGES.en["collaborations.error.gone"]);
+  const answered = await refusal(409, "request_answered", "collaboration");
+  expect(sentence(answered)).toBe(MESSAGES.en["collaborations.error.answered"]);
+  const other = await refusal(401, "wrong_signer", "collaboration");
+  expect(other).toEqual({ kind: "device_not_accepted" });
+});

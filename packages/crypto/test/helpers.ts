@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fromHex, type UnixSeconds, unixSeconds } from "../src/index.ts";
+import {
+  fromHex,
+  toBase64Url,
+  type UnixSeconds,
+  unixSeconds,
+  type WhitespaceCrypto,
+} from "../src/index.ts";
 
 interface PublishedJson {
   post: string;
@@ -216,4 +222,23 @@ export function contains(haystack: string, needle: Uint8Array): boolean {
   const { plain, squashed } = forms(needle);
   const compact = haystack.replace(/\s+/g, "");
   return plain.some((form) => haystack.includes(form)) || squashed.some((re) => re.test(compact));
+}
+
+/** The change from the account's root key to its successor, as the hub serves it. */
+export function changeToSuccessor(crypto: WhitespaceCrypto, f: Fixture): string {
+  const rootKeyOf = (phrase: string) => {
+    const read = crypto.readPhrase(phrase);
+    if (!read.ok) throw new Error(read.fault.kind);
+    return read.rootKey;
+  };
+  const change = rootKeyOf(f.accountPhrase).change({
+    account: f.account,
+    hubRootKey: f.hubRootKey,
+    newRootKey: rootKeyOf(f.successorPhrase),
+    previous: null,
+    keep: [f.active.deviceKeyId],
+    end: [f.revoked.deviceKeyId],
+    signedAt: unixSeconds(f.now - 60),
+  });
+  return toBase64Url(change);
 }

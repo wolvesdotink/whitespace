@@ -101,7 +101,8 @@ export function useChange(read: () => void) {
         return true;
       }
       const { problem } = answer;
-      const lost = mayHaveArrived(problem) || (unsure && !refusesChange(problem));
+      const refused = problem.kind === "collaboration" || refusesChange(problem);
+      const lost = mayHaveArrived(problem) || (unsure && !refused);
       setFailed({ problem, again: lost ? () => void run(send, done, true) : null });
       read();
       return false;

@@ -31,6 +31,7 @@ import {
 } from "../testing/signedPosts";
 
 jest.mock("expo-localization", () => ({ useLocales: () => [{ languageTag: "en-US" }] }));
+jest.mock("../collaborations/offered", () => ({ COLLABORATIONS_OFFERED: true }));
 jest.mock("../legal/useLegalText", () => ({
   useLegalText: () => ({ state: { kind: "none" }, retry: () => {} }),
 }));
@@ -243,6 +244,7 @@ describe("on a device with an account", () => {
     ["/export-data", en["exportData.title"]],
     ["/inbox", en["notifications.title"]],
     ["/your-organisations", en["organisations.title"]],
+    ["/working-together", en["collaborations.title"]],
   ])("a reload of %s opens it again, with the way back to the account", async (url, title) => {
     await reload(url);
     expect(await screen.findByRole("heading", { name: title })).toBeOnTheScreen();

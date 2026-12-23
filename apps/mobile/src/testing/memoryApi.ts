@@ -16,8 +16,10 @@ import {
   type Refusal,
   type RetryReason,
   type SignedStory,
+  type TermsRead,
   unixSecondsFromMillis,
 } from "@whitespace/crypto";
+import type { CollaborationRequest, CollaborationsApi, RequestList } from "../collaborations/api";
 import {
   type Device,
   type DeviceList,
@@ -84,6 +86,7 @@ import { storedNodes } from "../state/nodeChoices";
 import type { Page } from "../state/pagedList";
 import { type KeyValue, storedOpened } from "../stories/opened";
 import type { VoiceApi } from "../voice/api";
+import { memoryCollaborations } from "./memoryCollaborations";
 import {
   memoryOrganisations,
   memoryProjects,
@@ -115,7 +118,7 @@ const NO_VOICE: VoiceApi = {
 };
 
 type Method = Exclude<
-  keyof AccountApi | keyof MoneyApi | PagesMethod,
+  keyof AccountApi | keyof MoneyApi | keyof CollaborationsApi | PagesMethod,
   | "account"
   | "hub"
   | "money"
@@ -125,6 +128,7 @@ type Method = Exclude<
   | "organisations"
   | "projects"
   | "voice"
+  | "collaborations"
   | "photos"
   | "recordings"
   | "preparePost"
@@ -258,6 +262,10 @@ export type World = {
   organisations: Map<string, StoredOrganisation>;
   /** Every project, in the same way. */
   projects: Map<string, StoredProject>;
+  /** The requests to work together of the own account, newest first. */
+  collaborations: Record<RequestList, CollaborationRequest[]>;
+  /** The terms of its accepted requests, by the id of the request. */
+  terms: Map<string, TermsRead>;
 };
 
 export function profileOf(
@@ -397,6 +405,8 @@ export function memoryApi(
     replacements: world.replacements ?? { kept: [], endedAt: null },
     organisations: world.organisations ?? new Map(),
     projects: world.projects ?? new Map(),
+    collaborations: world.collaborations ?? { received: [], sent: [] },
+    terms: world.terms ?? new Map(),
   };
   /** The id of every comment the hub received, retries included, in order. */
   const sentComments: string[] = [];
@@ -532,6 +542,11 @@ export function memoryApi(
     organisations: memoryOrganisations(state.organisations, { own: OWN, requests, queued, page }),
     voice: NO_VOICE,
     projects: memoryProjects(state.projects, { own: OWN, requests, queued, page }),
+    collaborations: memoryCollaborations(state.collaborations, state.terms, {
+      requests,
+      queued,
+      page,
+    }),
     money: {
       readReceiving: async () =>
         (await queued<Receiving>("readReceiving")) ?? {

@@ -155,7 +155,8 @@ function namesIn(path: string, text: string): Found[] {
 // by accident: SVG's `viewBox`, React Native's `Animated.View`, and the
 // client core's viewer state, which is the device that verifies posts, not
 // a count of who saw them. `viewer` is the option that passes that state to
-// `readPostComments`.
+// `readPostComments`. `sharesFigures`, `shares_figures` to the hub, says yes or no: whether the terms of a
+// collaboration have a side share its figures. It holds no figure.
 const PLATFORM_NAMES = new Set([
   "viewBox",
   "View",
@@ -164,6 +165,8 @@ const PLATFORM_NAMES = new Set([
   "deleteViewerState",
   "loadViewerState",
   "saveViewerState",
+  "sharesFigures",
+  "shares_figures",
 ]);
 
 // Names that hold content only the owner may see, whatever they are called.

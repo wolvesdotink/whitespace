@@ -45,6 +45,7 @@ import type {
   SignedComment,
   SignedStory,
   SignInResult,
+  TermsRead,
   ViewerState,
   WhitespaceCrypto,
 } from "@whitespace/crypto";
@@ -55,6 +56,7 @@ import {
   recordingRead,
 } from "@whitespace/crypto/feed";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
+import { type CollaborationsApi, collaborationsApi } from "../collaborations/api";
 import { problemOfMediaStory } from "../compose/refusals";
 import { type Device, type DeviceList, deviceOf, type Replacements } from "../devices/devices";
 import { answerOf, type ReplacementApi } from "../devices/replacement";
@@ -553,6 +555,7 @@ export interface AccountApi {
   /** Posting as one of them. */
   readonly voice: VoiceApi;
   readonly projects: ProjectsApi;
+  readonly collaborations: CollaborationsApi;
   readonly money: MoneyApi;
   /** The account id, 32 lowercase hex digits. */
   readonly account: string;
@@ -2459,6 +2462,27 @@ export class SessionController {
       organisations,
       voice: voiceApi(organisationKeys, organisations),
       projects: projectsApi(hub),
+      collaborations: collaborationsApi(hub, {
+        readTerms: (request) =>
+          this.#readTerms(env, crypto, hub, { account, request }, live, stored),
+        signTerms: async (request, side, version) => {
+          const session = this.#session;
+          if (!live() || session === undefined || session.accountText !== account) {
+            return { ok: false, problem: { kind: "unexpected" } };
+          }
+          try {
+            const signedAt = this.#clock(env)();
+            const signed = { client: hub, session, request, side, version, signedAt };
+            const answer = await env.core.signTermsOf(signed);
+            return answer.ok
+              ? { ok: true, value: null }
+              : { ok: false, problem: problemOf(answer.error, "collaboration") };
+          } catch {
+            // Terms that nobody may sign, which the hub does not store.
+            return { ok: false, problem: { kind: "unexpected" } };
+          }
+        },
+      }),
       money: moneyApi(hub, whileLive(env.payment.of(account)), {
         versionOf: (text) => crypto.legalTextVersion(text),
         saveFile: env.saveFile,
@@ -3463,6 +3487,30 @@ export class SessionController {
       },
     };
     return api;
+  }
+
+  /** Reads the terms of a request with the viewer state of other accounts, as comments are read. */
+  async #readTerms(
+    env: Available,
+    crypto: WhitespaceCrypto,
+    hub: ApiClient,
+    { account, request }: { account: string; request: string },
+    live: () => boolean,
+    stored: () => Promise<boolean>,
+  ): Promise<Outcome<TermsRead>> {
+    const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
+    if (!live()) return unexpected;
+    try {
+      const viewer =
+        this.#othersPins ?? (await this.#newOthersPins(env, crypto, account, live, stored));
+      if (viewer === null) return unexpected;
+      const answer = await env.core.readTermsOf({ client: hub, crypto, viewer, account, request });
+      if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "collaboration") };
+      if (!live() || this.#othersPins !== viewer) return unexpected;
+      return { ok: true, value: answer.read };
+    } catch {
+      return unexpected;
+    }
   }
 
   /**

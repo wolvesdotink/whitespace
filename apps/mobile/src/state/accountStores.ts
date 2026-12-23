@@ -3,6 +3,7 @@
 // a reload starts from nothing.
 
 import { useEffect, useSyncExternalStore } from "react";
+import { type RequestEntry, requestsOf } from "../collaborations/requests";
 import { type Device, type DeviceList, devicesList } from "../devices/devices";
 import { ReplacementStore } from "../devices/replacement";
 import { ConversationStore } from "../messages/store";
@@ -82,6 +83,9 @@ export type AccountStores = {
   readonly organisations: PagedList<OrganisationEntry>;
   /** The same for projects, and whether each is archived. */
   readonly projects: PagedList<ProjectEntry>;
+  /** The requests to work together that the account received, and those it sent. An answer edits them. */
+  readonly requestsReceived: PagedList<RequestEntry>;
+  readonly requestsSent: PagedList<RequestEntry>;
   /** Whether the hub holds a notification newer than the highest this device showed. */
   readonly newNotifications: NewNotifications;
   /** The devices that signed in to the account. */
@@ -207,6 +211,8 @@ export function storesFor(api: AccountApi): AccountStores {
     ),
     organisations: new PagedList((cursor) => api.organisations.list(cursor)),
     projects: new PagedList((cursor) => api.projects.list(cursor)),
+    requestsReceived: requestsOf(api, "received"),
+    requestsSent: requestsOf(api, "sent"),
     newNotifications,
     devices,
     replacement: new ReplacementStore(api, () => void devices.refresh()),
@@ -220,7 +226,8 @@ export function storesFor(api: AccountApi): AccountStores {
     // The hub takes this device's requests, so no refusal of a block still holds.
     const { statements, reports, notifications, organisations, projects } = made;
     const lists = [feed, ownPosts, statements, reports, notifications, organisations, projects];
-    for (const held of [...lists, draft]) held.afterBlock();
+    const requests = [made.requestsReceived, made.requestsSent];
+    for (const held of [...lists, ...requests, draft]) held.afterBlock();
   });
   stores.set(api, made);
   return made;
