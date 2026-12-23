@@ -1,6 +1,6 @@
 import { PillButton, Text, useTheme, webElement } from "@whitespace/ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { Platform, ScrollView, useWindowDimensions, View } from "react-native";
+import { Keyboard, Platform, ScrollView, useWindowDimensions, View } from "react-native";
 import { type FocusTarget, focus, refocus } from "../components/focus";
 
 export type ConfirmProps = {
@@ -30,8 +30,9 @@ type Handle = FocusTarget;
  * action bar, in place of the button that asked, so the answer stays in
  * thumb reach. No dialog. Focus moves to the question when it appears, so
  * neither the keyboard nor a screen reader is left on a button that is gone,
- * and back to it while the action runs (`busy`). A question higher than a
- * third of the window scrolls, so the buttons stay on the screen.
+ * and back to it while the action runs (`busy`). A phone's keyboard goes
+ * away. A question higher than a third of the window scrolls, so the buttons
+ * stay on the screen while the actions are a bar.
  */
 export function Confirm({
   question,
@@ -49,6 +50,7 @@ export function Confirm({
   const asked = useRef<Handle>(null);
   const box = useRef<Handle>(null);
   useEffect(() => {
+    if (Platform.OS !== "web") Keyboard.dismiss();
     focus(asked.current);
   }, []);
   // While the action runs, both buttons are disabled and leave the focus

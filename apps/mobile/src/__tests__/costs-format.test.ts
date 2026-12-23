@@ -29,6 +29,10 @@ const eur = (minor: bigint) => ({ minor, currency: "EUR", digits: 2 });
 const plain = (text: string) => text.replace(/[\u00a0\u202f]/g, " ").replace(/\u2212/g, "-");
 
 describe("an amount", () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it("is written in the reader's language", () => {
     expect(plain(formatMoney("en", eur(538240n)))).toBe("€5,382.40");
     expect(plain(formatMoney("de", eur(538240n)))).toBe("5.382,40 €");
@@ -41,6 +45,24 @@ describe("an amount", () => {
     expect(plain(formatMoney("de", eur(minor)))).toBe("90.071.992.547.409,93 €");
     const huge = 123_456_789_012_345_678_901_234_567n;
     expect(plain(formatMoney("en", eur(huge)))).toBe("€1,234,567,890,123,456,789,012,345.67");
+  });
+
+  it("needs no platform that formats a bigint, which Hermes on the phones refuses", () => {
+    const Platform = Intl.NumberFormat;
+    jest.spyOn(Intl, "NumberFormat").mockImplementation((locale, options) => {
+      const format = new Platform(locale, options);
+      for (const name of ["format", "formatToParts"] as const) {
+        const own = format[name].bind(format);
+        const value = (amount: unknown) => {
+          if (typeof amount === "bigint") throw new TypeError("Cannot convert BigInt to number");
+          return own(Number(amount));
+        };
+        Object.defineProperty(format, name, { value });
+      }
+      return format;
+    });
+    const shown = [plain(formatMoney("en", eur(-538240n))), plain(formatMoney("de", eur(7n)))];
+    expect(shown).toEqual(["-€5,382.40", "0,07 €"]);
   });
 
   it("shows a fall with its sign, also below one unit", () => {

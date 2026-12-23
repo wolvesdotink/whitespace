@@ -29,8 +29,10 @@ export function BottomBar({ children, testID }: { children: ReactNode; testID?: 
         <View
           style={{
             paddingHorizontal: side,
-            paddingTop: theme.space.sm,
-            paddingBottom: insets.bottom + theme.space.lg,
+            ...(!away && {
+              paddingTop: theme.space.sm,
+              paddingBottom: insets.bottom + theme.space.lg,
+            }),
           }}
         >
           <View

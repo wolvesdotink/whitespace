@@ -275,10 +275,11 @@ describe("on a device with an account", () => {
     if (edges === undefined) throw new Error("nothing reads the edges");
     await fireEvent(edges, "insetsChange", { nativeEvent: PHONE });
     const top = () => {
-      const [list] = screen
+      const tops = screen
         .getByTestId("export-data")
-        .queryAll((view) => "contentContainerStyle" in view.props);
-      return StyleSheet.flatten(list?.props["contentContainerStyle"]).paddingTop;
+        .queryAll((view) => "contentContainerStyle" in view.props)
+        .map((list) => StyleSheet.flatten(list.props["contentContainerStyle"]).paddingTop);
+      return tops.find((space) => space !== undefined);
     };
     const below = top();
     await press("button", en["push.later"]);

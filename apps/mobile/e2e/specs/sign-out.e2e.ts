@@ -4,6 +4,7 @@ import {
   expectWelcome,
   hubSignOut,
   openAccount,
+  openApp,
   openProfile,
   signedInAccount,
   signOutConfirm,
@@ -48,4 +49,38 @@ test("signing out on the account screen leaves nothing of the account in the bro
   expect(again.status(), "a sign-out of a key revoked before").toBe(200);
   const receipt: unknown = await again.json();
   expect(receipt).toEqual(signedOut.receipt);
+});
+
+test("a window too low for a screen and its actions scrolls both as one page, and keeps a question in sight", async ({
+  page,
+  shoot,
+}) => {
+  const { width, height } = page.viewportSize() ?? { width: 390, height: 844 };
+  const low = { width, height: 300 };
+  await page.setViewportSize(low);
+  await openApp(page);
+  await expect(page.getByRole("heading", { name: text("welcome.title") })).toBeInViewport({
+    ratio: 1,
+  });
+  await shoot(page, "welcome in a low window");
+  const privacy = page.getByRole("link", { name: text("legal.privacy"), exact: true });
+  const create = page.getByRole("button", { name: text("welcome.create") });
+  await page.mouse.move(width / 2, low.height / 2);
+  for (const part of [privacy, create]) {
+    await expect(part).not.toBeInViewport();
+    await expect(async () => {
+      await page.mouse.wheel(0, 100);
+      await expect(part).toBeInViewport({ ratio: 1, timeout: 250 });
+    }).toPass();
+  }
+  await shoot(page, "end of welcome in a low window");
+
+  await page.setViewportSize({ width, height });
+  await signedInAccount(page);
+  await openProfile(page);
+  await openAccount(page);
+  await page.setViewportSize(low);
+  await page.getByRole("button", { name: text("account.signOut") }).click();
+  await expect(signOutConfirm(page)).toBeInViewport({ ratio: 1 });
+  await shoot(page, "question in a low window");
 });
