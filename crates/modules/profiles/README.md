@@ -56,7 +56,7 @@ The moderation module withholds the handle, the display name, the bio or the goa
 - **The bio.** Every public read shows none.
 - **The goal.** Nobody but its owner sees the goal, whose amount and bar belong to the [payments module](../payments/README.md).
 
-The public answers do not say that something was removed. The owner still reads the values at `GET /profiles/me`, where `removed_fields` names each with its case, and can save another at once. A removed goal is named there too, but its words are read and replaced through the payments module. A `PUT` that names a removed value again answers 409 with the pointer of the field, `handle_removed` for a handle and `value_removed` for the other two, also after the owner replaced the value or deleted the profile. A member the `PUT` leaves out keeps its value, removed or not, so a removed bio does not stop its owner from saving a name.
+The public answers do not say that something was removed. The owner still reads the values at `GET /profiles/me`, where `removed_fields` names each with its case, and can save another at once. A removed goal is named there too, but its words are read and replaced at `/payments/goal`. A `PUT` that names a removed value again answers 409 with the pointer of the field, `handle_removed` for a handle and `value_removed` for the other two, also after the owner replaced the value or deleted the profile. A member the `PUT` leaves out keeps its value, removed or not, so a removed bio does not stop its owner from saving a name.
 
 When a moderator reverses the removal, each value shows again if the profile still has it and no other case removed it too. A removed handle the profile no longer has becomes a hold of its owner for 30 days.
 

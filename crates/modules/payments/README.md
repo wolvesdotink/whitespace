@@ -1,8 +1,8 @@
 # ws-payments
 
-The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the reconciliation of step 13, the lists and terms of step 14, the payouts to recipients of step 16a, the export and deletion of step 15, the monthly support of step 19, the split and the fund of step 21, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
+The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the reconciliation of step 13, the lists and terms of step 14, the payouts to recipients of step 16a, the export and deletion of step 15, the monthly support of step 19, the goals of step 20, the split and the fund of step 21, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
 
-No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the members of projects, which is `MemberRecords` of the projects module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app, `support_page` is `/from-provider/support`), the two caps on support, `payout_from`, from which sum on a recipient is paid out within the month (2500 cents, by the owner's answer to question 14), and the reserve that stays of the platform's share. It also puts in `SupportTerms`, the operator's texts for supporters, which `ws-api` does when the folder of the legal texts holds them. Without them `POST /payments/support` and `GET /payments/recipients/{account}` answer `payments_off`. The worker needs the same texts: without them it asks for no month of a monthly support and logs an error, so each one ends as `not_renewed` at its next charge.
+No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the members of projects, which is `MemberRecords` of the projects module, the words of goals, which are `ProfileRecords` of the profiles module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app, `support_page` is `/from-provider/support`), the two caps on support, `payout_from`, from which sum on a recipient is paid out within the month (2500 cents, by the owner's answer to question 14), and the reserve that stays of the platform's share. It also puts in `SupportTerms`, the operator's texts for supporters, which `ws-api` does when the folder of the legal texts holds them. Without them `POST /payments/support` and `GET /payments/recipients/{account}` answer `payments_off`. The worker needs the same texts: without them it asks for no month of a monthly support and logs an error, so each one ends as `not_renewed` at its next charge.
 
 | Route | Does | Answers |
 |---|---|---|
@@ -19,6 +19,9 @@ No live provider exists yet, so no hub takes payments. A hub that has one puts a
 | `DELETE /payments/monthly/{id}` | Stops one | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `GET /payments/monthly/{id}/terms` | The text its giver agreed to, as the hub served it then | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `PUT /payments/monthly/{id}/terms` | Agrees to the current terms for the months to come | 200, 400, 401, 404, 409, 410, 413, 429, 503 |
+| `PUT /payments/goal` | Sets, changes or ends the caller's goal, and says what others see | 200, 400, 401, 409, 410, 413, 422, 429, 503 |
+| `GET /payments/goal` | The caller's goal and total, to the cent, and what others read of them | 200, 400, 401, 409, 410, 413, 429, 503 |
+| `GET /payments/goals/{account}` | The goal, its bar and the total raised of an account, for everybody | 200, 400, 401, 404, 429, 503 |
 | `GET /payments/projects/{id}/split` | The split of a project's money, for its members | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `PUT /payments/projects/{id}/split` | Declares it, for the owner | 200, 400, 401, 403, 404, 409, 410, 413, 429, 503 |
 | `POST /payments/projects/{id}/split/acceptance` | Accepts the caller's share | 200, 400, 401, 404, 409, 410, 413, 429, 503 |
@@ -62,7 +65,7 @@ The app's screen (`/receive-money`) takes its text from the app's translations. 
 
 ## Supporting a person
 
-`POST /payments/support` is signed and never cached. It takes an `id` the client made, the `recipient`, the `amount` in euro cents, the `visibility`, `adult`, the version of the `words` and the version of the `terms`. It answers the `url` of the provider's page and until when it is open, 35 minutes.
+`POST /payments/support` is signed and never cached. It takes an `id` the client made, the `recipient`, the `amount` in euro cents, the `visibility`, `adult`, the version of the `words`, the version of the `terms` and, to give towards a goal, the id of the recipient's open `goal`. It answers the `url` of the provider's page and until when it is open, 35 minutes.
 
 **The statement** is `adult`, of which the hub takes only `true`. The hub keeps the version with the payment, and `opened_at` is its time. It says, in version 1:
 
@@ -90,7 +93,7 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 
 **The caps** hold for 24 hours after the end of a session. They count what was paid, also when it went back later, and each session until the provider says that it ended unpaid. The binary that builds the `PaymentService` sets both. The one for a recipient has to be well above the one for a giver, or one person could keep others from giving with sessions they do not pay.
 
-**What became of a payment** only its giver reads, one at a time or in the list of what they gave: the recipient, `null` once that account is deleted, the visibility, the amount, the commission, `terms`, `monthly`, which is the id of the monthly support it is a month of, `opened_at`, `expires_at`, `paid_at`, the state and `gone_back`. A receipt needs nothing else. Everybody else, the recipient included, gets the 404 of an unknown id.
+**What became of a payment** only its giver reads, one at a time or in the list of what they gave: the recipient, `null` once that account is deleted, the visibility, the amount, the commission, `terms`, `monthly`, which is the id of the monthly support it is a month of, `goal`, which is `open`, `ended` or `null`, `opened_at`, `expires_at`, `paid_at`, the state and `gone_back`. A receipt needs nothing else. Everybody else, the recipient included, gets the 404 of an unknown id.
 
 | State | Meaning |
 |---|---|
@@ -139,6 +142,22 @@ A block made in the last five minutes before a charge comes too late for that mo
 **What the giver is told.** `payments.monthly_support_changed`, which the notifications module hears, tells them once of each month that failed, of the end unless they stopped it themselves, of changed terms, and of another commission. It names the support and no reason: `GET /payments/monthly` does. The amount stays the same, so another commission needs no agreement. A month carries the rate of the day of its charge, so a rate that changes in the last five minutes is told after it.
 
 **Who learns what.** The giver sees the amount, the commission, the next charge and a month that failed. The recipient sees each month as a payment of its own, in their export as `support_received`, without a mark that it repeats. They do not learn that a charge failed or that a support ended.
+
+## Goals and the total raised
+
+`PUT /payments/goal` takes the whole wish: `goal`, which is `null` or an `id` the client made, an `amount` from 100 euros up, `words` and `public`, and `total_public`. So one request sets, changes and ends a goal, and a repeat changes nothing. The amount never changes and an ended goal does not open again: a person ends it and sets another. Words left out stay. Who cannot receive money now sets no new goal, but can change and end the open one.
+
+**The words** belong to the profiles module, as a field of the profile that only this route writes. So a report of the profile covers them, a moderator removes them like a bio, and they go with the profile. A goal without words that others may read is not shown at all.
+
+**What counts.** A payment counts from its transfer to the recipient, seven days after its charge, with the amount the supporter paid, before the fee and the commission. What a refund or a dispute took goes off again, and comes back with a win. So the bar can fall. Money that never reached the recipient never counts, and neither does a share of a project's money. Every payment goes to the recipient, whether or not the goal is reached.
+
+**What others read** is the state at the last midnight in UTC: the bar in steps of 10 percent, where 100 also stands for more, and that the total is at least 10, 20, 50, 100 euros and so on. Nothing says how many people gave. The owner reads the exact sums at once. The total is `null` for others until the owner has said once whether it is public, so nobody finds theirs shown before they read of it.
+
+**What a stranger can still learn.** With one supporter, a step says that roughly this much came in about a week before. It does not say from whom. Who gives several small sums themselves can move the bar and the total from step to step, and so work out a lone gift to the cent.
+
+**When nothing stands there.** `GET /payments/goals/{account}` answers `nothing_shown` alike for an account that hides both, does not exist, is closed or deleted, or cannot receive money now, also because staff hold back its transfers. All of it shows again once the account can receive again. An account that shows its content only to people who are signed in asks for the reading pass here too.
+
+**Monthly support towards a goal** goes on when the goal is reached and still counts for it. After the goal ended it goes on as support without one, and does not count for the next. Its giver reads `goal`: `ended`.
 
 ## The split of a project's money
 
@@ -338,7 +357,7 @@ The hub stores who gives to a person, but nothing opens a payment to the platfor
 
 `payments.payees` maps an account to a random id and to its connected account, if it has one. It has a row for everybody who gave, set up to receive or has a share of a project's money. No other row names an account: `payments.support` names a giver by that id.
 
-**The export** has the section `payments` with one record of kind `recipient` for a person who made the statement: `stated_at`, `words`, `country`, `connected_account` and `state`. It leaves out the random id and the hub's bookkeeping of its calls. Then come the support payments, amounts in cents:
+**The export** has the section `payments` with one record of kind `recipient` for a person who made the statement: `stated_at`, `words`, `country`, `connected_account`, `state`, `total_public` and `goals`, each with its `id`, `amount`, `set_at` and `ended_at`. The words of the open goal are in the profile's record, and those of an ended one are not kept. It leaves out the random id and the hub's bookkeeping of its calls. Then come the support payments, amounts in cents:
 
 - `support_given`, for each payment the person asked for: `payment`, as `GET /payments/support` answers it, `currency` and `words`.
 - `support_monthly`, for each support they give each month: what `GET /payments/monthly` answers.
@@ -346,7 +365,7 @@ The hub stores who gives to a person, but nothing opens a payment to the platfor
 
 A record of kind `payout` for each payout comes before them, as `GET /payments/payouts` answers it.
 
-**A deletion** takes the account off its row and keeps the rest: the random id, the connected account, its state, the statement and the country. What stays names nobody at the hub; the provider knows who the connected account belongs to. The hub closes nothing there. A transfer that was due before the deletion is still sent, also when a dispute held it back or it has to be made a second time. One that was not due is refunded, on the day it would have been sent. `sent` and `failed` ones run their course.
+**A deletion** takes the account off its row and keeps the rest: the random id, the connected account, its state, the statement and the country. It ends the open goal, whose words go with the profile. What stays names nobody at the hub; the provider knows who the connected account belongs to. The hub closes nothing there. A transfer that was due before the deletion is still sent, also when a dispute held it back or it has to be made a second time. One that was not due is refunded, on the day it would have been sent. `sent` and `failed` ones run their course.
 
 The row stays because two answers are open, neither of which it could give once it was gone:
 
@@ -412,6 +431,11 @@ A reversal needs no step here: the next request finds the account open. A sessio
 | Which split a charge takes | By the provider's time of the charge | By the time the hub enters it. The hub's clock and the provider's can differ by seconds, which decides only about a change in those seconds |
 | A split that is declared again | Keeps the agreement of each member whose part of the whole is the same | Asking everybody again, which gives the fund their money until they answer. Keeping each share by its number, whose part another member's share makes smaller |
 | The clearing account | Named by the payment | Named by the charge, which is the same thing under a name that is no UUID |
+| When a payment counts for a goal | Once it is transferred | At the charge: the bar would fall with each refund in the first week, and would show the moment somebody gave |
+| How closely others read the bar and the total | Steps, as of the last midnight | The exact sums, live, which show each single gift. Nothing until ten people gave, as in `LedgerTotals`: a small goal would look empty for months |
+| The smallest goal | 100 euros, so a step is at least 10 | Any amount: a step of a small goal says closely what one person gave |
+| Where the words of a goal live | A field of the profile, with its reports, removals, complaints and deletion | A kind of content of its own, which needs each of those a second time |
+| A monthly support whose goal ended | Goes on without a goal, and its giver reads so | Ending it: the giver chose to support the person, and would have to begin again |
 | Who acts on payments | Staff with `enter_costs`, which only the role finance holds beside the owner | A permission of its own, which no role would hold without the other |
 | Money staff hold back | A mark on the payee, read under the payment's lock before each attempt | Setting their intents to `held`, which the rules would schedule again, and which misses the next payment |
 | A reversal without a refund | Not offered: the payee is owed the money, so the ledger would send it again | An action that takes a transfer back and leaves the debt |

@@ -14,10 +14,11 @@ use uuid::Uuid;
 use ws_core::payment_double::InMemoryProvider;
 use ws_core::{
     AccountStatus, AppState, BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId,
-    ConnectedAccountId, CreateCheckout, Currency, FixedRate, LookupFuture, Module, ModuleRegistry,
-    Money, PaymentProvider, Permission, Problem, ProjectMember, ProjectMembers, StaffAction,
-    StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier,
-    StaffVerifyFuture, Transfer, UnverifiedRequest, hex,
+    ConnectedAccountId, CreateCheckout, Currency, FixedRate, GoalWordRecords, GoalWords,
+    GoalWordsRefused, LookupFuture, Module, ModuleRegistry, Money, PaymentProvider, Permission,
+    Problem, ProjectMember, ProjectMembers, StaffAction, StaffCaller, StaffId, StaffLog,
+    StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture, Transfer,
+    UnverifiedRequest, hex,
 };
 use ws_payments::{
     PaymentService, Payments, Recipient, Seen, apply, open_payment, refund_step, transfer_step,
@@ -49,6 +50,65 @@ impl ProjectMembers for Team {
     ) -> LookupFuture<'a, Vec<ProjectMember>> {
         let members = self.0.lock().unwrap().get(project).cloned();
         Box::pin(async { Ok(members.unwrap_or_default()) })
+    }
+}
+
+/// The service of a hub that takes 10 percent, with caps that nobody reaches.
+pub fn service(provider: Arc<InMemoryProvider>) -> PaymentService {
+    PaymentService {
+        provider,
+        rates: Arc::new(FixedRate::new(BasisPoints::new(1000).unwrap())),
+        projects: Arc::new(Team::default()),
+        goal_words: Arc::new(Words::default()),
+        onboarding_page: String::new(),
+        support_page: String::new(),
+        giver_cap: 1_000_000,
+        recipient_cap: 1_000_000,
+        platform_reserve: 0,
+        payout_from: 2500,
+    }
+}
+
+/// The words of people's goals, of which a moderator removed "Removed.". The
+/// real ones are tested in `bins/ws-api/tests/profile_reports.rs`.
+#[derive(Default)]
+pub struct Words(Mutex<BTreeMap<AccountId, GoalWords>>);
+
+impl GoalWordRecords for Words {
+    fn read<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<GoalWords>> {
+        let words = self.0.lock().unwrap().get(account).cloned();
+        Box::pin(async { Ok(words) })
+    }
+
+    fn save<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        account: &'a AccountId,
+        goal: Option<(Option<&'a str>, bool)>,
+    ) -> LookupFuture<'a, Result<(), GoalWordsRefused>> {
+        if matches!(goal, Some((Some("Removed."), _))) {
+            return Box::pin(async { Ok(Err(GoalWordsRefused::Removed)) });
+        }
+        let mut all = self.0.lock().unwrap();
+        let before = all.remove(account).map(|goal| goal.words);
+        if let Some((words, public)) = goal {
+            let Some(words) = words.map(str::to_owned).or(before) else {
+                return Box::pin(async { Ok(Err(GoalWordsRefused::Invalid("none"))) });
+            };
+            let (removed, shown) = (false, public);
+            let goal = GoalWords {
+                words,
+                public,
+                removed,
+                shown,
+            };
+            all.insert(*account, goal);
+        }
+        Box::pin(async { Ok(Ok(())) })
     }
 }
 
@@ -93,15 +153,8 @@ impl Site {
         provider.set_account_status(&connected, enabled).unwrap();
         let team = Arc::new(Team::default());
         let service = PaymentService {
-            provider: provider.clone(),
-            rates: Arc::new(FixedRate::new(BasisPoints::new(1000).unwrap())),
             projects: team.clone(),
-            onboarding_page: String::new(),
-            support_page: String::new(),
-            giver_cap: 0,
-            recipient_cap: 0,
-            platform_reserve: 0,
-            payout_from: 2500,
+            ..service(provider.clone())
         };
         Self {
             pool,

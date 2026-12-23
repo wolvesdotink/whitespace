@@ -243,7 +243,7 @@ pub struct OwnProfileView {
     /// `handle`, `display_name`, `bio`, `goal`. Only this account reads such
     /// a value, and with a removed handle the whole profile. Another value
     /// saved in its place is shown at once. The words of a goal are no member
-    /// here: the payments module answers and replaces them.
+    /// here: `/payments/goal` answers and replaces them.
     pub removed_fields: Vec<RemovedFieldView>,
 }
 

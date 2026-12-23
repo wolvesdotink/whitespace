@@ -38,7 +38,7 @@ use crate::store::{Error, Seen, clock, enter, seconds};
 use crate::support::hide_deleted;
 use crate::terms::giving;
 use crate::transfers::{DAY, LEASE, ask};
-use crate::words::{EndReason, MonthlyState, Visibility};
+use crate::words::{EndReason, GoalState, MonthlyState, Visibility};
 use crate::{PaymentService, SupportTerms};
 
 /// How many seconds before the next charge the hub first asks for it. A
@@ -80,6 +80,9 @@ pub(crate) struct MonthlyView {
     /// The amount in euro cents. It never changes.
     amount: i64,
     visibility: Visibility,
+    /// The goal its months are counted for while that is open. `null` if
+    /// there was none.
+    goal: Option<GoalState>,
     state: MonthlyState,
     /// When the giver asked for it, in Unix seconds.
     opened_at: i64,
@@ -312,6 +315,8 @@ pub(crate) async fn list(
         "SELECT to_jsonb(m) || jsonb_build_object( \
              'id', replace(m.id::text, '-', ''), 'recipient', encode(r.account, 'hex'), \
              'amount', p.amount, 'visibility', s.visibility, 'opened_at', p.opened_at, \
+             'goal', (SELECT CASE WHEN ended_at IS NULL THEN 'open' ELSE 'ended' END \
+                 FROM payments.goals WHERE id = s.goal), \
              'state', CASE WHEN m.ended_at IS NOT NULL AND m.next_try IS NULL THEN 'ended' \
                  WHEN m.ended_at IS NOT NULL THEN 'ending' \
                  WHEN m.failed_at IS NOT NULL THEN 'charge_failed' ELSE 'active' END, \
@@ -665,8 +670,9 @@ async fn enter_month(
              SELECT $2, payee, amount, currency, $3 FROM payments.payments WHERE id = $1 \
              ON CONFLICT (id) DO NOTHING) \
          INSERT INTO payments.support \
-             (payment, giver, visibility, words, expires_at, terms, monthly) \
-         SELECT $2, giver, visibility, words, $3, m.terms, $1 \
+             (payment, giver, visibility, words, expires_at, terms, monthly, goal) \
+         SELECT $2, giver, visibility, words, $3, m.terms, $1, \
+             (SELECT g.id FROM payments.goals g WHERE g.id = support.goal AND g.ended_at IS NULL) \
          FROM payments.support JOIN payments.monthly m ON m.id = payment WHERE payment = $1 \
          ON CONFLICT (payment) DO NOTHING",
     )

@@ -37,6 +37,7 @@ mod book;
 mod cases;
 mod closing;
 mod error;
+mod goals;
 mod lists;
 mod monthly;
 mod onboarding;
@@ -58,8 +59,8 @@ use std::sync::Arc;
 
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AppState, CommissionRate, Migration, Module, PaymentProvider, ProjectMembers,
-    ProviderError, Subscription, Task,
+    AccountExport, AppState, CommissionRate, GoalWordRecords, Migration, Module, PaymentProvider,
+    ProjectMembers, ProviderError, Subscription, Task,
 };
 
 pub use book::INTENT_METADATA;
@@ -92,6 +93,9 @@ pub struct PaymentService {
     /// Who belongs to a project and who owns it: the projects module's
     /// `MemberRecords`.
     pub projects: Arc<dyn ProjectMembers>,
+    /// What people say their goals are for: the profiles module's
+    /// `ProfileRecords`.
+    pub goal_words: Arc<dyn GoalWordRecords>,
     /// Where the provider sends the browser back from setting up to receive
     /// money, the same for everybody.
     pub onboarding_page: String,
@@ -153,6 +157,7 @@ impl Module for Payments {
                 "payouts",
                 include_str!("../migrations/0013_payouts.sql"),
             ),
+            Migration::new(14, "goals", include_str!("../migrations/0014_goals.sql")),
         ]
     }
 

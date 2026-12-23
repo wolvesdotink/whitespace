@@ -114,6 +114,15 @@ pub(crate) enum Visibility {
     Public,
 }
 
+/// Whether the goal a payment was given towards is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum GoalState {
+    Open,
+    /// The recipient ended it. A monthly support goes on without a goal.
+    Ended,
+}
+
 /// Whether a monthly support goes on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
