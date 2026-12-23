@@ -144,6 +144,7 @@ pub mod legal;
 mod media_key;
 pub mod metering;
 pub mod middleware;
+pub mod operator;
 pub mod rate_limit;
 
 use std::future::Future;
@@ -431,6 +432,7 @@ pub fn state(
             MediaRecords,
         ))
         .with_published_profiles(ws_profiles::ProfileRecords::new())
+        .with_published_organisations(ws_organisations::OrganisationRecords)
         .with_media_delisting(Delister(ws_stories::ChainedManifestUsers::new(
             ws_posts::PostsManifests,
             IdentityDirectory::new(),
@@ -1062,7 +1064,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         state = with_hosted_media(state, hosted.media.clone());
     }
     state = with_nodes(state, &config.root_key);
-    state = config.push.install(state);
+    state = config.push.install(state).with_extension(config.sign_up);
     match config.legal_texts {
         Some(texts) => state = texts.publish(state),
         None => warn!(

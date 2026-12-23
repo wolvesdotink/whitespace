@@ -5,11 +5,9 @@ use ws_core::{
     HeldManifest, HeldStory, KeyDirectory, LookupFuture, ManifestRecords, PublishedStories,
     StoryStanding,
 };
-use ws_protocol::{AccountId, ContentId, UnixTime};
+use ws_protocol::{AccountId, ContentId};
 
-use crate::store::{
-    account_from_db, content_id_from_db, ended_by, key_id_from_db, media_key_of, time_from_db,
-};
+use crate::store::{account_from_db, content_id_from_db, ended_by, key_id_from_db, media_key_of};
 
 /// The module's [`PublishedStories`], by the hub clock of a
 /// [`KeyDirectory`] and with the manifests of the media module.
@@ -40,6 +38,17 @@ impl StoryRecords {
 type HeldRow = (bool, bool, Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>);
 
 impl PublishedStories for StoryRecords {
+    fn sent_at<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        story_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<i64>> {
+        let sent =
+            sqlx::query_scalar("SELECT published_at FROM stories.stories WHERE story_id = $1");
+        let id = story_id.to_bytes();
+        Box::pin(async move { Ok(sent.bind(id.to_vec()).fetch_optional(conn).await?) })
+    }
+
     fn lock_live<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -102,20 +111,19 @@ impl PublishedStories for StoryRecords {
         conn: &'a mut PgConnection,
         story_id: &'a ContentId,
         case_id: [u8; 16],
-    ) -> LookupFuture<'a, Option<UnixTime>> {
+    ) -> LookupFuture<'a, bool> {
         Box::pin(async move {
             let ended = ended_by(self.directory.peek_hub_clock(conn).await?)?;
-            let published_at: Option<i64> = sqlx::query_scalar(
+            let withheld = sqlx::query(
                 "UPDATE stories.stories SET withheld_by = coalesce(withheld_by, $2)
-                 WHERE story_id = $1 AND NOT deleted AND published_at > $3
-                 RETURNING published_at",
+                 WHERE story_id = $1 AND NOT deleted AND published_at > $3",
             )
             .bind(&story_id.to_bytes()[..])
             .bind(&case_id[..])
             .bind(ended)
-            .fetch_optional(&mut *conn)
+            .execute(&mut *conn)
             .await?;
-            Ok(published_at.map(time_from_db).transpose()?)
+            Ok(withheld.rows_affected() > 0)
         })
     }
 

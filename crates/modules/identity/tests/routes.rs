@@ -3,12 +3,15 @@
 
 mod common;
 
+use std::num::NonZeroU16;
+
 use axum::body::Body;
 use axum::http::{Request, StatusCode, Uri};
 use common::*;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_crypto::{SigningKey, VerifyingKey};
+use ws_identity::SignUp;
 use ws_protocol::identity::{DeviceCertificate, SignedDeviceCertificate, SignedDeviceRevocation};
 use ws_protocol::{AccountId, KeyId, StructureType, UnixTime};
 
@@ -1542,4 +1545,78 @@ async fn every_recorded_device_appears_in_recording_order(pool: PgPool) {
         .unwrap_or_default();
     let expected: Vec<String> = expected.iter().map(|k: &KeyId| hex(k.as_bytes())).collect();
     assert_eq!(listed, expected);
+}
+
+/// Reserves an account for `root` with the code `typed`.
+async fn reserve_with(hub: &Hub, root: &SigningKey, typed: &str) -> Reply {
+    let root_key = b64(root.verifying_key().as_bytes());
+    let body = json!({"root_key": root_key, "invitation": typed});
+    hub.post("/identity/reservations", body).await
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_new_account_needs_what_the_operator_set_and_a_new_device_never_does(pool: PgPool) {
+    let open = Hub::start(pool).await;
+    let account = open.create_account().await;
+    for (sign_up, says, code) in [
+        (SignUp::Everybody, "everybody", Value::Null),
+        (SignUp::Invited, "invited", json!("invitation_unknown")),
+        (SignUp::Nobody, "nobody", json!("sign_up_closed")),
+    ] {
+        let hub = open.open_to(sign_up);
+        let asked = Request::get("/identity/sign-up").body(Body::empty());
+        let view = hub.send(asked.unwrap_or_else(|err| panic!("{err}"))).await;
+        assert_eq!(view.body, json!({"sign_up": says}));
+        let reply = reserve_with(&hub, &root_key(), "0000-0000-0000").await;
+        assert_eq!(reply.body["code"], code, "{says}");
+        hub.add_device(&account, &device_key()).await;
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_account_spends_one_use_of_its_invitation_and_a_retry_none(pool: PgPool) {
+    let open = Hub::start(pool.clone()).await;
+    // Stores the test's time, which `invite` then counts from.
+    open.reserve(&root_key()).await;
+    let hub = open.open_to(SignUp::Invited);
+    let invite = async |uses| {
+        let uses = NonZeroU16::new(uses).unwrap_or(NonZeroU16::MIN);
+        let code = ws_identity::invite(&pool, uses, NonZeroU16::MIN).await;
+        code.unwrap_or_else(|err| panic!("{err}"))
+    };
+    let code = invite(2).await;
+    let mut people = Vec::new();
+    for _ in 0..3 {
+        let (root, device) = (root_key(), device_key());
+        let reply = reserve_with(&hub, &root, &code).await;
+        let id = account_of(reply.assert_status(StatusCode::CREATED));
+        people.push((id, certificate(&root, id, &device, T0), device));
+    }
+    let mut answers = Vec::new();
+    for (id, certificate, device) in &people {
+        // The answer is lost, and the same creation comes again.
+        for _ in 0..2 {
+            let reply = hub.complete(*id, certificate, device).await;
+            answers.push((reply.status.as_u16(), reply.body["code"].clone()));
+        }
+    }
+    let [created, again] = [201, 200].map(|status| (status, Value::Null));
+    let used_up = (403, json!("invitation_over"));
+    // That refusal closed the reservation.
+    let closed = (404, json!("unknown_account"));
+    let expected = [&created, &again, &created, &again, &used_up, &closed];
+    assert!(answers.iter().eq(expected), "{answers:?}");
+
+    let late = invite(5).await;
+    let in_time = reserve_with(&hub, &root_key(), &late).await;
+    in_time.assert_status(StatusCode::CREATED);
+    let end: i64 = sqlx::query_scalar("SELECT max(ends_at) FROM identity.invitations")
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    for (case, code, now) in [("used up", code, T0), ("late", late, end.unsigned_abs())] {
+        hub.clock.set(now);
+        let reply = reserve_with(&hub, &root_key(), &code).await;
+        assert_eq!(reply.body["code"], "invitation_over", "{case}");
+    }
 }

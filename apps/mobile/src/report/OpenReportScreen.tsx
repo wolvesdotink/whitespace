@@ -1,4 +1,5 @@
 import { IconButton, Panel, PillButton, Text, TextField } from "@whitespace/ui";
+import { useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -27,6 +28,7 @@ import { ReportScreen } from "./ReportScreen";
 export function OpenReportScreen() {
   const intl = useIntl();
   const leave = useLeave();
+  const { address } = useLocalSearchParams<{ address?: string }>();
   const [form, setForm] = useState<{ subject: Addressed; requestId: string } | null>(null);
   const [entry, setEntry] = useState<ReportEntry | null>(null);
   const heading = useRef<FocusTarget>(null);
@@ -55,6 +57,7 @@ export function OpenReportScreen() {
       </View>
       <Ask
         words="address"
+        {...(typeof address === "string" && { given: address })}
         ask={findContent}
         onFound={(subject) => setForm({ subject, requestId: newRequestId() })}
       />
@@ -74,15 +77,18 @@ export function OpenReportScreen() {
 /** One field whose text the hub is asked about, with the button that asks. */
 function Ask<T>({
   words,
+  given = "",
   ask,
   onFound,
 }: {
   words: "address" | "code";
+  /** What the field holds at first, from the link that led here. */
+  given?: string;
   ask: (text: string) => Promise<Outcome<T | null>>;
   onFound: (found: T) => void;
 }) {
   const intl = useIntl();
-  const [text, setText] = useState("");
+  const [text, setText] = useState(given);
   const [state, setState] = useState<"open" | "asking" | "nothing" | Problem>("open");
   const button = useRef<FocusTarget>(null);
   const asked = useRef(false);

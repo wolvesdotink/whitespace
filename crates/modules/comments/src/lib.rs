@@ -44,7 +44,7 @@ use ws_core::{
     AccountExport, AppState, CommentOf, HeldComment, KeyDirectory, LookupError, LookupFuture,
     Migration, Module, PublishedComments, Subscription, Task,
 };
-use ws_protocol::{AccountId, ContentId, UnixTime};
+use ws_protocol::{AccountId, ContentId};
 
 pub use error::Code;
 pub use review::{Round, RoundError, review_round};
@@ -130,6 +130,17 @@ impl Module for Comments {
 pub struct CommentRecords;
 
 impl PublishedComments for CommentRecords {
+    fn sent_at<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<i64>> {
+        let sent =
+            sqlx::query_scalar("SELECT received_at FROM comments.comments WHERE comment_id = $1");
+        let id = comment_id.to_bytes();
+        Box::pin(async move { Ok(sent.bind(id.to_vec()).fetch_optional(conn).await?) })
+    }
+
     fn published_comment<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -156,7 +167,7 @@ impl PublishedComments for CommentRecords {
         conn: &'a mut PgConnection,
         comment_id: &'a ContentId,
         case_id: [u8; 16],
-    ) -> LookupFuture<'a, Option<UnixTime>> {
+    ) -> LookupFuture<'a, bool> {
         Box::pin(async move {
             store::withhold(conn, comment_id, case_id)
                 .await

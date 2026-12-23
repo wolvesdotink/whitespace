@@ -222,7 +222,7 @@ use ws_core::{
     AccountExport, AppState, HeldPost, LookupError, LookupFuture, ManifestRecords, ManifestUsers,
     Migration, Module, PublishedPosts, Subscription,
 };
-use ws_protocol::{AccountId, ContentId, UnixTime};
+use ws_protocol::{AccountId, ContentId};
 
 use crate::env::Env;
 
@@ -362,6 +362,16 @@ fn lookup_error(failure: error::Failure) -> LookupError {
 }
 
 impl PublishedPosts for PostsRecords {
+    fn sent_at<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<i64>> {
+        let sent = sqlx::query_scalar("SELECT received_at FROM posts.posts WHERE post_id = $1");
+        let id = post_id.to_bytes();
+        Box::pin(async move { Ok(sent.bind(id.to_vec()).fetch_optional(conn).await?) })
+    }
+
     fn lock_post<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -391,7 +401,7 @@ impl PublishedPosts for PostsRecords {
         conn: &'a mut PgConnection,
         post_id: &'a ContentId,
         case_id: [u8; 16],
-    ) -> LookupFuture<'a, Option<UnixTime>> {
+    ) -> LookupFuture<'a, bool> {
         Box::pin(async move {
             store::withhold(conn, post_id, case_id)
                 .await

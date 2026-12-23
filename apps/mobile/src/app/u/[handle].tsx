@@ -2,7 +2,7 @@ import { useLocalSearchParams } from "expo-router";
 import { AccountNeeded } from "../../components/AccountNeeded";
 import { AccountPage } from "../../people/AccountPage";
 import { useLeave } from "../../people/useLeave";
-import { useAccountApi } from "../../session/SessionProvider";
+import { useReaderApi } from "../../session/SessionProvider";
 
 /**
  * Another account's page, at `/u/<handle>`. The optional `account` names
@@ -10,7 +10,7 @@ import { useAccountApi } from "../../session/SessionProvider";
  * deleted account from a handle nobody has.
  */
 export default function AccountRoute() {
-  const api = useAccountApi();
+  const api = useReaderApi();
   const params = useLocalSearchParams<{ handle: string; account?: string }>();
   const leave = useLeave();
   if (api === null) return <AccountNeeded icon="user" leave={leave} />;

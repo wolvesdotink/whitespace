@@ -101,7 +101,7 @@ export const logoSize = {
 /**
  * The compact form of the tab bar. While someone scrolls down a list, the
  * capsule shrinks to `scale` around its bottom centre and lowers by `lower`,
- * so the content gets more room. All five tabs stay in it. Both are
+ * so the content gets more room. Every tab stays in it. Both are
  * transforms, so the bar's layout, and the room screens reserve for it, stay
  * the same in both forms.
  */

@@ -1,19 +1,23 @@
-//! What staff read: the queue, a case, and the post, the comment, the story
-//! or the profile a case names; and which stories the cases still need.
+//! What staff read: the queue, a case, and the post, the comment, the story,
+//! the profile or the organisation a case names; and which stories the cases
+//! still need.
 
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
-    AccountStanding, CommentStanding, HeldComment, HeldPost, HeldProfile, HeldStory, LookupError,
-    ManifestRecords, ProfileWords, PublishedComments, PublishedPosts, PublishedProfiles,
-    PublishedStories, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource,
+    AccountStanding, CommentStanding, HeldComment, HeldOrganisation, HeldPost, HeldProfile,
+    HeldStory, LookupError, ManifestRecords, OrganisationWords, ProfileWords, PublishedComments,
+    PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories, StaffAction,
+    StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource,
 };
 use ws_protocol::{AccountId, ContentId};
 
 use super::complaints::{ComplaintDecided, complaint_decided};
 use super::decisions::{Decided, decision_of};
 use super::earlier::{Earlier, earlier};
-use super::{Content, Named, PAGE, begin, case_content, content, id16, started_by};
+use super::{
+    Content, Named, PAGE, begin, case_content, content, content_columns, id16, started_by,
+};
 use crate::error::{Code, Failure};
 use crate::{CaseState, Category, Ground, Party, StartedBy};
 
@@ -191,11 +195,11 @@ pub(crate) async fn read_case(
     case_id: [u8; 16],
 ) -> Result<Option<Case>, Failure> {
     let mut tx = begin(pool).await?;
-    let row = sqlx::query(
-        "SELECT kind, author, content_id, post_id, handle, display_name, bio, started_by, state,
-                opened_at
-         FROM moderation.cases WHERE case_id = $1",
-    )
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        content_columns!(),
+        ", c.started_by, c.state, c.opened_at FROM moderation.cases c WHERE c.case_id = $1"
+    ))
     .bind(&case_id[..])
     .fetch_optional(&mut *tx)
     .await?;
@@ -277,7 +281,10 @@ pub(crate) async fn read_case_post(
     let (content, _) = case_content(&mut tx, case_id).await?;
     let post_id = match content.named {
         Named::Post(post_id) => post_id,
-        Named::Comment { .. } | Named::Story(_) | Named::Profile(_) => {
+        Named::Comment { .. }
+        | Named::Story(_)
+        | Named::Profile(_)
+        | Named::Organisation { .. } => {
             return Err(Failure::refuse(
                 Code::PostNotFound,
                 "The case is about no post.",
@@ -313,7 +320,7 @@ pub(crate) async fn read_case_comment(
     let (content, started_by) = case_content(&mut tx, case_id).await?;
     let comment_id = match content.named {
         Named::Comment { comment_id, .. } => comment_id,
-        Named::Post(_) | Named::Story(_) | Named::Profile(_) => {
+        Named::Post(_) | Named::Story(_) | Named::Profile(_) | Named::Organisation { .. } => {
             return Err(Failure::refuse(
                 Code::CommentNotFound,
                 "The case names no comment.",
@@ -354,7 +361,7 @@ pub(crate) async fn read_case_story(
     let (content, _) = case_content(&mut tx, case_id).await?;
     let story_id = match content.named {
         Named::Story(story_id) => story_id,
-        Named::Post(_) | Named::Comment { .. } | Named::Profile(_) => {
+        Named::Post(_) | Named::Comment { .. } | Named::Profile(_) | Named::Organisation { .. } => {
             return Err(Failure::refuse(
                 Code::StoryNotFound,
                 "The case names no story.",
@@ -399,7 +406,7 @@ pub(crate) async fn read_case_profile(
     let (content, _) = case_content(&mut tx, case_id).await?;
     let words = match content.named {
         Named::Profile(words) => words,
-        Named::Post(_) | Named::Comment { .. } | Named::Story(_) => {
+        Named::Post(_) | Named::Comment { .. } | Named::Story(_) | Named::Organisation { .. } => {
             return Err(Failure::refuse(
                 Code::ProfileNotFound,
                 "The case names no profile.",
@@ -418,6 +425,34 @@ pub(crate) async fn read_case_profile(
         reported,
         now,
     })
+}
+
+/// The id of the organisation the case `case_id` is about, the words the case
+/// is about, and the organisation as its module holds it now, `None` once it
+/// closed. Writes the entry `case_read` as [`read_case_comment`] does.
+/// Refuses an unknown case with `case_not_found` and a case of other content
+/// with `organisation_not_found`, and then writes nothing.
+pub(crate) async fn read_case_organisation(
+    pool: &PgPool,
+    log: &dyn StaffLog,
+    organisations: &dyn PublishedOrganisations,
+    caller: StaffCaller,
+    case_id: [u8; 16],
+) -> Result<([u8; 16], OrganisationWords, Option<HeldOrganisation>), Failure> {
+    let mut tx = begin(pool).await?;
+    let (content, _) = case_content(&mut tx, case_id).await?;
+    let (id, reported) = match content.named {
+        Named::Organisation { id, words } => (id, words),
+        Named::Post(_) | Named::Comment { .. } | Named::Story(_) | Named::Profile(_) => {
+            return Err(Failure::refuse(
+                Code::OrganisationNotFound,
+                "The case names no organisation.",
+            ));
+        }
+    };
+    let now = organisations.held_organisation(&mut tx, &id).await?;
+    commit_read(tx, log, caller, case_id).await?;
+    Ok((id, reported, now))
 }
 
 /// How long a decided case still needs its story and, at least, its

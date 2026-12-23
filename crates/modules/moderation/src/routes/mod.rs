@@ -16,8 +16,8 @@ use serde::Serialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AppState, LimitClass, ProfileWords, PublishedComments, PublishedPosts,
-    PublishedProfiles, PublishedStories, StaffLog, limited, open_to_closed,
+    AccountStanding, AppState, LimitClass, ProfileWords, PublishedComments, PublishedOrganisations,
+    PublishedPosts, PublishedProfiles, PublishedStories, StaffLog, limited, open_to_closed,
 };
 
 use crate::error::Failure;
@@ -25,13 +25,15 @@ use crate::hex;
 use crate::store::{self, Named, Written};
 
 pub use bodies::{
-    AppealReceived, AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList, CasePost,
-    CasePostState, CaseProfile, CaseProfileState, CaseProfileWords, CaseStory, CaseStoryState,
-    CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
-    ComplaintSummary, ComplaintView, Contact, ContentRef, CountedRemoval, DecisionView, NewAppeal,
-    NewComplaint, NewComplaintDecision, NewDecision, NewRemoval, NewReport, OtherRead,
+    AppealReceived, AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList,
+    CaseOrganisation, CaseOrganisationState, CasePost, CasePostState, CaseProfile,
+    CaseProfileState, CaseProfileWords, CaseStory, CaseStoryState, CaseSummary, CaseView,
+    ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView,
+    Contact, ContentRef, CountedRemoval, DecisionView, NewAppeal, NewComplaint,
+    NewComplaintDecision, NewDecision, NewRemoval, NewReport, OtherRead, OwnOrganisationReport,
     OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport,
     ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement, StatementList,
+    StatementOrganisation,
 };
 pub use parse::EXPLANATION_MAX_CHARS;
 
@@ -69,6 +71,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::Staff, routes!(staff::get_case_comment)))
         .routes(limited(LimitClass::Staff, routes!(staff::get_case_story)))
         .routes(limited(LimitClass::Staff, routes!(staff::get_case_profile)))
+        .routes(limited(
+            LimitClass::Staff,
+            routes!(staff::get_case_organisation),
+        ))
         .routes(limited(LimitClass::Staff, routes!(staff::decide_case)))
         .routes(open_to_closed(limited(
             LimitClass::AccountRead,
@@ -115,6 +121,13 @@ fn profiles(state: &AppState) -> Result<&dyn PublishedProfiles, Failure> {
     )
 }
 
+fn organisations(state: &AppState) -> Result<&dyn PublishedOrganisations, Failure> {
+    wired(
+        state.published_organisations(),
+        "the app has no published organisations",
+    )
+}
+
 fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
     wired(state.account_standing(), "the app has no account standing")
 }
@@ -129,6 +142,7 @@ fn reporting(state: &AppState) -> Result<store::Reporting<'_>, Failure> {
         comments: comments(state)?,
         stories: stories(state)?,
         profiles: profiles(state)?,
+        organisations: organisations(state)?,
         standing: standing(state)?,
     })
 }
@@ -139,6 +153,7 @@ fn restrictions(state: &AppState) -> Result<store::Restrictions<'_>, Failure> {
         comments: comments(state)?,
         stories: stories(state)?,
         profiles: profiles(state)?,
+        organisations: organisations(state)?,
         delisting: wired(state.media_delisting(), "the app has no delist list")?,
         standing: standing(state)?,
         blocks: wired(state.block_check(), "the app has no block check")?,
@@ -170,20 +185,26 @@ fn words_view(words: ProfileWords) -> CaseProfileWords {
 }
 
 fn content_ref(content: &store::Content) -> ContentRef {
-    let (post_id, comment_id, story_id) = match content.named {
-        Named::Post(id) => (Some(id), None, None),
+    let mut named = ContentRef {
+        kind: content.named.kind(),
+        author: content.author.map(|author| hex(author.as_bytes())),
+        post_id: None,
+        comment_id: None,
+        story_id: None,
+        organisation_id: None,
+    };
+    match &content.named {
+        Named::Post(id) => named.post_id = Some(id.to_text()),
         Named::Comment {
             comment_id,
             post_id,
-        } => (Some(post_id), Some(comment_id), None),
-        Named::Story(id) => (None, None, Some(id)),
-        Named::Profile(_) => (None, None, None),
-    };
-    ContentRef {
-        kind: content.named.kind(),
-        author: content.author.map(|author| hex(author.as_bytes())),
-        post_id: post_id.map(|id| id.to_text()),
-        comment_id: comment_id.map(|id| id.to_text()),
-        story_id: story_id.map(|id| id.to_text()),
+        } => {
+            named.post_id = Some(post_id.to_text());
+            named.comment_id = Some(comment_id.to_text());
+        }
+        Named::Story(id) => named.story_id = Some(id.to_text()),
+        Named::Profile(_) => {}
+        Named::Organisation { id, .. } => named.organisation_id = Some(hex(id)),
     }
+    named
 }

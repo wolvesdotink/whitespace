@@ -40,6 +40,8 @@
 //! - [`PublishedProfiles`]: the words of an account's profile, from the
 //!   profiles module, which also withholds a profile for a moderation
 //!   decision through it and lifts that again on a reversal.
+//! - [`PublishedOrganisations`]: the words of an organisation's page, from
+//!   the organisations module.
 //! - [`StoryCases`]: which stories a moderation case still needs, from the
 //!   moderation module, so that the stories module keeps them past their
 //!   end.
@@ -628,6 +630,16 @@ pub trait MediaDelisting: Any + Send + Sync + 'static {
 /// [`AccountStanding`]: the posts module removes a deleted account's posts
 /// in its own handler, later.
 pub trait PublishedPosts: Any + Send + Sync + 'static {
+    /// When the hub received `post_id`, in seconds since the Unix epoch,
+    /// whatever became of it, or `None` for an unknown one. Locks nothing.
+    fn sent_at<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _post_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<i64>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// The account of `post_id`, if the hub published it, did not delete
     /// it and does not withhold it for a moderation decision, or `None`.
     ///
@@ -661,10 +673,9 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
     /// `case_id`, on the caller's transaction: once it commits, the post
     /// answers as a deleted one on every route and to every other method
     /// here, and the hub keeps it with its manifest. If the caller does
-    /// not commit, nothing is withheld. Returns when the hub published the
-    /// post, once it is withheld, by this case or an earlier one; `None` when
-    /// the hub never published it, or its author or the account deletion
-    /// removed it.
+    /// not commit, nothing is withheld. Returns whether the post is
+    /// withheld, by this case or an earlier one; false when the hub never
+    /// published it, or its author or the account deletion removed it.
     ///
     /// Locks the post id exclusively until the caller's transaction ends,
     /// and waits for every lock of [`lock_post`](Self::lock_post) on it.
@@ -675,7 +686,7 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         post_id: &'a ContentId,
         case_id: [u8; 16],
-    ) -> LookupFuture<'a, Option<UnixTime>>;
+    ) -> LookupFuture<'a, bool>;
 
     /// Lifts the withholding of `post_id` by the case `case_id`, on the
     /// caller's transaction, once a moderator reversed that case's
@@ -788,6 +799,17 @@ pub struct HeldComment {
 /// [`AccountStanding`]: the comments module removes their comments in its
 /// own handlers, later.
 pub trait PublishedComments: Any + Send + Sync + 'static {
+    /// When the hub received `comment_id`, before any review of it, in seconds
+    /// since the Unix epoch, whatever became of it, or `None` for an unknown
+    /// one. Locks nothing.
+    fn sent_at<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _comment_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<i64>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// The writer and the post of `comment_id`, if it is published, or
     /// `None`: a comment the hub never received, one that waits, was sent
     /// back, held, found unreviewable, hidden by the post's author or
@@ -816,9 +838,9 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
     /// `case_id`, on the caller's transaction: once it commits, no route
     /// serves the comment to anyone but its writer, and
     /// [`published_comment`](Self::published_comment) finds it no more. If
-    /// the caller does not commit, nothing is withheld. Returns when the hub
-    /// published the comment, once it is withheld, by this case or an earlier
-    /// one; `None` when the hub holds no published or hidden comment of this id: one its writer
+    /// the caller does not commit, nothing is withheld. Returns whether the
+    /// comment is withheld, by this case or an earlier one; false when the
+    /// hub holds no published or hidden comment of this id: one its writer
     /// deleted, or one gone with its post or an account.
     ///
     /// Locks the comment's row until the caller's transaction ends, and
@@ -829,7 +851,7 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         comment_id: &'a ContentId,
         case_id: [u8; 16],
-    ) -> LookupFuture<'a, Option<UnixTime>>;
+    ) -> LookupFuture<'a, bool>;
 
     /// Lifts the withholding of `comment_id` by the case `case_id`, on the
     /// caller's transaction, once a moderator reversed that case's
@@ -975,6 +997,16 @@ pub struct HeldContent<S> {
 /// The stories module implements it. Every method runs on the caller's
 /// connection, inside the caller's transaction, at `READ COMMITTED`.
 pub trait PublishedStories: Any + Send + Sync + 'static {
+    /// When the hub received `story_id`, in seconds since the Unix epoch,
+    /// whatever became of it, or `None` for an unknown one. Locks nothing.
+    fn sent_at<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _story_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<i64>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// The account of `story_id`, if it is live, or `None`, with the story's
     /// row locked shared until the caller's transaction ends, so its
     /// deletion, its withholding and its removal after its end wait, and the
@@ -1000,14 +1032,14 @@ pub trait PublishedStories: Any + Send + Sync + 'static {
 
     /// Withholds `story_id` for the moderation decision of the case
     /// `case_id`: once the caller commits, no route serves it. Returns
-    /// when the hub published the story, once it is withheld, by this case or
-    /// an earlier one; `None` when it ended or was deleted before.
+    /// whether the story is withheld, by this case or an earlier one; false
+    /// when it ended or was deleted before.
     fn withhold<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         story_id: &'a ContentId,
         case_id: [u8; 16],
-    ) -> LookupFuture<'a, Option<UnixTime>>;
+    ) -> LookupFuture<'a, bool>;
 
     /// Lifts the withholding of `story_id` by the case `case_id`, once a
     /// moderator reversed that case's decision: once the caller commits,
@@ -1099,6 +1131,16 @@ pub struct HeldProfile {
 /// methods that lock come after [`AccountStanding::lock_standing`] of the
 /// account and before any lock of the caller's own schema.
 pub trait PublishedProfiles: Any + Send + Sync + 'static {
+    /// When the owner last changed the profile of `account`, in any field, in
+    /// seconds since the Unix epoch, or `None` without one. Locks nothing.
+    fn sent_at<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<i64>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// The words of the profile of `account` as the public routes show
     /// them, or `None` when they show none. Every change of the profile
     /// waits until the caller's transaction ends.
@@ -1364,6 +1406,114 @@ pub trait HubDirectory: Any + Send + Sync + 'static {
     /// the configuration row, or that decides again by the answers of a
     /// later call that passed the check, gets the retained set.
     fn certified_hub_keys(&self, ids: &[KeyId]) -> Vec<KeyId>;
+}
+
+/// Who answers for an organisation, in its owner's words. The body of
+/// `PUT /organisations/{id}/legal-notice`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LegalNotice {
+    /// The name of the legal entity: one line, 1 to 300 grapheme clusters.
+    pub entity: String,
+    /// The postal address: 1 to 300 grapheme clusters, at most 5 line
+    /// breaks.
+    pub address: String,
+    /// How to reach it, such as an email address and a phone number: 1 to
+    /// 300 grapheme clusters, at most 5 line breaks.
+    pub contact: String,
+}
+
+/// The words of an organisation's page: what its owners wrote and its public
+/// page shows. The hub vouches for them, since a page is not signed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct OrganisationWords {
+    /// The name.
+    pub name: String,
+    /// The description, empty when there is none.
+    pub description: String,
+    /// The website, an https origin, or null.
+    pub website: Option<String>,
+    /// Who answers for the organisation, or null.
+    pub legal_notice: Option<LegalNotice>,
+}
+
+/// Who reads the page of an organisation now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrganisationStanding {
+    /// Everyone with an account.
+    Shown,
+    /// Its members alone: it is not verified, or no longer.
+    Unverified,
+    /// Its members alone: a decision removed it.
+    Withheld,
+}
+
+/// An organisation as [`PublishedOrganisations::held_organisation`]
+/// answers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldOrganisation {
+    /// What its page says now.
+    pub words: OrganisationWords,
+    /// Who reads it.
+    pub standing: OrganisationStanding,
+}
+
+/// The pages of organisations, for the moderation module, which keeps cases
+/// about them. As with [`PublishedProfiles`], a case is about the words the
+/// page had. The answers tell who owns an organisation, for the statement of
+/// reasons, and nothing of its other members.
+///
+/// The organisations module implements it. Every method runs on the caller's
+/// connection, inside the caller's transaction, at `READ COMMITTED`. The
+/// methods that lock come after [`AccountStanding::lock_standing`] and before
+/// any lock of the caller's own schema.
+pub trait PublishedOrganisations: Any + Send + Sync + 'static {
+    /// The words of the public page of `organisation`, or `None` when it has
+    /// none or does not exist. Every change of the page waits until the
+    /// caller's transaction ends. Without a public page the call never waits
+    /// for a lock, so its time tells nobody that the organisation exists.
+    fn lock_shown<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<OrganisationWords>>;
+
+    /// `organisation` as it is now, for a moderator who reads the case about
+    /// it, or `None` once it closed. Locks nothing.
+    fn held_organisation<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<HeldOrganisation>>;
+
+    /// Withholds the page of `organisation` for the decision of the case
+    /// `case_id`, whatever it says by now: once the caller commits, its
+    /// members alone read it, until [`lift`](Self::lift) for every case that
+    /// withheld it. No change of the page or of its owners shows it again.
+    /// Returns the owners, whose erasure waits until the caller's transaction
+    /// ends, or `None` when the organisation closed.
+    fn withhold<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a [u8; 16],
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, Option<Vec<AccountId>>>;
+
+    /// Lifts the withholding by the case `case_id`, once a moderator reversed
+    /// that case's decision. A second call changes nothing.
+    fn lift<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a [u8; 16],
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()>;
+
+    /// The organisations `account` owns now, who may read and contest the
+    /// decisions about them. Locks nothing.
+    fn owned<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Vec<[u8; 16]>>;
 }
 
 #[cfg(test)]
