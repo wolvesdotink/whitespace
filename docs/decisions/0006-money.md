@@ -1,6 +1,6 @@
 # 0006: How money flows through the platform
 
-Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, of step 9 the requests that open a payment to a person and read its state, step 10, the webhooks, of step 11 the transfer worker, step 12, refunds and disputes, without a screen, and step 15 but for what the questions leave open. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
+Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, of step 9 the requests that open a payment to a person and read its state, step 10, the webhooks, step 11, the transfers and the platform's share, step 12, refunds and disputes, without a screen, and step 15 but for what the questions leave open. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
 
 ## Decision
 
@@ -273,7 +273,7 @@ The plan: "a payment is final, except after fraud or a technical error. A charge
 
 **When the recipient gets the money.** Every transfer is made seven days after its charge. That leaves time to stop a transfer on an early fraud. It changes the plan's "Every payment goes to the recipient when it is made" and is an owner question. During the wait the money sits in the platform's general balance, so:
 
-- The platform's own payouts are manual. A job pays out to its bank at most what the ledger says is the platform's (commission and support to it, less fees and losses), never more than the available balance less everything in `payable`, `split` and `refunds_owed`, and keeps back a reserve for disputes, a config value.
+- The platform's own payouts are manual. Once a month a job pays out to its bank at most what the ledger says is the platform's (commission and support to it, less fees and losses), never more than the available balance less everything in `payable`, `split` and `refunds_owed`, and keeps back a reserve for disputes, a config value.
 - Stripe asks that funds be paid out within 90 days, so the job runs at least monthly.
 - A recipient's connected account is on manual payouts too. The hub pays it out in the month its balance reaches 25.00 euros, a config value, and otherwise before the 90 days end. A failed payout puts the money back on that account, and Stripe pays nothing more to its bank until the recipient has corrected the bank details, so the hub tells them.
 - Stripe's funds segregation would keep recipients' money apart. It is a private preview, available in Germany on request (docs.stripe.com/connect/funds-segregation).
@@ -331,7 +331,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 8 | The revenue, support, platform-borne costs and difference lines on the cost page, and the rate with its numbers (built) | Steps 6, 7 | Nothing |
 | 9 | The support page on the web build and the signed-request flow for the phone (built: the requests that open a payment and read its state; missing: every screen to give) | Steps 4, 5 | The owner's answer on the amount (section 3) |
 | 10 | Webhooks: signature, repeats, the charge into the ledger (built) | Step 4 | Nothing |
-| 11 | The transfer worker, with the reversals (built), and the job that pays the platform's share to its bank | Steps 4, 10 | Nothing |
+| 11 | The transfer worker, with the reversals, and the job that pays the platform's share to its bank (built, but for the alert before the available balance falls below what is owed) | Steps 4, 10 | Nothing |
 | 12 | Refunds and disputes: the staff actions, failed refunds, the rarer paths of section 2 (built, without a screen in the admin app) | Steps 4, 10, 11 | Nothing |
 | 13 | Reconciliation | Steps 4, 10, 11 | Nothing |
 | 14 | Receipts, supporter and recipient lists, the terms a supporter agrees to | Steps 4, 10 | Nothing |

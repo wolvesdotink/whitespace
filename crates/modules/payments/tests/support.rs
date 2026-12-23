@@ -60,6 +60,7 @@ impl Hub {
             support_page: "https://app.example/given".to_owned(),
             giver_cap: 2500,
             recipient_cap: 4000,
+            platform_reserve: 0,
         };
         let state = service.clone();
         let state = |app: ws_core::AppState| app.with_extension(state);

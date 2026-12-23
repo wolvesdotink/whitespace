@@ -23,6 +23,7 @@ use ws_protocol::UnixTime;
 use crate::book::{Book, INTENT_METADATA, Order};
 use crate::closing::closing_step;
 use crate::refunds::refund_step;
+use crate::share::share_step;
 use crate::store::{Error, Seen, apply, book, change, claim, clock, postpone};
 use crate::words::State;
 use crate::{PaymentService, log_word};
@@ -204,7 +205,8 @@ impl Step<'_> {
 }
 
 /// The transfer worker, as a task of the worker. The same task makes the
-/// refunds and closes what the deletion or the closing of an account left open.
+/// refunds, closes what the deletion or the closing of an account left open,
+/// and pays the platform's share.
 pub(crate) fn task() -> Task {
     Task::new("transfers", run)
 }
@@ -219,7 +221,8 @@ async fn run(state: AppState, shutdown: CancellationToken) -> TaskExit {
             let sent = transfer_step(pool, service, clock(pool).await?).await?;
             let refunded = refund_step(pool, service, clock(pool).await?).await?;
             let closed = closing_step(pool, service, clock(pool).await?).await?;
-            Ok::<_, Error>(sent || refunded || closed)
+            let paid = share_step(pool, service, clock(pool).await?).await?;
+            Ok::<_, Error>(sent || refunded || closed || paid)
         };
         let step = tokio::select! {
             () = shutdown.cancelled() => return TaskExit::ShutDown,

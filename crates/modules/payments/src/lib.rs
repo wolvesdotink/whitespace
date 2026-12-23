@@ -6,8 +6,9 @@
 //! functions enter what moves the platform's balance beside the payments.
 //! `POST /payments/support` is how a person gives money to another,
 //! `POST /payments/webhook` hears from the provider what changed, and a task
-//! of the worker sends the transfers, makes the refunds and closes what the
-//! deletion or the closing of an account left open.
+//! of the worker sends the transfers, makes the refunds, closes what the
+//! deletion or the closing of an account left open, and pays the platform's
+//! share to its bank.
 //! [`LedgerTotals`] answers what the cost page may show. See the README.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
@@ -39,6 +40,7 @@ mod error;
 mod onboarding;
 mod payees;
 mod refunds;
+mod share;
 mod store;
 mod support;
 mod totals;
@@ -57,6 +59,7 @@ use ws_core::{
 pub use book::INTENT_METADATA;
 pub use closing::closing_step;
 pub use refunds::refund_step;
+pub use share::share_step;
 pub use store::{
     Error, Outcome, Recipient, Seen, apply, apply_balance_transaction, apply_platform_payout,
     needs_staff, open_payment,
@@ -86,6 +89,9 @@ pub struct PaymentService {
     /// How many euro cents an account can get in 24 hours. Open sessions
     /// count, so one giver can use up a cap that is not well above theirs.
     pub recipient_cap: u32,
+    /// How many euro cents of the platform's share stay on its balance at the
+    /// provider, for disputes and refunds to come.
+    pub platform_reserve: u32,
 }
 
 /// The payments module.
@@ -107,6 +113,7 @@ impl Module for Payments {
     fn migrations(&self) -> Vec<Migration> {
         let transfers = include_str!("../migrations/0002_transfers.sql");
         let onboarding = include_str!("../migrations/0003_onboarding.sql");
+        let share = include_str!("../migrations/0007_platform_share.sql");
         vec![
             Migration::new(1, "ledger", include_str!("../migrations/0001_ledger.sql")),
             Migration::new(2, "transfers", transfers),
@@ -114,6 +121,7 @@ impl Module for Payments {
             Migration::new(4, "totals", include_str!("../migrations/0004_totals.sql")),
             Migration::new(5, "support", include_str!("../migrations/0005_support.sql")),
             Migration::new(6, "refunds", include_str!("../migrations/0006_refunds.sql")),
+            Migration::new(7, "platform_share", share),
         ]
     }
 

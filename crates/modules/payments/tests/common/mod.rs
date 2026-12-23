@@ -66,6 +66,7 @@ impl Site {
             support_page: String::new(),
             giver_cap: 0,
             recipient_cap: 0,
+            platform_reserve: 0,
         };
         Self {
             pool,

@@ -1,8 +1,8 @@
 # ws-payments
 
-The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), the transfer worker of step 11, the refunds and staff actions of step 12, the export and deletion of step 15, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
+The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the export and deletion of step 15, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
 
-No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app; the page after a payment does not exist yet), and the two caps on support.
+No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app; the page after a payment does not exist yet), the two caps on support, and the reserve that stays of the platform's share.
 
 | Route | Does | Answers |
 |---|---|---|
@@ -101,7 +101,7 @@ A refusal of a transfer makes the intent `failed`. The worker needs a `PaymentSe
 
 **A refund or a dispute while the intent is `sent`.** The intent stays `sent`, because the transfer may exist, and the worker makes no further call for it. If the transfer turns up, it is entered, and goes back if the charge did. If it does not, the intent becomes `cancelled` or `held` after the 90 minutes. Rejected: cancelling at once, which would lose sight of a transfer that was made.
 
-**Refunds, and what a deletion or a closing leaves open,** are work of the same task, see "The refunds the hub asks for", "Accounts and deletion" and "Closed accounts".
+**Refunds, and what a deletion or a closing leaves open,** are work of the same task, see "The refunds the hub asks for", "Accounts and deletion" and "Closed accounts". So is the payout of "The platform's share".
 
 **What the logs say.** The payment's id, why staff must look, and what kind of error the provider answered. Never an account of the hub or the provider, an amount, or the provider's own text, which can hold both. The payment's id is also the `transfer_group`, so staff find the text at the provider. Rejected: logging the text, since logs outlive a deletion.
 
@@ -144,6 +144,17 @@ A refund takes the whole charge, so the hub starts none by itself while the paye
 
 When the provider refuses, the money is held and staff are told: they ask again, or let the payee have it. A new request goes out a day after the last one, because the provider would repeat its refusal under the key of that day. Rejected: asking each day, which has no end when a dispute took a part of the charge. Nobody tells the two people of a refund yet: that needs the notifications module.
 
+## The platform's share
+
+Once a month, on the first day in UTC or as soon as a worker runs after it, the hub pays the platform's share to the platform's bank. The amount is the smaller of two numbers, less `platform_reserve`:
+
+- What the ledger says is the platform's: commission and support to it, less fees and losses, less what its bank has already, plus what its bank put in or paid to a supporter.
+- The available balance at the provider, less everything the ledger owes others. Every account that is not the platform's own counts as owed, and so does what the platform has of a payment whose refund is asked for, was refused, is under way or failed with nothing given back. A payment whose payee has too much takes nothing off what another payee is owed.
+
+The first number keeps out money the hub does not know yet. The second keeps out money that is pending, or that a dispute took before the hub heard of it, so no payout uses what belongs to a payee or a supporter.
+
+**One payout a month.** The ledger says whether the month has one, whoever made it. A payout counts for the month in which the hub enters it, so one of January that the hub finds in February takes February's turn. Each step first enters the payouts the provider lists and the ledger lacks, so a lost answer is found. The call goes out under the month's key, so two workers make one payout even if the first outlives its claim. After a refusal the worker asks again a day and five minutes later, when the provider has forgotten the key. If there is nothing to pay, the turn is over until the next month. A payout the bank returns goes out again with the next month's; the hub tells nobody of the return.
+
 ## Use
 
 | Function | Does |
@@ -154,6 +165,7 @@ When the provider refuses, the money is held and staff are told: they ask again,
 | `transfer_step` | One step of the transfer worker |
 | `refund_step` | One refund the hub has to ask for |
 | `closing_step` | One step that closes a payment of a deleted or closed account |
+| `share_step` | Pays the platform's share if the month's turn has come |
 | `apply_platform_payout` | Enters a payout of the platform's own balance, and its return when it failed |
 | `apply_balance_transaction` | Enters a movement that names no other object: a `provider_fee`, a `negative_balance` or a `top_up` |
 
@@ -252,4 +264,6 @@ A reversal needs no step here: the next request finds the account open. A sessio
 | Who acts on payments | Staff with `enter_costs`, which only the role finance holds beside the owner | A permission of its own, which no role would hold without the other |
 | Money staff hold back | A mark on the payee, read under the payment's lock before each attempt | Setting their intents to `held`, which the rules would schedule again, and which misses the next payment |
 | A reversal without a refund | Not offered: the payee is owed the money, so the ledger would send it again | An action that takes a transfer back and leaves the debt |
+| When the platform's share is paid | On the first turn of a month, or not that month | On the first day the share is above zero: a few cents would use up the month |
+| A top-up from the platform's bank | Counts as the platform's, so what is not needed goes back with a later payout | Leaving it on the balance for good, which needs a second amount beside the reserve |
 | Unclear cases | The money waits as `held` and staff are told: a dispute below the charge beside a refund or another dispute, a dispute in another currency, a status the hub does not know, a refund of a part of the charge, a refund that failed before it took money | A guess that moves money |
