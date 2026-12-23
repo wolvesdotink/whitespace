@@ -190,6 +190,11 @@ impl Module for Organisations {
                 "index of the search by name",
                 include_str!("../migrations/0007_search.sql"),
             ),
+            Migration::new(
+                8,
+                "websites of removed pages",
+                include_str!("../migrations/0008_held_websites.sql"),
+            ),
         ]
     }
 

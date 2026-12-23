@@ -7,12 +7,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
-use common::{Reply, Site, account, hex, notice};
+use common::{Reply, Site, TestStanding, account, hex, notice};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
+use ws_core::{PublishedOrganisations, parse_hex};
 use ws_fetch::{Answer, CheckedAddress, FetchError};
-use ws_organisations::{Organisations, ReadFuture, WebsiteReader};
+use ws_organisations::{OrganisationRecords, Organisations, ReadFuture, WebsiteReader};
 
 /// The status and the body of a website, or how the fetch fails.
 type Served = Result<(u16, String), FetchError>;
@@ -245,6 +246,96 @@ async fn a_code_counts_for_one_organisation_and_one_website(pool: PgPool) {
     web.serve("example.net", Ok((200, &code_of_new)));
     let reply = check(&site, 2, &new).await;
     reply.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "website_file_wrong");
+}
+
+/// Only whoever proves the website learns that it is held, and only the
+/// reversal frees it, whatever the owner of the removed page did meanwhile.
+#[sqlx::test]
+async fn a_removed_page_holds_its_website_until_the_removal_is_reversed(pool: PgPool) {
+    let (site, web) = Web::start(pool).await;
+    let records = OrganisationRecords(Box::new(TestStanding));
+    let new = site.org_of(9).await;
+    site.set_notice(9, &new).await;
+    for (case, before) in [
+        "nothing",
+        "a new website before the decision",
+        "a new website after it",
+        "deleted before the decision",
+        "deleted after it",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let owner = u8::try_from(case).unwrap() + 1;
+        let old = verified(&site, &web, owner).await;
+        let id = parse_hex::<16>(old.as_bytes()).unwrap();
+        let act = async || {
+            if before.starts_with("a new website") {
+                site.set_website(owner, &old, "https://example.net").await;
+            } else if before.starts_with("deleted") {
+                site.ask("DELETE", account(owner), &format!("/{old}")).await;
+            }
+        };
+        if before.ends_with("before the decision") {
+            act().await;
+        }
+        let mut conn = site.pool.acquire().await.unwrap();
+        let reported = Some("https://example.org");
+        let removal = records.withhold(&mut conn, &id, reported, [owner; 16]);
+        removal.await.unwrap();
+        if before.ends_with("after it") {
+            act().await;
+        }
+
+        let code_of_new = code(&site, 9, &new, "https://example.org").await;
+        web.serve("example.org", Ok((200, "no code")));
+        let reply = check(&site, 9, &new).await;
+        reply.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "website_file_wrong");
+        web.serve("example.org", Ok((200, &code_of_new)));
+        let reply = check(&site, 9, &new).await;
+        assert_eq!(reply.body["code"], "website_held", "{before}");
+        assert_eq!(get(&site, 9, &new).await.body["verified"], false);
+
+        records.lift(&mut conn, &id, [owner; 16]).await.unwrap();
+        let reply = check(&site, 9, &new).await;
+        assert_eq!(reply.body["verified"], true, "{before}");
+        site.set_website(9, &new, "https://example.com").await;
+    }
+
+    // A page that changed its website since the report holds both, with and
+    // without `www.`.
+    let old = verified(&site, &web, 7).await;
+    let id = parse_hex::<16>(old.as_bytes()).unwrap();
+    let mut conn = site.pool.acquire().await.unwrap();
+    let removal = records.withhold(&mut conn, &id, Some("https://www.example.net"), [7; 16]);
+    removal.await.unwrap();
+    for host in ["www.example.org", "example.net"] {
+        let code = code(&site, 9, &new, &format!("https://{host}")).await;
+        web.serve(host, Ok((200, &code)));
+        let reply = check(&site, 9, &new).await;
+        reply.assert_refused(StatusCode::CONFLICT, "website_held");
+    }
+}
+
+#[sqlx::test]
+async fn a_check_waits_for_a_removal_under_way(pool: PgPool) {
+    let (site, web) = Web::start(pool).await;
+    let new = site.org_of(9).await;
+    site.set_notice(9, &new).await;
+    let code = code(&site, 9, &new, "https://example.org").await;
+    web.serve("example.org", Ok((200, &code)));
+
+    // The reported organisation is gone, so no row stands for the website.
+    let mut tx = site.pool.begin().await.unwrap();
+    OrganisationRecords(Box::new(TestStanding))
+        .withhold(&mut tx, &[1; 16], Some("https://example.org"), [1; 16])
+        .await
+        .unwrap();
+    let (reply, ()) = tokio::join!(check(&site, 9, &new), async {
+        site.until_waiting(1).await;
+        tx.commit().await.unwrap();
+    });
+    reply.assert_refused(StatusCode::CONFLICT, "website_held");
 }
 
 /// The mark speaks of the website alone, which a new name leaves as it was.

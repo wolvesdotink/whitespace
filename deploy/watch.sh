@@ -1,0 +1,69 @@
+#!/bin/bash
+# Tells ALERT_URL once when a fault begins and once when it is over: a
+# service or a background step that failed, a hub that does not answer at its
+# public address, a comment that waits for its review for more than an hour.
+# Runs as root from whitespace-watch.timer, on every server. check.sh says
+# once a day what is slow to look at.
+set -uo pipefail
+# shellcheck source=site.example.env
+. /etc/whitespace/site.env
+cd "$STATE_DIRECTORY" || exit
+
+# A line for each fault there is now, the same words for as long as it lasts.
+look() {
+  {
+    systemctl list-units --failed --plain --no-legend | awk '{ sub(/\.service$/, "", $1); print $1 }'
+    # systemd never calls a service failed that it starts again and again. One
+    # that fails once in five minutes is one fault, not a new one at each look.
+    for unit in ws@api ws@worker caddy postgresql@19-main nftables whitespace-{files-backup,database-backup,cases,check}.timer; do
+      systemctl is-enabled -q "$unit" 2>/dev/null || continue
+      since=$(date -d "$(systemctl show -P ActiveEnterTimestamp "$unit")" +%s) restarts=$(systemctl show -P NRestarts "$unit")
+      systemctl is-active -q "$unit" && { [ "${restarts:-0}" = 0 ] || [ $(($(date +%s) - since)) -ge 300 ]; } || echo "$unit"
+    done
+    # check.sh fails when something is overdue, and has said so.
+  } | grep -vx whitespace-check | sort -u | sed 's/$/ failed or does not run/'
+  # The answer comes from the database, so this asks for both.
+  curl -fsS --max-time 30 -o /dev/null "https://$HUB_HOST/costs/months?limit=1" || echo "https://$HUB_HOST does not answer"
+  # Without a reviewer every comment waits, and ws-worker says so at its start.
+  [ -n "${WS_REVIEWER_URL:-}" ] && [ -d /etc/pgbackrest ] || return 0
+  # The last conditions are those of the comments' queue (`may_publish`): the
+  # review puts such a comment off, however well it works.
+  waits=$(cd / && runuser -u postgres -- psql -qAt -v ON_ERROR_STOP=1 whitespace <<'SQL'
+SELECT pg_is_in_recovery() OR num_nulls(to_regclass('comments.closed_posts'),
+  to_regclass('posts.posts'), to_regclass('social.blocks')) > 0 AS early \gset
+\if :early
+\quit
+\endif
+SELECT EXISTS (
+  SELECT FROM comments.comments c JOIN posts.posts p USING (post_id),
+    floor(extract(epoch FROM now()) - 3600) AS hour_ago
+  WHERE c.state = 'waiting' AND c.received_at < hour_ago
+    AND (c.failed_reviews > 0 OR c.review_after < hour_ago)
+    AND NOT p.deleted AND p.withheld_by IS NULL
+    AND NOT EXISTS (SELECT FROM comments.closed_posts x WHERE x.post_id = c.post_id)
+    AND NOT EXISTS (SELECT FROM social.blocks b
+      WHERE (b.blocker, b.blocked) IN ((c.account, c.post_account), (c.post_account, c.account))));
+SQL
+  ) || echo "nobody can tell whether comments wait for their review"
+  [ "$waits" != t ] || echo "a comment waits for its review for more than an hour"
+}
+
+touch told
+look >now
+if grep -qvxFf told now; then
+  # A restart or an update is over by then. AGAIN is for the proof.
+  sleep "${AGAIN:-60}"
+  look | grep -xFf <(cat told now) >again
+  mv again now
+fi
+# What is not told is tried again at the next run.
+tell() { curl -fsS --max-time 20 -o /dev/null --data-raw "$(hostname): $1" "$ALERT_URL" || { failed=1 && false; }; }
+while read -r fault; do
+  tell "$fault" && echo "$fault" >>told
+done < <(grep -vxFf told now)
+while read -r fault; do
+  # A step that failed and runs again is neither failed nor over.
+  [ "$(systemctl show -P ActiveState -- "${fault%% *}" 2>/dev/null)" != activating ] || continue
+  tell "over: $fault" && { grep -vxF -- "$fault" told >rest; mv rest told; }
+done < <(grep -vxFf now told)
+exit "${failed:-0}"

@@ -294,8 +294,10 @@ impl Restrictions<'_> {
                 }
                 (None, _) | (_, None) => Withheld::default(),
             },
-            Named::Organisation { id, .. } => {
-                let owners = self.organisations.withhold(conn, id, case_id).await?;
+            Named::Organisation { id, words } => {
+                let website = words.website.as_deref();
+                let withheld = self.organisations.withhold(conn, id, website, case_id);
+                let owners = withheld.await?;
                 Withheld {
                     any: owners.is_some(),
                     fields: Vec::new(),

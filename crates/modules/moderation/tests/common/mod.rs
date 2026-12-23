@@ -504,6 +504,7 @@ impl PublishedOrganisations for NoOrganisations {
         &'a self,
         _: &'a mut PgConnection,
         _: &'a [u8; 16],
+        _: Option<&'a str>,
         _: [u8; 16],
     ) -> LookupFuture<'a, Option<Vec<AccountId>>> {
         Box::pin(async { Ok(None) })

@@ -92,6 +92,7 @@ impl PublishedOrganisations for OrganisationRecords {
         &'a self,
         conn: &'a mut PgConnection,
         organisation: &'a [u8; 16],
+        reported_website: Option<&'a str>,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, Option<Vec<AccountId>>> {
         Box::pin(async move {
@@ -101,6 +102,21 @@ impl PublishedOrganisations for OrganisationRecords {
             )
             .bind(&organisation[..])
             .bind(&case_id[..])
+            .execute(&mut *conn)
+            .await?;
+            // The website the page was reported with, and the one it has now:
+            // its owner can have changed it or closed the organisation since.
+            sqlx::query(
+                "WITH now AS (SELECT website FROM organisations.verified_websites
+                              WHERE organisation = $1 FOR UPDATE)
+                 INSERT INTO organisations.held_websites (website, case_id)
+                 SELECT replace(website, '://www.', '://'), $2
+                 FROM (SELECT website FROM now UNION SELECT $3) w WHERE website IS NOT NULL
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(&organisation[..])
+            .bind(&case_id[..])
+            .bind(reported_website)
             .execute(&mut *conn)
             .await?;
             if found.rows_affected() == 0 {
@@ -133,8 +149,12 @@ impl PublishedOrganisations for OrganisationRecords {
             )
             .bind(&organisation[..])
             .bind(&case_id[..])
-            .execute(conn)
+            .execute(&mut *conn)
             .await?;
+            sqlx::query("DELETE FROM organisations.held_websites WHERE case_id = $1")
+                .bind(&case_id[..])
+                .execute(conn)
+                .await?;
             Ok(())
         })
     }

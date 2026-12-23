@@ -1,0 +1,8 @@
+[Unit]
+Description=Tells the operator when a fault begins and when it is over
+After=network-online.target
+
+[Service]
+Type=oneshot
+StateDirectory=whitespace-watch
+ExecStart=/opt/whitespace/watch.sh

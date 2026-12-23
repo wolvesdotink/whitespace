@@ -1546,12 +1546,16 @@ pub trait PublishedOrganisations: Any + Send + Sync + 'static {
     /// `case_id`, whatever it says by now: once the caller commits, its
     /// members alone read it, until [`lift`](Self::lift) for every case that
     /// withheld it. No change of the page or of its owners shows it again.
+    /// Until then no organisation is verified with `reported_website`, which
+    /// the page had when it was reported, or with the one it has now, also
+    /// when the organisation closed or closes later.
     /// Returns the owners, whose erasure waits until the caller's transaction
     /// ends, or `None` when the organisation closed.
     fn withhold<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         organisation: &'a [u8; 16],
+        reported_website: Option<&'a str>,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, Option<Vec<AccountId>>>;
 
