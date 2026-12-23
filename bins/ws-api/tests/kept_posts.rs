@@ -261,8 +261,13 @@ async fn a_reported_comment_that_goes_stays_for_its_case_alone_and_not_for_good(
     let mut seen = Vec::new();
     for (id, comment) in ids[..2].iter().zip(&comments) {
         let line = export.lines().find(|line| line.contains(id));
+        let mut entry: Value = line
+            .and_then(|line| serde_json::from_str(&line.replace(id, "")).ok())
+            .unwrap_or_else(|| panic!("the export does not name {id}"));
+        // The two may have arrived in different seconds.
+        let received_at = entry["data"]["received_at"].take();
         seen.push((
-            line.map(|line| line.replace(id, "")),
+            (entry, received_at.is_u64()),
             send(&site.setup, &writer, comment).await.json(),
             site.own(&writer, &format!("/comments/{id}")).await,
             site.own(&writer, &format!("/comments/withheld/{id}")).await,
