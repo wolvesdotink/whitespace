@@ -127,16 +127,31 @@ export function placeOf(
 }
 
 /**
- * What a refusal of a photo story with `code` means: `placeOf` for the one
- * photo it is, in the words of a story. `held` says that the core still
+ * What a refusal of a story with media means: `placeOf` for the one photo or
+ * video it is, in the words of a story. `held` says that the core still
  * holds the signed story, which `expired` then ends for good.
  */
-export function problemOfImageStory(code: MediaStoryRefusalCode, held: boolean): Problem {
+export function problemOfMediaStory(
+  code: MediaStoryRefusalCode,
+  held: boolean,
+  medium: "photo" | "video",
+): Problem {
   if (code === "expired") return { kind: held ? "story_over" : "story_stale" };
   if (code === "story_deleted") return { kind: "story_over" };
-  if (code === "storage_full") return { kind: "story_photo", fault: "no_room" };
+  const video = medium === "video";
+  if (code === "storage_full") {
+    return { kind: video ? "story_video" : "story_photo", fault: "no_room" };
+  }
+  // The hub's own switch for video stories is off.
+  if (video && code === "unsupported_block") return { kind: "story_video", fault: "not_yet" };
   const placed = placeOf(code, 0, [], [{ key: "", contentId: "" }]);
   if (placed.at === "alt") return { kind: "story_text", code: placed.code };
-  if (placed.at === "photo") return { kind: "story_photo", fault: placed.fault };
-  return placed.at === "recording" ? { kind: "unexpected" } : placed.problem;
+  if (placed.at === "text" || placed.at === "screen") return placed.problem;
+  if (video) {
+    const slow = placed.at === "recording" && placed.refusal === "too_slow";
+    return { kind: "story_video", fault: slow ? "too_slow" : "refused" };
+  }
+  return placed.at === "photo"
+    ? { kind: "story_photo", fault: placed.fault }
+    : { kind: "unexpected" };
 }

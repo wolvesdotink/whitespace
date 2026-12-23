@@ -6,7 +6,8 @@ import type * as CleanCopies from "@whitespace/crypto/clean-copy";
 import { pickFiles, writeJpeg } from "../photos/webPhotos";
 import { MAX_SECONDS, type RecordingKit, refusalOfCopy, shapeFits } from "./prepare";
 
-const ACCEPT = "video/mp4,video/quicktime,audio/mp4,.mp4,.m4v,.mov,.m4a";
+const VIDEO = "video/mp4,video/quicktime,.mp4,.m4v,.mov";
+const ACCEPT = { post: `${VIDEO},audio/mp4,.m4a`, story: VIDEO };
 
 /** How long the browser may take for a picture. It draws one in far less than a second, if it can. */
 const POSTER_MS = 20_000;
@@ -14,22 +15,27 @@ const POSTER_MS = 20_000;
 /** Loads the part of the client core that writes copies, a chunk of its own: few posts need it. */
 type Load = () => Promise<typeof CleanCopies>;
 
-export const webRecordings = (load: Load, crypto: WhitespaceCrypto): RecordingKit => ({
-  pick: async () => (await pickFiles(ACCEPT, false))[0] ?? null,
-  copy: async (source, signal, onProgress) => {
+export const webRecordings = (
+  load: Load,
+  crypto: WhitespaceCrypto,
+  stories: boolean,
+): RecordingKit => ({
+  stories,
+  pick: async (use) => (await pickFiles(ACCEPT[use], false))[0] ?? null,
+  copy: async (source, use, signal, onProgress) => {
     // How every MP4, MOV and M4A file starts.
     if ((await source.slice(4, 8).text()) !== "ftyp") return "format";
     const { copySound, copyVideo } = await load();
-    const video = await copyVideo(crypto, source, MAX_SECONDS, { signal, onProgress });
+    const video = await copyVideo(crypto, source, MAX_SECONDS[use], { signal, onProgress });
     const made =
-      video.kind === "refused" && video.code === "no_video_track"
+      use === "post" && video.kind === "refused" && video.code === "no_video_track"
         ? await copySound(crypto, source, { signal, onProgress })
         : video;
     if (made.kind === "aborted") return null;
     if (made.kind === "refused") return refusalOfCopy(made.code);
     const { file, release, contentId, size, durationMillis } = made.copy;
     const picture = video.kind === "copied" ? video.copy : null;
-    if (picture !== null && !shapeFits(picture.width, picture.height)) {
+    if (picture !== null && !shapeFits(picture.width, picture.height, use)) {
       await release();
       return "shape";
     }

@@ -11,28 +11,32 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { AdvertisingChoice } from "../compose/AdvertisingChoice";
 import { refusalText, WaitingStatus } from "../compose/ComposeScreen";
 import { LanguageChoice } from "../compose/LanguageChoice";
+import { RecordingDraft } from "../compose/RecordingDraft";
 import { altRoomOf, deviceLanguages, roomOf } from "../compose/rules";
 import { storiesHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import type { PreparedPhoto } from "../photos/prepare";
+import { MAX_SECONDS } from "../recordings/prepare";
 import { type AccountApi, constructText } from "../session/controller";
 import { messageOf } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { ImageStore } from "../state/images";
-import { holdsSigned, unfinishedStory } from "../state/storyDraft";
+import { holdsSigned, makingOf, unfinishedStory } from "../state/storyDraft";
 import { type DeviceFlag, storyPublishedHere } from "./publishedHere";
 import { StoryFrame } from "./StoryFrame";
 
 /**
- * Writes a story, a text or a photo, and publishes it. The story and what
- * "Try again" needs live in the account's story draft
+ * Writes a story, a text, a photo or a video, and publishes it. The story
+ * and what "Try again" needs live in the account's story draft
  * (`storesFor(api).storyDraft`), so leaving the writer keeps them and
  * coming back shows them; a reload drops them. The preview is the frame
  * the viewer shows, once there is something to show: a photo above the
  * panel, a text below it.
  * "Add a photo" shows where the platform can pick one: the photo then takes
  * the text's place, with a field for its description, until "Remove photo"
- * brings the text back.
+ * brings the text back. "Add a video" does the same where the build offers
+ * it, with the video's player and its picture as the composer has them, which
+ * then are the preview.
  * Before the first story this device publishes, the screen says above the
  * field what expiry cannot promise; afterwards one line says it short, with
  * a way to read it again. While a request is out the button
@@ -78,14 +82,18 @@ export function StoryWriter({
     if (failed && !failedBefore.current) refocus(button.current);
     failedBefore.current = failed;
   }, [failed]);
-  // The photo and "Add a photo" take each other's place: focus that was on
-  // the control that left goes on to the one that came.
+  // The photo or the video and what adds it take each other's place: focus
+  // that was on the control that left goes on to the one that came.
   const add = useRef<FocusTarget>(null);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
+  const card = useRef<ComponentRef<typeof View>>(null);
+  const addVideo = useRef<FocusTarget>(null);
   const kindBefore = useRef(draft.kind);
   useEffect(() => {
     if (draft.kind !== kindBefore.current) {
-      refocus(draft.kind === "photo" ? field.current : add.current);
+      const back = kindBefore.current === "video" ? addVideo : add;
+      const came = { photo: field, video: card, text: back }[draft.kind];
+      refocus(came.current);
     }
     kindBefore.current = draft.kind;
   }, [draft.kind]);
@@ -97,12 +105,16 @@ export function StoryWriter({
   // Until the person chooses, the story carries the device's first language.
   const language = draft.language === undefined ? (offered[0] ?? null) : draft.language;
   const sending = status.kind === "sending";
-  const making = draft.kind === "text" && draft.pick === "making";
-  const room = draft.kind === "text" ? roomOf(draft.text) : altRoomOf(draft.altText);
+  const making = makingOf(draft);
+  const room =
+    draft.kind === "text"
+      ? roomOf(draft.text)
+      : altRoomOf(draft.kind === "photo" ? draft.altText : draft.recording.words);
   // A description may stay empty; a text story may not.
-  const fits = room.kind !== "over" && (draft.kind === "photo" || room.kind !== "empty");
+  const fits = room.kind !== "over" && (draft.kind !== "text" || room.kind !== "empty");
   const kept = holdsSigned(draft);
   const kit = api.photos;
+  const videos = api.recordings?.stories === true ? api.recordings : undefined;
 
   const publish = async () => {
     if (await storyDraft.publish(language, published)) {
@@ -111,17 +123,24 @@ export function StoryWriter({
   };
 
   const picking = useRef(false);
-  const pick = async () => {
+  const pick = async (choose: () => Promise<void>) => {
     // The button stays on while the picker is open or a copy is made: one
     // that turns off loses focus on the web.
     if (picking.current || making) return;
     picking.current = true;
     try {
-      const [file] = (await kit?.pick(false)) ?? [];
-      if (file !== undefined) await storyDraft.addPhoto(file);
+      await choose();
     } finally {
       picking.current = false;
     }
+  };
+  const pickPhoto = async () => {
+    const [file] = (await kit?.pick(false)) ?? [];
+    if (file !== undefined) await storyDraft.addPhoto(file);
+  };
+  const pickVideo = async () => {
+    const file = (await videos?.pick("story")) ?? null;
+    if (file !== null) void storyDraft.addVideo(file);
   };
 
   const problem = status.kind === "open" ? status.problem : null;
@@ -143,7 +162,7 @@ export function StoryWriter({
         ? intl.formatMessage({ id: "compose.left" }, { left: room.left })
         : undefined;
   const missing = draft.kind === "photo" && room.kind === "empty" ? "compose.altMissing" : null;
-  const under = making ? "compose.photo.making" : missing;
+  const under = draft.kind === "text" && making ? "compose.photo.making" : missing;
   const position = intl.formatMessage({ id: "compose.photo.position" }, { place: 1, photos: 1 });
   const photo = draft.kind === "photo" ? draft.photo : null;
   const preview = useMemo(() => (photo === null ? null : previewOf(photo)), [photo]);
@@ -182,7 +201,7 @@ export function StoryWriter({
       <StoryFrame
         store={preview?.store ?? images}
         content={
-          preview === null || draft.kind === "text"
+          preview === null || draft.kind !== "photo"
             ? { kind: "text", text: constructText(draft.text) }
             : {
                 kind: "image",
@@ -204,6 +223,12 @@ export function StoryWriter({
       actions={
         <View style={{ flexGrow: 1, gap: theme.space.sm }}>
           {status.kind === "waiting" && <WaitingStatus {...status} />}
+          {status.kind === "sending" && status.checking && (
+            // Not live: the store says it once.
+            <Text testID="story-checking" tone="muted">
+              {intl.formatMessage({ id: "compose.wait.scan" })}
+            </Text>
+          )}
           {otherProblem !== null && <ProblemNotice problem={otherProblem} testID="story-problem" />}
           {draft.unanswered && (
             <Notice
@@ -240,24 +265,37 @@ export function StoryWriter({
           {intl.formatMessage({ id: "storyWriter.title" })}
         </Text>
         {promises}
-        <TextField
-          key={draft.kind}
-          ref={field}
-          testID={`story-${draft.kind}`}
-          label={
-            draft.kind === "text"
-              ? intl.formatMessage({ id: "storyWriter.label" })
-              : intl.formatMessage({ id: "compose.alt.label" }, { position })
-          }
-          value={draft.kind === "text" ? draft.text : draft.altText}
-          onChangeText={(next) =>
-            draft.kind === "text" ? storyDraft.setText(next) : storyDraft.setAltText(next)
-          }
-          multiline
-          disabled={sending}
-          {...(hint !== undefined && { hint })}
-          {...(error !== undefined && { error })}
-        />
+        {draft.kind === "video" ? (
+          <RecordingDraft
+            recording={draft.recording}
+            editable={!sending}
+            store={images}
+            refused={textProblem && intl.formatMessage(messageOf(textProblem))}
+            onWords={(words) => storyDraft.setAltText(words)}
+            onMoment={(seconds) => void storyDraft.choosePicture(seconds)}
+            onRemove={() => storyDraft.removeMedia()}
+            cardRef={card}
+          />
+        ) : (
+          <TextField
+            key={draft.kind}
+            ref={field}
+            testID={`story-${draft.kind}`}
+            label={
+              draft.kind === "text"
+                ? intl.formatMessage({ id: "storyWriter.label" })
+                : intl.formatMessage({ id: "compose.alt.label" }, { position })
+            }
+            value={draft.kind === "text" ? draft.text : draft.altText}
+            onChangeText={(next) =>
+              draft.kind === "text" ? storyDraft.setText(next) : storyDraft.setAltText(next)
+            }
+            multiline
+            disabled={sending}
+            {...(hint !== undefined && { hint })}
+            {...(error !== undefined && { error })}
+          />
+        )}
         <LanguageChoice
           language={language}
           offered={offered}
@@ -271,26 +309,49 @@ export function StoryWriter({
           editable={!sending}
           onChange={(paid) => storyDraft.setPaidPartnership(paid)}
         />
-        {(photo !== null || kit !== undefined) && (
+        {draft.kind !== "video" && (photo ?? kit ?? videos) !== undefined && (
           <View style={{ gap: theme.space.sm }}>
-            <View style={{ flexDirection: "row" }}>
-              <PillButton
-                key={draft.kind}
-                ref={photo === null ? add : null}
-                label={intl.formatMessage({
-                  id: photo === null ? "storyWriter.addPhoto" : "storyWriter.removePhoto",
-                })}
-                disabled={sending}
-                onPress={() => (photo === null ? void pick() : storyDraft.removePhoto())}
-              />
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+              {(photo ?? kit) !== undefined && (
+                <PillButton
+                  key={draft.kind}
+                  ref={photo === null ? add : null}
+                  label={intl.formatMessage({
+                    id: photo === null ? "storyWriter.addPhoto" : "storyWriter.removePhoto",
+                  })}
+                  disabled={sending}
+                  onPress={() => (photo === null ? void pick(pickPhoto) : storyDraft.removeMedia())}
+                />
+              )}
+              {photo === null && videos !== undefined && (
+                <PillButton
+                  ref={addVideo}
+                  testID="story-add-video"
+                  label={intl.formatMessage({ id: "storyWriter.addVideo" })}
+                  disabled={sending}
+                  onPress={() => void pick(pickVideo)}
+                />
+              )}
             </View>
+            {photo === null && videos !== undefined && (
+              <Text variant="caption" tone="muted">
+                {intl.formatMessage(
+                  { id: "storyWriter.video.hint" },
+                  { seconds: MAX_SECONDS.story },
+                )}
+              </Text>
+            )}
             {under !== null && (
               <Text variant="caption" tone="muted">
                 {intl.formatMessage({ id: under }, { photos: 1 })}
               </Text>
             )}
             {draft.kind === "text" && draft.pick !== null && draft.pick !== "making" && (
-              <Notice testID="story-refused" size="caption" text={refusalText(intl, draft.pick)} />
+              <Notice
+                testID="story-refused"
+                size="caption"
+                text={refusalText(intl, draft.pick, "story")}
+              />
             )}
           </View>
         )}

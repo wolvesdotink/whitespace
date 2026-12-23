@@ -15,6 +15,8 @@ declare namespace NodeJS {
     readonly EXPO_PUBLIC_MESSAGES?: string;
     /** `on` lets the composer publish videos and sound (`src/recordings/offered.ts`). */
     readonly EXPO_PUBLIC_RECORDINGS?: string;
+    /** `on` lets the story writer publish videos, beside `EXPO_PUBLIC_RECORDINGS=on` (`src/recordings/offered.ts`). */
+    readonly EXPO_PUBLIC_VIDEO_STORIES?: string;
     /** The web app's address, whose links a phone app opens and shares. Without it, it does neither. */
     readonly EXPO_PUBLIC_WEB_APP_URL?: string;
   }

@@ -48,6 +48,7 @@ import {
   constructText,
   type ImageStoryRun,
   isPostId,
+  type MediaStoryOutcome,
   type Notification,
   type Outcome,
   type OwnComment,
@@ -67,6 +68,7 @@ import {
   type Story,
   type StoryRowAccount,
   storyStopsAt,
+  type VideoStoryRun,
   type WithheldComment,
   type WithheldPost,
 } from "../session/controller";
@@ -105,6 +107,7 @@ type Method = Exclude<
   | "preparePost"
   | "publishPost"
   | "publishImageStory"
+  | "publishVideoStory"
   | "abandonPost"
   | "pendingStore"
   | "openedStorage"
@@ -150,7 +153,7 @@ export type PublishStep =
   | { readonly kind: "hang"; readonly at?: "upload" | "uploaded" };
 
 /**
- * How the next run of `publishImageStory` ends. Without a step the hub
+ * How the next run of a story with media ends. Without a step the hub
  * publishes the story. `signed` says whether the core still holds a signed
  * story: with it the run sent `PUT /stories/{id}`, without it the run
  * stopped before, or an answer proved that the hub published none. With
@@ -381,6 +384,8 @@ export function memoryApi(
   const signedStories = new Map<string, Pick<Story, "content" | "language" | "paidPartnership">>();
   /** Every run of `publishImageStory`, as the app asked for it, in order. */
   const imageStoryRuns: ImageStoryRun[] = [];
+  /** The same of `publishVideoStory`. */
+  const videoStoryRuns: VideoStoryRun[] = [];
   const imageStorySteps: (ImageStoryStep | undefined | Promise<ImageStoryStep | undefined>)[] = [];
   /** The signal of each read of stories, in order. */
   const storySignals: AbortSignal[] = [];
@@ -463,6 +468,37 @@ export function memoryApi(
       ...own,
       { ...story, id, account: OWN, publishedAt: at, expiresAt: at + 86400 },
     ]);
+  };
+
+  /** A run of a story with media: it ends as the next step says. */
+  const runStory = async (
+    run: Omit<ImageStoryRun, "photo" | "altText">,
+    contentId: string,
+    content: Story["content"],
+  ): Promise<MediaStoryOutcome> => {
+    const step = await imageStorySteps.shift();
+    if (run.signal.aborted) return { kind: "aborted" };
+    const { language, paidPartnership, resumable: before } = run;
+    const held: MediaStoryResumable = {
+      contentId,
+      signer: "",
+      uploads: {},
+      provider: null,
+      manifest: null,
+      story: null,
+    };
+    if (step !== undefined && !step.signed) return { ...step, resumable: held };
+    // As the core: a story signed before goes out as it was signed.
+    const story = before?.story ?? {
+      signed: signStory({ content, language, paidPartnership }),
+      createdAt: unixSecondsFromMillis(state.time * 1000),
+    };
+    const id = story.signed.storyIdText;
+    requests.push(`PUT /stories/${id}`);
+    if (step === undefined || step.stored === true) storeStory(id);
+    return step === undefined
+      ? { kind: "published", storyId: id, publication: new Uint8Array() }
+      : { ...step, resumable: { ...held, story } };
   };
 
   const api: AccountApi = {
@@ -854,32 +890,26 @@ export function memoryApi(
       storeStory(id);
       return { ok: true, value: null };
     },
-    publishImageStory: async (run) => {
+    publishImageStory: (run) => {
       imageStoryRuns.push(run);
-      const step = await imageStorySteps.shift();
-      if (run.signal.aborted) return { kind: "aborted" };
-      const { photo: copy, altText, language, paidPartnership, resumable: before } = run;
-      const held: MediaStoryResumable = {
-        contentId: copy.contentId,
-        signer: "",
-        uploads: {},
-        provider: null,
-        manifest: null,
-        story: null,
+      const { contentId, width, height } = run.photo;
+      const image = photo(contentId, width / height, constructText(run.altText));
+      return runStory(run, contentId, { kind: "image", image });
+    },
+    publishVideoStory: (run) => {
+      videoStoryRuns.push(run);
+      const { contentId, words, durationMillis } = run.recording;
+      const recording = {
+        medium: "video" as const,
+        title: "",
+        altText: constructText(words),
+        picture: null,
+        ratio: 9 / 16,
+        seconds: durationMillis / 1000,
+        removed: false,
+        open: "",
       };
-      if (step !== undefined && !step.signed) return { ...step, resumable: held };
-      // As the core: a story signed before goes out as it was signed.
-      const image = photo(copy.contentId, copy.width / copy.height, constructText(altText));
-      const story = before?.story ?? {
-        signed: signStory({ content: { kind: "image", image }, language, paidPartnership }),
-        createdAt: unixSecondsFromMillis(state.time * 1000),
-      };
-      const id = story.signed.storyIdText;
-      requests.push(`PUT /stories/${id}`);
-      if (step === undefined || step.stored === true) storeStory(id);
-      return step === undefined
-        ? { kind: "published", storyId: id, publication: new Uint8Array() }
-        : { ...step, resumable: { ...held, story } };
+      return runStory(run, contentId, { kind: "video", recording });
     },
     deleteStory: async (storyId) => {
       requests.push(`DELETE /stories/${storyId}`);
@@ -1358,7 +1388,8 @@ export function memoryApi(
       publishSteps.push(...steps);
     },
     imageStoryRuns,
-    /** Ends the next runs of `publishImageStory` with these steps, in order. */
+    videoStoryRuns,
+    /** Ends the next runs of a story with media with these steps, in order. */
     imageStorySteps(...steps: typeof imageStorySteps) {
       imageStorySteps.push(...steps);
     },

@@ -1,24 +1,32 @@
-// The video or the sound of a post being written: which files its draft
-// holds and lets go, what it says of a picture it cannot take, and where a
-// refusal of it belongs. The browser suite picks real files.
+// The video or the sound of a post or a story being written: which files its
+// draft holds and lets go, what it says of a picture it cannot take, and
+// where a refusal of it belongs. The browser suite picks real files.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { screen } from "expo-router/testing-library";
+import { act, fireEvent, screen } from "expo-router/testing-library";
 import { ComposeScreen } from "../compose/ComposeScreen";
 import { placeOf } from "../compose/refusals";
-import type { Poster, RecordingCopy, RecordingKit } from "../recordings/prepare";
+import type {
+  Poster,
+  RecordingCopy,
+  RecordingKit,
+  RecordingRefusal,
+  RecordingUse,
+} from "../recordings/prepare";
 import { shapeFits } from "../recordings/prepare";
+import type { AccountApi } from "../session/controller";
 import { endStores, storesFor } from "../state/accountStores";
 import { MAX_PHOTOS, unfinished } from "../state/draft";
+import { StoryWriter } from "../stories/StoryWriter";
 import { flush } from "../testing/manualClock";
-import { memoryApi } from "../testing/memoryApi";
+import { memoryApi, OWN } from "../testing/memoryApi";
 import { memoryPhotos } from "../testing/memoryPhotos";
 import { renderScreens } from "../testing/screens";
 
 const PICKED = { name: "walk.mp4", blob: new Blob(["walk"]) };
 
 /** A kit whose copy ends when the test says so, with the addresses still in use. */
-function setup() {
+function setup(stories = false) {
   const held = new Set<string>();
   const file = (uri: string) => {
     held.add(uri);
@@ -26,7 +34,7 @@ function setup() {
   };
   const picture = { width: 320, height: 240 };
   const facts = { size: 4, durationMillis: 20_000, picture, hiddenStart: false };
-  let done = (_: RecordingCopy | "hdr") => {};
+  let done = (_: RecordingCopy | RecordingRefusal) => {};
   const poster = jest.fn(
     async (_: RecordingCopy, seconds: number): Promise<Poster | null> => ({
       ...file(`picture at ${seconds}`),
@@ -34,6 +42,7 @@ function setup() {
     }),
   );
   const kit: RecordingKit = {
+    stories,
     pick: async () => PICKED,
     copy: () =>
       new Promise((resolve) => {
@@ -41,19 +50,22 @@ function setup() {
       }),
     poster,
   };
-  const { api } = memoryApi({}, { photos: memoryPhotos().kit, recordings: kit });
-  const { draft } = storesFor(api);
+  const memory = memoryApi({}, { photos: memoryPhotos().kit, recordings: kit });
+  const { api } = memory;
+  const { draft, storyDraft } = storesFor(api);
   return {
+    memory,
     api,
     draft,
+    storyDraft,
     poster,
     held: () => [...held],
     finish: async () => {
       done({ ...facts, ...file("copy") });
       await flush();
     },
-    refuse: async () => {
-      done("hdr");
+    refuse: async (why: RecordingRefusal = "hdr") => {
+      done(why);
       await flush();
     },
   };
@@ -137,13 +149,107 @@ it("places a refusal at the recording, or at its words, which come before the ph
   expect(placeOf("too_long", 1, [], blocks)).toMatchObject({ at: "alt", photo: "photo-1" });
 });
 
-it.each([
-  [1920, 1080, true],
-  [1080, 1920, true],
-  [1920, 1000, false],
-  [1000, 1920, false],
-])("publishes a video of %i by %i: %s", (width, height, fits) => {
-  expect(shapeFits(width, height)).toBe(fits);
+it.each<[number, number, RecordingUse, boolean]>([
+  [1920, 1080, "post", true],
+  [1080, 1920, "post", true],
+  [1920, 1000, "post", false],
+  [1000, 1920, "post", false],
+  [1080, 1920, "story", true],
+  [1920, 1080, "story", false],
+])("takes a video of %i by %i for a %s: %s", (width, height, use, fits) => {
+  expect(shapeFits(width, height, use)).toBe(fits);
+});
+
+it("publishes a story of a video once its files are ready, and lets go of them", async () => {
+  const { storyDraft, memory, held, finish } = setup();
+  storyDraft.setText("Kept for later.");
+  void storyDraft.addVideo(PICKED);
+  const published = { set: jest.fn() };
+  expect(await storyDraft.publish("en", published)).toBe(false);
+  await finish();
+  storyDraft.setAltText(" The tide comes in. ");
+  const chosen = storyDraft.choosePicture(7);
+  // The story waits for the picture the person chose.
+  expect(await storyDraft.publish("en", published)).toBe(false);
+  await chosen;
+  expect(await storyDraft.publish("en", published)).toBe(true);
+  expect(published.set).toHaveBeenCalledTimes(1);
+  expect(memory.videoStoryRuns).toMatchObject([
+    { recording: { contentId: "copy", poster: { contentId: "picture at 7" } }, language: "en" },
+  ]);
+  expect(memory.world.stories.get(OWN)).toMatchObject([
+    { content: { kind: "video", recording: { altText: "The tide comes in." } } },
+  ]);
+  expect(held()).toEqual([]);
+  expect(storyDraft.getSnapshot()).toMatchObject({ kind: "text", text: "Kept for later." });
+});
+
+it("leaves no file of a story's video behind once it is taken out or the session ends", async () => {
+  const { storyDraft, held, finish, api } = setup();
+  void storyDraft.addVideo(PICKED);
+  storyDraft.removeMedia();
+  await finish();
+  expect(storyDraft.getSnapshot()).toMatchObject({ kind: "text", pick: null });
+  expect(held()).toEqual([]);
+
+  void storyDraft.addVideo(PICKED);
+  await finish();
+  expect(held()).toHaveLength(2);
+  endStores(api);
+  expect(held()).toEqual([]);
+});
+
+it("offers a video in a story only in a build for it, and brings the text back with a story's limits when it refuses one", async () => {
+  const label = MESSAGES.en["storyWriter.addVideo"];
+  const show = (shown: AccountApi) =>
+    renderScreens(shown, { index: () => <StoryWriter api={shown} /> }, "/");
+  const { api: without } = setup();
+  await show(without);
+  expect(screen.queryByRole("button", { name: label })).toBeNull();
+  endStores(without);
+
+  const { api, storyDraft, refuse } = setup(true);
+  storyDraft.setText("Kept.");
+  await show(api);
+  await fireEvent.press(screen.getByRole("button", { name: label }));
+  await act(() => refuse("too_long"));
+  expect(screen.getByTestId("story-refused")).toHaveTextContent(
+    "walk.mp4 is longer than the 60 seconds a story can have. Cut it shorter and add it again.",
+  );
+  expect(screen.getByTestId("story-text")).toHaveDisplayValue("Kept.");
+  endStores(api);
+});
+
+it("keeps the signed story for the next press when a video is refused, unless its language changed", async () => {
+  const { storyDraft, memory, refuse } = setup();
+  storyDraft.setText("Sent, no answer.");
+  memory.queue("publishStory", { ok: false, problem: { kind: "unreachable" } });
+  await storyDraft.publish("en", { set: jest.fn() });
+  void storyDraft.addVideo(PICKED);
+  await refuse("too_long");
+  expect(storyDraft.getSnapshot()).toMatchObject({ kept: expect.anything(), unanswered: true });
+  void storyDraft.addVideo(PICKED);
+  storyDraft.setLanguage("de");
+  await refuse("too_long");
+  expect(storyDraft.getSnapshot()).toMatchObject({ kept: null, unanswered: true, language: "de" });
+});
+
+it("says of a story's video what is wrong with its description, and that the hub checks it", async () => {
+  const { api, storyDraft, memory, finish } = setup(true);
+  void storyDraft.addVideo(PICKED);
+  await finish();
+  const problem = { kind: "story_text", code: "invalid_characters" } as const;
+  memory.imageStorySteps({ kind: "refused", problem, signed: false });
+  await renderScreens(api, { index: () => <StoryWriter api={api} /> }, "/");
+  await act(() => storyDraft.publish("en", { set: jest.fn() }));
+  expect(screen.getByText(MESSAGES.en["storyWriter.error.characters"])).toBeOnTheScreen();
+  memory.imageStorySteps({ kind: "retry", reason: "scan_pending", after: 5, signed: false });
+  await act(() => {
+    void storyDraft.publish("en", { set: jest.fn() });
+    return flush();
+  });
+  expect(screen.getByTestId("story-checking")).toHaveTextContent(MESSAGES.en["compose.wait.scan"]);
+  endStores(api);
 });
 
 it("offers a video or a sound only where the session has a kit for it", async () => {

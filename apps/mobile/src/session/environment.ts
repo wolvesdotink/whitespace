@@ -8,7 +8,7 @@ import { storedSeen } from "../notifications/seen";
 import { webPhotoEncoder, webPickPhotos } from "../photos/webPhotos";
 import { storedPushChoice } from "../push/push";
 import { webPush } from "../push/webPush";
-import { RECORDINGS_OFFERED } from "../recordings/offered";
+import { RECORDINGS_OFFERED, VIDEO_STORIES_OFFERED } from "../recordings/offered";
 import { removeCopies, webRecordings } from "../recordings/webRecordings";
 import { storedNodes } from "../state/nodeChoices";
 import { storedOpened } from "../stories/opened";
@@ -56,7 +56,7 @@ export function defaultEnvironment(): SessionEnvironment {
       encodePhoto: webPhotoEncoder,
       push: webPush(),
       ...(RECORDINGS_OFFERED && {
-        recordings: (crypto) => webRecordings(loadCleanCopy, crypto),
+        recordings: (crypto) => webRecordings(loadCleanCopy, crypto, VIDEO_STORIES_OFFERED),
         removeRecordings: () => removeCopies(loadCleanCopy),
       }),
     }),

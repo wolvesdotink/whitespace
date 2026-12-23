@@ -13,9 +13,9 @@ import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
 import { usePhotoMaxHeight } from "../page/PostImages";
 import { PUBLISH_SHORT_SIDE } from "../photos/plan";
-import { MAX_SECONDS } from "../recordings/prepare";
+import { MAX_SECONDS, type RecordingUse } from "../recordings/prepare";
 import type { AccountApi } from "../session/controller";
-import { messageOf } from "../session/problems";
+import { messageOf, postTextMessage } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import {
   type Draft,
@@ -76,7 +76,11 @@ export function WaitingStatus({
 }
 
 /** Why the app did not take a picked file, and what to do instead. */
-export function refusalText(intl: IntlShape, refused: Omit<PickRefusal, "key">): string {
+export function refusalText(
+  intl: IntlShape,
+  refused: Omit<PickRefusal, "key">,
+  use: RecordingUse = "post",
+): string {
   const { name, refusal } = refused;
   switch (refusal.kind) {
     case "not_image":
@@ -97,7 +101,7 @@ export function refusalText(intl: IntlShape, refused: Omit<PickRefusal, "key">):
     case "duplicate":
       return intl.formatMessage({ id: "compose.refused.duplicate" }, { name });
     case "recording":
-      return recordingRefusalText(intl, name, refusal.why);
+      return recordingRefusalText(intl, name, refusal.why, use);
   }
 }
 
@@ -416,7 +420,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   const pickRecording = async (kit: NonNullable<AccountApi["recordings"]>) => {
     if (picking.current) return;
     picking.current = true;
-    const picked = await kit.pick().finally(() => {
+    const picked = await kit.pick("post").finally(() => {
       picking.current = false;
     });
     if (picked === null) return;
@@ -655,7 +659,11 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
             recording={recording}
             editable={editable}
             store={images}
-            problem={problem?.at === "alt" && problem.photo === recording.key ? problem : null}
+            refused={
+              problem?.at === "alt" && problem.photo === recording.key
+                ? intl.formatMessage(postTextMessage(problem.code))
+                : null
+            }
             onWords={(words) => draft.setWords(words)}
             onMoment={(seconds) => void draft.choosePicture(seconds)}
             onRemove={() => {
@@ -739,7 +747,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
             <Text variant="caption" tone="muted">
               {intl.formatMessage(
                 { id: "compose.recording.privacy" },
-                { minutes: MAX_SECONDS / 60 },
+                { minutes: MAX_SECONDS.post / 60 },
               )}
             </Text>
           </View>
