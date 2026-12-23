@@ -266,6 +266,7 @@ You can go back a step at any time, for example to `nobody` while spam comes in.
 | Every minute at the latest | The database's log goes to the backups |
 | Every minute, day and night | The database server looks into the mailbox for authorities and calls the people on call while a mail lies in its inbox |
 | Every four minutes, day and night | The database server posts one line when a new case or complaint waits for a moderator: how many wait, and whether one was reported as against the law. Again when a waiting case is first reported so, and a day after the last alert if anything still waits. An alert that did not arrive is tried again |
+| Every five minutes | The database server keeps the hash of the staff log's newest entry in a file of root, and looks whether the log still says what it said at the last one. "When the staff log was changed" says what to do if not |
 | Every five minutes | `watch.sh` on each server looks whether its services and background steps run, whether the hub answers at its public address with something from the database, and, on the database server, whether a comment waits for its review or a video for its smaller versions for more than an hour, and whether the payments add up. A fault that is still there a minute later is posted once when it begins and once, with `over:` before it, when it ends. A line that did not arrive is tried again |
 | Every hour | New files go to the backups |
 | Every night | A full backup of the database |
@@ -304,6 +305,18 @@ ssh root@<server> 'resize2fs "$(findmnt -nro SOURCE /srv/whitespace)"'
 ```
 
 A volume never shrinks again. How many accounts fill one depends on `WS_STORAGE_MAX_ACCOUNT_BYTES`: the site file has the arithmetic.
+
+## When the staff log was changed
+
+The line `whitespace-staff-log failed or does not run` says that the staff log lost an entry or that one says something else than before, or that the check itself could not run. No route and no command of ours changes an entry, so somebody with a login to the database did, or a restore lost the last minute.
+
+```sh
+ssh root@<database> 'journalctl -u whitespace-staff-log -n 5; /opt/whitespace/staff-log.sh compare'
+```
+
+`compare` recomputes every line of `/var/lib/whitespace-staff-log/heads` from the log and says between which two the change lies. Each line has the time, the number and the hash of the entry that was the newest then, as the admin app shows them, and the SHA-256 of all entries up to it. A hash somebody copied in the admin app is compared by hand: `SELECT seq FROM staff.log WHERE hash = '\x<hash>'` finds its entry. What an entry said before is only in the backups of the last 14 nights.
+
+The database server keeps no further line meanwhile. Once you know what happened, start a new file, and keep the old one: `mv /var/lib/whitespace-staff-log/heads /root/staff-log-heads-<date>`.
 
 ## When the payments do not add up
 
@@ -487,6 +500,7 @@ So reboot both servers once after step 6, and read `systemctl --failed` and the 
 - **One alert for all that waits, and the day counts from the last one.** Rejected: a clock for each case, which sends several lines a day about the same queue.
 - **A fault is told when it begins and when it ends.** `watch.sh` keeps on each server the lines it has told. Rejected: a line at each look, which teaches people to ignore them; and a monitoring system, one more service to run, which would be lost with the servers it watches.
 - **Without a reviewer in the site file, waiting comments are no fault.** `pack` and the start of `ws-worker` say so already. A comment the review puts off, because comments are closed or somebody blocks somebody, does not count either: the script repeats the queue's conditions, and `deploy/prove/run.sh` notices when the tables change. Rejected: an alert from the worker, which cannot speak when it is down.
+- **The head of the staff log lies in a file of root on the database server**, and the server compares it by itself. No login to the database, the hub's and the superuser's included, can write there; whoever has root on that server can, as [the plan](PLAN.md) allows. The SHA-256 beside it covers every field, so a changed entry shows although its own hash was left alone. Not noticed are a change within five minutes of the entry, and one by somebody who owns the tables, knows this check and puts a view with the old entries in the log's place. The file goes with the server: a rebuilt one starts anew from the restored log. Rejected: a daily line to `ALERT_URL`, which somebody would have to compare by hand; a file on the hub, which holds the login that could change the log; the Storage Box, whose files both servers can overwrite; and a copy of the whole log, a second place with the ids of staff and accounts.
 - **The database server says that the payments do not add up**, with the words the payments module wrote. A line names an object at the provider and an amount, and no person. Rejected: a line that only says that something differs, which a second fault would not change.
 - **Calls for a mail of an authority go to addresses of their own**, `WAKE_URLS`, so that nobody takes one for a full disk. Rejected: `ALERT_URL` for both, which either wakes people for a disk or lets them sleep through an order.
 - **A mail calls until it is moved, not until it is read.** Rejected: the mark "read", which a phone sets when somebody touches the mail half asleep; and an acknowledgement at the server, one more thing to do and to protect.

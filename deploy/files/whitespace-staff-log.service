@@ -1,0 +1,10 @@
+[Unit]
+Description=Keeps the head of the staff log and looks whether the log still fits it
+After=postgresql.service
+
+[Service]
+Type=oneshot
+StateDirectory=whitespace-staff-log
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/whitespace/staff-log.sh

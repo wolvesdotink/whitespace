@@ -496,7 +496,7 @@
   "log.title": "Staff log",
   "log.not_in_role": "Your roles do not include reading the staff log.",
   "log.head_label": "Hash of the newest entry",
-  "log.head_why": "Keep this value somewhere outside the hub. Whoever compares it with the log later can see whether entries were removed or rewritten since. This app checks nothing: it shows the log as the hub sends it.",
+  "log.head_why": "The database server keeps this value by itself and tells the operator if the log no longer fits it. Keep it somewhere else too if you want to compare it yourself later. This app checks nothing: it shows the log as the hub sends it.",
   "log.head_copy": "Copy the hash",
   "log.head_copied": "The hash is copied.",
   "log.head_copy_failed": "The browser did not copy the hash. Select the text and copy it.",

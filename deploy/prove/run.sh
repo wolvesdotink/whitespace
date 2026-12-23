@@ -196,6 +196,17 @@ INSERT INTO decisions SELECT case_id, 'no_action', NULL, NULL, NULL, 'x', 'repor
 INSERT INTO complaints (complaint_id, case_id, party, received_at, explanation, state) SELECT case_id, case_id, 'author', 0, 'x', 'open' FROM cases"
 told 'cases 0, complaints 1; reported as against the law: no' 1
 say "a case and a complaint reach the operator, once each, again after a day, and again after a failed alert"
+# What a login could do that may switch the log's triggers off.
+staff_log() { on database runuser -u postgres -- psql -qv ON_ERROR_STOP=1 whitespace <<<"SET session_replication_role = replica; $1"; }
+fits() { on database sh -c 'systemctl reset-failed whitespace-staff-log; systemctl start whitespace-staff-log'; }
+staff_log "INSERT INTO staff.log SELECT n, 0, NULL, 'enrol_first_owner', '\x00', sha256('a'), sha256('b') FROM generate_series(1, 2) n"
+fits
+staff_log "UPDATE staff.log SET actor = decode(repeat('00', 16), 'hex') WHERE seq = 1"
+fails fits
+fails on database /opt/whitespace/staff-log.sh compare
+staff_log "UPDATE staff.log SET actor = NULL WHERE seq = 1"
+fits
+say "an entry of the staff log that was changed in the database is noticed"
 on database systemctl stop whitespace-orders.timer
 # Whether a look at the mailbox $1 minutes from now ends as $2 says, and the
 # first and the second person have then been called $3 and $4 times in all.
