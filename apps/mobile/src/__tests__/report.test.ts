@@ -102,6 +102,17 @@ describe("the body of a report", () => {
       },
       { kind: "profile", account: "a1".repeat(16) },
     ],
+    [
+      "an organisation: its id alone",
+      { ground: "guideline" },
+      {
+        organisation_id: "0f".repeat(16),
+        category: "harassment",
+        ground: "guideline",
+        explanation: SENT.explanation,
+      },
+      { kind: "organisation", organisation: "0f".repeat(16) },
+    ],
   ])("%s", (_, change, expected, subject = { kind: "post", post: POST }) => {
     expect(reportBody(subject, { ...FILLED, ...change })).toEqual(expected);
   });
@@ -119,6 +130,11 @@ describe("the form after the hub's answer", () => {
     [
       "comment_not_found: closed, nothing left to report",
       { ok: false, problem: { kind: "comment_gone" } },
+      { kind: "gone" },
+    ],
+    [
+      "organisation_not_found: closed, nothing left to report",
+      { ok: false, problem: { kind: "organisation_gone" } },
       { kind: "gone" },
     ],
     [

@@ -250,6 +250,8 @@ export type Problem =
   | { readonly kind: "story_gone" }
   /** The hub shows no profile of the account a report named (404 `profile_not_found`). */
   | { readonly kind: "profile_gone" }
+  /** The organisation a report named has no public page (404 `organisation_not_found`). */
+  | { readonly kind: "organisation_gone" }
   /**
    * The comment can no longer be appealed (404 `comment_not_found`): it
    * was published, deleted or replaced. A repeat of an open or rejected
@@ -546,6 +548,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (context === "report" && error.status === 404 && code === "profile_not_found") {
         return { kind: "profile_gone" };
       }
+      if (context === "report" && error.status === 404 && code === "organisation_not_found") {
+        return { kind: "organisation_gone" };
+      }
       const field = data.pointer === null ? undefined : FIELDS[data.pointer];
       if (field !== undefined && isFieldCode(code)) {
         const retryAt = retryAtOf(data.headers.get("Retry-After"));
@@ -704,6 +709,8 @@ export function messageOf(problem: Problem): {
       return { id: "report.storyGone" };
     case "profile_gone":
       return { id: "report.profileGone" };
+    case "organisation_gone":
+      return { id: "report.organisationGone" };
     case "appeal_gone":
       return { id: "comments.appealGone" };
     case "export_busy":

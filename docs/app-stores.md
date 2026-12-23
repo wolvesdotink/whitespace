@@ -99,7 +99,7 @@ Collected means for Apple that it reaches the hub and stays there longer than th
 - **User-generated content:** yes, and anybody can read posts and profiles, unless their owner shows them only to people who are signed in. **Messages between people:** no, in this version. **Advertising, gambling, purchases, loot boxes, open web access, location shared with others:** no.
 - **Age check:** none; the person confirms the age by creating the account.
 - **Violence, sexual content, drugs, strong language:** the app itself shows none. **Owner:** what the community guidelines allow people to post decides these answers.
-- **What the stores ask of an app with user content** is there: terms before the account, a report on posts, comments, stories and profiles, blocking, a review of each comment before others see it, and contact points.
+- **What the stores ask of an app with user content** is there: terms before the account, a report on posts, comments, stories, profiles and the public pages of organisations, blocking, a review of each comment before others see it, and contact points.
 - **What the reviewers may miss:** nobody reviews posts and stories before they show. Apple's rule 1.2 asks for a way to filter objectionable material, and both stores for a report of content and of users, for blocking, and for moderation that goes on. **Owner:** say in the notes how fast a report is looked at.
 
 ## Child safety
@@ -118,7 +118,7 @@ For `guidelines.en.md`:
 
 Sexual abuse and exploitation of children have no place on Whitespace: no such pictures, texts or drawings, no sexual remarks about children, and no contact with them for that purpose.
 
-- Report it with "Report" at a post, a comment, a story or a profile, in the category "Child sexual abuse". We ask for no name and no email address for it.
+- Report it with "Report" at a post, a comment, a story, a profile or the public page of an organisation, in the category "Child sexual abuse". We ask for no name and no email address for it.
 - Without an account you can report a post, a comment or a profile on the page "Report content without an account".
 - A person looks at each report. What breaks this rule is taken down, and its author can be suspended.
 - Our contact for child safety: [name and email address]

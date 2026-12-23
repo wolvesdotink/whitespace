@@ -26,6 +26,7 @@ export type StoredOrganisation = StoredPage<OrganisationRole> & {
   legalNotice?: LegalNotice;
   website?: string;
   verifiedAt?: number;
+  pageRemoved?: boolean;
 };
 export type StoredProject = StoredPage<ProjectRole>;
 
@@ -73,6 +74,7 @@ export function memoryOrganisations(
     legalNotice: stored.legalNotice ?? null,
     website: stored.website ?? null,
     verifiedAt: stored.verifiedAt ?? null,
+    pageRemoved: stored.pageRemoved === true,
   });
   /** Changes what the hub stores, also when only its answer is lost, as `change` below does. */
   const write = async <T>(
@@ -95,8 +97,10 @@ export function memoryOrganisations(
     ),
     readPublicPage: async (id) => {
       hub.requests.push(`GET /organisations/${id}`);
-      const { name, description, legalNotice, website, verifiedAt } = pages.get(id) ?? {};
-      return name !== undefined && description !== undefined && legalNotice && website && verifiedAt
+      const stored = pages.get(id);
+      if (stored === undefined || stored.pageRemoved) return gone;
+      const { name, description, legalNotice, website, verifiedAt } = stored;
+      return legalNotice && website && verifiedAt
         ? { ok: true, value: { name, description, legalNotice, website, verifiedAt } }
         : gone;
     },
