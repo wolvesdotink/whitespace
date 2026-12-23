@@ -151,6 +151,27 @@ pub const MAX_COMMENT_TEXT_CLUSTERS: usize = 2000;
 /// when clusters are long, see section 8 of `docs/protocol/comments.md`.
 pub const MAX_COMMENT_TEXT_BYTES: usize = 10_000;
 
+/// Most parts in the terms of a collaboration. Section 5 of
+/// `docs/protocol/collaborations.md`.
+pub const MAX_TERMS_PARTS: usize = 10;
+/// Most grapheme clusters in the title of the terms, as many as in the name of
+/// a project, which it becomes. Not a parser limit, like the limits of the
+/// terms below: the hub and the app check them before a side signs, see
+/// section 6 of `docs/protocol/collaborations.md`.
+pub const MAX_TERMS_TITLE_CLUSTERS: usize = 60;
+/// Most grapheme clusters in what a part shows.
+pub const MAX_TERMS_PART_CLUSTERS: usize = 500;
+/// Most grapheme clusters in what else the sides agree on.
+pub const MAX_TERMS_AGREED_CLUSTERS: usize = 2000;
+/// Fewest days to answer a draft.
+pub const MIN_TERMS_ANSWER_DAYS: u8 = 3;
+/// Most days to answer a draft.
+pub const MAX_TERMS_ANSWER_DAYS: u8 = 14;
+/// Most rounds of changes to a draft.
+pub const MAX_TERMS_CHANGE_ROUNDS: u8 = 5;
+/// Most days for which a part has to stay public.
+pub const MAX_TERMS_PUBLIC_DAYS: u16 = 365;
+
 /// Most grapheme clusters in the text of a message. Not a parser limit: the
 /// sender keeps it, see section 13.2 of `docs/protocol/messaging.md`.
 pub const MAX_MESSAGE_TEXT_CLUSTERS: usize = 2000;

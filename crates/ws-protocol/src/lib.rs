@@ -1,12 +1,13 @@
 //! Data formats and verification rules of the Whitespace storage,
-//! identity, posts, stories and comments protocols.
+//! identity, posts, stories, comments and collaborations protocols.
 //!
 //! This crate is the reference implementation of
 //! `docs/protocol/storage.md`, in the [`identity`] module of
 //! `docs/protocol/identity.md`, in the [`post`] module of
 //! `docs/protocol/posts.md`, in the [`story`] module of
 //! `docs/protocol/stories.md`, in the [`comment`] module of
-//! `docs/protocol/comments.md`, in the [`directory`] module of
+//! `docs/protocol/comments.md`, in the [`terms`] module of
+//! `docs/protocol/collaborations.md`, in the [`directory`] module of
 //! `docs/protocol/directory.md`, and in the [`http`] module of the wire
 //! types of `docs/protocol/storage-http.md`. It has no I/O, no networking and no async
 //! code, so the hub, the storage node and the app bindings can all use it.
@@ -48,6 +49,9 @@
 //!
 //! The [`comment`] module adds the signed comment on a post, and the
 //! hub's signed record of it that a viewer needs before it shows one.
+//!
+//! The [`terms`] module adds the terms of a collaboration, and the
+//! signature of a side under them.
 //!
 //! The [`message`] module holds the plaintext of an encrypted message and
 //! the commitment that makes it reportable.
@@ -182,6 +186,7 @@ pub mod message;
 mod object;
 pub mod post;
 pub mod story;
+pub mod terms;
 
 pub use acknowledgement::{ACKNOWLEDGEMENT_VERSION, LeaseAcknowledgement, ObjectState};
 pub use base_url::{check_base_url, check_path};

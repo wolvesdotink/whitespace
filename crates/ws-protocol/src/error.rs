@@ -123,6 +123,11 @@ pub enum Error {
     #[error("cursor mismatch")]
     CursorMismatch,
 
+    /// A signature under the terms of a collaboration covers other terms
+    /// than the ones shown, or is for the other side.
+    #[error("terms mismatch")]
+    TermsMismatch,
+
     /// A downloaded or uploaded object has a different size than declared.
     #[error("size mismatch")]
     SizeMismatch,
@@ -228,6 +233,7 @@ impl Error {
             Self::PublicationMismatch => "publication_mismatch",
             Self::LeaseMismatch => "lease_mismatch",
             Self::CursorMismatch => "cursor_mismatch",
+            Self::TermsMismatch => "terms_mismatch",
             Self::SizeMismatch => "size_mismatch",
             Self::HashMismatch => "hash_mismatch",
             Self::CommitmentMismatch => "commitment_mismatch",
@@ -275,6 +281,7 @@ mod tests {
             Error::PublicationMismatch,
             Error::LeaseMismatch,
             Error::CursorMismatch,
+            Error::TermsMismatch,
             Error::SizeMismatch,
             Error::HashMismatch,
             Error::CommitmentMismatch,

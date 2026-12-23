@@ -1,0 +1,202 @@
+# Whitespace collaborations protocol, version 1
+
+Status: draft, 2026-12-23. The reference implementation is the `terms` module of `crates/ws-protocol`.
+
+This document defines what two sides sign when they agree on a collaboration: the terms, how they are encoded, the signature of a side under them, and how the other side verifies it. It is written so that anyone can build an app or a hub from this text alone, under any licence, without our code.
+
+It does not cover requests, drafts, the project or money. [Decision 0011](../decisions/0011-collaborations.md) describes how these work together. This document reuses the envelope of the storage protocol, `docs/protocol/storage.md`, and the text rules and error codes of the posts protocol, `docs/protocol/posts.md`, and refers to their sections as "storage section N" and "posts section N".
+
+## Contents
+
+1. Conventions
+2. Overview
+3. Roles and trust
+4. Threats
+5. Terms
+6. What the sides may agree on
+7. Signature
+8. Verifying a signature
+9. Changing terms
+10. Versioning and extension
+11. Error codes
+12. Test vectors
+
+## 1. Conventions
+
+The conventions of posts section 1 apply. A **string** is a `u16` with a length in bytes, then as many bytes of UTF-8 by the format rule of posts section 9.1. A **day** is a `u32`, the number of days since 1970-01-01, in UTC.
+
+## 2. Overview
+
+Two sides agree on up to ten parts. A part is a post or a story that one of them delivers by a day. Either side writes a version of the terms. The hub keeps it and shows it to the other. A side that agrees signs these exact bytes on a device of the person who acts. When both sides have signed the same version, it holds, until both sign a later one.
+
+A side is a person or an organisation. An organisation has no key that signs terms: a member signs for it, with a device key of their own account. The organisation's own account never signs.
+
+## 3. Roles and trust
+
+- **Signer**: a person with a device key (identity section 6), who acts for themselves or for an organisation.
+- **Hub**: stores versions and signatures, passes them on, and knows who may act for an organisation. It holds no device key of a person. Section 4 says when it can still agree in the name of a side.
+- **Verifier**: the app of the other side, or anybody who was given a signature. It trusts the answers of the key directory about device keys, and the hub about who may act for an organisation.
+
+## 4. Threats
+
+A malicious hub can withhold a version or a signature. It cannot change what was signed, take a signature under one version for another, or turn the signature of one side into that of the other.
+
+Whether it can agree in the name of a side depends on the verifier:
+
+- **A person whose root key the verifier has pinned:** it cannot. The certificate of the device key is checked with that root key (directory section 11.3).
+- **A person whose root key the verifier takes from the hub for the first time:** it can. It can give a root key of its own choice, and device keys with it (directory sections 4 and 8.4).
+- **An organisation:** it can. It says who may act for the organisation, so it can name a member who may not, or an account of its own. A verifier shows the name of the person who signed for an organisation, so the other side can ask.
+
+A malicious hub can also accept a signature under a version that was replaced. If one side signed version 1, wrote version 2 instead, and the other side then signs version 1, an honest hub refuses that signature (section 9). A malicious one takes it, and version 1 holds, although the first side no longer wanted it. A signature cannot be taken back.
+
+A thief of a device key can sign terms until the hub records the revocation. The hub states when it received a signature, and nothing else does. So a hub that lies about the time, together with the thief of a revoked key, can make a signature count that was made after the revocation, as in comments section 9.1.
+
+### 4.1 Decision: the parties sign, not the hub
+
+Rejected alternative: relying on the signed request that carries the consent. Only the hub sees it, so the hub would be the only witness of an agreement it is not a party to.
+
+## 5. Terms
+
+| Field | Type | Rule |
+|---|---|---|
+| version | `u8` | 1 |
+| request | `bytes[16]` | the id of the request the terms follow |
+| number | `u32` | the number of this version of the terms, from 1 |
+| first side | `bytes[16]` | an account id |
+| second side | `bytes[16]` | another account id |
+| owner | `u8` | the side that owns the project: 1 first, 2 second |
+| days to answer | `u8` | in how many days the other side answers a draft |
+| rounds of changes | `u8` | how often it may ask for changes |
+| days public | `u16` | how many days a part that is a post stays public at least, from its publication |
+| figures | `u8` | 1 if the side that delivers a part shares its likes and views, 0 if not |
+| title | string | not empty |
+| agreed | string | what else they agree on, may be empty |
+| part count | `u8` | 1 to 10 |
+| parts | as many as part count | see below |
+| extensions | extension list | storage section 6.6 |
+
+A part:
+
+| Field | Type | Rule |
+|---|---|---|
+| kind | `u8` | 1 post, 2 story |
+| by | `u8` | the side that delivers it: 1 first, 2 second |
+| last day | day | the last day on which it goes live |
+| shows | string | what it shows, not empty |
+
+What an app must tell a person, because the fields alone do not:
+
+- **Last day.** It ends when the day ends in UTC. An app shows the local time at which that is.
+- **Days public.** They say nothing about a story, which ends after 24 hours. An app does not offer them for terms that list only stories.
+- **Days to answer.** What follows when they pass without an answer is not part of version 1. Once drafts exist, an app MUST show what follows before a person signs.
+
+Any other value of a code, the number 0, two sides that are one account, no part, an empty title or part, a text that breaks the format rule, a short read and trailing bytes are `malformed`. More than ten parts and terms longer than a payload may be (storage section 14) are `over_limit`. A version other than 1 is `unknown_version`. The extension list is strict: an unknown critical extension is `unknown_critical_extension`.
+
+These rules give every version of the terms one encoding only. The **terms id** is the content id (storage section 5) of its bytes.
+
+### 5.1 Decision: an unknown kind of part refuses the terms
+
+Posts skip a block they do not know. Terms do not: nobody should sign for a part that their app cannot show them. A new kind needs a new version.
+
+### 5.2 Decision: the number is signed
+
+Two versions with the same words would otherwise have the same id, and a signature under a version that was withdrawn could be shown under a later one.
+
+### 5.3 Decision: the terms name the request
+
+So a signature belongs to one collaboration. Two sides that agree on the same words twice sign twice.
+
+### 5.4 Decision: version 1 has no price
+
+Whether and how paid work opens is not decided (section 12 of decision 0011), so version 1 holds no price. Extension type 2 of the terms is reserved for the prices of the parts and the side that pays. It is critical (even), so an app that does not know it refuses such terms with `unknown_critical_extension` instead of showing paid work as unpaid.
+
+Rejected alternative: a price field now, always empty. It would settle the currency, the limits and one payer for all parts before anybody decided them.
+
+## 6. What the sides may agree on
+
+The hub checks these rules before it stores a version, and the app before it signs one. A reader does not apply them, so terms that were signed stay readable when a limit changes.
+
+| Item | Limit | Code |
+|---|---|---|
+| days to answer | 3 to 14 | `out_of_range` |
+| rounds of changes | 0 to 5 | `out_of_range` |
+| days public | 0 to 365 | `out_of_range` |
+| extensions | none, until this document names one | `out_of_range` |
+| title | 60 grapheme clusters, no line break | `too_long`, `invalid_format` |
+| agreed | 2000 grapheme clusters | `too_long` |
+| what a part shows | 500 grapheme clusters | `too_long` |
+
+The title becomes the name of a project, which has at most 60 grapheme clusters. All texts follow the publish rule of posts section 9.1 with its codes. Whether the last day of a part has passed is for the hub to check, by its clock.
+
+## 7. Signature
+
+| Type code | Structure | Signer | Parameter set | Context string (ASCII) |
+|---|---|---|---|---|
+| 80 | terms signature | device key | ML-DSA-65 | `whitespace/collaborations/v1/terms-signature` |
+
+Codes 80 to 95 are for this document. No other protocol may use a context string that starts with `whitespace/collaborations/`. Storage section 6.5, identity section 7.3, posts section 6.2, directory section 5.2 and comments section 6.2 list the other codes.
+
+The payload:
+
+| Field | Type | Rule |
+|---|---|---|
+| version | `u8` | 1 |
+| account | `bytes[16]` | the account of the person who signs |
+| side | `u8` | the side they sign for: 1 first, 2 second |
+| signed at | `u64` | the time of the device, a claim |
+| terms length | `u32` | the length of the terms in bytes |
+| terms | `bytes[terms length]` | section 5 |
+| extensions | extension list | storage section 6.6 |
+
+If the account is that of the side, the person signs for themselves. Otherwise the side is an organisation, and they sign for it.
+
+An app MUST show the terms from the bytes it is about to sign, and MUST NOT sign terms that break a rule of section 6.
+
+### 7.1 Decision: the signature carries the whole terms
+
+The envelope keeps the words, also when the hub is gone. It shows the consent of one side, so a side that wants to show the agreement keeps the envelopes of both.
+
+The envelope alone does not say whose key signed it. To check it without the hub, a side also keeps the key standing answer with the device key, the root key it pinned for the person, and the time of receipt. The answer is too old to count by then (directory section 10), but the certificate of the device key inside it is checked with the root key alone (identity section 8).
+
+Rejected alternative: signing the terms id alone, which says nothing to somebody who no longer has the terms.
+
+### 7.2 Decision: a member signs for an organisation with their own device key
+
+Rejected alternative: the voice key of the organisation (identity section 20). Editors hold it too, who may not agree for the organisation, and nobody could tell who signed. The price is that a verifier takes from the hub that the member may act.
+
+## 8. Verifying a signature
+
+The verifier knows the terms it shows, the side whose signature it checks, the person who signed, and when the hub received the signature. For a side that is a person, that person MUST be the side itself. For an organisation the hub names them, and they are never the organisation's own account. The steps below cannot check either rule, because the terms do not say which side is an organisation. So the app MUST refuse a signature that breaks one. Then, in this order:
+
+1. Looks up the signer key id in the directory, by a key standing answer that passes directory section 11.3. No device key under it, a key of another account than the person's, or a key whose revocation the hub recorded at or before the receipt: `wrong_signer`.
+2. Verifies the envelope as structure type 80 with that key: `wrong_structure_type`, `unsupported_algorithm`, `bad_signature`.
+3. Parses the payload by sections 7 and 5.
+4. The signature names another person: `wrong_account`.
+5. It covers terms with another terms id, or is for the other side: `terms_mismatch`.
+6. Signed at lies more than 300 seconds after the verifier's current time: `not_yet_valid`.
+
+The hub runs the same steps when it receives a signature, with the account of the signed request as the person and its own clock as the receipt. It also checks that this person may act for the side, and that no newer version exists.
+
+Terms hold when a signature of each side under the same terms id verifies, and no version with a higher number is signed by both.
+
+## 9. Changing terms
+
+A version never changes. Either side writes a new one with the next number. The version with the highest number that both signed holds, until both sign a later one. The hub refuses a signature under a version that is not the newest.
+
+## 10. Versioning and extension
+
+As posts section 17: the terms and the signature each have a version byte, a reader keeps and ignores an unknown optional extension and refuses an unknown critical one. Nobody signs terms with an extension their app does not know (section 6), because the app cannot show it.
+
+## 11. Error codes
+
+The codes of posts section 18.1 with the meanings of sections 5 and 8, and two more: `terms_mismatch` of section 8, and `out_of_range` of section 6, beside the publish codes of posts section 18.2 that apply to text.
+
+## 12. Test vectors
+
+The file `crates/ws-protocol/tests/vectors/collaborations-v1.json` holds machine-readable test vectors. As for the posts vectors, the vectors decide when this document and the reference implementation disagree.
+
+- `keys`: the signing keys by name: `seed`, `verifying_key` and `key_id`. `creator-ml-dsa-87` is an ML-DSA-87 key, which cannot sign terms.
+- `accounts`: account ids by name, in hex.
+- `signatures`: each case has `name`, `description`, `envelope` (hex), `directory` (the one key the directory knows: `key` and `account` by name, and `revoked_at` or `null`), `account` (the person who signed, by name), `terms` (the terms id the verifier shows), `side`, `received_at`, `now`, and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "contents": ..., "agreeable": ...}` with the content id of the envelope, every parsed field, and the outcome of section 6, `ok` or a code.
+
+The signatures were made in the deterministic mode of FIPS 204, so an implementation can reproduce every envelope from the seeds. The command that regenerates the file is in its `regenerate` member. Regenerating is only for deliberate changes to the format, and this document changes with it.

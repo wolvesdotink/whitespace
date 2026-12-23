@@ -86,7 +86,7 @@ A comment travels in the envelope of storage section 6.2, as structure type 64, 
 | 64 | comment | device key | ML-DSA-65 | `whitespace/comments/v1/comment` |
 | 65 | comment record | hub media key | ML-DSA-65 | `whitespace/comments/v1/record` |
 
-Codes 64 to 79 are for this document. Version 1 defines codes 64 and 65. No other protocol may use a context string that starts with `whitespace/comments/`. Storage section 6.5, identity section 7.3, posts section 6.2 and directory section 5.2 list the other codes.
+Codes 64 to 79 are for this document. Version 1 defines codes 64 and 65. No other protocol may use a context string that starts with `whitespace/comments/`. Storage section 6.5, identity section 7.3, posts section 6.2, directory section 5.2 and collaborations section 7 list the other codes.
 
 ### 6.3 Payload
 
