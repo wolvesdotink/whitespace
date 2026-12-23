@@ -210,6 +210,7 @@ test("a follower opens an account's new story from the row above the feed, and t
     new Set([
       "GET /identity/accounts/{own}/keys",
       "GET /notifications/push",
+      "GET /notifications/mine",
       "GET /identity/reading-pass",
       "GET /posts/feed",
       "GET /stories/following",

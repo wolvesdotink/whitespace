@@ -113,6 +113,7 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use error::Code;
+pub use invitations::InvitationRecords;
 pub use moderation::OrganisationRecords;
 pub use routes::{
     AcceptView, CreateInput, FoundOrganisation, FoundPage, InvitationPage, InvitationView,

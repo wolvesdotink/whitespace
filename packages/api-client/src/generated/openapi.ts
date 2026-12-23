@@ -1862,9 +1862,12 @@ export interface paths {
          *     them, each a pointer to where they read it. The kinds are
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
-         *     `organisation_removed` and
-         *     `account_suspended`. Pass `cursor`
-         *     from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get only the
+         *     `organisation_removed`, `account_suspended`, `account_closed`,
+         *     `post_commented`, `followed` and `organisation_invited`. The last three
+         *     are left out while the comments, the follow or the invitation do not
+         *     stand, or are those of an account that the caller blocks or that blocks
+         *     the caller. Pass `cursor` from the last page for the next. Pass
+         *     `newer_than`, the highest `id` the device has shown, to get only the
          *     newer ones. The hub keeps no record of what the caller read, and
          *     reading writes nothing.
          */
@@ -3536,6 +3539,21 @@ export interface components {
             case_id: string;
             /** @enum {string} */
             kind: "account_closed";
+        } | {
+            /** @enum {string} */
+            kind: "post_commented";
+            /** @description The post id, 66 lowercase hex digits. */
+            post_id: string;
+        } | {
+            /** @description The follower, 32 lowercase hex digits. */
+            account: string;
+            /** @enum {string} */
+            kind: "followed";
+        } | {
+            /** @description The invitation id, 32 lowercase hex digits. */
+            invitation_id: string;
+            /** @enum {string} */
+            kind: "organisation_invited";
         };
         /** @description The result of accepting an invitation. */
         AcceptView: {

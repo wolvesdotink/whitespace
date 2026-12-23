@@ -1,0 +1,79 @@
+//! Whether what a notification says another account did still stands, from
+//! the modules that own the comment, the follow and the invitation.
+
+use sqlx::PgConnection;
+use ws_core::{AppState, without_blocked};
+use ws_protocol::{AccountId, ContentId};
+
+use crate::error::Failure;
+use crate::store::{Stored, Subject};
+
+const UNWIRED: Failure = Failure::Internal("the app lacks a source of what others did");
+
+/// The `seq` of each of `rows`, the activity of `account`, that its list
+/// leaves out now: a post without a published comment of another account,
+/// a follow that ended, an invitation that is no longer open, and each of
+/// these when only accounts stand behind it that a block separates from
+/// `account` or, but for an invitation, that are deleted or closed.
+pub(crate) async fn ended(
+    state: &AppState,
+    conn: &mut PgConnection,
+    account: &AccountId,
+    rows: &[Stored],
+) -> Result<Vec<i64>, Failure> {
+    let (mut posts, mut followers, mut invitations) = (Vec::new(), Vec::new(), Vec::new());
+    for row in rows {
+        match row.subject {
+            Subject::PostCommented(id) => posts.extend(ContentId::from_bytes(&id).ok()),
+            Subject::Followed(id) => followers.push(AccountId::from_bytes(id)),
+            Subject::OrganisationInvited(id) => invitations.push(id),
+            // A decision always stands.
+            _ => {}
+        }
+    }
+    // What stands, each with an account behind it.
+    let mut stands: Vec<(Subject, Option<AccountId>)> = Vec::new();
+    if !posts.is_empty() {
+        let served = state.published_posts().ok_or(UNWIRED)?;
+        let served = served.post_accounts(conn, &posts).await?;
+        let served: Vec<ContentId> = served.into_iter().map(|(post, _)| post).collect();
+        let comments = state.published_comments().ok_or(UNWIRED)?;
+        let writers = comments.recent_writers(conn, account, &served).await?;
+        stands.extend(writers.into_iter().map(|comment| {
+            let post = Subject::PostCommented(comment.post_id.to_bytes());
+            (post, Some(comment.writer))
+        }));
+    }
+    if !followers.is_empty() {
+        let graph = state.follow_graph().ok_or(UNWIRED)?;
+        let followers = graph.followers_among(conn, account, &followers).await?;
+        stands.extend(
+            followers
+                .into_iter()
+                .map(|by| (Subject::Followed(*by.as_bytes()), Some(by))),
+        );
+    }
+    let others: Vec<AccountId> = stands.iter().filter_map(|(_, by)| *by).collect();
+    if !others.is_empty() {
+        let standing = state.account_standing().ok_or(UNWIRED)?;
+        let hidden = standing.hidden(conn, &others).await?;
+        stands.retain(|(_, by)| by.is_none_or(|by| !hidden.contains(&by)));
+    }
+    if !invitations.is_empty() {
+        let open = state.open_invitations().ok_or(UNWIRED)?;
+        let open = open.open_invitations(conn, account, &invitations).await?;
+        stands.extend(
+            open.into_iter()
+                .map(|(id, by)| (Subject::OrganisationInvited(id), by)),
+        );
+    }
+    if !stands.is_empty() {
+        let blocks = state.block_check().ok_or(UNWIRED)?;
+        stands = without_blocked(conn, blocks, account, stands, |(_, by)| *by).await?;
+    }
+    Ok(rows
+        .iter()
+        .filter(|row| stands.iter().all(|(subject, _)| *subject != row.subject))
+        .map(|row| row.seq)
+        .collect())
+}

@@ -1,7 +1,7 @@
 //! The calls of the moderation module, behind [`ws_core::PublishedComments`].
 
-use sqlx::PgConnection;
-use ws_core::{CommentStanding, HeldComment, KeyDirectory};
+use sqlx::{PgConnection, Postgres, Transaction};
+use ws_core::{CommentOf, CommentStanding, HeldComment, KeyDirectory};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::{State, is_closed, lock_switch_shared, publish_comment};
@@ -28,6 +28,34 @@ pub(crate) async fn published(
         ))
     })
     .transpose()
+}
+
+/// For [`ws_core::PublishedComments::recent_writers`]. Locks nothing.
+pub(crate) async fn recent_writers(
+    conn: &mut PgConnection,
+    author: &AccountId,
+    post_ids: &[ContentId],
+) -> Result<Vec<CommentOf>, Failure> {
+    let post_ids: Vec<Vec<u8>> = post_ids.iter().map(|id| id.to_bytes().to_vec()).collect();
+    let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT DISTINCT asked.post_id, newest.account
+         FROM unnest($2::bytea[]) AS asked (post_id) CROSS JOIN LATERAL (
+             SELECT account FROM comments.comments
+             WHERE post_id = asked.post_id AND state = 'published' AND account <> $1
+             ORDER BY position DESC LIMIT 50) AS newest",
+    )
+    .bind(&author.as_bytes()[..])
+    .bind(&post_ids)
+    .fetch_all(conn)
+    .await?;
+    rows.into_iter()
+        .map(|(post_id, account)| {
+            Ok(CommentOf {
+                writer: text::account_from_db(&account)?,
+                post_id: text::id_from_db(&post_id)?,
+            })
+        })
+        .collect()
 }
 
 /// The comment `id` in any state a moderator can read, without a lock, for
@@ -150,7 +178,7 @@ pub(crate) async fn appealable(
 /// [`publish_comment`]. The caller checked the post and standings.
 /// See [`ws_core::PublishedComments::publish_on_appeal`].
 pub(crate) async fn publish_appealed(
-    conn: &mut PgConnection,
+    conn: &mut Transaction<'static, Postgres>,
     directory: &dyn KeyDirectory,
     id: &ContentId,
     post_id: &ContentId,
@@ -164,7 +192,7 @@ pub(crate) async fn publish_appealed(
          WHERE comment_id = $1 FOR UPDATE",
     )
     .bind(&id.to_bytes()[..])
-    .fetch_optional(&mut *conn)
+    .fetch_optional(&mut **conn)
     .await?;
     let Some((state, received_at)) = row else {
         return Ok(false);

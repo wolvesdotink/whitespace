@@ -824,6 +824,23 @@ pub(crate) async fn following_all(
     rows.iter().map(|row| text::account_from_db(row)).collect()
 }
 
+/// The accounts of `others` that follow `account`. Locks nothing.
+pub(crate) async fn followers_among(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    others: &[AccountId],
+) -> Result<Vec<AccountId>, Failure> {
+    let others: Vec<&[u8]> = others.iter().map(id).collect();
+    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT follower FROM social.follows WHERE followee = $1 AND follower = ANY($2)",
+    )
+    .bind(id(account))
+    .bind(&others)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter().map(|row| text::account_from_db(row)).collect()
+}
+
 /// The counts of `account`. An account without a row has none. Refuses a
 /// deleted `account`.
 ///

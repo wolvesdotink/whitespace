@@ -552,7 +552,7 @@ async fn lock_case(
 /// block stands between its writer and the post's author, or comments are
 /// closed for the post. The answer does not name a block.
 async fn publish_appealed(
-    conn: &mut PgConnection,
+    conn: &mut Transaction<'static, Postgres>,
     with: &Restrictions<'_>,
     writer: Option<AccountId>,
     post_id: &ContentId,

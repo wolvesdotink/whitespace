@@ -47,6 +47,19 @@ impl FollowGraph for SocialGraph {
                 .map_err(lookup_error)
         })
     }
+
+    fn followers_among<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        others: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async move {
+            store::followers_among(conn, account, others)
+                .await
+                .map_err(lookup_error)
+        })
+    }
 }
 
 /// The social module's [`BlockCheck`]. Put it into the app state with
