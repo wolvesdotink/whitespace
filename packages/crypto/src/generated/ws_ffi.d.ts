@@ -62,6 +62,68 @@ export class CleanVideo {
 }
 
 /**
+ * One version of the terms of a collaboration.
+ */
+export class CollaborationTerms {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * What else they agree on.
+     */
+    readonly agreed: string;
+    /**
+     * In how many days the other side answers a draft.
+     */
+    readonly answerDays: number;
+    /**
+     * How often it may ask for changes.
+     */
+    readonly changeRounds: number;
+    /**
+     * The account id of the first side in hex.
+     */
+    readonly firstText: string;
+    /**
+     * The number of this version.
+     */
+    readonly number: number;
+    /**
+     * The side that owns the project, 1 or 2.
+     */
+    readonly owner: number;
+    /**
+     * The parts, in order.
+     */
+    readonly parts: TermsPart[];
+    /**
+     * How many days a part that is a post stays public at least, from its
+     * publication. It says nothing about a story.
+     */
+    readonly publicDays: number;
+    /**
+     * The id of the request in hex.
+     */
+    readonly requestText: string;
+    /**
+     * The account id of the second side in hex.
+     */
+    readonly secondText: string;
+    /**
+     * Whether the side that delivers a part shares its figures.
+     */
+    readonly sharesFigures: boolean;
+    /**
+     * The terms id in hex.
+     */
+    readonly termsIdText: string;
+    /**
+     * The title.
+     */
+    readonly title: string;
+}
+
+/**
  * An object a player may load.
  */
 export class DerivedObject {
@@ -482,6 +544,10 @@ export class Session {
      */
     signStory(text: string, language: string | null | undefined, paid_partnership: boolean, created_at: number): SignedStory;
     /**
+     * Signs the terms of a collaboration for a side, 1 or 2.
+     */
+    signTerms(terms: Uint8Array | number[], side: number, signed_at: number): Uint8Array;
+    /**
      * Signs the media manifest of a video story. The draft holds the video
      * alone.
      */
@@ -641,6 +707,31 @@ export class StaffKey {
      * The encoded verifying key in base64url.
      */
     verifyingKeyText(): string;
+}
+
+/**
+ * One part of the terms.
+ */
+export class TermsPart {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The side that delivers it, 1 or 2.
+     */
+    readonly by: number;
+    /**
+     * 1 for a post, 2 for a story.
+     */
+    readonly kind: number;
+    /**
+     * The last day on which it goes live, in days since 1970-01-01.
+     */
+    readonly lastDay: number;
+    /**
+     * What it shows.
+     */
+    readonly shows: string;
 }
 
 /**
@@ -823,6 +914,24 @@ export class VerifiedStory {
 }
 
 /**
+ * A verified signature under the terms, with its time checked by [`number`].
+ */
+export class VerifiedTermsSignature {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Whether the person is the side. It does not say whether the side is
+     * an organisation.
+     */
+    readonly forItself: boolean;
+    /**
+     * When the device of the person says it signed.
+     */
+    readonly signedAt: number;
+}
+
+/**
  * The directory state of one viewer.
  */
 export class ViewerState {
@@ -922,6 +1031,10 @@ export class ViewerState {
      * Verifies one story of an account's list.
      */
     verifyStory(record: Uint8Array | number[], story: Uint8Array | number[], manifest: Uint8Array | number[] | null | undefined, standings: Uint8Array[], requested_account: Uint8Array | number[], system_time: number): VerifiedStory;
+    /**
+     * Verifies a side's signature under the terms of a collaboration.
+     */
+    verifyTerms(signature: Uint8Array | number[], standings: Uint8Array[], account: Uint8Array | number[], terms: Uint8Array | number[], side: number, received_at: number, system_time: number): VerifiedTermsSignature;
 }
 
 /**
@@ -985,6 +1098,11 @@ export function mediaTypeMime(code: number): string | undefined;
 export function postIdText(envelope: Uint8Array | number[]): string;
 
 /**
+ * Reads one version of the terms of a collaboration.
+ */
+export function readTerms(terms: Uint8Array | number[]): CollaborationTerms;
+
+/**
  * The SHA-256 of `data`, 64 lowercase hex digits.
  */
 export function sha256Text(data: Uint8Array | number[]): string;
@@ -995,6 +1113,7 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_cleanfile_free: (a: number, b: number) => void;
     readonly __wbg_cleanvideo_free: (a: number, b: number) => void;
+    readonly __wbg_collaborationterms_free: (a: number, b: number) => void;
     readonly __wbg_derivedobject_free: (a: number, b: number) => void;
     readonly __wbg_draftfault_free: (a: number, b: number) => void;
     readonly __wbg_exportrequest_free: (a: number, b: number) => void;
@@ -1012,9 +1131,11 @@ export interface InitOutput {
     readonly __wbg_signedstatement_free: (a: number, b: number) => void;
     readonly __wbg_signedstory_free: (a: number, b: number) => void;
     readonly __wbg_staffkey_free: (a: number, b: number) => void;
+    readonly __wbg_termspart_free: (a: number, b: number) => void;
     readonly __wbg_verifiedcomment_free: (a: number, b: number) => void;
     readonly __wbg_verifiedpost_free: (a: number, b: number) => void;
     readonly __wbg_verifiedstory_free: (a: number, b: number) => void;
+    readonly __wbg_verifiedtermssignature_free: (a: number, b: number) => void;
     readonly __wbg_viewerstate_free: (a: number, b: number) => void;
     readonly checkPostDraft: (a: number) => number;
     readonly cleanSound: (a: any) => [number, number, number];
@@ -1027,6 +1148,19 @@ export interface InitOutput {
     readonly cleanvideo_height: (a: number) => number;
     readonly cleanvideo_hiddenStart: (a: number) => number;
     readonly cleanvideo_width: (a: number) => number;
+    readonly collaborationterms_agreed: (a: number) => [number, number];
+    readonly collaborationterms_answerDays: (a: number) => number;
+    readonly collaborationterms_changeRounds: (a: number) => number;
+    readonly collaborationterms_firstText: (a: number) => [number, number];
+    readonly collaborationterms_number: (a: number) => number;
+    readonly collaborationterms_owner: (a: number) => number;
+    readonly collaborationterms_parts: (a: number) => [number, number];
+    readonly collaborationterms_publicDays: (a: number) => number;
+    readonly collaborationterms_requestText: (a: number) => [number, number];
+    readonly collaborationterms_secondText: (a: number) => [number, number];
+    readonly collaborationterms_sharesFigures: (a: number) => number;
+    readonly collaborationterms_termsIdText: (a: number) => [number, number];
+    readonly collaborationterms_title: (a: number) => [number, number];
     readonly contentId: (a: number, b: number) => [number, number];
     readonly contentIdText: (a: number, b: number) => [number, number];
     readonly derivedobject_contentId: (a: number) => [number, number];
@@ -1079,6 +1213,7 @@ export interface InitOutput {
     readonly postdraft_addText: (a: number, b: number, c: number) => void;
     readonly postdraft_addVideo: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly postdraft_new: (a: number, b: number, c: number) => number;
+    readonly readTerms: (a: number, b: number) => [number, number, number];
     readonly rootkey_certifyDevice: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly rootkey_change: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number, number, number];
     readonly rootkey_deleteAccount: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
@@ -1113,6 +1248,7 @@ export interface InitOutput {
     readonly session_signRequest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
     readonly session_signStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
     readonly session_signStoryManifest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number, number];
+    readonly session_signTerms: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly session_signVideoStory: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly session_signVideoStoryManifest: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sha256Text: (a: number, b: number) => [number, number];
@@ -1140,6 +1276,10 @@ export interface InitOutput {
     readonly staffkey_restore: (a: number, b: number) => [number, number, number];
     readonly staffkey_signRequest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number, number];
     readonly staffkey_verifyingKeyText: (a: number) => [number, number];
+    readonly termspart_by: (a: number) => number;
+    readonly termspart_kind: (a: number) => number;
+    readonly termspart_lastDay: (a: number) => number;
+    readonly termspart_shows: (a: number) => [number, number];
     readonly verifiedcomment_accountText: (a: number) => [number, number];
     readonly verifiedcomment_commentIdText: (a: number) => [number, number];
     readonly verifiedcomment_createdAt: (a: number) => number;
@@ -1178,6 +1318,8 @@ export interface InitOutput {
     readonly verifiedstory_storyIdText: (a: number) => [number, number];
     readonly verifiedstory_text: (a: number) => [number, number];
     readonly verifiedstory_video: (a: number) => number;
+    readonly verifiedtermssignature_forItself: (a: number) => number;
+    readonly verifiedtermssignature_signedAt: (a: number) => number;
     readonly viewerstate_addHubKeyCertificate: (a: number, b: number, c: number, d: number) => [number, number];
     readonly viewerstate_clockFloor: (a: number) => [number, number, number];
     readonly viewerstate_exportForDeviceStorage: (a: number) => [number, number];
@@ -1200,13 +1342,14 @@ export interface InitOutput {
     readonly viewerstate_verifyStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number];
     readonly viewerstate_verifyStoryDerivation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number) => [number, number, number, number];
     readonly viewerstate_verifyStoryForCase: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
+    readonly viewerstate_verifyTerms: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number];
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __externref_table_dealloc: (a: number) => void;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;
-    readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __externref_drop_slice: (a: number, b: number) => void;
+    readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_start: () => void;
 }

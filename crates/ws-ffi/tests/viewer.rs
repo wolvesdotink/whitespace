@@ -707,6 +707,69 @@ fn comments_verify_as_the_vectors_say_against_signed_answers() {
 }
 
 #[test]
+fn terms_verify_as_the_vectors_say_against_signed_answers() {
+    const VECTORS: &str = include_str!("../../ws-protocol/tests/vectors/collaborations-v1.json");
+    let v: Value = serde_json::from_str(VECTORS).unwrap();
+    let seed: [u8; 32] = unhex(v["keys"]["creator"]["seed"].as_str().unwrap())
+        .try_into()
+        .unwrap();
+    let device = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &seed);
+    let (mut held, mut failed) = (0, 0);
+    for case in v["signatures"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let known = &case["directory"];
+        // The answers below are those of one device of one account.
+        if known["key"] != "creator" || known["account"] != "account" {
+            continue;
+        }
+        let revoked_at = known["revoked_at"].as_u64();
+        // An answer that tells of a revocation comes after it.
+        let now = case["now"].as_u64().unwrap().max(revoked_at.unwrap_or(0));
+        let answers = CommentAnswers::build(&device, None, &device, revoked_at, now);
+        let state = ViewerState::new(&answers.hub_root_key).unwrap();
+        state
+            .add_hub_key_certificate(&answers.hub_key_certificates[0], now)
+            .unwrap();
+        state
+            .pin_root_key(
+                answers.account.as_bytes(),
+                &answers.root_key_statement,
+                vec![],
+                now,
+            )
+            .unwrap();
+        let signature = unhex(case["envelope"].as_str().unwrap());
+        // The terms in the envelope, unless the case shows others.
+        let len = u32::from_be_bytes(signature[38..42].try_into().unwrap()) as usize;
+        let mut terms = &signature[72..42 + len - 1];
+        if ws_ffi::content_id_text(terms) != case["terms"] {
+            terms = &terms[1..];
+        }
+        let side = u8::try_from(case["side"].as_u64().unwrap()).unwrap();
+        let result = state.verify_terms(
+            &signature,
+            vec![answers.standing.clone()],
+            &unhex(v["accounts"]["account"].as_str().unwrap()),
+            terms,
+            side,
+            case["received_at"].as_u64().unwrap(),
+            now,
+        );
+        let expected = &case["expected"];
+        if expected["result"] == "error" {
+            assert_eq!(code(result).as_str(), expected["code"], "{name}");
+            failed += 1;
+            continue;
+        }
+        let (shown, contents) = (result.unwrap(), &expected["contents"]);
+        assert_eq!(shown.signed_at, contents["signed_at"], "{name}");
+        assert_eq!(shown.for_itself, contents["signs_for_itself"], "{name}");
+        held += 1;
+    }
+    assert!(held >= 5 && failed >= 15, "{held} {failed}");
+}
+
+#[test]
 fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
     const VECTORS: &str = include_str!("../../ws-protocol/tests/vectors/stories-v1.json");
     let v: Value = serde_json::from_str(VECTORS).unwrap();

@@ -1,6 +1,7 @@
 //! What a viewer keeps to verify what the hub serves.
 
 mod stored;
+mod terms;
 
 use core::fmt;
 use std::sync::{Mutex, PoisonError};

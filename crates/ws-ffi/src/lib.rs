@@ -8,8 +8,8 @@
 //!   body and signs device certificates, revocations and the deletion of
 //!   the account.
 //! - [`Session`]: one device key, fixed to one account and one hub. Signs
-//!   API requests, media manifests, posts, comments, stories and its own
-//!   sign-out.
+//!   API requests, media manifests, posts, comments, stories, the terms of
+//!   a collaboration and its own sign-out.
 //! - [`OrganisationKey`]: the root key or the voice key of an
 //!   organisation, which goes to another device as a key share.
 //! - [`StaffKey`]: a staff member's key, bound to no account. Signs staff
@@ -27,6 +27,8 @@
 //!   the hub's sealed answer once.
 //! - [`clean_video`] and [`clean_sound`]: the clean copy of a file the host
 //!   holds, which is what a device uploads.
+//! - [`read_terms`]: the terms of a collaboration, from the bytes a side
+//!   signs.
 //! - [`content_id`], [`content_id_text`] and [`post_id_text`].
 //!
 //! The binding interface uses byte slices, strings, integers, options,
@@ -97,6 +99,7 @@ mod root;
 mod session;
 mod staff;
 mod stored;
+mod terms;
 mod viewer;
 #[cfg(all(
     target_arch = "wasm32",
@@ -120,6 +123,7 @@ pub use phrase::PhraseFault;
 pub use root::RootKey;
 pub use session::Session;
 pub use staff::StaffKey;
+pub use terms::{CollaborationTerms, TermsPart, VerifiedTermsSignature, read_terms};
 pub use viewer::ViewerState;
 
 use sha2::{Digest, Sha256};

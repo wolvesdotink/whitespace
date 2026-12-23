@@ -34,8 +34,9 @@ use wasm_bindgen::prelude::*;
 use zeroize::Zeroize;
 
 use self::results::{
-    CleanFile, CleanVideo, DerivedObject, SignedComment, SignedManifest, SignedPost,
-    SignedStatement, SignedStory, VerifiedComment, VerifiedPost, VerifiedStory,
+    CleanFile, CleanVideo, CollaborationTerms, DerivedObject, SignedComment, SignedManifest,
+    SignedPost, SignedStatement, SignedStory, VerifiedComment, VerifiedPost, VerifiedStory,
+    VerifiedTermsSignature,
 };
 use crate::{ClientError, ErrorCode};
 
@@ -135,6 +136,12 @@ pub fn sha256_text(data: &[u8]) -> String {
 #[wasm_bindgen(js_name = postIdText)]
 pub fn post_id_text(envelope: &[u8]) -> JsResult<String> {
     wrap(crate::post_id_text(envelope))
+}
+
+/// Reads one version of the terms of a collaboration.
+#[wasm_bindgen(js_name = readTerms)]
+pub fn read_terms(terms: &[u8]) -> JsResult<CollaborationTerms> {
+    wrap(crate::read_terms(terms)).map(CollaborationTerms)
 }
 
 /// The audience of the hub whose root key is `hub_root_key`.
@@ -972,6 +979,12 @@ impl Session {
         .map(SignedStory)
     }
 
+    /// Signs the terms of a collaboration for a side, 1 or 2.
+    #[wasm_bindgen(js_name = signTerms)]
+    pub fn sign_terms(&self, terms: &[u8], side: u8, signed_at: f64) -> JsResult<Vec<u8>> {
+        wrap(self.0.sign_terms(terms, side, time(signed_at)?))
+    }
+
     /// Signs out and drops the device key.
     #[wasm_bindgen(js_name = signOut)]
     pub fn sign_out(&self, device_time: f64) -> JsResult<SignedStatement> {
@@ -1270,6 +1283,31 @@ impl ViewerState {
             comment,
             standings,
             account,
+            time(received_at)?,
+            time(system_time)?,
+        ))?)
+    }
+
+    /// Verifies a side's signature under the terms of a collaboration.
+    #[wasm_bindgen(js_name = verifyTerms)]
+    #[expect(clippy::too_many_arguments, reason = "the inputs of the check")]
+    pub fn verify_terms(
+        &self,
+        signature: &[u8],
+        standings: Vec<Uint8Array>,
+        account: &[u8],
+        terms: &[u8],
+        side: u8,
+        received_at: f64,
+        system_time: f64,
+    ) -> JsResult<VerifiedTermsSignature> {
+        let standings = standings.iter().map(Uint8Array::to_vec).collect();
+        VerifiedTermsSignature::new(wrap(self.0.verify_terms(
+            signature,
+            standings,
+            account,
+            terms,
+            side,
             time(received_at)?,
             time(system_time)?,
         ))?)

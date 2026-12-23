@@ -208,6 +208,33 @@ export function postIdText(envelope: Uint8Array): string /*throws*/ {
     }
 
 /**
+ * Reads one version of the terms from its exact bytes. Show the terms from
+ * here, and give the same bytes to [`Session::sign_terms`](crate::Session::sign_terms) and
+ * [`ViewerState::verify_terms`](crate::ViewerState::verify_terms).
+ *
+ * # Errors
+ *
+ * The parse errors of section 5. Terms with a price fail with
+ * [`UnknownCriticalExtension`](ErrorCode::UnknownCriticalExtension).
+ */
+export function readTerms(terms: Uint8Array): CollaborationTerms /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_func_read_terms(
+        FfiConverterUint8Array.lower(terms, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeCollaborationTerms.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+
+/**
  * The SHA-256 of `data` as text: 64 lowercase hex digits, as the hub names
  * a text of its terms.
  */
@@ -278,6 +305,203 @@ const stringConverter = (() => {
     };
 })();
 const FfiConverterString = uniffiCreateFfiConverterString(stringConverter);
+
+/**
+ * One part of the terms.
+ */
+export type TermsPart = {
+    /**
+     * 1 for a post, 2 for a story.
+     */
+    kind: number,
+    /**
+     * The side that delivers it.
+     */
+    by: number,
+    /**
+     * The last day on which it goes live, in days since 1970-01-01, in UTC.
+     */
+    lastDay: number,
+    /**
+     * What it shows.
+     */
+    shows: string
+}
+
+/**
+ * Generated factory for {@link TermsPart} record objects.
+ */
+export const TermsPart = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<TermsPart, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<TermsPart>,
+    });
+})();
+
+const FfiConverterTypeTermsPart = (() => {
+    type TypeName = TermsPart;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                kind: FfiConverterUInt8.readFromCursor(c), 
+                by: FfiConverterUInt8.readFromCursor(c), 
+                lastDay: FfiConverterUInt32.readFromCursor(c), 
+                shows: FfiConverterString.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterUInt8.writeIntoCursor(value.kind, c);
+            FfiConverterUInt8.writeIntoCursor(value.by, c);
+            FfiConverterUInt32.writeIntoCursor(value.lastDay, c);
+            FfiConverterString.writeIntoCursor(value.shows, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterUInt8.allocationSize(value.kind) +
+             FfiConverterUInt8.allocationSize(value.by) +
+             FfiConverterUInt32.allocationSize(value.lastDay) +
+             FfiConverterString.allocationSize(value.shows);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * One version of the terms, as an app shows it. A side is written as its
+ * code in the signed bytes: 1 for the first, 2 for the second.
+ */
+export type CollaborationTerms = {
+    /**
+     * The terms id, 66 lowercase hex digits.
+     */
+    termsIdText: string,
+    /**
+     * The id of the request the terms follow, 32 lowercase hex digits.
+     */
+    requestText: string,
+    /**
+     * The number of this version, from 1.
+     */
+    number: number,
+    /**
+     * The account id of the first side, 32 lowercase hex digits.
+     */
+    firstText: string,
+    /**
+     * The account id of the second side, 32 lowercase hex digits.
+     */
+    secondText: string,
+    /**
+     * The side that owns the project.
+     */
+    owner: number,
+    /**
+     * In how many days the other side answers a draft.
+     */
+    answerDays: number,
+    /**
+     * How often it may ask for changes.
+     */
+    changeRounds: number,
+    /**
+     * How many days a part that is a post stays public at least, from its
+     * publication. It says nothing about a story.
+     */
+    publicDays: number,
+    /**
+     * Whether the side that delivers a part shares its likes and views.
+     */
+    sharesFigures: boolean,
+    /**
+     * The title.
+     */
+    title: string,
+    /**
+     * What else they agree on. May be empty.
+     */
+    agreed: string,
+    /**
+     * The parts, in order.
+     */
+    parts: Array<TermsPart>
+}
+
+/**
+ * Generated factory for {@link CollaborationTerms} record objects.
+ */
+export const CollaborationTerms = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<CollaborationTerms, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<CollaborationTerms>,
+    });
+})();
+
+const FfiConverterTypeCollaborationTerms = (() => {
+    type TypeName = CollaborationTerms;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                termsIdText: FfiConverterString.readFromCursor(c), 
+                requestText: FfiConverterString.readFromCursor(c), 
+                number: FfiConverterUInt32.readFromCursor(c), 
+                firstText: FfiConverterString.readFromCursor(c), 
+                secondText: FfiConverterString.readFromCursor(c), 
+                owner: FfiConverterUInt8.readFromCursor(c), 
+                answerDays: FfiConverterUInt8.readFromCursor(c), 
+                changeRounds: FfiConverterUInt8.readFromCursor(c), 
+                publicDays: FfiConverterUInt16.readFromCursor(c), 
+                sharesFigures: FfiConverterBool.readFromCursor(c), 
+                title: FfiConverterString.readFromCursor(c), 
+                agreed: FfiConverterString.readFromCursor(c), 
+                parts: FfiConverterSequenceTypeTermsPart.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterString.writeIntoCursor(value.termsIdText, c);
+            FfiConverterString.writeIntoCursor(value.requestText, c);
+            FfiConverterUInt32.writeIntoCursor(value.number, c);
+            FfiConverterString.writeIntoCursor(value.firstText, c);
+            FfiConverterString.writeIntoCursor(value.secondText, c);
+            FfiConverterUInt8.writeIntoCursor(value.owner, c);
+            FfiConverterUInt8.writeIntoCursor(value.answerDays, c);
+            FfiConverterUInt8.writeIntoCursor(value.changeRounds, c);
+            FfiConverterUInt16.writeIntoCursor(value.publicDays, c);
+            FfiConverterBool.writeIntoCursor(value.sharesFigures, c);
+            FfiConverterString.writeIntoCursor(value.title, c);
+            FfiConverterString.writeIntoCursor(value.agreed, c);
+            FfiConverterSequenceTypeTermsPart.writeIntoCursor(value.parts, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.termsIdText) +
+             FfiConverterString.allocationSize(value.requestText) +
+             FfiConverterUInt32.allocationSize(value.number) +
+             FfiConverterString.allocationSize(value.firstText) +
+             FfiConverterString.allocationSize(value.secondText) +
+             FfiConverterUInt8.allocationSize(value.owner) +
+             FfiConverterUInt8.allocationSize(value.answerDays) +
+             FfiConverterUInt8.allocationSize(value.changeRounds) +
+             FfiConverterUInt16.allocationSize(value.publicDays) +
+             FfiConverterBool.allocationSize(value.sharesFigures) +
+             FfiConverterString.allocationSize(value.title) +
+             FfiConverterString.allocationSize(value.agreed) +
+             FfiConverterSequenceTypeTermsPart.allocationSize(value.parts);
+            
+        }
+    };
+    return new FFIConverter();
+})();
 
 /**
  * One object a player may load for a video or a recording (storage section
@@ -488,6 +712,11 @@ export enum ErrorCode {
      */
     Replayed,
     /**
+     * A signature covers other terms than the ones shown, or is for the
+     * other side.
+     */
+    TermsMismatch,
+    /**
      * Signing failed: the random source failed, or FIPS 204 rejection
      * sampling ran past its bound.
      */
@@ -529,6 +758,11 @@ export enum ErrorCode {
      * An image does not have its block's aspect ratio.
      */
     AspectMismatch,
+    /**
+     * The terms of a collaboration hold a number outside its limits, or an
+     * extension this version cannot show.
+     */
+    OutOfRange,
     /**
      * An original has a media type the hub does not scan. The hub
      * answers a manifest with it `media_type_not_supported`.
@@ -603,24 +837,26 @@ const FfiConverterTypeErrorCode = (() => {
                 case 28: return ErrorCode.ClockWentBack;
                 case 29: return ErrorCode.MissingSignature;
                 case 30: return ErrorCode.Replayed;
-                case 31: return ErrorCode.SigningFailed;
-                case 32: return ErrorCode.UnsupportedBlock;
-                case 33: return ErrorCode.UnusedMedia;
-                case 34: return ErrorCode.InvalidCharacters;
-                case 35: return ErrorCode.NotNormalized;
-                case 36: return ErrorCode.InvalidFormat;
-                case 37: return ErrorCode.ClusterTooLong;
-                case 38: return ErrorCode.TooLong;
-                case 39: return ErrorCode.MissingPartnershipLabel;
-                case 40: return ErrorCode.AspectMismatch;
-                case 41: return ErrorCode.MediaTypeNotSupported;
-                case 42: return ErrorCode.InvalidInput;
-                case 43: return ErrorCode.WrongKeyKind;
-                case 44: return ErrorCode.WrongHub;
-                case 45: return ErrorCode.SignedOut;
-                case 46: return ErrorCode.StateCorrupt;
-                case 47: return ErrorCode.Randomness;
-                case 48: return ErrorCode.Unexpected;
+                case 31: return ErrorCode.TermsMismatch;
+                case 32: return ErrorCode.SigningFailed;
+                case 33: return ErrorCode.UnsupportedBlock;
+                case 34: return ErrorCode.UnusedMedia;
+                case 35: return ErrorCode.InvalidCharacters;
+                case 36: return ErrorCode.NotNormalized;
+                case 37: return ErrorCode.InvalidFormat;
+                case 38: return ErrorCode.ClusterTooLong;
+                case 39: return ErrorCode.TooLong;
+                case 40: return ErrorCode.MissingPartnershipLabel;
+                case 41: return ErrorCode.AspectMismatch;
+                case 42: return ErrorCode.OutOfRange;
+                case 43: return ErrorCode.MediaTypeNotSupported;
+                case 44: return ErrorCode.InvalidInput;
+                case 45: return ErrorCode.WrongKeyKind;
+                case 46: return ErrorCode.WrongHub;
+                case 47: return ErrorCode.SignedOut;
+                case 48: return ErrorCode.StateCorrupt;
+                case 49: return ErrorCode.Randomness;
+                case 50: return ErrorCode.Unexpected;
                 default: throw new UniffiInternalError.UnexpectedEnumCase();
             }
         }
@@ -656,24 +892,26 @@ const FfiConverterTypeErrorCode = (() => {
                 case ErrorCode.ClockWentBack: return c.writeI32(28);
                 case ErrorCode.MissingSignature: return c.writeI32(29);
                 case ErrorCode.Replayed: return c.writeI32(30);
-                case ErrorCode.SigningFailed: return c.writeI32(31);
-                case ErrorCode.UnsupportedBlock: return c.writeI32(32);
-                case ErrorCode.UnusedMedia: return c.writeI32(33);
-                case ErrorCode.InvalidCharacters: return c.writeI32(34);
-                case ErrorCode.NotNormalized: return c.writeI32(35);
-                case ErrorCode.InvalidFormat: return c.writeI32(36);
-                case ErrorCode.ClusterTooLong: return c.writeI32(37);
-                case ErrorCode.TooLong: return c.writeI32(38);
-                case ErrorCode.MissingPartnershipLabel: return c.writeI32(39);
-                case ErrorCode.AspectMismatch: return c.writeI32(40);
-                case ErrorCode.MediaTypeNotSupported: return c.writeI32(41);
-                case ErrorCode.InvalidInput: return c.writeI32(42);
-                case ErrorCode.WrongKeyKind: return c.writeI32(43);
-                case ErrorCode.WrongHub: return c.writeI32(44);
-                case ErrorCode.SignedOut: return c.writeI32(45);
-                case ErrorCode.StateCorrupt: return c.writeI32(46);
-                case ErrorCode.Randomness: return c.writeI32(47);
-                case ErrorCode.Unexpected: return c.writeI32(48);
+                case ErrorCode.TermsMismatch: return c.writeI32(31);
+                case ErrorCode.SigningFailed: return c.writeI32(32);
+                case ErrorCode.UnsupportedBlock: return c.writeI32(33);
+                case ErrorCode.UnusedMedia: return c.writeI32(34);
+                case ErrorCode.InvalidCharacters: return c.writeI32(35);
+                case ErrorCode.NotNormalized: return c.writeI32(36);
+                case ErrorCode.InvalidFormat: return c.writeI32(37);
+                case ErrorCode.ClusterTooLong: return c.writeI32(38);
+                case ErrorCode.TooLong: return c.writeI32(39);
+                case ErrorCode.MissingPartnershipLabel: return c.writeI32(40);
+                case ErrorCode.AspectMismatch: return c.writeI32(41);
+                case ErrorCode.OutOfRange: return c.writeI32(42);
+                case ErrorCode.MediaTypeNotSupported: return c.writeI32(43);
+                case ErrorCode.InvalidInput: return c.writeI32(44);
+                case ErrorCode.WrongKeyKind: return c.writeI32(45);
+                case ErrorCode.WrongHub: return c.writeI32(46);
+                case ErrorCode.SignedOut: return c.writeI32(47);
+                case ErrorCode.StateCorrupt: return c.writeI32(48);
+                case ErrorCode.Randomness: return c.writeI32(49);
+                case ErrorCode.Unexpected: return c.writeI32(50);
             }
         }
         allocationSize(value: TypeName): number {
@@ -2433,6 +2671,61 @@ const FfiConverterTypeVerifiedStory = (() => {
              FfiConverterOptionalString.allocationSize(value.language) +
              FfiConverterBool.allocationSize(value.paidPartnership) +
              FfiConverterTypeVerifiedStoryContent.allocationSize(value.content);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * A side's signature that passed every check of section 8.
+ */
+export type VerifiedTermsSignature = {
+    /**
+     * When the device of the person says it signed.
+     */
+    signedAt: bigint,
+    /**
+     * Whether the person is the side. If not, refuse the signature for a side
+     * that is a person. If so, refuse it for an organisation, whose own
+     * account never signs. For an organisation only the hub says that the
+     * person may sign, so show who signed.
+     */
+    forItself: boolean
+}
+
+/**
+ * Generated factory for {@link VerifiedTermsSignature} record objects.
+ */
+export const VerifiedTermsSignature = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<VerifiedTermsSignature, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<VerifiedTermsSignature>,
+    });
+})();
+
+const FfiConverterTypeVerifiedTermsSignature = (() => {
+    type TypeName = VerifiedTermsSignature;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                signedAt: FfiConverterUInt64.readFromCursor(c), 
+                forItself: FfiConverterBool.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterUInt64.writeIntoCursor(value.signedAt, c);
+            FfiConverterBool.writeIntoCursor(value.forItself, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterUInt64.allocationSize(value.signedAt) +
+             FfiConverterBool.allocationSize(value.forItself);
             
         }
     };
@@ -4619,6 +4912,37 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
+ * Signs `terms`, the exact bytes the app shows, for `side`, and returns
+ * the envelope. `signed_at` is the device's clock.
+ *
+ * # Errors
+ *
+ * [`SignedOut`](crate::ErrorCode::SignedOut),
+ * [`InvalidInput`](crate::ErrorCode::InvalidInput) for a side other than
+ * 1 and 2, the errors of [`read_terms`](crate::read_terms), the codes of
+ * section 6 for terms nobody may sign, and the signing errors.
+ */
+    signTerms(terms: Uint8Array, side: number, signedAt: bigint): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_terms(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(terms, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt8.lower(side, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(signedAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Builds and signs a video story (stories protocol, section 7.4), as
  * [`sign_image_story`](Self::sign_image_story) does for an image.
  * `manifest` is the envelope
@@ -5532,6 +5856,42 @@ export class ViewerState extends UniffiAbstractObject {
     }
     }
     
+/**
+ * Verifies the signature of `side` under `terms`, the exact bytes the
+ * app shows. `account` is the person who signed, 16 bytes: the side
+ * itself if it is a person, otherwise the member the hub names.
+ * `received_at` is the hub's unsigned word. Pin the root key of
+ * `account` first.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](crate::ErrorCode::InvalidInput) for an account that is not
+ * 16 bytes or a side other than 1 and 2, then the errors of section 8.
+ */
+    verifyTerms(signature: Uint8Array, standings: Array<Uint8Array>, account: Uint8Array, terms: Uint8Array, side: number, receivedAt: bigint, systemTime: bigint): VerifiedTermsSignature /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_terms(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(signature, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(standings, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(terms, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt8.lower(side, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(receivedAt, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeVerifiedTermsSignature.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
 
     uniffiDestroy(): void {
         const ptr = (this as any)[destructorGuardSymbol];
@@ -5913,6 +6273,9 @@ const uniffiTypeOrganisationKeyObjectFactory: UniffiObjectFactory<OrganisationKe
 }})();
 const FfiConverterTypeOrganisationKey = new FfiConverterObject(uniffiTypeOrganisationKeyObjectFactory);
 
+// FfiConverter for Array<TermsPart>
+const FfiConverterSequenceTypeTermsPart = new FfiConverterArray(FfiConverterTypeTermsPart);
+
 // FfiConverter for Array<string>
 const FfiConverterSequenceString = new FfiConverterArray(FfiConverterString);
 
@@ -5994,6 +6357,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_func_post_id_text() !== 27817) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_post_id_text");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_func_read_terms() !== 36398) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_read_terms");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_func_sha256_text() !== 48539) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_sha256_text");
@@ -6181,6 +6547,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_story_manifest() !== 59856) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_story_manifest");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_terms() !== 7497) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_terms");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_video_story() !== 13229) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_video_story");
     }
@@ -6253,6 +6622,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_story_for_case() !== 2286) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_story_for_case");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_terms() !== 8797) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_terms");
+    }
 
     }
 
@@ -6262,6 +6634,7 @@ export default Object.freeze({
     FfiConverterTypeBlockKind,
     FfiConverterTypeClientError,
     FfiConverterTypeClientError__as_error,
+    FfiConverterTypeCollaborationTerms,
     FfiConverterTypeDerivedObject,
     FfiConverterTypeDraftBlock,
     FfiConverterTypeDraftFault,
@@ -6284,10 +6657,12 @@ export default Object.freeze({
     FfiConverterTypeSignedStatement,
     FfiConverterTypeSignedStory,
     FfiConverterTypeStoryImage,
+    FfiConverterTypeTermsPart,
     FfiConverterTypeVerifiedComment,
     FfiConverterTypeVerifiedPost,
     FfiConverterTypeVerifiedStory,
     FfiConverterTypeVerifiedStoryContent,
+    FfiConverterTypeVerifiedTermsSignature,
     FfiConverterTypeViewerState,
   }
 });

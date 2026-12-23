@@ -125,6 +125,7 @@ use crate::{
     limits::MAX_REVOCATION_CANDIDATES,
     post::{DeviceKeyStanding, DirectoryAnswers, KeyStatus, PublishedPost},
     story::PublishedStory,
+    terms::{Side, SignedTerms, VerifiedTerms},
 };
 
 /// The state a verifier of the key directory keeps durably: the hub keys
@@ -967,6 +968,36 @@ impl DirectoryState {
     ) -> Result<VerifiedComment, Error> {
         let resolved = self.resolve(standings, now)?;
         SignedComment::from_bytes(comment)?.verify(&resolved.answers(), account, received_at, now)
+    }
+}
+
+impl DirectoryState {
+    /// Verifies a side's signature under the terms of a collaboration:
+    /// section 8 of `docs/protocol/collaborations.md`. `account` is the
+    /// person who signed, and `expected` the terms id the viewer shows and
+    /// the side. `received_at` is the hub's unsigned word.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ClockWentBack`] if `now` is earlier than the clock floor,
+    /// then the errors of [`SignedTerms::verify`](crate::Signed::verify).
+    pub fn verify_terms<'b>(
+        &mut self,
+        signature: &[u8],
+        standings: impl IntoIterator<Item = &'b [u8]>,
+        account: &AccountId,
+        expected: (&ContentId, Side),
+        received_at: UnixTime,
+        now: UnixTime,
+    ) -> Result<VerifiedTerms, Error> {
+        let resolved = self.resolve(standings, now)?;
+        SignedTerms::from_bytes(signature)?.verify(
+            &resolved.answers(),
+            account,
+            expected,
+            received_at,
+            now,
+        )
     }
 }
 

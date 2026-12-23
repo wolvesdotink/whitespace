@@ -25,6 +25,7 @@ use ws_protocol::post::{
     Receipts, TextBlock, VideoBlock,
 };
 use ws_protocol::story::{Story, StoryContent};
+use ws_protocol::terms::{Part, PartKind, Side, Terms, TermsFields, TermsSignature};
 use ws_protocol::{
     AccountId, ContentId, Derivation, ENVELOPE_MAGIC, ENVELOPE_VERSION, KeyId, Manifest, MediaType,
     ObjectEntry, ObjectRole, ProviderId, StructureType, UnixTime,
@@ -148,6 +149,11 @@ pub struct Fixture {
     /// An image story by the device key in good standing, with its
     /// expiring manifest and publication record.
     pub image_story: PublishedStory,
+    /// Terms between the account, first, and another one, and the signature
+    /// of the account under them, made 60 seconds before `NOW` with the
+    /// device key in good standing.
+    pub terms: Vec<u8>,
+    pub terms_signature: Vec<u8>,
     /// As `image_story`, with a manifest that expires at `NOW` plus 600
     /// seconds. Not in the JSON.
     pub short_story: PublishedStory,
@@ -626,6 +632,32 @@ impl Fixture {
         let standing = k.standing(NOW, &k.device, None);
         let image_story = k.publish_story(NOW, 86_400, standing.clone());
         let short_story = k.publish_story(NOW, 1_200, standing);
+        let terms = Terms::new(TermsFields {
+            request: [7; 16],
+            number: 2,
+            sides: [k.account, Keys::other_account().account],
+            owner: Side::Second,
+            answer_days: 7,
+            change_rounds: 2,
+            public_days: 30,
+            shares_figures: true,
+            title: "The harbour".to_owned(),
+            agreed: String::new(),
+            parts: vec![Part {
+                kind: PartKind::Story,
+                by: Side::First,
+                last_day: 20_900,
+                shows: "A walk at night.".to_owned(),
+            }],
+            extensions: Vec::new(),
+        })
+        .unwrap();
+        let signature = TermsSignature::new(k.account, Side::First, at(NOW, -60), terms.clone());
+        let terms_signature = envelope(
+            StructureType::TermsSignature,
+            &signature.to_payload_bytes().unwrap(),
+            &k.device,
+        );
 
         let hub_root_key = k.hub_root.verifying_key().as_bytes().to_vec();
         let receiving_key = session(&hub_root_key, k.account, DEVICE)
@@ -658,6 +690,8 @@ impl Fixture {
             revoked,
             image,
             image_story,
+            terms: terms.as_bytes().to_vec(),
+            terms_signature,
             short_story,
         }
     }
@@ -689,6 +723,8 @@ impl Fixture {
                 "standing": hex(&self.image_story.standing),
                 "image_original": &self.image_story.image_original,
             },
+            "terms": hex(&self.terms),
+            "terms_signature": hex(&self.terms_signature),
             "provider": provider_json(),
             "boundary": boundary.to_json(),
         })

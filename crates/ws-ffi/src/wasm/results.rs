@@ -668,3 +668,152 @@ impl CleanVideo {
         self.0.hidden_start
     }
 }
+
+/// One version of the terms of a collaboration.
+#[wasm_bindgen]
+pub struct CollaborationTerms(pub(super) crate::CollaborationTerms);
+
+#[wasm_bindgen]
+impl CollaborationTerms {
+    /// The terms id in hex.
+    #[wasm_bindgen(getter, js_name = termsIdText)]
+    pub fn terms_id_text(&self) -> String {
+        self.0.terms_id_text.clone()
+    }
+
+    /// The id of the request in hex.
+    #[wasm_bindgen(getter, js_name = requestText)]
+    pub fn request_text(&self) -> String {
+        self.0.request_text.clone()
+    }
+
+    /// The number of this version.
+    #[wasm_bindgen(getter)]
+    pub fn number(&self) -> u32 {
+        self.0.number
+    }
+
+    /// The account id of the first side in hex.
+    #[wasm_bindgen(getter, js_name = firstText)]
+    pub fn first_text(&self) -> String {
+        self.0.first_text.clone()
+    }
+
+    /// The account id of the second side in hex.
+    #[wasm_bindgen(getter, js_name = secondText)]
+    pub fn second_text(&self) -> String {
+        self.0.second_text.clone()
+    }
+
+    /// The side that owns the project, 1 or 2.
+    #[wasm_bindgen(getter)]
+    pub fn owner(&self) -> u8 {
+        self.0.owner
+    }
+
+    /// In how many days the other side answers a draft.
+    #[wasm_bindgen(getter, js_name = answerDays)]
+    pub fn answer_days(&self) -> u8 {
+        self.0.answer_days
+    }
+
+    /// How often it may ask for changes.
+    #[wasm_bindgen(getter, js_name = changeRounds)]
+    pub fn change_rounds(&self) -> u8 {
+        self.0.change_rounds
+    }
+
+    /// How many days a part that is a post stays public at least, from its
+    /// publication. It says nothing about a story.
+    #[wasm_bindgen(getter, js_name = publicDays)]
+    pub fn public_days(&self) -> u16 {
+        self.0.public_days
+    }
+
+    /// Whether the side that delivers a part shares its figures.
+    #[wasm_bindgen(getter, js_name = sharesFigures)]
+    pub fn shares_figures(&self) -> bool {
+        self.0.shares_figures
+    }
+
+    /// The title.
+    #[wasm_bindgen(getter)]
+    pub fn title(&self) -> String {
+        self.0.title.clone()
+    }
+
+    /// What else they agree on.
+    #[wasm_bindgen(getter)]
+    pub fn agreed(&self) -> String {
+        self.0.agreed.clone()
+    }
+
+    /// The parts, in order.
+    #[wasm_bindgen(getter)]
+    pub fn parts(&self) -> Vec<TermsPart> {
+        self.0.parts.iter().cloned().map(TermsPart).collect()
+    }
+}
+
+/// One part of the terms.
+#[wasm_bindgen]
+pub struct TermsPart(crate::TermsPart);
+
+#[wasm_bindgen]
+impl TermsPart {
+    /// 1 for a post, 2 for a story.
+    #[wasm_bindgen(getter)]
+    pub fn kind(&self) -> u8 {
+        self.0.kind
+    }
+
+    /// The side that delivers it, 1 or 2.
+    #[wasm_bindgen(getter)]
+    pub fn by(&self) -> u8 {
+        self.0.by
+    }
+
+    /// The last day on which it goes live, in days since 1970-01-01.
+    #[wasm_bindgen(getter, js_name = lastDay)]
+    pub fn last_day(&self) -> u32 {
+        self.0.last_day
+    }
+
+    /// What it shows.
+    #[wasm_bindgen(getter)]
+    pub fn shows(&self) -> String {
+        self.0.shows.clone()
+    }
+}
+
+/// A verified signature under the terms, with its time checked by [`number`].
+#[wasm_bindgen]
+pub struct VerifiedTermsSignature {
+    signed_at: f64,
+    for_itself: bool,
+}
+
+impl VerifiedTermsSignature {
+    pub(super) fn new(verified: crate::VerifiedTermsSignature) -> JsResult<Self> {
+        Ok(Self {
+            signed_at: number(verified.signed_at)?,
+            for_itself: verified.for_itself,
+        })
+    }
+}
+
+#[wasm_bindgen]
+impl VerifiedTermsSignature {
+    /// When the device of the person says it signed.
+    #[wasm_bindgen(getter, js_name = signedAt)]
+    pub fn signed_at(&self) -> f64 {
+        self.signed_at
+    }
+
+    /// Whether the person is the side. It does not say whether the side is
+    /// an organisation.
+    #[wasm_bindgen(getter, js_name = forItself)]
+    pub fn for_itself(&self) -> bool {
+        self.for_itself
+    }
+}
