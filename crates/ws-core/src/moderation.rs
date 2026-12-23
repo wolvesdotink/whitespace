@@ -177,19 +177,19 @@ impl Event for ProfileRemoved {
 }
 
 /// `moderation.organisation_removed`: a moderator decided in the case
-/// `case_id` that the page of an organisation `account` owns is no longer
-/// shown.
+/// `case_id` that the page of an organisation is no longer shown.
 ///
-/// The moderation module publishes one for each owner in the transaction that
-/// records the decision and withholds the page through
-/// [`PublishedOrganisations::withhold`](crate::PublishedOrganisations::withhold).
-/// It does not name the organisation: the owner reads the statement with this
-/// case id at `GET /moderation/statements`.
+/// The moderation module publishes it in the transaction that records the
+/// decision and withholds the page through
+/// [`PublishedOrganisations::withhold`](crate::PublishedOrganisations::withhold):
+/// one for the organisation, or while that has no account one for each owner,
+/// which does not name the organisation. The statement with this case id is at
+/// `GET /moderation/statements`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrganisationRemoved {
     /// The case id, as 32 lowercase hex digits.
     pub case_id: String,
-    /// The owner's account, as 32 lowercase hex digits.
+    /// The account it is for, as 32 lowercase hex digits.
     pub account: String,
 }
 

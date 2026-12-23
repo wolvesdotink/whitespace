@@ -124,17 +124,7 @@ impl PublishedOrganisations for OrganisationRecords {
             if found.rows_affected() == 0 {
                 return Ok(None);
             }
-            let owners: Vec<[u8; 16]> = sqlx::query_scalar(
-                "SELECT account FROM organisations.members
-                 WHERE organisation = $1 AND role = $2 ORDER BY account",
-            )
-            .bind(&organisation[..])
-            .bind(ROLE_OWNER)
-            .fetch_all(conn)
-            .await?;
-            Ok(Some(
-                owners.into_iter().map(AccountId::from_bytes).collect(),
-            ))
+            Ok(Some(self.owners(conn, organisation).await?))
         })
     }
 
@@ -174,6 +164,24 @@ impl PublishedOrganisations for OrganisationRecords {
             .bind(ROLE_OWNER)
             .fetch_all(conn)
             .await?)
+        })
+    }
+
+    fn owners<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a [u8; 16],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async move {
+            let owners: Vec<[u8; 16]> = sqlx::query_scalar(
+                "SELECT account FROM organisations.members
+                 WHERE organisation = $1 AND role = $2 ORDER BY account",
+            )
+            .bind(&organisation[..])
+            .bind(ROLE_OWNER)
+            .fetch_all(conn)
+            .await?;
+            Ok(owners.into_iter().map(AccountId::from_bytes).collect())
         })
     }
 }

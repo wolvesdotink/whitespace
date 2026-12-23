@@ -19,7 +19,7 @@ use crate::store::{
 pub struct Roles;
 
 impl ActsFor for Roles {
-    fn acts_for<'a>(
+    fn holds_role<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         person: &'a AccountId,
@@ -32,12 +32,6 @@ impl ActsFor for Roles {
             ActingRole::Owner => ROLE_OWNER,
         };
         Box::pin(async move {
-            sqlx::query("SELECT 1 FROM organisations.organisations WHERE id = $1 FOR SHARE")
-                .bind(id(organisation))
-                .execute(&mut *conn)
-                .await?;
-            // A statement of its own reads what a change left that the lock
-            // waited for.
             Ok(sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM organisations.members
                      WHERE organisation = $1 AND account = $2 AND role >= $3)",
@@ -47,6 +41,24 @@ impl ActsFor for Roles {
             .bind(least)
             .fetch_one(conn)
             .await?)
+        })
+    }
+
+    fn acts_for<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        person: &'a AccountId,
+        organisation: &'a AccountId,
+        role: ActingRole,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            sqlx::query("SELECT 1 FROM organisations.organisations WHERE id = $1 FOR SHARE")
+                .bind(id(organisation))
+                .execute(&mut *conn)
+                .await?;
+            // A statement of its own reads what a change left that the lock
+            // waited for.
+            self.holds_role(conn, person, organisation, role).await
         })
     }
 }

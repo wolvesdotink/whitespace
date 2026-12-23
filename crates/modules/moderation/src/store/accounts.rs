@@ -4,7 +4,7 @@
 use sqlx::{PgConnection, PgPool};
 use ws_protocol::AccountId;
 
-use super::cases::{CaseReport, case_report};
+use super::cases::{COMPLAINT_SECS, CaseReport, case_report};
 use super::{Content, content, content_columns};
 use crate::error::Failure;
 
@@ -139,7 +139,8 @@ pub(crate) async fn export_removed_profiles(
 }
 
 /// Takes the account off the cases about its content, with the words of its
-/// profile, off its reports and off its complaints, in batches, each its own
+/// profile, off its reports, off its complaints and off the decisions about an
+/// organisation it owned, in batches, each its own
 /// transaction. The rows stay. A second run finds nothing to change.
 pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     for sql in [
@@ -155,6 +156,9 @@ pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Fai
         "UPDATE moderation.complaints SET complainant = NULL WHERE complaint_id IN (
              SELECT complaint_id FROM moderation.complaints WHERE complainant = $1
              ORDER BY complaint_id LIMIT $2 FOR UPDATE)",
+        "UPDATE moderation.decisions SET owners = array_remove(owners, $1) WHERE case_id IN (
+             SELECT case_id FROM moderation.decisions WHERE owners <> '{}' AND $1 = ANY(owners)
+             ORDER BY case_id LIMIT $2 FOR UPDATE)",
     ] {
         loop {
             let count = sqlx::query(sql)
@@ -168,6 +172,19 @@ pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Fai
             }
         }
     }
+    Ok(())
+}
+
+/// Forgets who owned the organisation at each removal older than a decision can
+/// be contested, [`COMPLAINT_SECS`].
+pub(crate) async fn clear_owners(pool: &PgPool) -> Result<(), Failure> {
+    sqlx::query(
+        "UPDATE moderation.decisions SET owners = '{}'
+         WHERE owners <> '{}' AND decided_at < floor(extract(epoch FROM now()))::bigint - $1",
+    )
+    .bind(COMPLAINT_SECS)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

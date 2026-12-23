@@ -10,14 +10,14 @@ The module depends on no other module crate and reads no other module's tables. 
 
 | Route | Signed | Does | Answers |
 |---|---|---|---|
-| `GET /notifications/mine` | by an account | The caller's notifications, newest first, 90 a page | 200, 400, 401 |
+| `GET /notifications/mine` | by an account | The caller's notifications, or with `organisation` those of an organisation, newest first, 90 a page | 200, 400, 401, 404 |
 | `GET /notifications/push` | by an account | What the hub can wake, and whether it wakes the device that signed | 200, 400, 401 |
 | `PUT /notifications/push` | by an account | Register where the hub wakes the device that signed | 204, 400, 401, 409, 422 |
 | `DELETE /notifications/push` | by an account | Turn the push off for the device that signed | 204, 400, 401 |
 
 Rate limit classes of `ws-api`: `account_read` for the reads, like every signed read of the caller's own records, and `push_target` for registering and removing. See "Rate limits" in the [root README](../../../README.md#rate-limits).
 
-The query of `/mine` takes `cursor`, the `next_cursor` of the page before, and `newer_than`, the highest `id` the device has shown; both are optional and combine. It names no account: it reads the notifications of the account that signed the request, by a key of one of its devices. A request of a deleted account's key is refused as section 10 of the [identity protocol](../../../docs/protocol/identity.md) says.
+The query of `/mine` takes `cursor`, the `next_cursor` of the page before, and `newer_than`, the highest `id` the device has shown; both are optional and combine. It names no account: it reads the notifications of the account that signed the request, by a key of one of its devices. With `organisation`, the id of an organisation with an account of its own, its editors, admins and owners read the one list it has. The hub checks the role at each read and records nobody who read, so each device keeps its own `newer_than` for it. Nobody else learns whether there is such an organisation: 404 `organisation_not_found`. An organisation gets no row for a new follower, since it learns how many follow it and never who, and no push. A request of a deleted account's key is refused as section 10 of the [identity protocol](../../../docs/protocol/identity.md) says.
 
 ```
 GET /notifications/mine?newer_than=4   (signed)
@@ -56,9 +56,9 @@ The handler `notifications.notify_story_removed` writes it, as `notify_post_remo
 
 The handler `notifications.notify_profile_removed` writes it, as `notify_comment_removed` writes `comment_removed`. A removal that names only what the owner had changed before the decision withholds nothing and makes none.
 
-- `organisation_removed`, with `case_id`: a moderator's decision removed the page of an organisation the account owned then. The client leads the person to the statement with this case id at `GET /moderation/statements`, under `organisation_statements`, which names the organisation. Who no longer owns it finds none there. The notification names neither the organisation, the reasons nor who reported.
+- `organisation_removed`, with `case_id`: a moderator's decision removed the page of an organisation the account owned then, or the page of the organisation whose list it is. The client leads the person to the statement with this case id at `GET /moderation/statements`, under `organisation_statements`, which names the organisation. Who no longer owns it finds none there. The notification names neither the organisation, the reasons nor who reported.
 
-The handler `notifications.notify_organisation_removed` writes it, once for each owner.
+The handler `notifications.notify_organisation_removed` writes it, once for the organisation, or for each owner while that has no account.
 
 - `account_suspended`, with `case_id`: a moderator's decision suspended the account for a time. The client leads the person to the statement with this case id at `GET /moderation/statements`, which says until when, why and how to contest it. The notification names none of these.
 
@@ -158,6 +158,7 @@ The plan's principle "No pull-back mechanics" limits what this module may ever h
 - **Bounds by number, removed as a new one comes.** It needs no clock and no worker task. Rejected: a time after which a row goes, which needs a task and a retention period nobody has decided; and an unbounded table.
 - **An id per account, not one sequence for the hub.** A sequence shared by all accounts would let a person count how many notifications the hub made for others between two of theirs. Each write locks the account's row in `last_ids`, so ids grow in commit order, also after the newest notification went with its follower, and `newer_than` misses nothing.
 - **One row per account, kind and id.** The unique key makes a redelivery add nothing, and the time of the event keeps it from moving a post up again, without a column for the event id. Rejected: the event id as the key, which a later kind that does not come from an event would not have. An event delivered again after its row was removed by the bound would come back as the newest; that needs as many newer notifications of its kind as the bound holds between two deliveries of one event.
+- **An organisation has one list, which everybody who acts for it reads.** Rejected: a copy for each member, which one who leaves would keep.
 - **The route is `GET /notifications/mine`, with no account in the path.** A route that names no account cannot be asked about another. Rejected: a path with the account, which every handler would compare with the signer.
 - **The handler decodes the event itself.** A payload that does not parse ends its delivery with a log line, so it cannot hold up the account's erasure. Rejected: decoding through `Delivery<PostRemoved>`, where such a payload fails every attempt for about nine hours and then stops the erasure of every account it names. All kinds share the handler and differ only in what they read from their event.
 - **A removed comment points to the case, as a removed post does.** The writer reads the comment, the post and the reasons in the statement, which the case id finds. Rejected: the comment id or the post id as well, which the phone app would not show and which would make the row say more than the decision's page does.

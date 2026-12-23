@@ -42,6 +42,7 @@ export function DecisionForm({
   content,
   startedBy,
   record,
+  ownerRemovals,
   onDecided,
   onClosedFirst,
 }: {
@@ -53,6 +54,8 @@ export function DecisionForm({
   startedBy: string;
   /** What counts against the author, or `null` without an account to suspend or close. */
   record: AuthorRecord | null;
+  /** What organisations of the author or the owners had removed, on which no measure rests. */
+  ownerRemovals: number;
   onDecided: (decision: Decision) => void;
   /** Another moderator decided first (`case_closed`). */
   onClosedFirst: () => void;
@@ -140,6 +143,9 @@ export function DecisionForm({
           )}
           {removes && draft.ground !== null && record !== null && (
             <EarlierDecisions record={record} ground={draft.ground} fields={draft.fields} />
+          )}
+          {removes && draft.ground !== null && ownerRemovals > 0 && (
+            <Text>{t("decide.owner_removals", { count: ownerRemovals })}</Text>
           )}
           {suspend && draft.sanction !== "close" && (
             <Suspension

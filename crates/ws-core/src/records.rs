@@ -1754,6 +1754,13 @@ pub trait PublishedOrganisations: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         account: &'a AccountId,
     ) -> LookupFuture<'a, Vec<[u8; 16]>>;
+
+    /// Who owns `organisation` now, by account id. Locks nothing.
+    fn owners<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a [u8; 16],
+    ) -> LookupFuture<'a, Vec<AccountId>>;
 }
 
 #[cfg(test)]

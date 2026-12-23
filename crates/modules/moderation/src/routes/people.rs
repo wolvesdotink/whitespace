@@ -3,7 +3,9 @@
 use axum::Json;
 use axum::extract::State;
 use axum::response::Response;
-use ws_core::{AppState, Problem, SignedRequest};
+use ws_core::{
+    ActingRole, AppState, Problem, SignedRequest, acting_account, begin_write, reading_account,
+};
 use ws_protocol::ContentId;
 
 use super::bodies::{
@@ -161,11 +163,16 @@ fn statement_view(statement: store::Statement) -> Statement {
     }
 }
 
-/// The statements of reasons about the caller's own content.
+/// The statements of reasons about the caller's own content, or about what an
+/// organisation published.
+///
+/// With `organisation` an owner or an admin of an organisation that has a voice
+/// key reads the statements about its page and what it published in its own
+/// name. Until it has one, its owners read those about its page among their own.
 ///
 /// Each decision of a moderator that restricts content the caller wrote,
 /// newest first: today a removal that withheld a post, a comment, a story or
-/// the page of an organisation the caller owns now, one from the caller's
+/// the page of an organisation, one from the caller's
 /// profile, or one that suspended the caller until `suspended_until` or closed
 /// their account, the statements about each kind but posts in a list of
 /// their own. A statement about a profile gives the words the case is about,
@@ -181,12 +188,16 @@ fn statement_view(statement: store::Statement) -> Statement {
     get,
     path = "/statements",
     tag = "moderation",
-    params(("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before.")),
+    params(
+        ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before."),
+        ("organisation" = Option<String>, Query, description = "The id of the organisation whose statements to read, 32 lowercase hex digits."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
-        (status = 200, description = "A page of the caller's statements, newest first.", body = StatementList),
-        (status = 400, description = "`malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 200, description = "A page of the statements, newest first.", body = StatementList),
+        (status = 400, description = "`malformed`: more than one `cursor` or `organisation`, or one that is no id. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn list_statements(
@@ -194,8 +205,9 @@ pub(super) async fn list_statements(
     signed: SignedRequest,
 ) -> Result<Json<StatementList>, Failure> {
     let after = read_time_cursor(&signed)?;
-    let caller = signed.caller().account();
-    let page = store::statements(state.pool(), organisations(&state)?, &caller, after).await?;
+    let account = reading_account(&state, &signed, ActingRole::Admin).await?;
+    let (organisations, standing) = (organisations(&state)?, standing(&state)?);
+    let page = store::statements(state.pool(), organisations, standing, &account, after).await?;
     let next_cursor = next_cursor(&page, |last| {
         time_cursor((last.decided.decided_at, last.case_id))
     });
@@ -365,19 +377,23 @@ pub(super) fn report_list(page: Vec<store::OwnReport>) -> OwnReportList {
 /// Complaining again about the same decision answers the first complaint
 /// and changes nothing. Staff who moderate read the complaint with the
 /// case, nobody else learns of it, and a moderator decides it once; the
-/// complainant reads the outcome in `complaint`.
+/// complainant reads the outcome in `complaint`. With `organisation` an owner
+/// or an admin complains for an organisation that has a voice key, by a
+/// `case_id` of its statements: it has one complaint for each decision, which
+/// all of them read, and the hub does not record who sent it.
 #[utoipa::path(
     post,
     path = "/complaints",
     tag = "moderation",
+    params(("organisation" = Option<String>, Query, description = "The id of the organisation to complain for, 32 lowercase hex digits.")),
     request_body = NewComplaint,
     security(("whitespace_signature" = [])),
     responses(
         (status = 201, description = "The hub took the complaint now.", body = ComplaintReceived),
-        (status = 200, description = "The caller complained about this decision before: the first complaint, unchanged.", body = ComplaintReceived),
-        (status = 400, description = "`malformed`: the body is not JSON of this shape, names both or neither of `case_id` and `report_id`, or the id does not parse. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 200, description = "The caller, or somebody for the organisation, complained about this decision before: the first complaint, unchanged. The text of this one is dropped.", body = ComplaintReceived),
+        (status = 400, description = "`malformed`: the body is not JSON of this shape, names both or neither of `case_id` and `report_id`, or an id does not parse. Or the query holds anything but one `organisation`. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM),
-        (status = 404, description = "`decision_not_found`: no decision with this id is the caller's to contest. The same for an id that does not exist, an undecided case, and a decision of someone else.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`decision_not_found`: no decision with this id is the caller's to contest. The same for an id that does not exist, an undecided case, and a decision of someone else. `organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key.", body = Problem, content_type = PROBLEM),
         (status = 410, description = "`account_deleted`: the hub deleted the caller's account.", body = Problem, content_type = PROBLEM),
         (status = 422, description = "`invalid_complaint`: the explanation is empty, too long or holds control characters; `pointer` is `/explanation`.", body = Problem, content_type = PROBLEM),
     ),
@@ -386,15 +402,18 @@ pub(super) async fn post_complaint(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<Response, Failure> {
-    if !signed.query_pairs().is_empty() {
-        return Err(malformed("This route takes no query."));
+    let is_known = |(name, _): &(Vec<u8>, Vec<u8>)| name == b"organisation";
+    if !signed.query_pairs().iter().all(is_known) {
+        return Err(malformed("This route takes no query but `organisation`."));
     }
     let (contested, explanation) = parse_complaint(signed.json()?)?;
+    let mut tx = begin_write(state.pool()).await?;
+    let complainant = acting_account(&state, &mut tx, &signed, ActingRole::Admin).await?;
     let written = store::complain(
-        state.pool(),
+        tx,
         standing(&state)?,
         organisations(&state)?,
-        &signed.caller().account(),
+        &complainant,
         contested,
         &explanation,
     )

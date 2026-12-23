@@ -449,6 +449,10 @@ pub struct CaseView {
     /// Null without a profile, for an organisation and once the author's
     /// account is deleted.
     pub author_handle: Option<String>,
+    /// The name of the content's author, if that is an organisation, which
+    /// published it in its own name. No decision suspends or closes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_organisation: Option<String>,
     /// What started the case: `report` or `appeal`.
     pub started_by: StartedBy,
     /// Where the case stands.
@@ -467,8 +471,23 @@ pub struct CaseView {
     pub read_by_other: Option<OtherRead>,
     /// What earlier decisions about the content's author allow a decision of
     /// this case to do to their account. Null for a closed case, for an
-    /// appeal and once the author's account is deleted.
+    /// appeal, for an organisation and once the author's account is deleted.
     pub author_record: Option<AuthorRecord>,
+    /// How many removals of the last 184 days that stand took something that
+    /// an organisation published in its own name: the one this case is about,
+    /// or another that one of its owners, or the person this case is about,
+    /// owned then. No measure rests on it. Absent when there is none, and for
+    /// a closed case and an appeal.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub owner_removals: i64,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_zero(count: &i64) -> bool {
+    *count == 0
 }
 
 /// The earlier decisions about the author of a case that stand and were made

@@ -4,12 +4,14 @@ use std::collections::HashMap;
 
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
-use ws_core::PublishedOrganisations;
+use ws_core::{AccountStanding, PublishedOrganisations};
 use ws_protocol::AccountId;
 
 use super::complaints::{ComplaintDecided, Lodged, complaint_decided};
 use super::decisions::{Decided, decided};
-use super::{Content, PAGE, Person, Received, content, content_columns, id16, owned, received};
+use super::{
+    Content, PAGE, Person, Received, begin, content, content_columns, id16, pages_of, received,
+};
 use crate::error::Failure;
 use crate::{Category, Complaint, Ground, Outcome, Party, StartedBy, hex};
 
@@ -32,8 +34,8 @@ pub(crate) struct Statement {
 /// received and the report id.
 pub(crate) type TimePosition = (i64, [u8; 16]);
 
-/// Up to [`PAGE`] decisions that restrict `author`, content they wrote or an
-/// organisation they own now, after `after`, newest first: a removal that
+/// Up to [`PAGE`] decisions that restrict `author`, content they wrote or the
+/// page of an organisation as [`pages_of`] says, after `after`, newest first: a removal that
 /// withheld it, suspended them or closed their account, and each removal from
 /// a profile, also one that withheld nothing. A decision of no action
 /// restricts nothing, and a removal of other content
@@ -44,10 +46,11 @@ pub(crate) type TimePosition = (i64, [u8; 16]);
 pub(crate) async fn statements(
     pool: &PgPool,
     organisations: &dyn PublishedOrganisations,
+    standing: &dyn AccountStanding,
     author: &AccountId,
     after: Option<TimePosition>,
 ) -> Result<Vec<Statement>, Failure> {
-    let owned = owned(&mut *pool.acquire().await?, organisations, author).await?;
+    let pages = pages_of(&mut *begin(pool).await?, organisations, standing, author).await?;
     let (decided_at, case_id) = after.unzip();
     let rows = sqlx::query(concat!(
         "SELECT ",
@@ -70,7 +73,7 @@ pub(crate) async fn statements(
     .bind(decided_at)
     .bind(case_id.as_ref().map(|id| &id[..]))
     .bind(PAGE)
-    .bind(owned)
+    .bind(pages)
     .fetch_all(pool)
     .await?;
     let case_ids = case_ids(&rows)?;
@@ -281,7 +284,8 @@ pub(crate) fn complaint(lodged: Option<(Lodged, Option<ComplaintDecided>)>) -> C
 }
 
 /// The complaints of `party` by `complainant` against the decisions of
-/// `case_ids`, by case id, each with its decision once made.
+/// `case_ids`, by case id, each with its decision once made. An organisation
+/// also reads the last one of an owner from before it had an account.
 async fn lodged(
     pool: &PgPool,
     party: Party,
@@ -290,10 +294,13 @@ async fn lodged(
 ) -> Result<HashMap<Vec<u8>, (Lodged, Option<ComplaintDecided>)>, Failure> {
     let (account, digest) = complainant.columns();
     let rows = sqlx::query(
-        "SELECT case_id, complaint_id, received_at, outcome, reasons, staff, same_moderator,
-                decided_at, NULL::bytea AS removal_case
-         FROM moderation.complaints
-         WHERE party = $1 AND (complainant = $2 OR code_digest = $4) AND case_id = ANY($3)",
+        "SELECT k.case_id, k.complaint_id, k.received_at, k.outcome, k.reasons, k.staff,
+                k.same_moderator, k.decided_at, NULL::bytea AS removal_case
+         FROM moderation.complaints k JOIN moderation.cases c USING (case_id)
+         WHERE k.party = $1 AND k.case_id = ANY($3)
+           AND (k.complainant = $2 OR k.code_digest = $4
+                OR k.party = 'author' AND c.organisation = $2)
+         ORDER BY k.seq",
     )
     .bind(party.as_str())
     .bind(account)

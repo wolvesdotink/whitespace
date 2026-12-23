@@ -199,7 +199,21 @@ Rejected: routes under `/organisations/{id}/...` for each of these. The organisa
 
 ### Moderation
 
-The decision and the statement of reasons go to the organisation, read by its owners and admins, and to the member who published. Owners and admins may complain, once for each decision. The moderator sees the organisation and not the member. A lawyer must confirm who counts as the recipient of the service here **[open]**. Today a statement goes to the content's author account alone **[code]**.
+The decision and the statement of reasons go to the organisation, read by its owners and admins, and to the member who published. Owners and admins may complain, once for each decision. The moderator sees the organisation and not the member. A lawyer must confirm who counts as the recipient of the service here **[open]**.
+
+Built in step 6:
+
+- Owners and admins read the statements and complain, editors only read the notification that something was removed. The role is checked at each read, so who left sees nothing more. Notifications that owners got before the organisation had an account stay theirs: each holds a case id alone, whose statement they no longer read.
+- The organisation is one complainant, and the hub does not record which of them wrote. An only owner who is suspended or closed still reads and complains for it. The successor of one who is gone does by their role. When the organisation ends, a moderator still decides an open complaint, and nobody is told.
+- A removal counts against no person's account: the hub stored no publisher, and an owner need not know of the post. The decision keeps who owned the organisation, for 184 days, and the next case of any of their organisations, or of their own, tells the moderator how many removals there were. Rejected: counting them as the owner's own.
+- No decision suspends an organisation, so a moderator can only remove one thing after another. Whether that is enough is a question for the owner before step 18.
+
+What steps 7 and 8 rely on:
+
+- A route that writes calls `acting_account` first on its transaction, and one that reads `reading_account`. Both answer 404 `organisation_not_found` to everybody without the role.
+- A post whose account is the organisation's needs nothing more: its cases, statements, complaints and rows are the organisation's, and so is `post_commented`. `followed` is never stored for one.
+- Step 8 gives the member who published the reasons, from `published_by` in the posts module, while they hold a role. Moderation keeps no member. `GET /posts/withheld/{post_id}` then needs the parameter too, or the statement's readers cannot open the removed post.
+- Step 18 shows the organisation's list and its statements in the app, which reads neither yet. Step 20 exports them, and a person's export then says that a removal names them as an owner.
 
 ### Export and deletion
 
@@ -290,7 +304,7 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 3 | Organisations: owner routes for keys, `ActsFor`, closing ends the account. **Built**: the routes refuse everybody until step 18 | 2 | 550 |
 | 4 | Receiving keys and stored shares, and a read that names the current voice key, which an owner needs to replace it | 1, 3 | 500 |
 | 5 | Media: grants, manifests, usage and upload target for an organisation | 3 | 400 |
-| 6 | Moderation and notifications: statements, complaints and rows for an organisation | 3 | 500 |
+| 6 | Moderation and notifications: statements, complaints and rows for an organisation. **Built**: `acting_account` and `reading_account` in `ws-core` read the query parameter `organisation` for every later step | 3 | 500 |
 | 7 | Comments and likes: who acts as the post's author, who sees counts | 3 | 350 |
 | 8 | Posts in the voice: role check, `published_by`, member's erasure and export | 5, 6, 7 | 600 |
 | 9 | Stories in the voice | 8 | 450 |
@@ -303,7 +317,7 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 15 | App: key setup, sharing, the prompts for a new member and for a rotation | 4 | 600 |
 | 16 | App: project pages, attach, detach, follow, words for `page_not_found`, for which the app has none yet, and whether a push tells of an announcement. **Opens projects to users**, once a moderator can take a project's page off | 14 | 600 |
 | 17 | Organisations: a member hides their membership. If question 2 is answered with yes, the check looks for the key's code | 3 | 300 |
-| 18 | App: posting as the organisation. **Opens the voice to users** | 9, 12, 13b, 15, 16, 17 | 600 |
+| 18 | App: posting as the organisation. **Opens the voice to users**, once the account export of a person names the removals whose decisions keep them as an owner, with a line in `docs/data-export-and-deletion.md` | 9, 12, 13b, 15, 16, 17 | 600 |
 | 19 | Root key change and replacement, with the reader's prompt | 18 | 600 |
 | 20 | An organisation's export | 18 | 400 |
 
@@ -321,9 +335,9 @@ Every module that asks for the standing of an account gets `Standing::Organisati
 | Shares of the costs of storage and usage | Left out. An organisation can store nothing yet | 5 |
 | Follow | Until the switch opens, refused as an id that nothing has. A follow of its id from before the kind was recorded then counts as one of the organisation | 18 |
 | Block | Allowed. A person may block an organisation | |
-| Notifications | None is stored | 6 |
-| Suspension and closing by a moderator | Refused. A case can take the organisation's page off, and not its account | 6 |
-| The author a moderation case names | None: `lock_author` names active accounts only | 6 |
+| Notifications | Stored since step 6, apart from new followers | |
+| Suspension and closing by a moderator | Refused. A case can take the organisation's page and posts off, and not its account | |
+| The author a moderation case names | The organisation, since step 6 | |
 | Likes and comments under a post of an organisation | Accepted, as under a person's. There is no such post yet | 7 |
 | Invitations to a chat, an organisation or a project, and support with money | Refused | 13b for projects |
 | Export and deletion by the operator without a signature | Answered as for an unknown account | 20 for the export |

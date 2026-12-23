@@ -30,14 +30,14 @@
 //! |---|---|
 //! | [`report`] | 1; 2 the reporter's account, if they have one, and the author of the post or the story, and for a comment its writer, or the profile's account; 3, shared, for a comment, a profile or an organisation; 5 the open case, by opening or finding it |
 //! | [`appeal`] | 2 the writer; 3; 5 the appeal's case, by inserting it: an earlier one is read without a lock |
-//! | [`decide`] a report's case | for a removal 1 or 3, and 4 when it delists; 5; 6; 7 the author's open complaints, shared, and 8 when it suspends or closes; 9 |
+//! | [`decide`] a report's case | for a removal 1, 2 the organisation that published it and its owners, or 2 and 3, and 4 when it delists; 5; 6; 7 the author's open complaints, shared, and 8 when it suspends or closes; 9 |
 //! | [`decide`] an appeal's case | 5; for an upheld one 1, 2 the writer and the post's author, whether a block stands between them through [`ws_core::BlockCheck`], then what a pass of the review takes: the switch, 3, the position and the hub clock; for a rejected one 3; 9 |
-//! | [`complain`] | 2 the complainant; 7, by inserting it |
+//! | [`complain`] | for an organisation 2 the person who acts for it, and its row, shared; 2 the complainant and the organisations they own; 7, by inserting it |
 //! | [`complain_with_code`] | 7, by inserting it |
 //! | [`decide_complaint`] | for a reversal that lifts 1 or 3; for one that removes 1 and 2 the author, or 2 the writer or the profile's account and 3, or 3 alone for an organisation, whose case names no author; for a comment, a story, a profile or an organisation 5 the contested case; 4, 5 the removal's case, 6; 7; of 8 the suspension alone, for the author's; 9 |
 //! | [`end_suspension`] | 5 with its decision; 7 the author's, shared; 8; 9 |
 //! | [`read_case`], [`read_case_post`], [`read_case_comment`], [`read_case_story`], [`read_case_manifest`], [`read_case_profile`], [`read_case_organisation`] | 9 |
-//! | [`unlink`], one batch | 5, or 6, or 7 |
+//! | [`unlink`], one batch | 5, or 6, or 7, or rows of decisions, by case id |
 //! | [`clear_contacts`], one batch | 6 |
 //!
 //! # The author of a case after an account deletion
@@ -49,7 +49,8 @@
 //! the deletion and names nobody. A decision reads the author it tells from
 //! the case row it has locked, so [`unlink`] came first and nobody is told,
 //! or it waits for the decision and the erasure for the event's delivery. A
-//! case of an organisation names nobody: the decision tells the owners that it
+//! case of an organisation's page names nobody: the decision tells the
+//! organisation, or without an account of it the owners that it
 //! finds with the organisation's row locked, which the deletion's handler in
 //! the organisations module locks before it takes an owner off.
 //!
@@ -93,8 +94,8 @@ use crate::error::{Code, Failure};
 use crate::{CaseState, ContentKind, StartedBy};
 
 pub(crate) use accounts::{
-    BATCH, clear_contacts, export_appeals, export_complaints, export_page, export_removed_profiles,
-    unlink,
+    BATCH, clear_contacts, clear_owners, export_appeals, export_complaints, export_page,
+    export_removed_profiles, unlink,
 };
 pub(crate) use appeals::appeal;
 pub(crate) use cases::{
@@ -156,14 +157,25 @@ pub(crate) enum Written<T> {
     Existing(T),
 }
 
-/// The organisations `account` owns now, as the queries bind them.
-async fn owned(
+/// The organisations the decisions about whose page `account` reads and
+/// contests, as the queries bind them: an organisation its own, and a person
+/// those they own that have no account of their own. Locks their standing,
+/// shared.
+async fn pages_of(
     conn: &mut PgConnection,
     organisations: &dyn PublishedOrganisations,
+    standing: &dyn AccountStanding,
     account: &AccountId,
 ) -> Result<Vec<Vec<u8>>, Failure> {
     let owned = organisations.owned(conn, account).await?;
-    Ok(owned.iter().map(|id| id.to_vec()).collect())
+    let mut pages: Vec<_> = owned.into_iter().map(AccountId::from_bytes).collect();
+    pages.push(*account);
+    let standings = standing.lock_standing(conn, &pages).await?;
+    let read = pages
+        .iter()
+        .zip(standings)
+        .filter(|(page, standing)| (*standing == Standing::Organisation) == (*page == account));
+    Ok(read.map(|(page, _)| page.as_bytes().to_vec()).collect())
 }
 
 async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
@@ -219,7 +231,7 @@ async fn lock_author(
         return Ok(None);
     };
     let standings = standing.lock_standing(conn, &[author]).await?;
-    Ok((standings == [Standing::Active]).then_some(author))
+    Ok(matches!(standings[..], [Standing::Active | Standing::Organisation]).then_some(author))
 }
 
 fn received((report_id, received_at): (Vec<u8>, i64)) -> Result<Received, Failure> {

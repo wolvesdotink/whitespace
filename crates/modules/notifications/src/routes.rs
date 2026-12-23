@@ -8,7 +8,8 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AppState, LimitClass, PROBLEM_JSON, Problem, SignedRequest, limited, open_to_closed,
+    ActingRole, AppState, LimitClass, PROBLEM_JSON, Problem, SignedRequest, limited,
+    open_to_closed, reading_account,
 };
 
 use crate::activity::{self, Known};
@@ -306,7 +307,11 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
         })
 }
 
-/// The caller's notifications.
+/// The caller's notifications, or those of an organisation.
+///
+/// With `organisation` the caller reads the list of an organisation in which
+/// they are an editor, an admin or an owner. Everybody who may read it reads
+/// the same list, and the hub does not record who did.
 ///
 /// Newest first, 90 a page: what was done to the caller or decided about
 /// them, each a pointer to where they read it. The kinds are
@@ -329,12 +334,14 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
     params(
         ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before."),
         ("newer_than" = Option<String>, Query, description = "Only notifications with a higher `id` than this one."),
+        ("organisation" = Option<String>, Query, description = "The id of the organisation whose notifications to read, 32 lowercase hex digits."),
     ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "A page of the caller's notifications, newest first.", body = NotificationList),
-        (status = 400, description = "`malformed`: more than one `cursor` or `newer_than`. `invalid_cursor`: either is not an id. Or the signature header does not parse.", body = Problem, content_type = PROBLEM_JSON),
+        (status = 400, description = "`malformed`: more than one `cursor`, `newer_than` or `organisation`, or one that is no id. `invalid_cursor`: either is not an id. Or the signature header does not parse.", body = Problem, content_type = PROBLEM_JSON),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM_JSON),
+        (status = 404, description = "`organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key.", body = Problem, content_type = PROBLEM_JSON),
     ),
 )]
 async fn list_own(
@@ -343,7 +350,7 @@ async fn list_own(
 ) -> Result<Json<NotificationList>, Failure> {
     let older_than = position(&signed, b"cursor")?;
     let newer_than = position(&signed, b"newer_than")?.unwrap_or(0);
-    let account = signed.caller().account();
+    let account = reading_account(&state, &signed, ActingRole::Editor).await?;
     // One snapshot: a row that moves up in between is not shown unasked.
     let mut tx = state.pool().begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")

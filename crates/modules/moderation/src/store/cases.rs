@@ -13,7 +13,7 @@ use ws_core::{
 use ws_protocol::{AccountId, ContentId};
 
 use super::complaints::{ComplaintDecided, complaint_decided};
-use super::decisions::{Decided, decision_of};
+use super::decisions::{Decided, account_ids, decision_of};
 use super::earlier::{Earlier, earlier};
 use super::{
     Content, Named, PAGE, begin, case_content, content, content_columns, id16, started_by,
@@ -142,6 +142,11 @@ pub(crate) struct Case {
     /// What earlier decisions about the author count for: `None` unless a
     /// decision of this case can still act on their account.
     pub(crate) earlier: Option<Earlier>,
+    /// The name of the author, if that is an organisation.
+    pub(crate) author_organisation: Option<String>,
+    /// See [`removals_by_owners`]; 0 unless the case is an open one of a
+    /// report.
+    pub(crate) owner_removals: i64,
 }
 
 /// How long a read by another moderator is worth telling: about as long as
@@ -196,7 +201,7 @@ pub(super) fn case_report(row: &PgRow) -> Result<CaseReport, Failure> {
 pub(crate) async fn read_case(
     pool: &PgPool,
     log: &dyn StaffLog,
-    profiles: &dyn PublishedProfiles,
+    (profiles, organisations): (&dyn PublishedProfiles, &dyn PublishedOrganisations),
     standing: &dyn AccountStanding,
     caller: StaffCaller,
     case_id: [u8; 16],
@@ -235,18 +240,34 @@ pub(crate) async fn read_case(
         complaints: complaints_of(&mut tx, case_id).await?,
         read_by_other: None,
         earlier: None,
+        author_organisation: None,
+        owner_removals: 0,
     };
     if let Some(author) = case.content.author
         && standing.deleted(&mut tx, &[author]).await?.is_empty()
     {
         let held = profiles.held_profile(&mut tx, &author).await?;
         case.author_handle = held.map(|held| held.words.handle);
+        let held = organisations.held_organisation(&mut tx, author.as_bytes());
+        case.author_organisation = held.await?.map(|held| held.words.name);
     }
-    if case.state == CaseState::Open
-        && case.started_by == StartedBy::Report
-        && case.content.author.is_some()
-    {
-        case.earlier = Some(earlier(&mut tx, case_id).await?);
+    if case.state == CaseState::Open && case.started_by == StartedBy::Report {
+        let of_person = case.author_organisation.is_none();
+        if of_person && case.content.author.is_some() {
+            case.earlier = Some(earlier(&mut tx, case_id).await?);
+        }
+        let publisher = match (&case.content.named, case.content.author) {
+            (Named::Organisation { id, .. }, _) => Some(AccountId::from_bytes(*id)),
+            (_, author) => author,
+        };
+        if let Some(publisher) = publisher {
+            let owners = organisations.owners(&mut tx, publisher.as_bytes()).await?;
+            let owners = match case.content.author {
+                Some(author) if of_person => vec![author],
+                Some(_) | None => owners,
+            };
+            case.owner_removals = removals_by_owners(&mut tx, case_id, &publisher, &owners).await?;
+        }
     }
     log.append(&mut tx, caller, entry).await?;
     let reader = caller.staff();
@@ -255,6 +276,32 @@ pub(crate) async fn read_case(
         .await?;
     tx.commit().await?;
     Ok(Some(case))
+}
+
+/// How many removals that stand withheld what an organisation with an account
+/// of its own published: `publisher`, or one that somebody of `owners` owned
+/// then. Without the case `case_id`, and for as long as a removal can be
+/// contested, after which the module forgets the owners. No measure rests on
+/// it: a moderator reads it, so that nobody collects removals through several
+/// organisations unseen.
+async fn removals_by_owners(
+    conn: &mut PgConnection,
+    case_id: [u8; 16],
+    publisher: &AccountId,
+    owners: &[AccountId],
+) -> Result<i64, Failure> {
+    Ok(sqlx::query_scalar(
+        "SELECT count(*) FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
+         WHERE d.owners <> '{}' AND d.case_id <> $1
+           AND (d.owners && $2 OR c.author = $3 OR c.organisation = $3)
+           AND NOT EXISTS (SELECT FROM moderation.complaints k
+                           WHERE k.case_id = d.case_id AND k.outcome = 'reversed')",
+    )
+    .bind(&case_id[..])
+    .bind(account_ids(owners))
+    .bind(&publisher.as_bytes()[..])
+    .fetch_one(conn)
+    .await?)
 }
 
 fn case_read(case_id: [u8; 16]) -> StaffLogEntry {

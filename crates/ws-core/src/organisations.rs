@@ -4,10 +4,15 @@
 use std::any::Any;
 use std::pin::Pin;
 
+use axum::http::StatusCode;
 use sqlx::{PgConnection, Postgres, Transaction};
+use tracing::error;
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
-use crate::{Caller, LookupFuture, Problem};
+use crate::{
+    AppState, Caller, LookupError, LookupFuture, Problem, SignedRequest, Standing, begin_write,
+    loggable_database_error, parse_hex,
+};
 
 /// The least role in an organisation that an act for it needs. Each includes
 /// the ones before it.
@@ -23,6 +28,17 @@ pub enum ActingRole {
 
 /// Who may act for an organisation.
 pub trait ActsFor: Any + Send + Sync + 'static {
+    /// As [`acts_for`](Self::acts_for) without a lock, so the role can end at
+    /// once. Asked first, so that a stranger who names an organisation waits
+    /// for nobody and locks nothing.
+    fn holds_role<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        person: &'a AccountId,
+        organisation: &'a AccountId,
+        role: ActingRole,
+    ) -> LookupFuture<'a, bool>;
+
     /// Whether `person` holds at least `role` in `organisation` now. False
     /// for an organisation or a person the hub does not know.
     ///
@@ -37,6 +53,99 @@ pub trait ActsFor: Any + Send + Sync + 'static {
         organisation: &'a AccountId,
         role: ActingRole,
     ) -> LookupFuture<'a, bool>;
+}
+
+/// Whose data a route that answers "my" data serves: the caller's own, or with
+/// the signed query parameter `organisation` that organisation's, if the caller
+/// holds at least `role` in it and it has an account of its own.
+///
+/// Neither the caller's nor the organisation's account is deleted, and the role
+/// does not end, before the transaction on `conn` does. Call it at `READ
+/// COMMITTED`, before any lock of the caller's own.
+///
+/// # Errors
+///
+/// 400 `malformed` for a parameter that is sent twice or is no id. 404
+/// `organisation_not_found` alike for an id nothing has, an organisation
+/// without an account and a caller without the role, so that the answer tells
+/// a stranger nothing.
+pub async fn acting_account(
+    state: &AppState,
+    conn: &mut PgConnection,
+    signed: &SignedRequest,
+    role: ActingRole,
+) -> Result<AccountId, Problem> {
+    let caller = signed.caller().account();
+    let mut named = signed.query_values(b"organisation");
+    let organisation = match (named.next(), named.next()) {
+        (None, _) => return Ok(caller),
+        (Some(id), None) => parse_hex(id).map(AccountId::from_bytes),
+        (Some(_), Some(_)) => None,
+    };
+    let organisation = organisation.ok_or_else(|| {
+        Problem::new(StatusCode::BAD_REQUEST)
+            .with_code("malformed")
+            .with_detail("The query names one organisation, by 32 lowercase hex digits.")
+    })?;
+    match acts(state, conn, &caller, &organisation, role).await {
+        Ok(true) => Ok(organisation),
+        Ok(false) => Err(Problem::new(StatusCode::NOT_FOUND)
+            .with_code("organisation_not_found")
+            .with_detail("The caller acts for no organisation with this id.")),
+        Err(err) => Err(failed(&err)),
+    }
+}
+
+/// As [`acting_account`], for a route that reads alone: with the parameter on
+/// a transaction of its own, so the role holds as of that check, and without
+/// it on none.
+///
+/// # Errors
+///
+/// Those of [`acting_account`].
+pub async fn reading_account(
+    state: &AppState,
+    signed: &SignedRequest,
+    role: ActingRole,
+) -> Result<AccountId, Problem> {
+    if signed.query_values(b"organisation").next().is_none() {
+        return Ok(signed.caller().account());
+    }
+    let begun = begin_write(state.pool()).await;
+    let mut tx = begun.map_err(|err| failed(&err.into()))?;
+    acting_account(state, &mut tx, signed, role).await
+}
+
+fn failed(error: &LookupError) -> Problem {
+    if let LookupError::Database(err) = error {
+        error!(error = %loggable_database_error(err), "acting for an organisation: database error");
+        return Problem::new(StatusCode::SERVICE_UNAVAILABLE)
+            .with_detail("The database did not answer.");
+    }
+    error!(%error, "acting for an organisation: internal error");
+    Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+async fn acts(
+    state: &AppState,
+    conn: &mut PgConnection,
+    caller: &AccountId,
+    organisation: &AccountId,
+    role: ActingRole,
+) -> Result<bool, LookupError> {
+    let missing = LookupError::Internal("the app does not know who acts for an organisation");
+    let (Some(standing), Some(acts_for)) = (state.account_standing(), state.acts_for()) else {
+        return Err(missing);
+    };
+    let holds = acts_for.holds_role(conn, caller, organisation, role);
+    if !holds.await? {
+        return Ok(false);
+    }
+    let standings = standing
+        .lock_standing(conn, &[*caller, *organisation])
+        .await?;
+    Ok(standings == [Standing::Active, Standing::Organisation]
+        && acts_for.acts_for(conn, caller, organisation, role).await?)
 }
 
 /// In the [`AppState`](crate::AppState) of a hub whose organisations have a
