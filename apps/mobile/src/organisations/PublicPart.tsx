@@ -6,7 +6,7 @@ import { type FocusTarget, focus } from "../components/focus";
 import { useUnloadGuard } from "../compose/UnloadGuard";
 import { FormButtons, Warning } from "../members/form";
 import { Section } from "../members/Section";
-import { type Change, useRefusedField } from "../members/useChange";
+import { type Change, useEntered, useRefusedField } from "../members/useChange";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { useConfirmation } from "../onboarding/Confirm";
 import type { AccountApi, Outcome } from "../session/controller";
@@ -140,7 +140,7 @@ function NoticeForm({
   cancel: () => void;
 }) {
   const intl = useIntl();
-  const [typed, setTyped] = useState(notice);
+  const [typed, setTyped] = useEntered(change, notice);
   useUnloadGuard(
     typed.entity !== notice.entity ||
       typed.address !== notice.address ||
@@ -345,7 +345,7 @@ function WebsiteForm({
   cancel: () => void;
 }) {
   const intl = useIntl();
-  const [typed, setTyped] = useState("");
+  const [typed, setTyped] = useEntered(change, "");
   useUnloadGuard(typed !== "");
   const { ref, ...field } = useRefusedField(change, ["invalid_website"]);
   useEffect(() => {

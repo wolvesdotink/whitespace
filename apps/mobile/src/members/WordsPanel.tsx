@@ -8,7 +8,7 @@ import type { Outcome } from "../session/controller";
 import { type PageKind, pageRefusal } from "../session/problems";
 import type { Words } from "./api";
 import { FormButtons, Warning } from "./form";
-import type { Change } from "./useChange";
+import { type Change, useEntered } from "./useChange";
 import { WordsFields } from "./WordsFields";
 
 /** Where the name and the description that stand above it are changed. */
@@ -32,7 +32,7 @@ export function WordsPanel<P extends Words>({
   const intl = useIntl();
   // The form takes the place of its button, as a question does.
   const { confirming: editing, ask, cancel, trigger } = useConfirmation();
-  const [words, setWords] = useState<Words>(page);
+  const [words, setWords] = useEntered<Words>(change, page);
   const [replaced, setReplaced] = useState<Words>(page);
   useUnloadGuard(
     editing && (words.name !== replaced.name || words.description !== replaced.description),
@@ -49,8 +49,8 @@ export function WordsPanel<P extends Words>({
   // The form replaces what it opened with, or what the page shows since the
   // person was told that somebody changed it.
   const told = change.failed !== null && pageRefusal(change.failed.problem) === "words_changed";
+  const old = told ? page : replaced;
   const save = () => {
-    const old = told ? page : replaced;
     setReplaced(old);
     return change.run(
       () => send(words, old),
@@ -63,7 +63,15 @@ export function WordsPanel<P extends Words>({
   return (
     <Panel gap="lg" testID={`${kind}-words`}>
       <Warning testID="words-warning" id={warning} />
-      <WordsFields kind={kind} words={words} setWords={setWords} change={change} />
+      <WordsFields
+        kind={kind}
+        words={words}
+        setWords={(next) => {
+          setReplaced(old);
+          setWords(next);
+        }}
+        change={change}
+      />
       <FormButtons
         label={intl.formatMessage({ id: "organisation.saveWords" })}
         send={() => void save()}

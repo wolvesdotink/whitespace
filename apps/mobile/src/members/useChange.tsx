@@ -1,4 +1,11 @@
-import { type ComponentRef, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ComponentRef,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useIntl } from "react-intl";
 import { type TextInput, View } from "react-native";
 import { type FocusTarget, focus } from "../components/focus";
@@ -63,8 +70,9 @@ export type Change = ReturnType<typeof useChange>;
  * After a failure the hub knows something the screen does not: a role lost
  * meanwhile, or a change whose answer was lost. So `read` reads the screen
  * again. The app repeats nothing by itself; after a lost answer the person
- * can send the same again, which the hub answers as the first time. `run`
- * answers whether the change went through.
+ * can send the same again, which the hub answers as the first time. A form
+ * keeps what the person enters in `useEntered`, since "the same" is what it
+ * held when it was sent. `run` answers whether the change went through.
  */
 export function useChange(read: () => void) {
   const [busy, setBusy] = useState(false);
@@ -99,6 +107,23 @@ export function useChange(read: () => void) {
   /** Forgets why the last change failed, as when the form it came from closes. */
   const clear = useCallback(() => setFailed(null), []);
   return { busy, failed, run, clear };
+}
+
+/**
+ * What a person enters in a form that `change` sends. Entering something
+ * else forgets why the last change failed, and with it "Try again", which
+ * would send what the form does not show any more.
+ */
+export function useEntered<T>({ clear }: Change, initial: T) {
+  const [entered, setEntered] = useState(initial);
+  const enter = useCallback(
+    (next: SetStateAction<T>) => {
+      clear();
+      setEntered(next);
+    },
+    [clear],
+  );
+  return [entered, enter] as const;
 }
 
 /**
