@@ -173,9 +173,9 @@ Each step is one change. A step that depends on another says so.
 16. **The audio composer.** Pick an audio file, the client core writes the clean copy, upload as an original. Depends on steps 4 and 13.
 17. **The video composer.** Pick a video, the app exports to H.264, the client core writes the clean copy, upload the video original and the poster. Depends on steps 5, 11, 12 and 15.
 18. **Stories with video.** A video story is one video block at exactly 9:16 after rotation; any other ratio is refused until cropping exists. Expiry and leases work as for image stories. Depends on step 17.
-19. **The stateless transcoding service.** A service on its own server pool in `infra/`, within the boundary of "The transcoding service". This step gets its own decision document. Depends on step 10.
-20. **Poster frame from the service.** The service extracts a JPEG from a keyframe near the start. The hub checks it with `ws-imaging` and stores it as a derived object in the hub-signed derivation; storage section 9.2 parsing rule 6 refuses an `original` entry in a derivation, so the step adds a poster role or uses the rendition role (storage section 7.2). Depends on step 19.
-21. **Audio waveform from the service.** The service, or `symphonia` for AAC-LC on the hub, extracts amplitude peaks for the waveform player. Depends on step 19 or step 8.
+19. **The transcoding service.** [Decision 0008](0008-transcoding-service.md) designs it and has its build steps. It departs from "The transcoding service" above in two points: one connection is one job, and the service returns one file of pictures for each rendition, which the hub cuts into segments. Depends on step 10.
+20. **Poster frame from the service.** Dropped: the poster stays on the device, step 11. Decision 0008, section 2, says why.
+21. **The peaks of the sound.** The hub makes them in the scan with `symphonia`, not the service. Step 11 of decision 0008. Depends on steps 8 and 14.
 
 ## Gaps we accept
 
