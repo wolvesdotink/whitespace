@@ -107,6 +107,7 @@ async function renderProfile(
     {
       index: () => wrap(<OwnProfileScreen api={api} />),
       "edit-profile": () => <Text>edit screen</Text>,
+      "receive-money": () => <Text>receiving screen</Text>,
       account: () => <Text>account screen</Text>,
       followers: () => <Text>followers screen</Text>,
       following: () => <Text>following screen</Text>,
@@ -178,6 +179,19 @@ describe("the header", () => {
     expect(screen.getByText(/^Whitespace removed your bio/)).toBeOnTheScreen();
     expect(screen.queryByText(/^Whitespace removed your handle/)).toBeNull();
     expect(screen.getByRole("link", { name: en["ownProfile.removedAction"] })).toBeOnTheScreen();
+  });
+
+  it("leads from a removed goal to the goal, which the form for the profile lacks", async () => {
+    const removed_fields = [{ field: "goal", case_id: "1d".repeat(16) }] as const;
+    const value = profile({ removed_fields: [...removed_fields] });
+    await renderProfile(fakeApi({ profile: [{ ok: true, value }] }).api);
+    const goal = await screen.findByRole("link", { name: en["money.goal.change"] });
+    expect(
+      screen.getByText(/^Whitespace removed what you wrote about your goal/),
+    ).toBeOnTheScreen();
+    expect(screen.queryByRole("link", { name: en["ownProfile.removedAction"] })).toBeNull();
+    await fireEvent.press(goal);
+    expect(screen).toHavePathname("/receive-money");
   });
 
   it("shows the owner's numbers with a note that only the owner sees them", async () => {

@@ -10,6 +10,7 @@ import type { AccountApi, Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { dateOf } from "../statements/sentences";
 import { euros } from "./amount";
+import { GoalPanel } from "./GoalPanel";
 import { leaveFor } from "./leaveFor";
 import { GIVEN_PATH, RECEIVE_PATH, RECEIVED_PATH } from "./routes";
 import { useRead } from "./useRead";
@@ -183,11 +184,14 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
         </Panel>
       )}
       {state !== null && state !== "closed" && state !== "not_begun" && (
-        <PayoutsPanel
-          api={api}
-          disabled={asking}
-          onProvider={() => void go(api.money.continueReceiving)}
-        />
+        <>
+          <PayoutsPanel
+            api={api}
+            disabled={asking}
+            onProvider={() => void go(api.money.continueReceiving)}
+          />
+          <GoalPanel api={api} able={state === "enabled"} />
+        </>
       )}
       {state !== null && state !== "closed" && (
         <Panel gap="lg">

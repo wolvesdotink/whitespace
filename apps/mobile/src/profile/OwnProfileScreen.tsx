@@ -8,6 +8,7 @@ import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { MESSAGES_OFFERED } from "../messages/offered";
 import { MESSAGES_PATH } from "../messages/routes";
+import { RECEIVE_PATH } from "../money/routes";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
@@ -248,11 +249,19 @@ export function OwnProfileScreen({
             {profile.removed_fields.map(({ field }) => (
               <Text key={field}>{intl.formatMessage({ id: "ownProfile.removed" }, { field })}</Text>
             ))}
-            {profile.removed_fields.length > 0 && (
+            {profile.removed_fields.some(({ field }) => field !== "goal") && (
               <View style={{ alignItems: "flex-start" }}>
                 <PillButton
                   {...linkTo("/edit-profile")}
                   label={intl.formatMessage({ id: "ownProfile.removedAction" })}
+                />
+              </View>
+            )}
+            {profile.removed_fields.some(({ field }) => field === "goal") && (
+              <View style={{ alignItems: "flex-start" }}>
+                <PillButton
+                  {...linkTo(RECEIVE_PATH)}
+                  label={intl.formatMessage({ id: "money.goal.change" })}
                 />
               </View>
             )}

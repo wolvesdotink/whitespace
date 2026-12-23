@@ -31,6 +31,8 @@ import {
   type MoneyApi,
   type MonthlySupport,
   type Payouts,
+  type Raised,
+  type Raising,
   type ReceivedPayment,
   type Receiving,
   storedPayment,
@@ -566,6 +568,14 @@ export function memoryApi(
           ok: true,
           value: page([], null),
         },
+      readRaising: async () =>
+        (await queued<Raising>("readRaising")) ?? { ok: false, problem: OFF },
+      raise: async (wish) => {
+        requests.push(`PUT /payments/goal ${JSON.stringify(wish)}`);
+        return (await queued<Raising>("raise")) ?? { ok: false, problem: OFF };
+      },
+      readRaised: async () =>
+        (await queued<Raised | null>("readRaised")) ?? { ok: true, value: null },
       underWay: payment.of(OWN).read,
       versionOf: (text) => JSON.stringify(text),
     },

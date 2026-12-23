@@ -501,6 +501,21 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     name: "count",
     reason: "How many earlier removals a suspension rests on, said to the author alone.",
   },
+  {
+    file: "apps/mobile/src/money/GoalPanel.tsx",
+    name: "total",
+    reason: "The sum of money an account received, shown to that account.",
+  },
+  {
+    file: "apps/mobile/src/money/GoalPanel.tsx",
+    name: "total_public",
+    reason: "Whether others may read that sum, which the account decides here.",
+  },
+  {
+    file: "apps/mobile/src/money/Raised.tsx",
+    name: "total_at_least",
+    reason: "The money an account chose to show as received, rounded down, not how many gave.",
+  },
 ];
 
 // Names that carry the platform's own totals from GET /costs/months: the
