@@ -73,8 +73,7 @@ struct SupportInput {
     /// digits. A repeat keeps those of the first request.
     terms: String,
     /// Whether to give the same again each month until the giver stops, see
-    /// `DELETE /payments/monthly/{id}`. `false` without it, and for an
-    /// organisation or a project, which cannot be supported each month yet.
+    /// `DELETE /payments/monthly/{id}`. `false` without it.
     #[serde(default)]
     monthly: bool,
     /// The recipient's open goal to give towards, from
@@ -321,14 +320,12 @@ async fn store(
         Recipient::Account(recipient) => {
             let begun = begin_write_on::<Code>(pool, standing, giver, &recipient);
             let (tx, other) = begun.await?;
-            // The monthly checks know people only.
-            let is_organisation = other == Standing::Organisation && !input.monthly;
-            if *giver == recipient || (other != Standing::Active && !is_organisation) {
+            if *giver == recipient || !matches!(other, Standing::Active | Standing::Organisation) {
                 return Err(refused());
             }
             (tx, vec![*giver, recipient], None)
         }
-        Recipient::Project(project) if !input.monthly => {
+        Recipient::Project(project) => {
             let missing = Failure::Internal("the app has no projects");
             let pages = state.published_projects().ok_or(missing)?;
             let mut tx = begin_write_as::<Code>(pool, standing, giver).await?;
@@ -341,7 +338,7 @@ async fn store(
             split::lock(&mut tx, project).await?;
             (tx, vec![*giver], Some(project))
         }
-        Recipient::Project(_) | Recipient::Platform => return Err(refused()),
+        Recipient::Platform => return Err(refused()),
     };
     let rows = payees_of(&mut tx, &accounts).await?;
     let row = |is_giver: bool| {

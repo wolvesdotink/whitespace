@@ -46,7 +46,7 @@ struct Hub {
     provider: Arc<InMemoryProvider>,
     service: PaymentService,
     /// What the worker takes for the text of now. The routes take both.
-    terms: Option<SupportTerms>,
+    terms: Option<&'static str>,
     /// The database's time at the start.
     now: i64,
 }
@@ -92,7 +92,7 @@ impl Hub {
             site,
             provider,
             service,
-            terms: Some(SupportTerms::new([TERMS.to_owned()])),
+            terms: Some(TERMS),
             now,
         }
     }
@@ -139,12 +139,13 @@ impl Hub {
     /// What the worker does `after` seconds after the start.
     async fn work(&self, after: i64) {
         let (pool, service, now) = (&self.site.pool, &self.service, self.at(after));
-        let checks = (
-            &TestStanding as &dyn ws_core::AccountStanding,
-            &TestBlockCheck as _,
-            self.terms.as_ref(),
-        );
-        while !matches!(monthly_step(pool, service, checks, now).await, Ok(false)) {}
+        let mut state = ws_core::AppState::new(pool.clone())
+            .with_account_standing(TestStanding)
+            .with_block_check(TestBlockCheck);
+        if let Some(terms) = self.terms {
+            state = state.with_extension(SupportTerms::new([terms.to_owned()]));
+        }
+        while !matches!(monthly_step(&state, service, now).await, Ok(false)) {}
         while !matches!(refund_step(pool, service, now).await, Ok(false)) {}
         while !matches!(transfer_step(pool, service, now).await, Ok(false)) {}
     }
@@ -331,7 +332,7 @@ async fn a_change_is_told_and_new_terms_need_the_givers_agreement(pool: PgPool) 
     hub.terms = None;
     hub.work(DAY).await;
     assert_eq!(hub.told(1).await, [""; 0]);
-    hub.terms = Some(SupportTerms::new([NEW_TERMS.to_owned()]));
+    hub.terms = Some(NEW_TERMS);
     // Long before the next charge, and once.
     hub.work(DAY + HOUR).await;
     hub.work(2 * DAY).await;

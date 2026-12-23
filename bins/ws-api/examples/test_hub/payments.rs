@@ -31,8 +31,8 @@ use ws_core::{
     SubscriptionId, WebhookEvent,
 };
 use ws_payments::{
-    PaymentService, SupportTerms, closing_step, monthly_step, payout_step, reconcile_step,
-    refund_step, share_step, transfer_step,
+    PaymentService, closing_step, monthly_step, payout_step, reconcile_step, refund_step,
+    share_step, transfer_step,
 };
 use ws_protocol::UnixTime;
 
@@ -141,10 +141,6 @@ impl Provider {
 
     /// Does what the worker does at `now`, until nothing is due.
     async fn work(&self, state: &AppState, now: UnixTime) -> Result<(), Error> {
-        let missing = "the hub has no standing or block check";
-        let standing = state.account_standing().ok_or(missing)?;
-        let blocks = state.block_check().ok_or(missing)?;
-        let checks = (standing, blocks, state.extension::<SupportTerms>());
         let (pool, service) = (&self.pool, &self.service);
         for _ in 0..ROUNDS {
             let did = transfer_step(pool, service, now).await?
@@ -153,7 +149,7 @@ impl Provider {
                 || share_step(pool, service, now).await?
                 || payout_step(pool, service, now).await?
                 || reconcile_step(pool, service, now).await?
-                || monthly_step(pool, service, checks, now).await?;
+                || monthly_step(state, service, now).await?;
             if !did {
                 return Ok(());
             }

@@ -25,21 +25,22 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 use ws_core::{
-    AccountStanding, AppState, BlockCheck, CheckoutId, CheckoutState, LimitClass, LookupError,
-    MonthlyChange, MonthlySupportChanged, Page, PathId, Position, Problem, ProviderError,
-    SignedRequest, SubscriptionId, SubscriptionState, begin_read_as, begin_write, begin_write_as,
-    hex, limited, no_query, one_more, page_query, parse_hex, path_id, publish,
+    AccountStanding, AppState, CheckoutId, CheckoutState, LimitClass, LookupError, MonthlyChange,
+    MonthlySupportChanged, Page, PathId, Position, Problem, ProviderError, SignedRequest,
+    SubscriptionId, SubscriptionState, begin_read_as, begin_write, begin_write_as, hex, limited,
+    no_query, one_more, page_query, parse_hex, path_id, publish,
 };
 use ws_protocol::{AccountId, UnixTime};
 
 use crate::error::{Code, Failure};
 use crate::onboarding::{Refusals, service, standing};
+use crate::recipients::takes;
 use crate::store::{Error, Seen, clock, enter, seconds};
 use crate::support::hide_deleted;
 use crate::terms::giving;
 use crate::transfers::{DAY, LEASE, ask};
 use crate::words::{EndReason, GoalState, MonthlyState, Visibility};
-use crate::{PaymentService, SupportTerms};
+use crate::{PaymentService, Recipient, SupportTerms};
 
 /// How many seconds before the next charge the hub first asks for it. A
 /// worker that is away for longer ends the supports that fall due.
@@ -75,8 +76,10 @@ pub(crate) struct MonthlyView {
     /// The id of its first payment, 32 lowercase hex digits.
     id: String,
     /// The account it is for, 32 lowercase hex digits, or `null` if it is
-    /// deleted.
+    /// deleted or if the support is for a project.
     recipient: Option<String>,
+    /// The project it is for, 32 lowercase hex digits, also one that is gone.
+    project: Option<String>,
     /// The amount in euro cents. It never changes.
     amount: i64,
     visibility: Visibility,
@@ -190,10 +193,7 @@ async fn stop_monthly(
     end(&mut tx, id, EndReason::Giver, seconds(now)).await?;
     tx.commit().await?;
     // Without an answer now, the worker asks the provider until it has one.
-    let missing = Failure::Internal("the app has no block check");
-    let blocks = state.block_check().ok_or(missing)?;
-    let checks = (standing, blocks, state.extension::<SupportTerms>());
-    if let Err(error) = step(pool, service, checks, Some(id), now).await {
+    if let Err(error) = step(&state, service, Some(id), now).await {
         warn!(error = %error.loggable(), "payments: a monthly support ends later");
     }
     let mut tx = begin_read_as::<Code>(pool, standing, &caller).await?;
@@ -314,6 +314,7 @@ pub(crate) async fn list(
     let rows: Vec<Jsonb<MonthlyView>> = sqlx::query_scalar(
         "SELECT to_jsonb(m) || jsonb_build_object( \
              'id', replace(m.id::text, '-', ''), 'recipient', encode(r.account, 'hex'), \
+             'project', replace(p.project::text, '-', ''), \
              'amount', p.amount, 'visibility', s.visibility, 'opened_at', p.opened_at, \
              'goal', (SELECT CASE WHEN ended_at IS NULL THEN 'open' ELSE 'ended' END \
                  FROM payments.goals WHERE id = s.goal), \
@@ -327,7 +328,7 @@ pub(crate) async fn list(
          JOIN payments.support s ON s.giver = me.payee AND s.monthly = s.payment \
          JOIN payments.monthly m ON m.id = s.payment \
          JOIN payments.payments p ON p.id = m.id \
-         JOIN payments.payees r ON r.payee = p.payee \
+         LEFT JOIN payments.payees r ON r.payee = p.payee \
          LEFT JOIN LATERAL ( \
              SELECT c.id, e.entered_at AS at FROM payments.support o \
              JOIN payments.payments c ON c.id = o.payment \
@@ -392,49 +393,55 @@ struct Monthly {
     /// The two accounts in hex, unless they are deleted.
     giver: Option<String>,
     recipient: Option<String>,
-    /// Whether the recipient can receive money.
-    able: bool,
+    /// The project it is for instead of an account.
+    project: Option<Uuid>,
     /// Whether money of a month went back or somebody asks for it.
     money_back: bool,
 }
 
-/// The terms are `None` if the app has none.
-type Checks<'a> = (
-    &'a dyn AccountStanding,
-    &'a dyn BlockCheck,
-    Option<&'a SupportTerms>,
-);
+impl Monthly {
+    /// Who it is for, unless their account is deleted.
+    fn to(&self) -> Option<Recipient> {
+        let account = || account(self.recipient.as_ref()).map(Recipient::Account);
+        let project = self.project.map(Uuid::into_bytes);
+        project.map(Recipient::Project).or_else(account)
+    }
+}
+
+fn account(hex: Option<&String>) -> Option<AccountId> {
+    parse_hex(hex?.as_bytes()).map(AccountId::from_bytes)
+}
 
 /// Does what one monthly support needs now. Answers `false` if none needs
 /// anything. `now` is the database's time when the step begins.
 pub async fn monthly_step(
-    pool: &PgPool,
+    state: &AppState,
     service: &PaymentService,
-    checks: (&dyn AccountStanding, &dyn BlockCheck, Option<&SupportTerms>),
     now: UnixTime,
 ) -> Result<bool, Error> {
-    step(pool, service, checks, None, now).await
+    step(state, service, None, now).await
 }
 
 async fn step(
-    pool: &PgPool,
+    state: &AppState,
     service: &PaymentService,
-    checks: Checks<'_>,
     only: Option<Uuid>,
     now: UnixTime,
 ) -> Result<bool, Error> {
+    let pool = state.pool();
     let until = seconds(now).saturating_add(LEASE);
     let claimed: Option<Jsonb<Monthly>> = sqlx::query_scalar(
         "UPDATE payments.monthly m SET next_try = $2 \
-         FROM payments.support s, payments.payments p, payments.payees g, payments.payees r \
-         WHERE s.payment = m.id AND p.id = m.id AND g.payee = s.giver AND r.payee = p.payee \
+         FROM payments.support s, payments.payees g, \
+             payments.payments p LEFT JOIN payments.payees r USING (payee) \
+         WHERE s.payment = m.id AND p.id = m.id AND g.payee = s.giver \
              AND m.id = (SELECT id FROM payments.monthly \
                  WHERE next_try <= $1 AND ($3 IS NULL OR id = $3) \
                  ORDER BY next_try LIMIT 1 FOR UPDATE SKIP LOCKED) \
          RETURNING to_jsonb(m) || jsonb_build_object( \
              'checkout_id', s.checkout_id, 'expires_at', s.expires_at, \
              'giver', encode(g.account, 'hex'), 'recipient', encode(r.account, 'hex'), \
-             'able', r.state = 'enabled' AND NOT r.suspended, \
+             'project', p.project, \
              'money_back', EXISTS (SELECT FROM payments.claims c \
                  JOIN payments.support o ON o.payment = c.payment_id \
                  WHERE o.monthly = m.id AND c.stage NOT IN ('won', 'inquiry_closed')))",
@@ -447,7 +454,7 @@ async fn step(
     let Some(Jsonb(monthly)) = claimed else {
         return Ok(false);
     };
-    let next = look(pool, service, checks, &monthly, now).await?;
+    let next = look(state, service, &monthly, now).await?;
     // An event or a request may have asked for a look since the claim.
     let store = "UPDATE payments.monthly SET next_try = $2 WHERE id = $1 AND next_try = $3";
     let next = next.map(|wait| seconds(now).saturating_add(wait));
@@ -459,12 +466,12 @@ async fn step(
 /// Answers in how many seconds to look again, or `None` once nothing can be
 /// charged any more.
 async fn look(
-    pool: &PgPool,
+    state: &AppState,
     service: &PaymentService,
-    checks: Checks<'_>,
     monthly: &Monthly,
     now: UnixTime,
 ) -> Result<Option<i64>, Error> {
+    let pool = state.pool();
     let (provider, id, at) = (&*service.provider, monthly.id, seconds(now));
     let subscription = if let Some(known) = &monthly.subscription_id {
         SubscriptionId::new(known.clone())
@@ -507,14 +514,14 @@ async fn look(
         return Ok(None);
     }
     let left = found.paid_until.saturating_sub(at);
-    let is_gone = monthly.giver.is_none() || monthly.recipient.is_none();
+    let is_gone = monthly.giver.is_none() || monthly.to().is_none();
     let mut why = match found.state {
         SubscriptionState::Ended if monthly.failed_at.is_some() => Some(EndReason::ChargeFailed),
         SubscriptionState::Ended => Some(EndReason::NotRenewed),
-        _ if is_gone || left <= RENEW_BEFORE => why_over(pool, checks, monthly).await?,
+        _ if is_gone || left <= RENEW_BEFORE => why_over(state, service, monthly).await?,
         SubscriptionState::Active | SubscriptionState::Failing => None,
     };
-    let is_agreed = why.is_some() || agreed(pool, service, checks.2, monthly, at).await?;
+    let is_agreed = why.is_some() || agreed(state, service, monthly, at).await?;
     // No look before the charge comes after this one.
     if !is_agreed && left < LEASE.saturating_mul(2) {
         why = Some(EndReason::TermsChanged);
@@ -561,18 +568,18 @@ async fn look(
 /// Whether the giver agreed to terms the hub serves now. Tells them once if
 /// they did not, and once of another commission.
 async fn agreed(
-    pool: &PgPool,
+    state: &AppState,
     service: &PaymentService,
-    terms: Option<&SupportTerms>,
     monthly: &Monthly,
     at: i64,
 ) -> Result<bool, Error> {
     // A worker that was started without the texts does not take that for a
     // change. It renews nothing, so each support ends as `not_renewed` at its
     // next charge.
+    let terms = state.extension::<SupportTerms>();
     let terms = terms.ok_or(Error::Internal("the app has no terms for supporters"))?;
     let is_agreed = terms.serves(&monthly.terms);
-    let mut tx = begin_write(pool).await?;
+    let mut tx = begin_write(state.pool()).await?;
     let commission = service.rates.rate(&mut tx).await?.value();
     let is_other_rate = commission != monthly.commission_basis_points;
     if !is_other_rate && is_agreed == monthly.terms_changed_at.is_none() {
@@ -617,34 +624,28 @@ async fn tell(
         .map_err(|_| Error::Internal("publishing an event failed"))
 }
 
-/// Why no month may be charged any more, if there is a reason. The recipient's
-/// reasons are one, as when a person begins to support them.
+/// Why no month may be charged any more, if there is a reason. The recipient
+/// has to take this giver's money as when somebody begins to support them.
 async fn why_over(
-    pool: &PgPool,
-    (standing, blocks, _): Checks<'_>,
+    state: &AppState,
+    service: &PaymentService,
     monthly: &Monthly,
 ) -> Result<Option<EndReason>, Error> {
     if monthly.money_back {
         return Ok(Some(EndReason::MoneyBack));
     }
-    let account = |of: &Option<String>| {
-        let account = parse_hex(of.as_ref()?.as_bytes())?;
-        Some(AccountId::from_bytes(account))
-    };
-    let Some(giver) = account(&monthly.giver) else {
+    let Some(giver) = account(monthly.giver.as_ref()) else {
         return Ok(Some(EndReason::NotRenewed));
     };
-    let Some(recipient) = account(&monthly.recipient).filter(|_| monthly.able) else {
+    let Some(to) = monthly.to() else {
         return Ok(Some(EndReason::CannotReceive));
     };
-    let conn = &mut *pool.acquire().await?;
-    let hidden = standing.hidden(conn, &[giver, recipient]).await?;
-    if hidden.contains(&giver) {
+    let conn = &mut *state.pool().acquire().await?;
+    if !standing(state)?.hidden(conn, &[giver]).await?.is_empty() {
         return Ok(Some(EndReason::NotRenewed));
     }
-    let blocked = blocks.blocked_between(conn, &giver, &recipient).await?;
-    let cannot = blocked || !hidden.is_empty();
-    Ok(cannot.then_some(EndReason::CannotReceive))
+    let takes = takes(state, service, conn, &giver, to).await?;
+    Ok((takes != (true, true)).then_some(EndReason::CannotReceive))
 }
 
 /// Stores the month of a charge as a payment like the first one, and enters
@@ -666,8 +667,8 @@ async fn enter_month(
     let payment = payment.filter(|p| *p == monthly.id || Some(*p) == monthly.next_payment);
     let payment = payment.ok_or(Error::Internal("nobody asked for a month"))?;
     sqlx::query(
-        "WITH month AS (INSERT INTO payments.payments (id, payee, amount, currency, opened_at) \
-             SELECT $2, payee, amount, currency, $3 FROM payments.payments WHERE id = $1 \
+        "WITH month AS (INSERT INTO payments.payments (id, payee, amount, currency, opened_at, project) \
+             SELECT $2, payee, amount, currency, $3, project FROM payments.payments WHERE id = $1 \
              ON CONFLICT (id) DO NOTHING) \
          INSERT INTO payments.support \
              (payment, giver, visibility, words, expires_at, terms, monthly, goal) \
