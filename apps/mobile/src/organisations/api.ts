@@ -26,10 +26,14 @@ export type LegalNotice = {
   readonly address: string;
   readonly contact: string;
 };
-/** What proves a website: `code`, and nothing else, in the file at the address `file`. */
+/**
+ * What proves a website: `code`, and nothing else, in the file at the address
+ * `file` or in the TXT record with the name `record`.
+ */
 export type WebsiteCode = {
   readonly website: string;
   readonly file: string;
+  readonly record: string;
   readonly code: string;
 };
 

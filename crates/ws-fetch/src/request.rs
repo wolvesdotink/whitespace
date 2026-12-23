@@ -27,6 +27,7 @@ use crate::address::CheckedAddress;
 use crate::process::{self, Egress};
 use crate::ranges::is_global;
 use crate::slots::Slots;
+use crate::txt;
 
 #[cfg(test)]
 mod tests;
@@ -310,6 +311,11 @@ pub(crate) type IoFuture<'a, T> = Pin<Box<dyn Future<Output = std::io::Result<T>
 /// What the fetcher asks the system for. Tests replace it; the address and
 /// range rules hold for whatever it answers.
 pub(crate) trait Network: Send + Sync {
+    /// Where the system's resolver takes questions, if it names one.
+    fn resolver(&self) -> Option<SocketAddr> {
+        None
+    }
+
     /// The addresses of the DNS name `name`.
     fn resolve<'a>(&'a self, name: &'a str) -> IoFuture<'a, Vec<IpAddr>>;
 
@@ -320,6 +326,10 @@ pub(crate) trait Network: Send + Sync {
 pub(crate) struct System;
 
 impl Network for System {
+    fn resolver(&self) -> Option<SocketAddr> {
+        txt::system_resolver()
+    }
+
     fn resolve<'a>(&'a self, name: &'a str) -> IoFuture<'a, Vec<IpAddr>> {
         Box::pin(async move {
             // The final dot makes the name absolute. Without it the system
@@ -402,6 +412,30 @@ impl Fetcher {
         self.send(address, request, max_body, total_deadline).await
     }
 
+    /// Whether `value` is a TXT record of the name `label` under that of
+    /// `address`, spaces around it aside. It takes a slot as a fetch does,
+    /// and 10 seconds at most.
+    ///
+    /// # Errors
+    ///
+    /// [`FetchError::Unavailable`] if the system's resolver has no answer,
+    /// [`FetchError::NoSlot`], [`FetchError::Deadline`] and, with
+    /// [`Egress::Process`], [`FetchError::NoProcess`].
+    pub async fn has_txt(
+        &self,
+        address: &CheckedAddress,
+        label: &str,
+        value: &str,
+    ) -> Result<bool, FetchError> {
+        let deadline = after(CONNECT_TIMEOUT);
+        let _slot = self.slots.acquire(address.name(), deadline).await?;
+        let name = format!("{label}.{}", address.name());
+        match &self.way {
+            Way::Direct(direct) => direct.has_txt(&name, value, deadline).await,
+            Way::Process(socket) => process::ask_txt(socket, name, value, deadline).await,
+        }
+    }
+
     async fn send(
         &self,
         address: &CheckedAddress,
@@ -443,6 +477,18 @@ impl Direct {
     ) -> Result<Answer, FetchError> {
         let stream = self.connect(address.name(), deadline).await?;
         send_over(stream, request, max_body, deadline).await
+    }
+
+    pub(crate) async fn has_txt(
+        &self,
+        name: &str,
+        value: &str,
+        deadline: Instant,
+    ) -> Result<bool, FetchError> {
+        let asked = txt::ask(&*self.network, name, value);
+        within(asked, deadline, deadline, FetchError::Deadline)
+            .await?
+            .map_err(|_| FetchError::Unavailable)
     }
 
     /// Resolves `name`, checks every address, and only then connects to

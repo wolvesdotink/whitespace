@@ -100,16 +100,20 @@ pub struct WebsiteInput {
     pub website: String,
 }
 
-/// The code that proves a website, and where to put it.
+/// The code that proves a website, and the two places that can hold it. One is
+/// enough.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct WebsiteCode {
     /// The website the code counts for.
     #[schema(example = "https://example.org")]
     pub website: String,
-    /// The address of the text file that has to hold the code and nothing
+    /// The address of the text file that can hold the code and nothing
     /// else.
     #[schema(example = "https://example.org/.well-known/whitespace-verification.txt")]
     pub file: String,
+    /// The name of the TXT record in the website's DNS that can hold the code.
+    #[schema(example = "_whitespace-verification.example.org")]
+    pub record: String,
     /// 32 lowercase hex digits. No secret.
     pub code: String,
 }
