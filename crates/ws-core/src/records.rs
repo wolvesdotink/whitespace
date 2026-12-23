@@ -1459,7 +1459,7 @@ pub struct OrganisationWords {
 /// Who reads the page of an organisation now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OrganisationStanding {
-    /// Everyone with an account.
+    /// Everyone with an account, while the account of an owner is open.
     Shown,
     /// Its members alone: it is not verified, or no longer.
     Unverified,
@@ -1488,9 +1488,10 @@ pub struct HeldOrganisation {
 /// any lock of the caller's own schema.
 pub trait PublishedOrganisations: Any + Send + Sync + 'static {
     /// The words of the public page of `organisation`, or `None` when it has
-    /// none or does not exist. Every change of the page waits until the
-    /// caller's transaction ends. Without a public page the call never waits
-    /// for a lock, so its time tells nobody that the organisation exists.
+    /// none, no account of an owner is open or it does not exist. Every
+    /// change of the page waits until the caller's transaction ends. Without a
+    /// public page the call never waits for a lock, so its time tells nobody
+    /// that the organisation exists.
     fn lock_shown<'a>(
         &'a self,
         conn: &'a mut PgConnection,
