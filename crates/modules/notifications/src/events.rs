@@ -12,8 +12,8 @@ use ws_core::{
     AccountDeleted, AccountExport, AccountInvited, AccountKeysChanged, AccountStanding,
     AccountSuspended, AppState, BlockCheck, CommentDecided, CommentPublished, CommentRemoved,
     ComplaintDecided, Delivery, DeviceRevoked, Event, ExportError, ExportFuture, ExportSink,
-    Followed, HandlerError, OrganisationRemoved, PostRemoved, ProfileRemoved, ReportDecided,
-    StoryRemoved, Subscription, SuspensionEnded, parse_hex,
+    Followed, HandlerError, OrganisationRemoved, PostRemoved, ProfileRemoved, ProjectPlaceOffered,
+    ReportDecided, StoryRemoved, Subscription, SuspensionEnded, parse_hex,
 };
 use ws_protocol::AccountId;
 
@@ -63,6 +63,18 @@ impl Notice for AccountInvited {
         let organisation = parse_hex(self.organisation.as_bytes())?;
         let subject = Subject::OrganisationInvited(organisation);
         Some((account(&self.account)?, subject))
+    }
+}
+
+impl Notice for ProjectPlaceOffered {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let subject = if self.owner {
+            Subject::ProjectOwned
+        } else {
+            Subject::ProjectInvited
+        };
+        let project = parse_hex(self.project.as_bytes())?;
+        Some((account(&self.account)?, subject(project)))
     }
 }
 

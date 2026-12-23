@@ -95,6 +95,28 @@ impl Event for AccountInvited {
     }
 }
 
+/// `projects.place_offered`: `project` invited `account`, or made it the
+/// owner, by a hand-over or because the owner's account was deleted. The
+/// projects module publishes it in the transaction that writes either, and
+/// none for the person who creates a project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectPlaceOffered {
+    /// The project's id, as 32 lowercase hex digits.
+    pub project: String,
+    /// The invited account or the new owner, as 32 lowercase hex digits.
+    pub account: String,
+    /// Whether the account is the owner now. Otherwise it is invited.
+    pub owner: bool,
+}
+
+impl Event for ProjectPlaceOffered {
+    const TOPIC: &'static str = "projects.place_offered";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.account).into_iter().collect()
+    }
+}
+
 /// Which invitations of an account still wait for its answer. The
 /// organisations module implements it.
 pub trait OpenInvitations: Any + Send + Sync + 'static {
@@ -110,4 +132,21 @@ pub trait OpenInvitations: Any + Send + Sync + 'static {
         account: &'a AccountId,
         ids: &'a [[u8; 16]],
     ) -> LookupFuture<'a, Vec<([u8; 16], Option<AccountId>)>>;
+}
+
+/// A project's id, whether the account owns it, and who sent the invitation
+/// if it does not, or `None` when the hub deleted that one.
+pub type ProjectPlace = ([u8; 16], bool, Option<AccountId>);
+
+/// The places an account has in projects. The projects module implements it.
+pub trait ProjectPlaces: Any + Send + Sync + 'static {
+    /// The projects of `ids` that `account` owns, and those with an invitation
+    /// it can still accept. Blocks, transaction and locks are as in
+    /// [`OpenInvitations::open_invitations`].
+    fn project_places<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        ids: &'a [[u8; 16]],
+    ) -> LookupFuture<'a, Vec<ProjectPlace>>;
 }

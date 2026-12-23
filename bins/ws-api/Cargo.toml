@@ -35,6 +35,7 @@ ws-organisations.workspace = true
 ws-payments.workspace = true
 ws-posts.workspace = true
 ws-profiles.workspace = true
+ws-projects.workspace = true
 ws-protocol.workspace = true
 ws-social.workspace = true
 ws-staff.workspace = true

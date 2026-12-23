@@ -13,7 +13,7 @@ use ws_protocol::AccountId;
 use crate::error::{Code, Failure};
 use crate::store::{
     ROLE_ADMIN, ROLE_OWNER, below_admin, id, lock_for_member, lock_to_change, membership,
-    not_a_member, require_member,
+    not_a_member, require_member, tell,
 };
 
 /// The cursor prefix of a project's members.
@@ -115,6 +115,7 @@ pub(crate) async fn set_role(
     if role == ROLE_OWNER {
         // First, because the database allows no second owner.
         write_role(&mut tx, project, caller, ROLE_ADMIN).await?;
+        tell(&mut tx, project, id(target), true).await?;
     }
     write_role(&mut tx, project, target, role).await?;
     tx.commit().await?;

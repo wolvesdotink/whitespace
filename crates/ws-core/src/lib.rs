@@ -181,7 +181,10 @@ pub mod text;
 mod transaction;
 mod usage;
 
-pub use activity::{AccountInvited, CommentDecided, CommentPublished, Followed, OpenInvitations};
+pub use activity::{
+    AccountInvited, CommentDecided, CommentPublished, Followed, OpenInvitations, ProjectPlace,
+    ProjectPlaceOffered, ProjectPlaces,
+};
 pub use auth::{
     Caller, RequestVerifier, SIGNATURE_AUTH_SCHEME, SIGNATURE_SECURITY_SCHEME,
     SIGNED_REQUEST_HEADERS, SignableRequest, SignedParts, SignedRequest, Suspended,

@@ -7547,7 +7547,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications.",
-        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `comment_not_published`, `appeal_decided`,\n`post_commented`, `followed` and `organisation_invited`. The last five are\nleft out while the comments, the follow or the invitation do not stand, a\nfollow and an invitation also while a block stands between the\ncaller and the other account. Pass `cursor` from the last page for the\nnext. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
+        "description": "Newest first, 75 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited` and\n`project_owned`. The last seven are left out while the comments, the\nfollow, the invitation or the ownership do not stand, a follow and an\ninvitation also while a block stands between the caller and the other\naccount. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -16462,6 +16462,46 @@
               "organisation": {
                 "type": "string",
                 "description": "The organisation's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A project invited the caller. The invitation is the one of this\n`project` at `GET /projects/invitations`.",
+            "required": [
+              "project",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "project_invited"
+                ]
+              },
+              "project": {
+                "type": "string",
+                "description": "The project's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The caller became the owner of a project, by a hand-over or because\nits owner's account was deleted. The project is at\n`GET /projects/{project}`.",
+            "required": [
+              "project",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "project_owned"
+                ]
+              },
+              "project": {
+                "type": "string",
+                "description": "The project's id, 32 lowercase hex digits."
               }
             }
           }

@@ -11,9 +11,12 @@
 //!    constraint in an invite, through the delete in a removal and in
 //!    archiving.
 
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
-use ws_core::{AccountStanding, Page, Position, begin_read_as, begin_write, begin_write_as};
+use ws_core::{
+    AccountStanding, Page, Position, ProjectPlaceOffered, begin_read_as, begin_write,
+    begin_write_as, hex, publish,
+};
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
@@ -72,6 +75,25 @@ pub(crate) fn random_id() -> Result<[u8; 16], Failure> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|_| Failure::Internal("the random source failed"))?;
     Ok(bytes)
+}
+
+/// Tells `account` that the project invited it, or made it the `owner`.
+pub(crate) async fn tell(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &[u8],
+    account: &[u8],
+    owner: bool,
+) -> Result<(), Failure> {
+    let event = ProjectPlaceOffered {
+        project: hex(project),
+        account: hex(account),
+        owner,
+    };
+    publish(tx, &event).await.map_err(|err| match err {
+        ws_core::Error::Database(err) => Failure::Database(err),
+        _ => Failure::Internal("an event could not be published"),
+    })?;
+    Ok(())
 }
 
 /// The one 404 of the routes that name a project.
@@ -467,20 +489,23 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         .fetch_all(&mut *tx)
         .await?;
         for project_id in &owned {
-            let promoted = sqlx::query(
+            let promoted: Option<Vec<u8>> = sqlx::query_scalar(
                 "UPDATE projects.members SET role = $2
                  WHERE project = $1 AND member_kind = 0 AND member = (
                      SELECT member FROM projects.members
                      WHERE project = $1 AND member_kind = 0 AND role = $3
                      ORDER BY joined_at, member
-                     LIMIT 1)",
+                     LIMIT 1)
+                 RETURNING member",
             )
             .bind(project_id)
             .bind(ROLE_OWNER)
             .bind(ROLE_ADMIN)
-            .execute(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await?;
-            if promoted.rows_affected() == 0 {
+            if let Some(owner) = promoted {
+                tell(&mut tx, project_id, &owner, true).await?;
+            } else {
                 write_archived(&mut tx, project_id).await?;
             }
         }

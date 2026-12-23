@@ -4,15 +4,16 @@
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, BlockCheck, Caller, Page, Position, Standing, begin_read_as, begin_write,
-    begin_write_as, begin_write_on, one_more, without_blocked,
+    AccountStanding, BlockCheck, Caller, LookupFuture, Page, Position, ProjectPlace, ProjectPlaces,
+    Standing, begin_read_as, begin_write, begin_write_as, begin_write_on, one_more,
+    without_blocked,
 };
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
 use crate::store::{
-    ERASE_BATCH, EXPORT_PAGE, ROLE_ADMIN, below_admin, id, lock_to_change, membership,
-    not_a_member, random_id, require_member,
+    ERASE_BATCH, EXPORT_PAGE, ROLE_ADMIN, ROLE_OWNER, below_admin, id, lock_to_change, membership,
+    not_a_member, random_id, require_member, tell,
 };
 
 /// How many open invitations one project may hold at most.
@@ -179,6 +180,7 @@ pub(crate) async fn invite(
     .bind(id(caller))
     .fetch_one(&mut *tx)
     .await?;
+    tell(&mut tx, project, id(target), false).await?;
     tx.commit().await?;
     let invitation = Invitation {
         id: inv_id,
@@ -364,6 +366,40 @@ pub(crate) async fn mine(
     Ok(Page::new(shown, limit, CURSOR_MINE, |inv| {
         (inv.created_at, inv.id)
     }))
+}
+
+/// The module's [`ProjectPlaces`]. Put it into the app state with
+/// [`AppState::with_project_places`](ws_core::AppState::with_project_places).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PlaceRecords;
+
+impl ProjectPlaces for PlaceRecords {
+    fn project_places<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        ids: &'a [[u8; 16]],
+    ) -> LookupFuture<'a, Vec<ProjectPlace>> {
+        Box::pin(async move {
+            let ids: Vec<&[u8]> = ids.iter().map(|id| &id[..]).collect();
+            let rows: Vec<([u8; 16], bool, Option<[u8; 16]>)> = sqlx::query_as(
+                "SELECT project, FALSE, invited_by FROM projects.invitations
+                 WHERE account = $1 AND project = ANY($2)
+                 UNION ALL
+                 SELECT project, TRUE, NULL FROM projects.members
+                 WHERE member = $1 AND project = ANY($2) AND member_kind = 0 AND role = $3",
+            )
+            .bind(id(account))
+            .bind(&ids)
+            .bind(ROLE_OWNER)
+            .fetch_all(conn)
+            .await?;
+            Ok(rows
+                .into_iter()
+                .map(|(id, owner, by)| (id, owner, by.map(AccountId::from_bytes)))
+                .collect())
+        })
+    }
 }
 
 /// The open invitations of a project, newest first, for its owner and its

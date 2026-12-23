@@ -8,7 +8,7 @@ use std::sync::Arc;
 use sqlx::PgPool;
 use utoipa_axum::router::OpenApiRouter;
 
-use crate::activity::OpenInvitations;
+use crate::activity::{OpenInvitations, ProjectPlaces};
 use crate::auth::RequestVerifier;
 use crate::dispatch::Subscription;
 use crate::export::{AccountExport, ExportHeaderSigner};
@@ -49,6 +49,7 @@ pub struct AppState {
     follow_graph: Option<Arc<dyn FollowGraph>>,
     block_check: Option<Arc<dyn BlockCheck>>,
     open_invitations: Option<Arc<dyn OpenInvitations>>,
+    project_places: Option<Arc<dyn ProjectPlaces>>,
     account_standing: Option<Arc<dyn AccountStanding>>,
     reading_access: Option<Arc<dyn ReadingAccess>>,
     account_suspension: Option<Arc<dyn AccountSuspension>>,
@@ -86,6 +87,7 @@ impl AppState {
             follow_graph: None,
             block_check: None,
             open_invitations: None,
+            project_places: None,
             account_standing: None,
             reading_access: None,
             account_suspension: None,
@@ -152,9 +154,15 @@ impl AppState {
         self
     }
 
-    /// Sets the source of open invitations.
+    /// Sets the source of open invitations to organisations.
     pub fn with_open_invitations(mut self, invitations: impl OpenInvitations) -> Self {
         self.open_invitations = Some(Arc::new(invitations));
+        self
+    }
+
+    /// Sets the source of invitations to projects and of who owns them.
+    pub fn with_project_places(mut self, places: impl ProjectPlaces) -> Self {
+        self.project_places = Some(Arc::new(places));
         self
     }
 
@@ -336,9 +344,15 @@ impl AppState {
         self.block_check.as_deref()
     }
 
-    /// The source of open invitations, if one is set.
+    /// The source of open invitations to organisations, if one is set.
     pub fn open_invitations(&self) -> Option<&dyn OpenInvitations> {
         self.open_invitations.as_deref()
+    }
+
+    /// The source of invitations to projects and of who owns them, if one is
+    /// set.
+    pub fn project_places(&self) -> Option<&dyn ProjectPlaces> {
+        self.project_places.as_deref()
     }
 
     /// The source of account standings, if one is set.
@@ -461,6 +475,7 @@ impl fmt::Debug for AppState {
             .field("follow_graph", &self.follow_graph.is_some())
             .field("block_check", &self.block_check.is_some())
             .field("open_invitations", &self.open_invitations.is_some())
+            .field("project_places", &self.project_places.is_some())
             .field("account_standing", &self.account_standing.is_some())
             .field("reading_access", &self.reading_access.is_some())
             .field("account_suspension", &self.account_suspension.is_some())

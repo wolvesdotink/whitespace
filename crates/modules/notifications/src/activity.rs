@@ -1,5 +1,5 @@
-//! Whether what a notification says of a comment, a follow or an invitation
-//! still stands, from the modules that own them.
+//! Whether what a notification says of a comment, a follow, an invitation or
+//! the ownership of a project still stands, from the modules that own them.
 
 use sqlx::PgConnection;
 use ws_core::{AppState, DecidedComment, without_blocked};
@@ -13,8 +13,9 @@ const UNWIRED: Failure = Failure::Internal("the app lacks a source of what other
 /// The `seq` of each of `rows`, the activity of `account`, that its list
 /// leaves out now, and what became of the comments of `account` that `rows`
 /// name. It leaves out a comment of `account` that is gone, a post without a
-/// published comment of another account, a follow that ended, an invitation that is no longer open, comments and
-/// a follow of accounts that are deleted or closed, and a follow and an
+/// published comment of another account, a follow that ended, an invitation
+/// that is no longer open, a project that `account` no longer owns, comments
+/// and a follow of accounts that are deleted or closed, and a follow and an
 /// invitation of an account that a block separates from `account`. No block
 /// is asked about for a comment: the comments module hides it when `account`
 /// blocks its writer, and it stays public under the writer's own block,
@@ -26,13 +27,14 @@ pub(crate) async fn ended(
     rows: &[Stored],
 ) -> Result<(Vec<i64>, Vec<DecidedComment>), Failure> {
     let (mut posts, mut followers, mut inviting) = (Vec::new(), Vec::new(), Vec::new());
-    let mut own = Vec::new();
+    let (mut projects, mut own) = (Vec::new(), Vec::new());
     for row in rows {
         match row.subject {
             Subject::PostCommented(id) => posts.extend(ContentId::from_bytes(&id).ok()),
             Subject::CommentDecided(id) => own.extend(ContentId::from_bytes(&id).ok()),
             Subject::Followed(id) => followers.push(AccountId::from_bytes(id)),
             Subject::OrganisationInvited(id) => inviting.push(id),
+            Subject::ProjectInvited(id) | Subject::ProjectOwned(id) => projects.push(id),
             // A decision always stands.
             _ => {}
         }
@@ -79,6 +81,14 @@ pub(crate) async fn ended(
             open.into_iter()
                 .map(|(id, by)| (Subject::OrganisationInvited(id), by)),
         );
+    }
+    if !projects.is_empty() {
+        let places = state.project_places().ok_or(UNWIRED)?;
+        let places = places.project_places(conn, account, &projects).await?;
+        stands.extend(places.into_iter().map(|(id, owner, by)| match owner {
+            true => (Subject::ProjectOwned(id), None),
+            false => (Subject::ProjectInvited(id), by),
+        }));
     }
     if !stands.is_empty() {
         let blocks = state.block_check().ok_or(UNWIRED)?;

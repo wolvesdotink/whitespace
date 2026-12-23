@@ -1976,17 +1976,17 @@ export interface paths {
         };
         /**
          * The caller's notifications.
-         * @description Newest first, 50 a page: what was done to the caller or decided about
+         * @description Newest first, 75 a page: what was done to the caller or decided about
          *     them, each a pointer to where they read it. The kinds are
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
          *     `organisation_removed`, `account_suspended`, `account_closed`,
          *     `suspension_ended`, `comment_not_published`, `appeal_decided`,
-         *     `post_commented`, `followed` and `organisation_invited`. The last five are
-         *     left out while the comments, the follow or the invitation do not stand, a
-         *     follow and an invitation also while a block stands between the
-         *     caller and the other account. Pass `cursor` from the last page for the
-         *     next. Pass `newer_than`, the highest `id` the device has shown, to get
+         *     `post_commented`, `followed`, `organisation_invited`, `project_invited` and
+         *     `project_owned`. The last seven are left out while the comments, the
+         *     follow, the invitation or the ownership do not stand, a follow and an
+         *     invitation also while a block stands between the caller and the other
+         *     account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get
          *     only the newer ones. The hub keeps no record of what the caller read,
          *     and reading writes nothing.
          */
@@ -3695,6 +3695,16 @@ export interface components {
             kind: "organisation_invited";
             /** @description The organisation's id, 32 lowercase hex digits. */
             organisation: string;
+        } | {
+            /** @enum {string} */
+            kind: "project_invited";
+            /** @description The project's id, 32 lowercase hex digits. */
+            project: string;
+        } | {
+            /** @enum {string} */
+            kind: "project_owned";
+            /** @description The project's id, 32 lowercase hex digits. */
+            project: string;
         };
         /** @description The result of accepting an invitation. */
         AcceptView: {

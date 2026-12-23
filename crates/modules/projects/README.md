@@ -1,6 +1,6 @@
 # ws-projects
 
-The projects module: projects and their members, in the Postgres schema `projects`. A project is work that people and organisations do together. A new project is private: only its members see its page, its members and its posts. The module knows an account only by the `AccountId` of a signed request. It depends on no other module crate and reads no other module's tables. It asks the identity module whether an account was deleted through `AccountStanding` of ws-core, and the social module whether a block stands between two accounts through `BlockCheck`.
+The projects module: projects and their members, in the Postgres schema `projects`. A project is work that people and organisations do together. A new project is private: only its members see its page, its members and its posts. The module knows an account only by the `AccountId` of a signed request. It depends on no other module crate and reads no other module's tables. It asks the identity module whether an account was deleted through `AccountStanding` of ws-core, and the social module whether a block stands between two accounts through `BlockCheck`. It answers `ws_core::ProjectPlaces` with `PlaceRecords`: which invitations of an account are open and which projects it owns.
 
 The crate docs (`cargo doc -p ws-projects --open`) hold the full rules. This file is the short version.
 
@@ -86,6 +86,7 @@ The `projects` section of the account export lists the account's memberships: th
 - **The owner hands the project over through the role route.** One statement of the caller's intent, one transaction: the new owner's role and the old owner's go together, so the project has one owner before and after. The repeat after a lost answer comes from an admin and finds the role set. Rejected: a route of its own, a second way to write a role.
 - **The new owner is not asked.** The plan has the owner hand the project to a member, and the member can hand it on or archive it. The hand-over can take them above the 25 projects. Rejected: an offer the member accepts, which needs a table and a state between two owners.
 - **The old owner becomes an admin.** They ran the project, and can leave or lower their role next. Rejected: contributor, which takes rights nobody asked to give up.
+- **An invitation and a new owner publish `projects.place_offered`** (`ws_core::ProjectPlaceOffered`) in their transaction, with the project, the account and which of the two it is. The [notifications module](../notifications/README.md) tells the account by it. The new owner is told because nobody asked them, also when they follow an owner whose account was deleted. Rejected: an event for each, which the same handler reads in the same way.
 - **No hand-over to an account the hub deleted.** Until the erasure ran it is still on the list of members; as owner it would leave the project to whichever admin served longest, or archived. It gets the 404 of an account that is no member. Rejected: allowing it, as a promotion in an organisation, which can have a second owner, is allowed.
 - **Archiving is final, and needs no admin's consent.** Rejected: a route back, until somebody needs one: it has to say who may take it when no owner remains.
 - **Archiving removes the open invitations.** Nobody could accept them, and an accept answers as for a withdrawn one. Rejected: keeping them with a refusal of their own, which leaves a list of invitations that cannot be answered with yes.
@@ -106,4 +107,4 @@ The `projects` section of the account export lists the account's memberships: th
 
 ## Not here yet
 
-Bringing an archived project back; organisations as members; a notification of an invitation, a removal or a hand-over; publishing; editing the name and description; a picture, links or any public page; posts and stories in a project; following; support and a project's money; the phone app.
+Bringing an archived project back; organisations as members; a notification of a removal; publishing; editing the name and description; a picture, links or any public page; posts and stories in a project; following; support and a project's money; the phone app.

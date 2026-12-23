@@ -14,25 +14,28 @@ use ws_protocol::AccountId;
 use crate::error::Failure;
 
 /// How many notifications of decisions about an account the hub keeps, the
-/// newest by `seq`. Ten pages: a list nobody reads to its end.
+/// newest by `seq`: more pages than anybody reads.
 pub const KEPT: i64 = 500;
 
 /// How many notifications of each kind of [`ACTIVITY`] the hub keeps for an
-/// account, the newest by `seq`. The four kinds together stay below a
+/// account, the newest by `seq`. The six kinds together stay below a
 /// [`PAGE`], so nobody can push the newest decision off the first one.
 pub const ACTIVITY_KEPT: i64 = 12;
 
 /// The kinds that people cause as often as they like: other accounts, and
 /// with the comments it sends the account itself.
-const ACTIVITY: [&str; 4] = [
+const ACTIVITY: [&str; 6] = [
     "post_commented",
     "followed",
     "organisation_invited",
     "comment_decided",
+    "project_invited",
+    "project_owned",
 ];
 
-/// How many notifications one page of the route holds.
-pub const PAGE: i64 = 50;
+/// How many notifications one page of the route holds: more than
+/// [`ACTIVITY_KEPT`] of each of the six kinds.
+pub const PAGE: i64 = 75;
 
 /// How many rows one read of the export takes.
 pub(crate) const BATCH: i64 = 100;
@@ -73,6 +76,10 @@ pub(crate) enum Subject {
     Followed([u8; 16]),
     /// The organisation with this id invited the account.
     OrganisationInvited([u8; 16]),
+    /// The project with this id invited the account.
+    ProjectInvited([u8; 16]),
+    /// The account became the owner of the project with this id.
+    ProjectOwned([u8; 16]),
 }
 
 impl Subject {
@@ -92,6 +99,8 @@ impl Subject {
             Self::CommentDecided(_) => "comment_decided",
             Self::Followed(_) => "followed",
             Self::OrganisationInvited(_) => "organisation_invited",
+            Self::ProjectInvited(_) => "project_invited",
+            Self::ProjectOwned(_) => "project_owned",
         }
     }
 
@@ -108,7 +117,9 @@ impl Subject {
             | Self::AccountClosed(id)
             | Self::SuspensionEnded(id)
             | Self::Followed(id)
-            | Self::OrganisationInvited(id) => id,
+            | Self::OrganisationInvited(id)
+            | Self::ProjectInvited(id)
+            | Self::ProjectOwned(id) => id,
             Self::PostCommented(id) | Self::CommentDecided(id) => id,
         }
     }
@@ -135,6 +146,8 @@ impl Subject {
             "suspension_ended" => Self::SuspensionEnded,
             "followed" => Self::Followed,
             "organisation_invited" => Self::OrganisationInvited,
+            "project_invited" => Self::ProjectInvited,
+            "project_owned" => Self::ProjectOwned,
             "post_commented" | "comment_decided" => {
                 let make = match kind {
                     "post_commented" => Self::PostCommented,
