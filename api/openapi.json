@@ -3469,6 +3469,195 @@
         "x-whitespace-limit-class": "account_read"
       }
     },
+    "/identity/receiving-key": {
+      "put": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Name the key to which others encrypt for this device.",
+        "description": "It takes the place of the one before.",
+        "operationId": "put_receiving_key",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewReceivingKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The hub stored the receiving key."
+          },
+          "400": {
+            "description": "`malformed`, or a format error of the envelope.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`wrong_signer`, `bad_signature`: the envelope is not signed by the device that asks. `wrong_account`: it names another account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: organisations have no voice on this hub yet.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_yet_valid`: the envelope is dated in the future.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "own_keys"
+      }
+    },
+    "/identity/receiving-keys": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "List the devices that can receive a key of an organisation.",
+        "description": "For its owners and admins: the devices of everybody who may publish in its\nvoice now and named a receiving key. The hub says who the members are, so a\nperson confirms each by name before a device seals a key to theirs.",
+        "operationId": "receiving_keys",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of devices.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceivingDevices"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`account_suspended`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller does not have the role, the organisation has no\naccount of its own or does not exist, or organisations have no voice on this hub yet.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/identity/reservations": {
       "post": {
         "tags": [
@@ -3563,6 +3752,95 @@
           }
         },
         "x-whitespace-limit-class": "legal_read"
+      }
+    },
+    "/identity/voice-key": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Read which voice key is the current one of an organisation.",
+        "description": "For its owners, who name it when they approve the next one.",
+        "operationId": "voice_key",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The current voice key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurrentVoiceKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`account_suspended`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller does not have the role, the organisation has no\naccount of its own or does not exist, or organisations have no voice on this hub yet.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
       }
     },
     "/legal/{document}/{language}": {
@@ -21705,6 +21983,19 @@
           }
         }
       },
+      "CurrentVoiceKey": {
+        "type": "object",
+        "description": "The current voice key of an organisation.",
+        "required": [
+          "key_id"
+        ],
+        "properties": {
+          "key_id": {
+            "type": "string",
+            "description": "Its key id, 64 lowercase hex digits."
+          }
+        }
+      },
       "DecisionView": {
         "type": "object",
         "description": "A decision as the hub holds it: what the moderator gave, and what the\nhub adds.",
@@ -23880,6 +24171,19 @@
           }
         ],
         "description": "Where the push service of the caller's device reaches it. `kind` names\nthe service."
+      },
+      "NewReceivingKey": {
+        "type": "object",
+        "description": "The key to which others encrypt an organisation's keys for a device.",
+        "required": [
+          "receiving_key"
+        ],
+        "properties": {
+          "receiving_key": {
+            "type": "string",
+            "description": "The receiving key envelope (section 20.3 of the identity protocol),\nsigned by the device that asks, in base64url without padding."
+          }
+        }
       },
       "NewRemoval": {
         "type": "object",
@@ -26365,6 +26669,59 @@
           "going_back",
           "given_back"
         ]
+      },
+      "ReceivingDevice": {
+        "type": "object",
+        "description": "A device to which a key of the organisation can be sealed.",
+        "required": [
+          "account",
+          "key_id",
+          "recorded_at",
+          "receiving_key"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account of the member, 32 lowercase hex digits."
+          },
+          "key_id": {
+            "type": "string",
+            "description": "The key id of the device, 64 lowercase hex digits."
+          },
+          "receiving_key": {
+            "type": "string",
+            "description": "Its receiving key envelope in base64url without padding. Verify it, and\nthe device's certificate, against the root key of the member."
+          },
+          "recorded_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub recorded the device key, in seconds since the Unix epoch.",
+            "minimum": 0
+          }
+        }
+      },
+      "ReceivingDevices": {
+        "type": "object",
+        "description": "One page of the devices to which a key of the organisation can be sealed.",
+        "required": [
+          "devices"
+        ],
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReceivingDevice"
+            },
+            "description": "The devices, in the order of their key ids."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Name it as `cursor` for the next page. Null on the last one."
+          }
+        }
       },
       "RecipientView": {
         "type": "object",

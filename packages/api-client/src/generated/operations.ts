@@ -282,6 +282,22 @@ export const operationTable = {
       }
     }
   },
+  "/identity/receiving-key": {
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/identity/receiving-keys": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/identity/reservations": {
     "post": {
       "signed": false,
@@ -293,6 +309,14 @@ export const operationTable = {
   "/identity/sign-up": {
     "get": {
       "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/identity/voice-key": {
+    "get": {
+      "signed": true,
       "success": {
         "200": "json"
       }

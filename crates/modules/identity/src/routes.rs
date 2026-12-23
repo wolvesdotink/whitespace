@@ -26,6 +26,7 @@ use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::invitations::{self, SignUp};
 use crate::readers;
+use crate::sharing;
 use crate::store::organisations;
 use crate::store::{self, Creation, Device, NewDevice, NewRevocationRecord, RevocationKind};
 use crate::terms::{self, TermsAcceptance};
@@ -84,6 +85,18 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
             routes!(readers::reading_pass),
         ))
         .routes(limited(LimitClass::Block, routes!(readers::put_readers)))
+        .routes(limited(
+            LimitClass::OwnKeys,
+            routes!(sharing::put_receiving_key),
+        ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(sharing::receiving_keys),
+        ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(sharing::voice_key),
+        ))
         .layer(Extension(Shared { env }))
 }
 
@@ -373,7 +386,7 @@ fn device_view(device: &Device) -> DeviceView {
 
 // Parsing input.
 
-fn malformed(detail: impl Into<String>) -> Failure {
+pub(crate) fn malformed(detail: impl Into<String>) -> Failure {
     Failure::refuse(Code::Malformed, Place::Content, detail)
 }
 
@@ -403,7 +416,7 @@ pub(crate) fn own_account(text: &str, signed: &SignedRequest) -> Result<AccountI
     Ok(account)
 }
 
-fn envelope(text: &str, what: &str) -> Result<Vec<u8>, Failure> {
+pub(crate) fn envelope(text: &str, what: &str) -> Result<Vec<u8>, Failure> {
     text::parse_base64(text)
         .ok_or_else(|| malformed(format!("The {what} is not base64url without padding.")))
 }

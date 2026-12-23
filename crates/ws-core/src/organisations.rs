@@ -55,6 +55,15 @@ pub trait ActsFor: Any + Send + Sync + 'static {
         organisation: &'a AccountId,
         role: ActingRole,
     ) -> LookupFuture<'a, bool>;
+
+    /// Everybody who holds at least `role` in `organisation`. Takes no lock:
+    /// the caller holds the organisation's row by [`acts_for`](Self::acts_for).
+    fn holders<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a AccountId,
+        role: ActingRole,
+    ) -> LookupFuture<'a, Vec<AccountId>>;
 }
 
 /// Whose data a route that answers "my" data serves: the caller's own, or with

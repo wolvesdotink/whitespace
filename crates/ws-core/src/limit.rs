@@ -110,7 +110,8 @@ classes! {
     DeviceKeys = "device_keys",
     /// What the holder of an account needs to win against somebody who has
     /// its recovery words: reading and revoking its device keys, changing its
-    /// root key and deleting the account.
+    /// root key and deleting the account. Also the receiving key a device
+    /// names for itself.
     OwnKeys = "own_keys",
     /// Asking how far the deletion of an account got.
     AccountDeletion = "account_deletion",

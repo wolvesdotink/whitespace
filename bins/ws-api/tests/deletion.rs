@@ -155,6 +155,12 @@ async fn fill(setup: &Setup) -> Filled {
     let other = setup.device().await;
     let second = setup.second_device(&gone).await;
     direct_chat(setup.state.pool(), &gone, &second, &other).await;
+    // Stands in for the route, which is closed while organisations have no voice.
+    sqlx::query("INSERT INTO identity.receiving_keys (key_id, envelope) VALUES ($1, $1)")
+        .bind(&KeyId::of(gone.key.verifying_key()).as_bytes()[..])
+        .execute(setup.state.pool())
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
     setup.revoke(&second).await;
     let path = format!("/social/following/{}", hex(other.account.as_bytes()));
     assert_status(&setup.call(&gone, "PUT", &path).await, StatusCode::CREATED);
@@ -1060,6 +1066,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     let expected: BTreeSet<(String, String)> = [
         ("identity", "account"),
         ("identity", "device"),
+        ("identity", "receiving_key"),
         ("identity", "replay_record"),
         ("profiles", "account"),
         ("profiles", "profile"),

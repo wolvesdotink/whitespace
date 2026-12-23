@@ -18,6 +18,15 @@ use crate::store::{
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Roles;
 
+const fn least(role: ActingRole) -> i16 {
+    match role {
+        ActingRole::Member => ROLE_MEMBER,
+        ActingRole::Editor => ROLE_EDITOR,
+        ActingRole::Admin => ROLE_ADMIN,
+        ActingRole::Owner => ROLE_OWNER,
+    }
+}
+
 impl ActsFor for Roles {
     fn holds_role<'a>(
         &'a self,
@@ -26,12 +35,6 @@ impl ActsFor for Roles {
         organisation: &'a AccountId,
         role: ActingRole,
     ) -> LookupFuture<'a, bool> {
-        let least = match role {
-            ActingRole::Member => ROLE_MEMBER,
-            ActingRole::Editor => ROLE_EDITOR,
-            ActingRole::Admin => ROLE_ADMIN,
-            ActingRole::Owner => ROLE_OWNER,
-        };
         Box::pin(async move {
             Ok(sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM organisations.members
@@ -39,7 +42,7 @@ impl ActsFor for Roles {
             )
             .bind(id(organisation))
             .bind(id(person))
-            .bind(least)
+            .bind(least(role))
             .fetch_one(conn)
             .await?)
         })
@@ -60,6 +63,25 @@ impl ActsFor for Roles {
             // A statement of its own reads what a change left that the lock
             // waited for.
             self.holds_role(conn, person, organisation, role).await
+        })
+    }
+
+    fn holders<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a AccountId,
+        role: ActingRole,
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async move {
+            let rows: Vec<[u8; 16]> = sqlx::query_scalar(
+                "SELECT account FROM organisations.members
+                 WHERE organisation = $1 AND role >= $2",
+            )
+            .bind(id(organisation))
+            .bind(least(role))
+            .fetch_all(conn)
+            .await?;
+            Ok(rows.into_iter().map(AccountId::from_bytes).collect())
         })
     }
 }

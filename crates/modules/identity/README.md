@@ -21,7 +21,7 @@ The routes for certificates, revocations, sign-outs, root key changes and deleti
 
 `GET /identity/accounts/{account}/keys` answers with `devices`, at most 1024 of them, and `next_cursor`, which the next request names as `cursor`, or null on the last page (section 9.7 of the identity protocol). A key that a root key change ended is not in it, and still works as a cursor, so a change between two pages does not break the read.
 
-- **Only the account's own devices read it.** Every other request is 403 `wrong_account`, whether or not the hub knows the account it names. How many devices a person has and when they signed in is nobody else's business, and no client needs it: the key directory answers for one key at a time. Rejected: 404 `unknown_account`, which for an account that exists would be untrue.
+- **Only the account's own devices read it.** Every other request is 403 `wrong_account`, whether or not the hub knows the account it names. It says when each device signed in and which one waits for its revocation, and no other client needs that. One exception: `GET /identity/receiving-keys` tells the owners and admins of an organisation when the devices that can receive its voice key were recorded. Rejected: 404 `unknown_account`, which for an account that exists would be untrue.
 - **`new_until` is null once the key is not new.** The hub decides that with its own clock. Rejected: the end of the 14 days for every key, which the app would compare with a clock that can be wrong.
 - **No certificate, revocation or root key.** They would take 30 MB for the most devices a thief can add. The key directory answers with them, signed, for one key or account at a time.
 
@@ -96,6 +96,18 @@ Decisions:
 ## A new device
 
 When the hub adds a device to an account that exists, it publishes `identity.account_keys_changed` (`ws_core::AccountKeysChanged`) in the same transaction, with the account and the new key id. The [notifications module](../notifications/README.md) wakes the account's other devices by it. The first device of an account publishes nothing, nor does an enrolment that is repeated. The event does not say what changed, so a root key change and a pause use it too. Rejected: an event per change, which every handler would treat alike.
+
+## The keys of an organisation
+
+The members of an organisation share its keys ([identity protocol](../../../docs/protocol/identity.md), section 20). `PUT /identity/receiving-key` takes `{"receiving_key": "<base64url>"}`, an envelope that the device itself signed, and answers 204. The queries of the other routes name the `organisation`.
+
+- `GET /identity/receiving-keys` answers an owner or admin with `devices`, each `{"account", "key_id", "recorded_at", "receiving_key"}`, 20 on a page, and `next_cursor`. It lists the devices of everybody who may publish in the voice at that moment. A paused device is not among them, nor is one of a suspended or closed account: whoever may not publish must not get the key. The key directory still says that such a device acts, so owners and admins can infer from the two that a member's device is paused or a member suspended. `recorded_at` says when the hub recorded the device key, so that an app can point out a new device before it shares a key with it. A device that ended has no receiving key any more.
+- `GET /identity/voice-key` answers an owner with the `key_id` of the current voice key, which the next approval names.
+
+Whoever does not have the role gets 404 `organisation_not_found`, as for an organisation that does not exist. **While organisations have no voice, everybody gets it from all of these routes** (`ws_core::VoicesOpen`).
+
+- **The last receiving key of a device counts.** Rejected: refusing one with an earlier `issued at` than the stored one, with which a device whose clock was set back could name no new key.
+- **The list is for owners and admins alone.** It says who belongs to the organisation and which of their devices can receive a key, and nobody else shares one. Rejected: serving receiving keys from the key directory, which shows everybody the device keys of an account, but would then also show who uses the voice of an organisation.
 
 ## Account deletion
 
@@ -252,6 +264,7 @@ The last line is the end line. A bundle without it is incomplete:
 | `terms` (one, or none if the hub published no terms) | `version`, `text` (the answer whose SHA-256 the version is), `minimum_age`, `accepted_at`, `request`: `body` and `signature` (the `Whitespace-Signature` header) of the request that created the account |
 | `device` (one per device key, by key id) | `key_id`, `certificate` (the envelope as received), `recorded_at`, `revocation`: `null` or `kind` (`device_revocation`, `sign_out` or `root_key_change`), `envelope` (`null` for a root key change), `change` (the number of the root key change, else `null`), `recorded_at` (R); `waiting_revocation`: `null` or `envelope` and `due_at` |
 | `suspension` (one per suspension or closing that neither a complaint nor a moderator ended) | `case_id`, `ends_at`, null for a closing |
+| `receiving_key` (one per device key that named one, after its `device`) | `key_id`, `envelope` (as received) |
 | `root_key_change` (one per change, in their order) | `number`, from 1, `envelope` (as received), `recorded_at` (C) |
 | `replay_record` (one per accepted request still remembered) | `key_id`, `nonce`, `expires_at` |
 

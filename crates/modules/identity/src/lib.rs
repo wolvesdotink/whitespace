@@ -22,6 +22,9 @@
 //! | `POST /identity/accounts/{account}/root-key-changes` | a device key of this account that is not new, the change in the body is signed by the old and the new root key | Somebody who only has the recovery phrase cannot replace it at once. |
 //! | `POST /identity/accounts/{account}/deletion` | a device key of this account that is not new, the deletion in the body is signed by the root key | A stolen device must not end the account, and somebody who only has the recovery phrase not at once. |
 //! | `GET /identity/accounts/{account}/deletion` | nobody | It says only whether and when the account was deleted. |
+//! | `PUT /identity/receiving-key` | a device key | The device names the key to which others encrypt for it. |
+//! | `GET /identity/receiving-keys` | a device key of an owner or admin of the organisation | Whom they can share the voice key with is nobody else's business. |
+//! | `GET /identity/voice-key` | a device key of an owner of the organisation | The next approval names it. |
 //! | `POST /identity/accounts/{account}/export` | a device key of this account | Only the account exports its own data, sealed for the device that asks. |
 //!
 //! An account is created in two steps, because the hub assigns account ids
@@ -62,7 +65,7 @@
 //! `account_deleted`, `not_deleted`, `account_busy`, `export_in_progress`,
 //! `export_busy`, `export_unavailable`, `terms_not_current`,
 //! `sign_up_closed`, `invitation_unknown`, `invitation_over`, `not_approved`,
-//! `voice_key_replaced` and `last_voice_key`. The status
+//! `voice_key_replaced`, `last_voice_key` and `organisation_not_found`. The status
 //! depends on the code and on where the check failed, see [`status`]:
 //!
 //! | Code | In the signature of a request | In the body or path |
@@ -76,7 +79,7 @@
 //! | `not_yet_valid` | 401 | 422 |
 //! | `expired` | 401 | 422 |
 //! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress`, `voice_key_replaced`, `last_voice_key` | | 409 |
-//! | `unknown_account`, `not_deleted` | | 404 |
+//! | `unknown_account`, `not_deleted`, `organisation_not_found` | | 404 |
 //! | `account_deleted` | | 410 |
 //! | `export_busy` | | 429 |
 //! | `export_unavailable` | | 503 |
@@ -168,6 +171,7 @@ mod hooks;
 mod invitations;
 mod readers;
 mod routes;
+mod sharing;
 mod store;
 mod terms;
 #[cfg(test)]
@@ -201,6 +205,7 @@ pub use routes::{
     NewSignOut, Reservation, ReservationRequest, RevocationKindView, RevocationReceipt,
     RootKeyChangeReceipt, SignUpView, WaitingRevocation,
 };
+pub use sharing::{CurrentVoiceKey, NewReceivingKey, ReceivingDevice, ReceivingDevices};
 pub use store::RESERVATION_LIFETIME_SECS;
 pub use terms::{CurrentTerms, TermsAcceptance};
 pub use text::parse_key_id;
@@ -375,6 +380,11 @@ impl Module for Identity {
                 19,
                 "devices that approved a voice key",
                 include_str!("../migrations/0019_approving_devices.sql"),
+            ),
+            Migration::new(
+                20,
+                "receiving keys of devices",
+                include_str!("../migrations/0020_receiving_keys.sql"),
             ),
         ]
     }

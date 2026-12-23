@@ -105,6 +105,8 @@ Rejected: a key id for the organisation that is not an account. Posts, media, bl
 
 Who may share the voice key: a device of an owner or admin, after that person confirmed the new member by name. After that, other devices of the same member get their shares without a prompt, because their certificates come from the root key the sharing device pinned.
 
+So somebody who signed in with a member's stolen recovery words gets the voice key as soon as an owner's or admin's app shares it. Two things answer that. The list of receiving devices says since when each is there, and the app names a new one to the person before it shares (step 15). And the hub is to tell the owners and admins when a new device of a member received the key, before step 18 opens the voice; that is not built yet. Rejected: a prompt for every further device, which people learn to confirm without reading.
+
 The prompt matters. A dishonest hub could list an invented editor, or give a false root key for a real one, and so be sent the voice key. The prompt offers a code to compare in person. Without the comparison, trust rests on first contact, as elsewhere in version 1 (directory section 8.4).
 
 An owner's device shares the root key with another owner in the same way, always with the prompt.
@@ -356,7 +358,7 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 1 | Protocol text. Types and test vectors for the receiving key and the share. **Built**: identity section 20 | | 600 |
 | 2 | Identity: account kind, the refusals for organisations, the trait that reserves, approves, revokes and ends. `AccountCount` counts people. **Built**: `OrganisationAccounts` in `ws-core`, which step 3 calls | 1 | 550 |
 | 3 | Organisations: owner routes for keys, `ActsFor`, closing ends the account. **Built**: the routes refuse everybody until step 18 | 2 | 550 |
-| 4 | Receiving keys and stored shares, and a read that names the current voice key, which an owner needs to replace it | 1, 3 | 500 |
+| 4 | Receiving keys and stored shares, and a read that names the current voice key, which an owner needs to replace it. **Built**: receiving keys and the read | 1, 3 | 750 |
 | 5 | Media: grants, manifests, usage and upload target for an organisation. **Built**: see "Media" in section 2 | 3 | 400 |
 | 6 | Moderation and notifications: statements, complaints and rows for an organisation. **Built**: `acting_account` and `reading_account` in `ws-core` read the query parameter `organisation` for every later step | 3 | 500 |
 | 7 | Comments and likes: who acts as the post's author, who sees counts, and blocks for the organisation. **Built** | 3 | 350 |
@@ -397,7 +399,7 @@ Every module that asks for the standing of an account gets `Standing::Organisati
 | Export and deletion by the operator without a signature | Answered as for an unknown account | 20 for the export |
 | Root key and key standing in the directory | Shown. A reader needs them to verify a post | |
 
-Since step 3 the hub has all it needs for these accounts, and one switch keeps them out: `VoicesOpen` of `ws-core`, which no hub puts into its state. Without it, the owner routes for the voice key refuse everybody with `voices_closed`, so no organisation gets an account. Following an organisation asks for the same switch. The other routes that act for an organisation do not: they answer 404 because no organisation has an account. Step 18 sets it. The routes stay shut although a voice key alone can publish nothing, because an account is for good: until steps 4, 15 and 19, its root key can neither be passed on nor replaced, and an organisation set up too early could only be closed.
+Since step 3 the hub has all it needs for these accounts, and one switch keeps them out: `VoicesOpen` of `ws-core`, which no hub puts into its state. Without it, the owner routes for the voice key refuse everybody with `voices_closed`, so no organisation gets an account. Following an organisation and the routes of step 4 ask for the same switch. The other routes that act for an organisation do not: they answer 404 because no organisation has an account. Step 18 sets it. The routes stay shut although a voice key alone can publish nothing, because an account is for good: until steps 4, 15 and 19, its root key can neither be passed on nor replaced, and an organisation set up too early could only be closed.
 
 ### Publishing a project
 
