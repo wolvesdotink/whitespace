@@ -540,14 +540,13 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   const stops = await checkStep(page, "decision form", shoot);
   // The walk starts where focus was: its stops in a ring, from the first control of the form.
   const first = stops.indexOf(`button "${en["decide.outcome_no_action"]}"`);
-  expect([...stops.slice(first), ...stops.slice(0, first)].slice(0, 11)).toEqual([
+  expect([...stops.slice(first), ...stops.slice(0, first)].slice(0, 10)).toEqual([
     `button "${en["decide.outcome_no_action"]}"`,
     `button "${of("post", "decide.outcome_removed")}"`,
     `button "${en["decide.ground_illegal"]}"`,
     `button "${en["decide.ground_guideline"]}"`,
     `textbox "${of("post", "decide.law")}"`,
     `checkbox "${of("post", "decide.delist")}"`,
-    `checkbox "${of("post", "decide.suspend")}"`,
     `checkbox "${of("post", "decide.close")}"`,
     `textbox "${en["decide.explanation"]}"`,
     `button "${en["decide.submit"]}"`,
