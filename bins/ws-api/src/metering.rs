@@ -51,7 +51,7 @@ use ws_storage::{
 };
 
 /// Publishes a metering step's usage through the outbox, leaving out
-/// every account that is not active.
+/// every account but those of active people and of organisations.
 ///
 /// It locks the standing of every account the report charges first, in
 /// the step's transaction, as every write that names an account must
@@ -187,16 +187,16 @@ async fn record(
     if standings.len() != accounts.len() {
         return Err("the account standing answered for other accounts".into());
     }
-    let active: Vec<AccountId> = accounts
+    let charged: Vec<AccountId> = accounts
         .iter()
         .zip(&standings)
-        .filter(|(_, standing)| **standing == Standing::Active)
+        .filter(|(_, standing)| matches!(standing, Standing::Active | Standing::Organisation))
         .map(|(account, _)| *account)
         .collect();
     let entries: Vec<UsageEntry> = report
         .accounts
         .iter()
-        .filter(|(account, _, _, _)| active.binary_search(account).is_ok())
+        .filter(|(account, _, _, _)| charged.binary_search(account).is_ok())
         .map(|(account, day, kind, amount)| UsageEntry::new(account, *day, *kind, *amount))
         .collect();
     let platform: Vec<PlatformEntry> = report

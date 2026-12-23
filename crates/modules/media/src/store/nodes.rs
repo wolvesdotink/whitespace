@@ -74,20 +74,19 @@ pub(crate) enum Start {
     Check(Box<Attempt>),
 }
 
-/// Checks a connect code for `account` and the hub whose root key id is
+/// Checks a connect code for the account `acting` names and the hub whose root key id is
 /// `root`, and counts an attempt before anyone is contacted. Once it
 /// returns it holds no lock and no connection.
 pub(crate) async fn start_connect(
-    pool: &PgPool,
+    acting: &Acting<'_>,
     directory: &dyn KeyDirectory,
-    accounts: &dyn AccountStanding,
     root: &KeyId,
-    account: AccountId,
     code: &str,
 ) -> Result<Start, Failure> {
+    let account = acting.account;
     let (signed, key) = decode_connect_code(code).map_err(Failure::connect_code)?;
-    let mut tx = begin(pool).await?;
-    lock_standing(&mut tx, accounts, &account).await?;
+    let mut tx = begin(acting.state.pool()).await?;
+    acting.lock(&mut tx).await?;
     let now = directory.hub_clock(&mut tx).await?;
     // The age and the signature. Whether a newer statement was accepted
     // comes after the question whether this very one was.
@@ -227,15 +226,14 @@ fn target_differs() -> Failure {
 /// that no newer statement of the node was accepted. The node's delist list
 /// opens in the same transaction, so it is there before any grant.
 pub(crate) async fn finish_connect(
-    pool: &PgPool,
+    acting: &Acting<'_>,
     directory: &dyn KeyDirectory,
-    accounts: &dyn AccountStanding,
     attempt: &Attempt,
 ) -> Result<ConnectedNode, Failure> {
     let id = &attempt.account.as_bytes()[..];
     let provider = &attempt.provider.as_bytes()[..];
-    let mut tx = begin(pool).await?;
-    lock_standing(&mut tx, accounts, &attempt.account).await?;
+    let mut tx = begin(acting.state.pool()).await?;
+    acting.lock(&mut tx).await?;
     let now = directory.hub_clock(&mut tx).await?;
     let target: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT provider_id FROM media.node_accounts WHERE account = $1 FOR UPDATE",
@@ -318,11 +316,12 @@ async fn release(conn: &mut PgConnection, attempt: &Attempt, counts: bool) -> Re
     Ok(())
 }
 
-/// Ends the upload target of `account`, if it has one.
-pub(crate) async fn disconnect(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
-    let mut tx = begin(pool).await?;
+/// Ends the upload target of the account `acting` names, if it has one.
+pub(crate) async fn disconnect(acting: &Acting<'_>) -> Result<(), Failure> {
+    let mut tx = begin(acting.state.pool()).await?;
+    acting.lock(&mut tx).await?;
     sqlx::query("UPDATE media.node_accounts SET provider_id = NULL WHERE account = $1")
-        .bind(&account.as_bytes()[..])
+        .bind(&acting.account.as_bytes()[..])
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;

@@ -27,7 +27,10 @@
 //!    a registration, a deletion and a renewal, shared for
 //!    [`ws_core::ManifestRecords::lock_manifest`];
 //! 2. the account row of the identity module, through
-//!    [`AccountStanding::lock_standing`], shared;
+//!    [`AccountStanding::lock_standing`], shared; for a request that acts for
+//!    an organisation the caller's and the organisation's, and then the row
+//!    of the organisation with the caller's role, through
+//!    [`ws_core::acting_account`];
 //! 3. device key rows, through [`KeyDirectory::lock_device_key`], shared;
 //! 4. the hub clock row, through [`KeyDirectory::hub_clock`] and
 //!    [`KeyDirectory::hub_clock_at_least`], which lock it until the commit
@@ -120,8 +123,8 @@
 //! - The first and the last transaction of a connect take 2, then 4, then
 //!   the account's row of `media.node_accounts`, and the last one then the
 //!   node's rows of `media.delist_feeds` and `media.nodes`, in this order.
-//!   Between the two it holds nothing. A disconnect and the erasure take
-//!   the account's row and nothing after it. The checks of the nodes and
+//!   Between the two it holds nothing. A disconnect takes 2, then
+//!   the account's row, and the erasure that row alone. The checks of the nodes and
 //!   the removal of unused records take 4 and then rows of `media.nodes`,
 //!   passing over those another transaction holds.
 //! - A claim of a video to convert takes a lock that only such claims take,
@@ -397,7 +400,7 @@ use std::sync::Arc;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tracing::{error, warn};
 use ws_core::{
-    AccountStanding, AppState, Caller, DeviceKeyRecord, ImageHints, KeyDirectory, ManifestReceipt,
+    AccountStanding, AppState, DeviceKeyRecord, ImageHints, KeyDirectory, ManifestReceipt,
     ManifestUse, ManifestUsers, ObjectHints, Standing, publish as publish_event,
 };
 use ws_imaging::{DisplayHints, ImageType, Preview};
@@ -409,6 +412,7 @@ use ws_protocol::{
 };
 use ws_storage::AccountUsage;
 
+use crate::acting::Acting;
 use crate::check;
 use crate::env::Env;
 use crate::error::{Code, Failure};
@@ -573,7 +577,7 @@ fn account_deleted() -> Failure {
 /// that holds it commits before the deletion and its rows reach the
 /// erasure, and a write that asks for it after the deletion writes
 /// nothing. See "Account deletion" in the module docs.
-async fn lock_standing(
+pub(crate) async fn lock_standing(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
     account: &AccountId,
@@ -645,14 +649,13 @@ pub fn grant_lifetime(size: u64) -> u64 {
 /// module's state without bound. [`reclaim_grants`] removes the rows of
 /// expired grants.
 pub(crate) async fn grant(
-    pool: &PgPool,
-    directory: &dyn KeyDirectory,
-    accounts: &dyn AccountStanding,
+    acting: &Acting<'_>,
     hosted: &HostedMedia,
     node: Option<&Node>,
-    caller: &Caller,
     request: GrantRequest,
 ) -> Result<IssuedGrant, Failure> {
+    let (pool, account) = (acting.state.pool(), acting.account);
+    let directory = crate::routes::directory(acting.state)?;
     let media_type = MediaType::from_code(request.media_type)
         .map_err(|_| Failure::refuse(Code::Malformed, "media_type 0 is invalid."))?;
     if !media_type.is_known() {
@@ -673,7 +676,6 @@ pub(crate) async fn grant(
     // grant issued while the content id is being delisted is harmless: the
     // provider refuses an upload of a content id on its delist list.
     derivation::refuse_delisted(pool, &[request.object]).await?;
-    let account = caller.account();
     let provider = match node {
         None => {
             check_room(hosted, account, request.object, request.size).await?;
@@ -699,7 +701,7 @@ pub(crate) async fn grant(
     // A grant of a deleted account would let an upload through at the
     // provider until it expired: the erasure revokes only the grants it
     // finds, so none may be added after it.
-    lock_standing(&mut tx, accounts, &account).await?;
+    acting.lock(&mut tx).await?;
     let issued_at = directory.hub_clock(&mut tx).await?;
     let open: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM media.grants WHERE account = $1 AND expires_at > $2",
@@ -718,11 +720,12 @@ pub(crate) async fn grant(
             "The account holds as many unexpired upload grants as it may.",
         ));
     }
+    let asking_key = acting.asking_key(hosted);
     let issued = sign_grant(
         hosted,
         provider,
         account,
-        caller.key_id(),
+        asking_key,
         (request.object, request.size, media_type),
         issued_at,
     )?;
@@ -733,7 +736,7 @@ pub(crate) async fn grant(
     )
     .bind(&issued.id.as_bytes()[..])
     .bind(&account.as_bytes()[..])
-    .bind(&caller.key_id().as_bytes()[..])
+    .bind(&asking_key.as_bytes()[..])
     .bind(&provider.as_bytes()[..])
     .bind(&request.object.to_bytes()[..])
     .bind(text::u64_to_db(request.size)?)
@@ -1071,27 +1074,26 @@ async fn standing(
         .map(|(_, record)| record))
 }
 
-/// Accepts `signed` for the account of `caller`, or returns the receipt of
+/// Accepts `signed` for the account `acting` names, or returns the receipt of
 /// an earlier acceptance of the same manifest id. The module docs give the
 /// steps, the locks and why the receipt time holds against a revocation.
 ///
 /// The caller compared the manifest id in the request with the envelope's
 /// content id and parsed the envelope before.
 pub(crate) async fn register(
-    state: &AppState,
-    caller: &Caller,
+    acting: &Acting<'_>,
     signed: &SignedManifest,
     env: &Env,
 ) -> Result<Outcome, Failure> {
-    let hub = crate::derivation::hub(state)?;
+    let hub = crate::derivation::hub(acting.state)?;
     let Hub {
         pool,
         directory,
-        accounts,
         hosted,
+        ..
     } = hub;
     let manifest_id = signed.content_id();
-    let account = caller.account();
+    let account = acting.account;
     let signer = signed.signer_key_id();
 
     // Step 1: everything that needs no lock, on one connection that is
@@ -1156,9 +1158,9 @@ pub(crate) async fn register(
         }
     };
     if let Some(manifest) = &precheck {
-        if let Some(node) = crate::nodes::target(state, &account).await? {
+        if let Some(node) = crate::nodes::target(acting.state, &account).await? {
             let manifest = manifest.clone();
-            return publish::register_at_node(state, node, caller, signed, manifest, env).await;
+            return publish::register_at_node(acting, node, signed, manifest, env).await;
         }
         check::locations(manifest, &hosted.provider_id(), true)?;
         scan_objects(&hub, None, account, manifest).await?;
@@ -1172,10 +1174,10 @@ pub(crate) async fn register(
     // deletion, so the erasure sees its rows and ends its holds.
     let mut tx = begin(pool).await?;
     lock_manifest(&mut tx, &manifest_id).await?;
-    lock_standing(&mut tx, accounts, &account).await?;
+    acting.lock(&mut tx).await?;
     lock_holds_shared(&mut tx, &account).await?;
     if let Some(earlier) = row(&mut tx, &manifest_id).await? {
-        return retry(tx, directory, caller, signed, earlier).await;
+        return retry(tx, directory, &account, signed, earlier).await;
     }
     let Some(manifest) = precheck else {
         // The caller's row was there before the lock and is gone now. Only
@@ -1273,19 +1275,14 @@ async fn accept(
 async fn retry(
     mut tx: Transaction<'static, Postgres>,
     directory: &dyn KeyDirectory,
-    caller: &Caller,
+    account: &AccountId,
     signed: &SignedManifest,
     earlier: Row,
 ) -> Result<Outcome, Failure> {
     let standing = directory
         .lock_device_key(&mut tx, &signed.signer_key_id())
         .await?;
-    let checked = check::verify_known(
-        signed,
-        standing.as_ref(),
-        &caller.account(),
-        earlier.received_at,
-    );
+    let checked = check::verify_known(signed, standing.as_ref(), account, earlier.received_at);
     tx.commit().await?;
     checked?;
     if earlier.envelope.is_none() {
@@ -2155,16 +2152,19 @@ async fn record(
 /// whether the hub serves that post: it is kept while a removal withholds the
 /// post, and renewed again after a reversal. A manifest that only a case needs
 /// is deleted for everybody but moderators, and one that nobody needs any more
-/// goes whole.
+/// goes whole. `acting` is the request that asks, `None` for the hub itself.
 pub(crate) async fn delete(
-    pool: &PgPool,
-    directory: &dyn KeyDirectory,
-    accounts: &dyn AccountStanding,
-    users: &dyn ManifestUsers,
+    state: &AppState,
+    acting: Option<&Acting<'_>>,
     account: &AccountId,
     manifest_id: &ContentId,
     env: &Env,
 ) -> Result<bool, Failure> {
+    let (pool, directory) = (state.pool(), crate::routes::directory(state)?);
+    let accounts = crate::routes::standing(state)?;
+    let users = state
+        .manifest_users()
+        .ok_or(Failure::Internal("the app has no manifest users"))?;
     let not_found = || {
         Failure::refuse(
             Code::ManifestNotFound,
@@ -2183,7 +2183,10 @@ pub(crate) async fn delete(
     lock_manifest(&mut tx, manifest_id).await?;
     // The deletion publishes an event that names the account, so it holds
     // the account's standing, shared, as every such write does.
-    lock_standing(&mut tx, accounts, account).await?;
+    match acting {
+        Some(acting) => acting.lock(&mut tx).await?,
+        None => lock_standing(&mut tx, accounts, account).await?,
+    }
     hook!(env, DeleteLocked);
     let Some(existing) = own_row(&mut tx, manifest_id, account).await? else {
         return Err(not_found());

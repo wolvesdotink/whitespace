@@ -197,6 +197,19 @@ Rejected: routes under `/organisations/{id}/...` for each of these. The organisa
 | Blocks | A person can block an organisation like any account. Admins and owners block for the organisation |
 | Costs | `AccountCount` counts people only, so an organisation does not count as a user |
 
+### Media
+
+Built in step 5. The routes under `/media` take the query `organisation`. Whoever may publish in the voice uploads, registers, reads and deletes for it; only an owner connects or disconnects its storage node, and not from a new device.
+
+- The organisation's account holds every byte: its limit, its usage and its upload target count. Owners and admins read the usage at `GET /costs/usage`. The bytes are in the platform's totals, and the cost per account divides those by people alone. The limit is the one a person has, so somebody with several organisations has it several times. Rejected: charging the member who uploads, whose limit would end with their time in the organisation.
+- A member's own storage node takes nothing of an organisation, since the hub looks up the node of the account the request acts for. A node becomes the organisation's when an owner connects it with a code that names the organisation.
+- The upload grant names the hub grant key where a person's names the device that asked. Whoever stores the object, such as the operator of a node, would otherwise learn which member uploaded it. Rejected: the member's device key, which nobody checks; and the voice key, for which the hub would ask another module at each upload.
+- Who leaves can still use a grant they hold, for at most 65 minutes by the clock of whoever stores the object, and for the exact bytes it names. Nobody can register them without the role, so they go after the six hours of an upload, and count against the organisation's limit until then. Rejected: ending the grants with the role, for which every storage node would need a list of ended grants.
+- A scan and a delisting know the organisation's account and the bytes. Nothing they find touches the account of a member, and the statement of a removal goes to the organisation (step 6).
+- The media stays when the member who uploaded it leaves or deletes their account, and goes when the organisation ends. The media module keeps no trace of who uploaded.
+
+Steps 8 and 9 find a manifest of the organisation as one of a person, by the account of the post or story. Step 18 passes the parameter in the app, and shows owners and admins the usage and the node.
+
 ### Moderation
 
 The decision and the statement of reasons go to the organisation, read by its owners and admins, and to the member who published. Owners and admins may complain, once for each decision. The moderator sees the organisation and not the member. A lawyer must confirm who counts as the recipient of the service here **[open]**.
@@ -213,7 +226,7 @@ What steps 7 and 8 rely on:
 - A route that writes calls `acting_account` first on its transaction, and one that reads `reading_account`. Both answer 404 `organisation_not_found` to everybody without the role.
 - A post whose account is the organisation's needs nothing more: its cases, statements, complaints and rows are the organisation's, and so is `post_commented`. `followed` is never stored for one.
 - Step 8 gives the member who published the reasons, from `published_by` in the posts module, while they hold a role. Moderation keeps no member. `GET /posts/withheld/{post_id}` then needs the parameter too, or the statement's readers cannot open the removed post.
-- Step 18 shows the organisation's list and its statements in the app, which reads neither yet. Step 20 exports them, and a person's export then says that a removal names them as an owner.
+- Step 18 shows the organisation's list and its statements in the app, which reads neither yet. Step 20 exports them. A person's export says that a removal names them as an owner before step 18 opens the voice.
 
 ### Export and deletion
 
@@ -303,7 +316,7 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 2 | Identity: account kind, the refusals for organisations, the trait that reserves, approves, revokes and ends. `AccountCount` counts people. **Built**: `OrganisationAccounts` in `ws-core`, which step 3 calls | 1 | 550 |
 | 3 | Organisations: owner routes for keys, `ActsFor`, closing ends the account. **Built**: the routes refuse everybody until step 18 | 2 | 550 |
 | 4 | Receiving keys and stored shares, and a read that names the current voice key, which an owner needs to replace it | 1, 3 | 500 |
-| 5 | Media: grants, manifests, usage and upload target for an organisation | 3 | 400 |
+| 5 | Media: grants, manifests, usage and upload target for an organisation. **Built**: see "Media" in section 2 | 3 | 400 |
 | 6 | Moderation and notifications: statements, complaints and rows for an organisation. **Built**: `acting_account` and `reading_account` in `ws-core` read the query parameter `organisation` for every later step | 3 | 500 |
 | 7 | Comments and likes: who acts as the post's author, who sees counts | 3 | 350 |
 | 8 | Posts in the voice: role check, `published_by`, member's erasure and export | 5, 6, 7 | 600 |
@@ -332,7 +345,7 @@ Every module that asks for the standing of an account gets `Standing::Organisati
 | Requests, sign-out, revocation, root key change and deletion by a voice key | Refused, as from an unknown key or account | 19 for the root key change |
 | Sign-in with a recovery phrase | The lookup does not find an organisation's root key | |
 | Count of people, for costs and the operator | Left out | |
-| Shares of the costs of storage and usage | Left out. An organisation can store nothing yet | 5 |
+| Usage of storage | Counted for the organisation since step 5 | |
 | Follow | Until the switch opens, refused as an id that nothing has. A follow of its id from before the kind was recorded then counts as one of the organisation | 18 |
 | Block | Allowed. A person may block an organisation | |
 | Notifications | Stored since step 6, apart from new followers | |

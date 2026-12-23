@@ -850,8 +850,9 @@ async fn a_clean_shutdown_hands_over_the_last_served_bytes(pool: PgPool) {
 }
 
 /// An account standing that answers from a fixed list: every account is
-/// active except those in `deleted` and `unknown`.
+/// active except those in `deleted` and `unknown` and `organisation`.
 struct Standings {
+    organisation: AccountId,
     deleted: Vec<AccountId>,
     unknown: Vec<AccountId>,
 }
@@ -862,6 +863,8 @@ impl Standings {
             Standing::Deleted
         } else if self.unknown.contains(account) {
             Standing::Unknown
+        } else if *account == self.organisation {
+            Standing::Organisation
         } else {
             Standing::Active
         }
@@ -893,7 +896,7 @@ impl AccountStanding for Standings {
 }
 
 #[sqlx::test(migrations = false)]
-async fn the_sink_publishes_batches_of_active_accounts_only(pool: PgPool) {
+async fn the_sink_publishes_batches_of_active_accounts_and_organisations_only(pool: PgPool) {
     ws_app::registry()
         .unwrap_or_else(|err| panic!("{err}"))
         .migrate(&pool)
@@ -925,6 +928,7 @@ async fn the_sink_publishes_batches_of_active_accounts_only(pool: PgPool) {
     ];
     let sink = OutboxSink::new(
         Standings {
+            organisation: accounts[1],
             deleted: deleted.clone(),
             unknown: unknown.clone(),
         },
@@ -946,11 +950,11 @@ async fn the_sink_publishes_batches_of_active_accounts_only(pool: PgPool) {
         .into_iter()
         .map(|payload| serde_json::from_value(payload).unwrap_or_else(|err| panic!("{err}")))
         .collect();
-    let active: Vec<&AccountId> = accounts
+    let charged: Vec<&AccountId> = accounts
         .iter()
         .filter(|a| !deleted.contains(a) && !unknown.contains(a))
         .collect();
-    let expected = 2 * active.len() + 2;
+    let expected = 2 * charged.len() + 2;
     assert!(
         expected > 2 * MAX_USAGE_ENTRIES,
         "the report needs three events"
@@ -969,7 +973,7 @@ async fn the_sink_publishes_batches_of_active_accounts_only(pool: PgPool) {
     assert_eq!(platform.len(), 2);
     let mut want = Vec::new();
     for (i, account) in accounts.iter().enumerate() {
-        if active.contains(&account) {
+        if charged.contains(&account) {
             let amount = 1_000 + i as u128;
             want.push((*account, UsageKind::StoredByteSeconds, amount));
             want.push((*account, UsageKind::ServedBytes, amount));
@@ -977,9 +981,8 @@ async fn the_sink_publishes_batches_of_active_accounts_only(pool: PgPool) {
     }
     seen.sort();
     want.sort();
-    assert_eq!(seen, want, "every active entry once, no other");
-    // No event and no account index row names an account that is not
-    // active.
+    assert_eq!(seen, want, "every charged entry once, no other");
+    // No event and no account index row names a deleted or unknown account.
     for account in deleted.iter().chain(&unknown) {
         let named: i64 = sqlx::query_scalar(
             "SELECT (SELECT count(*) FROM ws_core.event_accounts WHERE account = $1) \

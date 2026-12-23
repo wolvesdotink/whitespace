@@ -322,8 +322,8 @@ export interface paths {
          * @description What the caller's account used of the hub, per finished UTC day,
          *     newest day first: bytes kept on the hub's storage in byte-seconds,
          *     bytes served of the objects it uploaded, and milliseconds of
-         *     transcoding. Only the account itself can read its usage; the route
-         *     takes no account id.
+         *     transcoding. Only the account itself can read its usage, and the owners
+         *     and admins of an organisation that has a voice key read the organisation's.
          *
          *     An object that several accounts keep counts in full for each of them
          *     as stored bytes, as the storage quota counts it. Bytes served count
@@ -9367,6 +9367,8 @@ export interface operations {
                 before?: string;
                 /** @description How many days a page holds, 1 to 366. 31 by default. */
                 limit?: number;
+                /** @description The usage of this organisation, 32 lowercase hex digits, instead of the caller's. */
+                organisation?: string;
             };
             header?: never;
             path?: never;
@@ -9388,6 +9390,12 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10543,7 +10551,10 @@ export interface operations {
     };
     post_grant: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Acts for this organisation, 32 lowercase hex digits, and not for the caller. */
+                organisation?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -10561,7 +10572,7 @@ export interface operations {
                     "application/json": components["schemas"]["GrantView"];
                 };
             };
-            /** @description `malformed`: the body does not parse, or names media type 0, role 0 or size 0, or the request has a query. `unknown_media_type`: a media type section 7.1 does not list. `over_limit`: a size above what the role allows. Or the signature header does not parse. */
+            /** @description `malformed`: the body does not parse, or names media type 0, role 0 or size 0, or the request has another query. `unknown_media_type`: a media type section 7.1 does not list. `over_limit`: a size above what the role allows. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -10575,6 +10586,12 @@ export interface operations {
             };
             /** @description `delisted`: the hub delisted this content id and issues no grant for it. */
             403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no owner, admin or editor of an organisation with this id that has a voice key. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10629,7 +10646,10 @@ export interface operations {
     };
     get_manifest: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Acts for this organisation, 32 lowercase hex digits, and not for the caller. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The manifest id, 66 lowercase hex digits. */
@@ -10645,7 +10665,7 @@ export interface operations {
                     "application/json": components["schemas"]["ManifestView"];
                 };
             };
-            /** @description `malformed`: the manifest id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
+            /** @description `malformed`: the manifest id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query or a body. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -10657,7 +10677,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `manifest_not_found`: the hub serves no manifest of the caller with this id. */
+            /** @description `organisation_not_found`: the caller is no owner, admin or editor of an organisation with this id that has a voice key. `manifest_not_found`: the hub serves no manifest of the caller with this id. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -10685,7 +10705,10 @@ export interface operations {
     };
     put_manifest: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Acts for this organisation, 32 lowercase hex digits, and not for the caller. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The manifest id, 66 lowercase hex digits: the content id of the envelope in the body. */
@@ -10731,6 +10754,12 @@ export interface operations {
             };
             /** @description `wrong_signer`: the hub has no record of the manifest's signing key, the key acts for another account than the manifest names, or its revocation is recorded at or before the receipt time. `bad_signature`: the signature does not verify. `wrong_account`: the manifest names another account than the request. `delisted`: the hub delisted a video or a file of sound in it. */
             403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no owner, admin or editor of an organisation with this id that has a voice key. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10785,7 +10814,10 @@ export interface operations {
     };
     delete_manifest: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Acts for this organisation, 32 lowercase hex digits, and not for the caller. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The manifest id, 66 lowercase hex digits. */
@@ -10799,7 +10831,7 @@ export interface operations {
             204: {
                 content?: never;
             };
-            /** @description `malformed`: the manifest id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
+            /** @description `malformed`: the manifest id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query or a body. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -10811,7 +10843,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `manifest_not_found`: no manifest of the caller has this id. */
+            /** @description `organisation_not_found`: the caller is no owner, admin or editor of an organisation with this id that has a voice key. `manifest_not_found`: no manifest of the caller has this id. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -10851,7 +10883,10 @@ export interface operations {
     };
     get_node: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Acts for this organisation, 32 lowercase hex digits, and not for the caller. */
+                organisation?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -10864,7 +10899,7 @@ export interface operations {
                     "application/json": components["schemas"]["OwnNodeView"];
                 };
             };
-            /** @description `malformed`: the request has a query or a body. Or the signature header does not parse. */
+            /** @description `malformed`: the request has another query or a body. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -10872,6 +10907,12 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10892,7 +10933,10 @@ export interface operations {
     };
     post_node: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Acts for this organisation, 32 lowercase hex digits, and not for the caller. */
+                organisation?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -10910,7 +10954,7 @@ export interface operations {
                     "application/json": components["schemas"]["NodeView"];
                 };
             };
-            /** @description `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the body or the code does not parse, as after an incomplete paste. Or the request has a query, or the signature header does not parse. */
+            /** @description `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the body or the code does not parse, as after an incomplete paste. Or the request has another query, or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -10922,8 +10966,14 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `wrong_account`: the code is for another account. `wrong_audience`: it is for another hub. `wrong_signer`, `bad_signature`: the node's signature does not verify. */
+            /** @description `wrong_account`: the code is for another account. `wrong_audience`: it is for another hub. `wrong_signer`, `bad_signature`: the node's signature does not verify. `device_too_new`: an owner of an organisation signed in on this device less than 14 days ago. */
             403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no owner of an organisation with this id that has a voice key. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10978,7 +11028,10 @@ export interface operations {
     };
     delete_node: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Acts for this organisation, 32 lowercase hex digits, and not for the caller. */
+                organisation?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -10989,7 +11042,7 @@ export interface operations {
             204: {
                 content?: never;
             };
-            /** @description `malformed`: the request has a query or a body. Or the signature header does not parse. */
+            /** @description `malformed`: the request has another query or a body. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -10997,6 +11050,24 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `device_too_new`: an owner of an organisation signed in on this device less than 14 days ago. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no owner of an organisation with this id that has a voice key. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
+            410: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -11017,7 +11088,10 @@ export interface operations {
     };
     get_scan: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Acts for this organisation, 32 lowercase hex digits, and not for the caller. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The media type code of the report. */
@@ -11035,7 +11109,7 @@ export interface operations {
                     "application/json": components["schemas"]["ScanView"];
                 };
             };
-            /** @description `malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse. */
+            /** @description `malformed`: the path does not parse, or the request has another query or a body. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -11047,7 +11121,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `scan_not_found`: the account holds no such object, or nobody reported it, or what stopped the scan was another account's. Report it. */
+            /** @description `organisation_not_found`: the caller is no owner, admin or editor of an organisation with this id that has a voice key. `scan_not_found`: the account holds no such object, or nobody reported it, or what stopped the scan was another account's. Report it. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -11081,7 +11155,10 @@ export interface operations {
     };
     put_scan: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Acts for this organisation, 32 lowercase hex digits, and not for the caller. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The media type code the manifest will give: 16 for a video, 20 for a file of sound. */
@@ -11099,7 +11176,7 @@ export interface operations {
                     "application/json": components["schemas"]["ScanView"];
                 };
             };
-            /** @description `malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse. */
+            /** @description `malformed`: the path does not parse, or the request has another query or a body. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -11107,6 +11184,12 @@ export interface operations {
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no owner, admin or editor of an organisation with this id that has a voice key. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

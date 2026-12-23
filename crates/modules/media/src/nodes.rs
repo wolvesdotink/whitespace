@@ -23,6 +23,7 @@ use ws_fetch::{
 use ws_protocol::http::LeaseResult;
 use ws_protocol::{AccountId, ContentId, KeyId, Manifest, ProviderId, SignedLease, UnixTime};
 
+use crate::acting::Acting;
 use crate::env::Env;
 use crate::error::{Code, Failure};
 use crate::hosted::{Fetched, HostedMedia};
@@ -513,23 +514,21 @@ fn refusal(error: &NodeCheckError) -> (Failure, bool) {
     (Failure::refuse(code, detail), counts)
 }
 
-/// Connects the node of a connect code to `account`: checks the code,
+/// Connects the node of a connect code to the account `acting` names: checks the code,
 /// checks the node while it holds no lock and no database connection, and
 /// records it after it checked again under the locks.
 pub(crate) async fn connect(
-    state: &AppState,
+    acting: &Acting<'_>,
     hosted: &HostedMedia,
-    account: AccountId,
     code: &str,
 ) -> Result<ConnectedNode, Failure> {
+    let state = acting.state;
     let nodes = state.extension::<Nodes>().ok_or(Failure::refuse(
         Code::Unavailable,
         "This hub cannot reach storage nodes now.",
     ))?;
-    let pool = state.pool();
     let directory = crate::routes::directory(state)?;
-    let accounts = crate::routes::standing(state)?;
-    let start = store::start_connect(pool, directory, accounts, &nodes.hub_root, account, code);
+    let start = store::start_connect(acting, directory, &nodes.hub_root, code);
     let attempt = match start.await? {
         Start::Connected(node) => return Ok(node),
         Start::Check(attempt) => attempt,
@@ -537,11 +536,11 @@ pub(crate) async fn connect(
     let trial = Trial {
         grant_key: hosted.grant_key.signing_key(),
         provider: attempt.provider,
-        account,
+        account: acting.account,
         now: attempt.started_at,
     };
     let (failure, counts) = match nodes.access.check(&attempt.address, trial).await {
-        Ok(()) => match store::finish_connect(pool, directory, accounts, &attempt).await {
+        Ok(()) => match store::finish_connect(acting, directory, &attempt).await {
             Ok(node) => return Ok(node),
             Err(failure) => (failure, false),
         },
@@ -550,7 +549,7 @@ pub(crate) async fn connect(
             refusal(&error)
         }
     };
-    store::end_connect(pool, &attempt, counts).await?;
+    store::end_connect(state.pool(), &attempt, counts).await?;
     Err(failure)
 }
 

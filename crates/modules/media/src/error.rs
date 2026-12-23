@@ -441,6 +441,8 @@ pub(crate) enum Failure {
         objects: Vec<ContentId>,
         retry_after: u64,
     },
+    /// A refusal that another module worded.
+    Problem(Problem),
     /// The database failed.
     Database(sqlx::Error),
     /// The hosted provider failed, or refused what the hub sent it.
@@ -499,6 +501,12 @@ impl Failure {
     }
 }
 
+impl From<Problem> for Failure {
+    fn from(problem: Problem) -> Self {
+        Self::Problem(problem)
+    }
+}
+
 impl From<sqlx::Error> for Failure {
     fn from(error: sqlx::Error) -> Self {
         Self::Database(error)
@@ -550,6 +558,7 @@ impl IntoResponse for Failure {
                     _ => response,
                 }
             }
+            Self::Problem(problem) => problem.into_response(),
             Self::Database(err) => {
                 error!(error = %err, "media: database error");
                 with_retry_after(

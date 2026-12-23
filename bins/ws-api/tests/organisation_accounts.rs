@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -14,16 +14,26 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::comments::publish;
 use common::devices::{Device, Setup, hex, manual_registry};
 use common::reports::{Site, id, removal, removed, reversed};
+use common::storage::{PROVIDER, TempDir, grant_body, manifest, upload};
 use common::{Reply, hub, lock_waiters, run_outbox};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_api::config::{Limits, RateLimits};
-use ws_core::{OrganisationAccounts, ProjectsOpen, VoicesOpen, begin_write, parse_hex};
+use ws_api::hosted::Hosted;
+use ws_api::metering::OutboxSink;
+use ws_core::{OrganisationAccounts, ProjectsOpen, UsageKind, VoicesOpen, begin_write, parse_hex};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
+use ws_fetch::{CheckedAddress, NodeObject, Trial};
 use ws_identity::{IdentityDirectory, ManualClock};
+use ws_media::{NodeAccess, NodeFuture, Nodes};
+use ws_protocol::http::LeaseResult;
 use ws_protocol::identity::DeviceRevocation;
 use ws_protocol::limits::NEW_DEVICE_SECS;
-use ws_protocol::{AccountId, KeyId};
+use ws_protocol::{
+    AccountId, ConnectionStatement, ContentId, KeyId, MediaType, ProviderId, UnixTime,
+    encode_connect_code,
+};
+use ws_storage::{UsageReport, UsageSink};
 
 fn b64(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
@@ -150,7 +160,7 @@ async fn no_organisation_of_a_hub_gets_a_voice_or_a_follower_yet(pool: PgPool) {
         let problem = reply.assert_problem(StatusCode::FORBIDDEN);
         assert_eq!(problem["code"], "voices_closed");
     }
-    for list in [NOTIFICATIONS, STATEMENTS] {
+    for list in [NOTIFICATIONS, STATEMENTS, "/costs/usage", "/media/nodes"] {
         let list = format!("{list}?organisation={}", id(&org));
         not_acting(&setup.call(&owner, "GET", &list).await);
     }
@@ -676,4 +686,270 @@ async fn a_removed_project_page_is_for_its_members_until_a_reversal(pool: PgPool
         .await;
     // Whoever followed it still does.
     assert_eq!(reads(stranger).await, [StatusCode::OK; 3]);
+}
+
+/// As [`moderated`], with hosted storage and the way to people's nodes.
+async fn storing(pool: &PgPool, node: Arc<AnyNode>) -> (Site, Hosted, TempDir) {
+    let (mut site, hosted, dir) = Site::start_hosted(pool).await;
+    let nodes = Nodes::with_access(site.setup.hub_root.verifying_key(), node);
+    let state = site.setup.state.clone().with_extension(VoicesOpen);
+    site.setup.state = state.with_extension(nodes.with_uploads());
+    let limits = Limits {
+        rate: RateLimits::off(),
+        ..Limits::default()
+    };
+    let registry = ws_app::registry().unwrap();
+    let app = ws_api::app(&registry, site.setup.state.clone(), limits).unwrap();
+    site.setup.app = ws_api::mount_storage(app, hosted.router.clone());
+    (site, hosted, dir)
+}
+
+/// Every node is what its connect code says. The next check runs the statement
+/// first, as if it happened while the hub asks the node.
+#[derive(Default)]
+struct AnyNode(Mutex<Option<(PgPool, &'static str)>>);
+
+impl NodeAccess for AnyNode {
+    fn check<'a>(&'a self, _: &'a CheckedAddress, _: Trial<'a>) -> NodeFuture<'a> {
+        let meanwhile = self.0.lock().unwrap().take();
+        Box::pin(async {
+            if let Some((pool, statement)) = meanwhile {
+                sqlx::query(statement).execute(&pool).await.unwrap();
+            }
+            Ok(())
+        })
+    }
+
+    fn confirm<'a>(&'a self, _: &'a CheckedAddress, _: ProviderId) -> NodeFuture<'a> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn fetch<'a>(
+        &'a self,
+        _: &'a CheckedAddress,
+        _: ContentId,
+        _: u64,
+    ) -> NodeFuture<'a, NodeObject> {
+        panic!("nothing is at a node here")
+    }
+
+    fn lease<'a>(&'a self, _: &'a CheckedAddress, _: Vec<u8>) -> NodeFuture<'a, LeaseResult> {
+        panic!("nothing is at a node here")
+    }
+}
+
+/// `by` asks for a grant for `photo`, for `org` or for themself.
+async fn granted(setup: &Setup, by: &Device, org: Option<&Device>, photo: &[u8]) -> Reply {
+    let query = org.map_or(String::new(), |org| format!("?organisation={}", id(org)));
+    let body = grant_body((photo, MediaType::Png));
+    let path = format!("/media/grants{query}");
+    setup.send(setup.signed(by, "POST", &path, &body)).await
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_organisation_keeps_what_its_editors_upload(pool: PgPool) {
+    let (site, hosted, _dir) = storing(&pool, Arc::default()).await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let (editor, leaver) = (setup.device().await, setup.device().await);
+    let org = with_account(&site).await;
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    let leaving = join(setup, owner, &leaver, &path(&org), "editor").await;
+    let member = setup.device().await;
+    join(setup, owner, &member, &path(&org), "member").await;
+    let photo = common::images::png(300, 0x5a);
+    let size = u64::try_from(photo.len()).unwrap();
+    let held = async |account: &Device| {
+        let usage = hosted.media.storage().account_usage(account.account).await;
+        let usage = usage.unwrap();
+        (usage.stored_bytes, usage.pending_bytes)
+    };
+
+    // The storage provider learns the organisation and not who uploads.
+    let grant = granted(setup, &editor, Some(&org), &photo).await;
+    assert_eq!(grant.status, StatusCode::OK, "{:?}", grant.body);
+    let grant = grant.json()["grant"].as_str().unwrap().to_owned();
+    let envelope = URL_SAFE_NO_PAD.decode(&grant).unwrap();
+    let names = |id: &[u8]| envelope.windows(id.len()).any(|bytes| bytes == id);
+    assert!(names(org.account.as_bytes()));
+    assert!(!names(key_id(&editor).as_bytes()));
+    upload(setup, &grant, &photo).await;
+
+    let (manifest_id, body) = manifest(&org, &[(&photo, MediaType::Png)], setup.now(), None);
+    let own = format!("/media/manifests/{}", manifest_id.to_text());
+    let of_org = |path: &str| format!("{path}?organisation={}", id(&org));
+    let register = async |by, path: &str| setup.send(setup.signed(by, "PUT", path, &body)).await;
+    let refused = register(&editor, &own).await;
+    let refused = refused.assert_problem(StatusCode::FORBIDDEN);
+    assert_eq!(refused["code"], "wrong_account");
+    let registered = register(&editor, &of_org(&own)).await;
+    assert_eq!(
+        registered.status,
+        StatusCode::CREATED,
+        "{:?}",
+        registered.body
+    );
+    let scan = format!("/media/scans/16/{}", ContentId::of(&photo).to_text());
+    let read = async |by, path: &str| setup.call(by, "GET", path).await.status;
+    assert_eq!(read(&editor, &own).await, StatusCode::NOT_FOUND);
+    assert_eq!(read(&editor, &of_org(&own)).await, StatusCode::OK);
+    assert_eq!(
+        setup.call(&editor, "PUT", &of_org(&scan)).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(read(&editor, &of_org(&scan)).await, StatusCode::OK);
+    assert_eq!(held(&org).await, (size, 0));
+    assert_eq!(held(&editor).await, (0, 0));
+    let other = setup
+        .call(&editor, "GET", &format!("{own}?account=1"))
+        .await;
+    other.assert_problem(StatusCode::BAD_REQUEST);
+
+    not_acting(&setup.call(&editor, "GET", &of_org("/media/nodes")).await);
+    let (second, body) = manifest(
+        &org,
+        &[(&photo, MediaType::Png)],
+        UnixTime::from_secs(1),
+        None,
+    );
+    let second = of_org(&format!("/media/manifests/{}", second.to_text()));
+    let registered = setup
+        .send(setup.signed(&editor, "PUT", &second, &body))
+        .await;
+    assert_eq!(registered.status, StatusCode::CREATED);
+    let deleted = setup.call(&editor, "DELETE", &second).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{:?}", deleted.body);
+
+    // Who left uploads with a grant they hold, and can register nothing.
+    let late = common::images::png(300, 0x3c);
+    let grant = granted(setup, &leaver, Some(&org), &late).await;
+    let grant = grant.json()["grant"].as_str().unwrap().to_owned();
+    let left = setup.call(owner, "DELETE", &leaving).await;
+    assert_eq!(left.status, StatusCode::NO_CONTENT, "{:?}", left.body);
+    upload(setup, &grant, &late).await;
+    for by in [&leaver, &member, stranger] {
+        not_acting(&granted(setup, by, Some(&org), &photo).await);
+        not_acting(&register(by, &of_org(&own)).await);
+        for (method, path) in [("GET", &own), ("DELETE", &own), ("PUT", &scan)] {
+            not_acting(&setup.call(by, method, &of_org(path)).await);
+        }
+    }
+
+    let suspended = "INSERT INTO identity.suspensions VALUES ($1, $1, 9000000000)";
+    let suspended = sqlx::query(suspended).bind(&editor.account.as_bytes()[..]);
+    suspended.execute(&pool).await.unwrap();
+    let refused = setup.call(&editor, "DELETE", &of_org(&own)).await;
+    let refused = refused.assert_problem(StatusCode::FORBIDDEN);
+    assert_eq!(refused["code"], "account_suspended");
+
+    // It outlives who uploaded it, and goes with the organisation.
+    site.delete_account(&editor).await;
+    site.run_outbox().await;
+    assert_eq!(read(owner, &of_org(&own)).await, StatusCode::OK);
+    let closed = setup.call(owner, "DELETE", &path(&org)).await;
+    assert_eq!(closed.status, StatusCode::NO_CONTENT, "{:?}", closed.body);
+    site.run_outbox().await;
+    assert_eq!(held(&org).await, (0, 0));
+    let left =
+        "SELECT (SELECT count(*) FROM media.manifests) + (SELECT count(*) FROM media.grants)";
+    let left: i64 = sqlx::query_scalar(left).fetch_one(&pool).await.unwrap();
+    assert_eq!(left, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_node_is_an_organisations_once_an_owner_connects_it_as_such(pool: PgPool) {
+    let node_access = Arc::new(AnyNode::default());
+    let (site, _hosted, _dir) = storing(&pool, node_access.clone()).await;
+    let (setup, owner) = (&site.setup, &site.owner);
+    let admin = setup.device().await;
+    let org = with_account(&site).await;
+    join(setup, owner, &admin, &path(&org), "admin").await;
+    let node = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
+    let connect = async |by: &Device, of: &Device, path: &str| {
+        let root = KeyId::of(setup.hub_root.verifying_key());
+        let address = b"https://node.example.org";
+        // The hub takes only a newer code of the same node.
+        let age = if path == "/media/nodes" { 60 } else { 0 };
+        let at = UnixTime::from_secs(setup.now().as_secs() - age);
+        let statement = ConnectionStatement::new(root, of.account, address, at);
+        let signed = statement.unwrap().sign(&node).unwrap();
+        let code = encode_connect_code(&signed, node.verifying_key()).unwrap();
+        tell(setup, by, "POST", path, &json!({"code": code})).await
+    };
+    let of_org = format!("/media/nodes?organisation={}", id(&org));
+    let photo = common::images::png(300, 0x5a);
+    let target = async |by: &Device, org: Option<&Device>| {
+        let grant = granted(setup, by, org, &photo).await.json();
+        grant["provider_id"].as_str().unwrap().to_owned()
+    };
+    let (hub, node_id) = (
+        hex(&PROVIDER),
+        hex(ProviderId::of(node.verifying_key()).as_bytes()),
+    );
+
+    // An owner's own node takes nothing of the organisation's.
+    let own = connect(owner, owner, "/media/nodes").await;
+    assert_eq!(own.status, StatusCode::OK, "{:?}", own.body);
+    assert_eq!(target(owner, None).await, node_id);
+    assert_eq!(target(owner, Some(&org)).await, hub);
+    let wrong = connect(owner, owner, &of_org).await;
+    assert_eq!(wrong.status, StatusCode::FORBIDDEN, "{:?}", wrong.body);
+
+    let new = setup.second_device(owner).await;
+    not_acting(&connect(&admin, &org, &of_org).await);
+    let refused = connect(&new, &org, &of_org).await;
+    let refused = refused.assert_problem(StatusCode::FORBIDDEN);
+    assert_eq!(refused["code"], "device_too_new");
+    let demote = "UPDATE organisations.members SET role = 2 WHERE role = 3";
+    *node_access.0.lock().unwrap() = Some((pool.clone(), demote));
+    not_acting(&connect(owner, &org, &of_org).await);
+    sqlx::query("UPDATE organisations.members SET role = 3 WHERE account = $1")
+        .bind(&owner.account.as_bytes()[..])
+        .execute(&pool)
+        .await
+        .unwrap();
+    let connected = connect(owner, &org, &of_org).await;
+    assert_eq!(connected.status, StatusCode::OK, "{:?}", connected.body);
+    assert_eq!(target(&admin, Some(&org)).await, node_id);
+    assert_eq!(target(&admin, None).await, hub);
+
+    let read = setup.call(&admin, "GET", &of_org).await.json();
+    assert_eq!(read["node"]["provider_id"], json!(node_id));
+    not_acting(&setup.call(&admin, "DELETE", &of_org).await);
+    let ended = setup.call(owner, "DELETE", &of_org).await;
+    assert_eq!(ended.status, StatusCode::NO_CONTENT, "{:?}", ended.body);
+    assert_eq!(target(&admin, Some(&org)).await, hub);
+    assert_eq!(target(owner, None).await, node_id);
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_usage_of_an_organisation_is_for_its_owners_and_admins(pool: PgPool) {
+    let site = moderated(pool.clone()).await;
+    let (setup, owner) = (&site.setup, &site.owner);
+    let (admin, editor) = (setup.device().await, setup.device().await);
+    let org = with_account(&site).await;
+    join(setup, owner, &admin, &path(&org), "admin").await;
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    let (day, kind) = (
+        ws_core::parse_day("2026-01-05").unwrap(),
+        UsageKind::ServedBytes,
+    );
+    let used = UsageReport {
+        accounts: vec![(org.account, day, kind, 700)],
+        platform: vec![(day, kind, 700)],
+    };
+    let sink = OutboxSink::new(IdentityDirectory::new(), Duration::from_secs(3));
+    let mut tx = begin_write(&pool).await.unwrap();
+    sink.record(&mut tx, &used).await.unwrap();
+    tx.commit().await.unwrap();
+    site.run_outbox().await;
+
+    let of_org = format!("/costs/usage?limit=5&organisation={}", id(&org));
+    for by in [owner, &admin] {
+        assert_eq!(
+            site.own(by, &of_org).await["days"][0]["served_bytes"],
+            "700"
+        );
+        assert_eq!(site.own(by, "/costs/usage").await["days"], json!([]));
+    }
+    not_acting(&setup.call(&editor, "GET", &of_org).await);
 }

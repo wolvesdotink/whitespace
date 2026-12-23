@@ -677,7 +677,7 @@ Structure type 2, signed by the hub grant key. The payload is 156 bytes plus the
 | version     | `u8`        | 1                                              |
 | grant id    | `bytes[16]` | unique, from a secure random source            |
 | account     | `bytes[16]` | the account the upload is for                  |
-| device key  | `bytes[32]` | key id of the device key that asked for the grant |
+| device key  | `bytes[32]` | key id of the device key that asked for the grant, or of the hub grant key when the account is an organisation's or the hub uploads itself |
 | provider    | `bytes[32]` | provider id of the only provider that may accept it |
 | content id  | `bytes[33]` | section 5.1                                    |
 | size        | `u64`       | 1 to 4 GiB                                     |

@@ -35,7 +35,8 @@ pub struct UploadGrantFields {
     pub id: GrantId,
     /// The account the upload is for.
     pub account: AccountId,
-    /// The device key that asked for the grant.
+    /// The device key that asked for the grant, or the hub grant key when the
+    /// account is an organisation's or the hub uploads itself.
     pub device_key: KeyId,
     /// The only provider that may accept the upload.
     pub provider: ProviderId,
