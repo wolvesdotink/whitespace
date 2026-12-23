@@ -16,8 +16,9 @@ use crate::store::{self, Named, PageOf};
 /// complaints, by complaint id, each with what the account wrote, then
 /// its appeals, by case id, each with its decision, then the words of its
 /// profile in each case decided with a removal, by case id, then until when the
-/// hub keeps a copy of what it removed as terrorist content, by case id. The
-/// format is in the crate README.
+/// hub keeps a copy of what it removed as terrorist content, by case id, then
+/// the removals whose decisions name it as an owner, by case id. The format is
+/// in the crate README.
 pub(crate) struct ReportsExport;
 
 fn export_error(failure: Failure) -> ExportError {
@@ -180,6 +181,27 @@ async fn write(
         for (case_id, kind, until) in &page {
             let data = json!({"case_id": crate::hex(case_id), "kind": kind, "kept_until": until});
             sink.record("kept_removal", &data).await?;
+        }
+        match page.last() {
+            Some(row) if i64::try_from(page.len()) == Ok(store::BATCH) => {
+                after.clone_from(&row.0);
+            }
+            _ => break,
+        }
+    }
+    let mut after = Vec::new();
+    loop {
+        let page = store::export_owned_removals(conn, account, &after)
+            .await
+            .map_err(export_error)?;
+        for (case_id, kind, organisation, decided_at) in &page {
+            let data = json!({
+                "case_id": crate::hex(case_id),
+                "kind": kind,
+                "organisation_id": organisation.as_deref().map(crate::hex),
+                "decided_at": decided_at,
+            });
+            sink.record("owned_removal", &data).await?;
         }
         match page.last() {
             Some(row) if i64::try_from(page.len()) == Ok(store::BATCH) => {

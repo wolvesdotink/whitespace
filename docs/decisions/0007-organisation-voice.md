@@ -269,7 +269,7 @@ What later steps rely on:
 
 - A route that writes calls `acting_account` first on its transaction, one that also touches other accounts `acting_account_on`, and one that reads `reading_account`. All answer 404 `organisation_not_found` to everybody without the role.
 - A post whose account is the organisation's needs nothing more: its cases, statements, complaints and rows are the organisation's, and so is `post_commented`. `followed` is never stored for one.
-- Step 18 shows the organisation's list and its statements in the app, which reads neither yet. Step 20 exports the list. The statements come with those of a person, whose export lacks them too. A person's export says that a removal names them as an owner before step 18 opens the voice.
+- Step 18 shows the organisation's list and its statements in the app, which reads neither yet. Step 20 exports the list. The statements come with those of a person, whose export lacks them too. A person's export says which removals name them as an owner.
 
 ### Export and deletion
 
@@ -383,7 +383,7 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 15 | App: key setup, sharing, the prompts for a new member and for a rotation, and a way for a recipient to say that a share did not open | 4 | 600 |
 | 16 | App: project pages, attach, detach, follow, words for `page_not_found`, the notification and the statement of a removed page, and whether a push tells of an announcement. **Built**: the public pages with their posts, following them, announcing a project and calling it off, and that a moderator removed the page. **Opens projects to users**, once it is decided whether invitations to a project or an organisation, which show its name, stop while its page is removed (question 11), and the app refuses a post in a feed or on a page if it is of neither an account it asked for nor a page the hub names for it, as section 11 of `docs/protocol/posts.md` asks, and a way to one post of a private project, which `GET /posts/{post_id}` does not serve | 14b | 600 |
 | 17 | Organisations: a member hides their membership. If question 2 is answered with yes, the check looks for the key's code | 3 | 300 |
-| 18 | App: posting as the organisation. **Opens the voice to users**, once the account export of a person names the removals whose decisions keep them as an owner, with a line in `docs/data-export-and-deletion.md` | 9, 12, 13b, 15, 16, 17 | 600 |
+| 18 | App: posting as the organisation. **Opens the voice to users** | 9, 12, 13b, 15, 16, 17 | 600 |
 | 18b | Projects: an organisation names other members of its own to act for it in one project, as the plan says. Until then its owners and admins do | 13b, 18 | 300 |
 | 19 | Root key change and replacement, with the reader's prompt | 18 | 600 |
 | 20 | An organisation's export. **Built in the hub**, the app's button is missing | 18 | 400 |
