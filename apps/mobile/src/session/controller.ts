@@ -73,6 +73,7 @@ import type { CryptoCore, SessionEnvironment, Unavailable } from "./environment-
 import {
   isCommentTextCode,
   isPostTextCode,
+  mayBeDeleted,
   type Problem,
   problemOf,
   problemOfDeletion,
@@ -695,8 +696,9 @@ export interface AccountApi {
   /** The highest notification id this device showed the account (`notifications/seen.ts`). */
   seenStorage(): SeenStorage;
   /**
-   * The account's device keys as the hub lists them, which nothing signs:
-   * this device's, then those that act, then those that ended, newest first.
+   * All device keys of the account from every page of the hub's list, which
+   * nothing signs: this device's, then those that act, then those that
+   * ended, newest first.
    */
   readDevices(): Promise<Outcome<readonly Device[]>>;
   /** The keys whose sign-in the person dismissed on this device (`devices/devices.ts`). */
@@ -1504,27 +1506,30 @@ export class SessionController {
 
   /**
    * Deletes the account at the hub, as identity protocol section 9.5 says:
-   * the root key signs a deletion that names the hub, and the hub records
-   * it at once and for good. It comes from `phrase`, or from this device
-   * while that still has it, and then `phrase` is `null`.
+   * the root key signs a deletion that names the hub, this device signs the
+   * request, and the hub records it at once and for good. The root key comes
+   * from `phrase`, or from this device while that still has it, and then
+   * `phrase` is `null`.
    *
-   * Once the hub took it (202, or 200 for an account it deleted before) or
-   * answers 404 `unknown_account`, the record goes as after a sign-out. A
-   * device that still holds the root key keeps it, signed out, with the
-   * hub's answer beside it as the reason, until the person removes it: the
-   * signed-out screen then names the deletion and not a sign-out. The other
-   * tabs hear it on the channel and read the record.
+   * Once the hub took it, or its deletion status says that it deleted the
+   * account, the record goes as after a sign-out. A device that still holds
+   * the root key keeps it, signed out, with the hub's answer beside it as the
+   * reason, until the person removes it: the signed-out screen then names the
+   * deletion and not a sign-out. The other tabs hear it on the channel and
+   * read the record.
    *
    * Any other answer leaves the device signed in, with the problem, and the
    * same account API, so the screens keep what they show. Nothing is sent
    * again by itself. A deletion is valid for 300 seconds after it is
    * signed, so a retry signs a new one; if the first one arrived, the hub
-   * answers the new one with the deletion it recorded.
+   * refuses the new one, whose device key it no longer knows, and the status
+   * says so.
    */
   deleteAccount(phrase: string | null = null): Promise<void> {
     return this.#action("signed_in", async (env, crypto) => {
       const state = this.#state;
-      if (state.status !== "signed_in") return;
+      const session = this.#session;
+      if (state.status !== "signed_in" || session === undefined) return;
       this.#set({ ...state, busy: "delete", problem: null });
       const stay = (problem: Problem) => {
         const now = this.#state;
@@ -1551,7 +1556,6 @@ export class SessionController {
         await this.#settle({ resumePending: false });
         return;
       }
-      let gone: GoneReason;
       let rootKey: RootKey | null = null;
       try {
         if (phrase === null) {
@@ -1573,23 +1577,16 @@ export class SessionController {
           env.hub.hubRootKey,
           env.core.unixSecondsFromMillis(this.#now()),
         );
-        // The route is not signed: the body holds the root key's signature.
-        const hub = createApiClient({ baseUrl: env.hub.baseUrl, fetch: env.fetch });
-        const answer = await hub.post("/identity/accounts/{account}/deletion", {
-          path: { account: state.account },
-          body: statement.body,
-        });
-        if (answer.ok) {
-          gone = "deletion_accepted";
-        } else if (
-          answer.error.kind === "problem" &&
-          answer.error.status === 404 &&
-          answer.error.is("unknown_account")
-        ) {
-          gone = "deletion_unknown";
-        } else {
-          stay(problemOfDeletion(answer.error));
-          return;
+        const hub = this.#signing(env, session);
+        const route = "/identity/accounts/{account}/deletion";
+        const path = { account: state.account };
+        const answer = await hub.post(route, { path, body: statement.body });
+        if (!answer.ok) {
+          const read = mayBeDeleted(answer.error) && (await hub.get(route, { path }));
+          if (read === false || !read.ok) {
+            stay(problemOfDeletion(answer.error));
+            return;
+          }
         }
       } catch (error: unknown) {
         stay(problemOfThrown(error));
@@ -1609,10 +1606,10 @@ export class SessionController {
         return;
       }
       if (marked === null || marked === "removed") {
-        await this.#settle({ ended: gone, resumePending: false });
+        await this.#settle({ ended: "deletion_accepted", resumePending: false });
         return;
       }
-      env.progress.setGone(state.account, gone);
+      env.progress.setGone(state.account, "deletion_accepted");
       await this.#settle({ resumePending: false });
     });
   }
@@ -1931,13 +1928,7 @@ export class SessionController {
       return;
     }
     this.#session = session;
-    const client: ApiClient = createApiClient({
-      baseUrl: env.hub.baseUrl,
-      fetch: env.fetch,
-      readingPasses: new ReadingPasses(() => client.get("/identity/reading-pass")),
-      signer: session.signer(() => env.core.unixSecondsFromMillis(this.#now())),
-      allowCleartextSigning: env.hub.allowCleartextSigning,
-    });
+    const client = this.#signing(env, session);
     const phraseDue = record.rootKey === "held";
     const step = this.#stepOf(record.account);
     const kept = this.#kept?.record === record.id ? this.#kept.value : null;
@@ -1953,6 +1944,18 @@ export class SessionController {
       problem,
     });
     if (this.#kept?.record !== record.id) void this.#askToKeep(env, record.id);
+  }
+
+  /** A client whose requests `session`'s device key signs. */
+  #signing(env: Available, session: Session): ApiClient {
+    const client: ApiClient = createApiClient({
+      baseUrl: env.hub.baseUrl,
+      fetch: env.fetch,
+      readingPasses: new ReadingPasses(() => client.get("/identity/reading-pass")),
+      signer: session.signer(() => env.core.unixSecondsFromMillis(this.#now())),
+      allowCleartextSigning: env.hub.allowCleartextSigning,
+    });
+    return client;
   }
 
   /**
@@ -2765,15 +2768,27 @@ export class SessionController {
           return { ok: false, problem: { kind: "unexpected" } };
         }
         const own = env.core.toHex(session.deviceKeyId);
-        const answer = await hub.get("/identity/accounts/{account}/keys", { path: { account } });
-        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        const devices = answer.data.devices.map(({ key_id, recorded_at, revocation: end }) => ({
-          id: key_id,
-          own: key_id === own,
-          signedInAt: recorded_at,
-          ended: end ? { at: end.recorded_at, signedOut: end.kind === "sign_out" } : null,
-        }));
-        const group = (device: Device) => (device.own ? 0 : device.ended === null ? 1 : 2);
+        const devices: Device[] = [];
+        let cursor: string | null = null;
+        do {
+          const query: { cursor?: string } = cursor === null ? {} : { cursor };
+          const answer = await hub.get("/identity/accounts/{account}/keys", {
+            path: { account },
+            query,
+          });
+          if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+          for (const { key_id, recorded_at, new_until, revoked_at } of answer.data.devices) {
+            devices.push({
+              id: key_id,
+              own: key_id === own,
+              signedInAt: recorded_at,
+              newUntil: new_until ?? null,
+              endedAt: revoked_at ?? null,
+            });
+          }
+          cursor = answer.data.next_cursor ?? null;
+        } while (cursor !== null);
+        const group = (device: Device) => (device.own ? 0 : device.endedAt === null ? 1 : 2);
         devices.sort((a, b) => group(a) - group(b) || b.signedInAt - a.signedInAt);
         return { ok: true, value: devices };
       },

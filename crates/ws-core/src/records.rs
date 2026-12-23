@@ -104,7 +104,9 @@ pub struct DeviceKeyRecord {
     /// The verifying key in the encoding of `ws-crypto`.
     pub key: Vec<u8>,
     /// When the hub recorded the key's revocation or sign-out, by the hub
-    /// clock, or `None` if it recorded none.
+    /// clock, or `None` if it recorded none. From
+    /// [`KeyDirectory::lock_device_key`] also when a revocation that waited
+    /// was due (section 9.7).
     pub revoked_at: Option<UnixTime>,
 }
 

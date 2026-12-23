@@ -13,9 +13,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{CommentReviewer, ReviewFuture, ReviewInput, ReviewReason, Verdict};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_protocol::identity::{
-    AccountDeletion, HttpRequest, RequestDomain, RequestNonce, RequestSignature,
-};
+use ws_protocol::identity::{HttpRequest, RequestDomain, RequestNonce, RequestSignature};
 use ws_protocol::{AccountId, ContentId};
 use ws_staff::FirstOwner;
 
@@ -202,12 +200,7 @@ impl Fixture {
 }
 
 async fn delete_account(s: &Setup, d: &Device) {
-    let deletion = AccountDeletion::new(d.account, s.audience, s.now())
-        .sign(&d.root)
-        .unwrap_or_else(|e| panic!("{e}"));
-    let body = json!({"deletion": URL_SAFE_NO_PAD.encode(deletion.as_bytes())}).to_string();
-    let path = format!("/identity/accounts/{}/deletion", hex(d.account.as_bytes()));
-    let reply = s.send(request("POST", &path, body, None)).await;
+    let reply = s.send(s.deletion(d)).await;
     assert!(reply.status.is_success());
 }
 

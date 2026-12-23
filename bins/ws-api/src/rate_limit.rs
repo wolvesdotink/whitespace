@@ -44,7 +44,7 @@ use axum::response::{IntoResponse, Response};
 use tracing::debug;
 use utoipa::openapi::OpenApi as OpenApiDocument;
 use ws_core::{AccountLimit, LimitClass, OpenToSuspended, RateLimited};
-use ws_protocol::AccountId;
+use ws_protocol::{AccountId, KeyId};
 
 use crate::config::{Quota, RateLimits};
 
@@ -362,9 +362,13 @@ pub const V6_48_FACTOR: u32 = 16;
 /// sending messages: 60 a minute of 300 (messaging section 13.1).
 pub const GROUP_PARTS: u32 = 5;
 
-/// The group a message goes to, as a hash of its id with a key chosen at
-/// random when the process starts.
-pub type GroupHash = u64;
+/// The group a message goes to, or the device key that counts for itself, as
+/// a hash of its id with a key chosen at random when the process starts.
+pub type PartHash = u64;
+
+/// Whose budget a signed request spends: a class, the account, and a part of
+/// it with a budget of its own, if one counts.
+type BudgetKey = (LimitClass, AccountId, Option<PartHash>);
 
 /// Who a client is, for its budget.
 ///
@@ -533,7 +537,7 @@ pub struct RateLimiter {
     limits: RateLimits,
     routes: HashMap<(Method, String), LimitClass>,
     clients: Shards<(LimitClass, ClientKey)>,
-    accounts: Shards<(LimitClass, AccountId, Option<GroupHash>)>,
+    accounts: Shards<BudgetKey>,
     clock: Arc<dyn Clock>,
 }
 
@@ -623,7 +627,7 @@ impl RateLimiter {
 
     /// The group that the path of `request` names, percent-decoded as its
     /// handler reads it, or another spelling would have a budget of its own.
-    async fn group_of(&self, request: &mut Request) -> Option<GroupHash> {
+    async fn group_of(&self, request: &mut Request) -> Option<PartHash> {
         let params = request.extract_parts::<RawPathParams>().await.ok()?;
         let group = params.iter().find(|(name, _)| *name == "group");
         group.map(|(_, id)| self.accounts.hasher.hash_one(id))
@@ -650,8 +654,23 @@ impl RateLimiter {
             .map_err(|wait| refuse(class, "client", wait))
     }
 
-    /// Spends one request of `account`'s budget in `class`, and of the part
-    /// of it for `group` if the request sends to one, or of none.
+    /// The key and the quota of the budget that a request signed by `device`
+    /// of `account` spends in `class`.
+    fn signer_budget(
+        &self,
+        class: LimitClass,
+        account: AccountId,
+        device: KeyId,
+    ) -> Option<(BudgetKey, Quota)> {
+        let quota = self.limits.class(class).account?;
+        let counted = class.counts_device_keys();
+        let device = counted.then(|| self.accounts.hasher.hash_one(device));
+        Some(((class, account, device), quota))
+    }
+
+    /// Spends one request of the budget of `account`, or of its key `device`,
+    /// in `class`, and of the part of it for `group` if the request sends to
+    /// one, or of none.
     ///
     /// # Errors
     ///
@@ -660,12 +679,13 @@ impl RateLimiter {
         &self,
         class: LimitClass,
         account: AccountId,
-        group: Option<GroupHash>,
+        device: KeyId,
+        group: Option<PartHash>,
     ) -> Result<(), RateLimited> {
-        let Some(quota) = self.limits.class(class).account else {
+        let Some((key, quota)) = self.signer_budget(class, account, device) else {
             return Ok(());
         };
-        let mut keys = vec![((class, account, None), quota)];
+        let mut keys = vec![(key, quota)];
         keys.extend(group.map(|group| ((class, account, Some(group)), quota.part(GROUP_PARTS))));
         let now = self.now();
         self.accounts
@@ -674,21 +694,25 @@ impl RateLimiter {
             .map_err(|wait| refuse(class, "account", wait))
     }
 
-    /// Whether `account` has a request of its budget in `class` left, the
-    /// same answer [`RateLimiter::admit_account`] would give without a group,
-    /// without spending it.
+    /// The answer [`RateLimiter::admit_account`] would give without a group,
+    /// without spending anything.
     ///
     /// # Errors
     ///
     /// [`RateLimited`] when none is left.
-    pub fn check_account(&self, class: LimitClass, account: AccountId) -> Result<(), RateLimited> {
-        let Some(quota) = self.limits.class(class).account else {
+    pub fn check_account(
+        &self,
+        class: LimitClass,
+        account: AccountId,
+        device: KeyId,
+    ) -> Result<(), RateLimited> {
+        let Some((key, quota)) = self.signer_budget(class, account, device) else {
             return Ok(());
         };
         let now = self.now();
         self.accounts
             .lock(&(class, account))
-            .check((class, account, None), now, &quota)
+            .check(key, now, &quota)
             .map_err(|wait| refuse(class, "account", wait))
     }
 
@@ -743,8 +767,8 @@ pub async fn limit(
         let admit = Arc::clone(&limiter);
         let check = Arc::clone(&limiter);
         request.extensions_mut().insert(AccountLimit::new(
-            move |account| admit.admit_account(class, account, group),
-            move |account| check.check_account(class, account),
+            move |account, device| admit.admit_account(class, account, device, group),
+            move |account, device| check.check_account(class, account, device),
         ));
     }
     if class.open_to_suspended(request.method()) {
@@ -1014,15 +1038,20 @@ mod tests {
         );
         let (limiter, _clock) = limiter(limits);
         let account = AccountId::from_bytes([7; 16]);
+        let device = KeyId::from_bytes([8; 32]);
         for _ in 0..3 {
-            assert!(limiter.check_account(class, account).is_ok());
+            assert!(limiter.check_account(class, account, device).is_ok());
         }
         assert_eq!(limiter.tracked(), (0, 0));
-        assert!(limiter.admit_account(class, account, None).is_ok());
-        let refused = limiter.check_account(class, account);
+        assert!(limiter.admit_account(class, account, device, None).is_ok());
+        let refused = limiter.check_account(class, account, device);
         assert_eq!(refused.map_err(|r| r.retry_after_secs()), Err(60));
         // A class without an account budget always passes.
-        assert!(limiter.check_account(LimitClass::Follow, account).is_ok());
+        assert!(
+            limiter
+                .check_account(LimitClass::Follow, account, device)
+                .is_ok()
+        );
     }
 
     #[test]

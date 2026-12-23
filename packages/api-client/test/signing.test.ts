@@ -266,9 +266,9 @@ describe("signed requests", () => {
     const client = createApiClient({ baseUrl, fetch, signer });
 
     await client.post("/identity/reservations", { body: { root_key: "AAAA" } });
-    await client.post("/identity/accounts/{account}/revocations", {
+    await client.post("/identity/accounts/{account}/sign-outs", {
       path: { account },
-      body: { revocation: "AAAA" },
+      body: { sign_out: "AAAA" },
     });
 
     expect(signer).not.toHaveBeenCalled();

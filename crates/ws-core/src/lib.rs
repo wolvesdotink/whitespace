@@ -194,8 +194,9 @@ pub use export::{
 pub use failure::{Failure, RefusalCode};
 pub use hex::{hex, parse_hex};
 pub use limit::{
-    AccountLimit, LIMIT_CLASS_EXTENSION, LimitClass, OpenToClosed, OpenToSuspended, RATE_LIMITED,
-    RateLimited, UnknownLimitClass, classify, limited, open_to_closed, operation_class, operations,
+    AccountLimit, LIMIT_CLASS_EXTENSION, LimitClass, OpenToClosed, OpenToPaused, OpenToSuspended,
+    RATE_LIMITED, RateLimited, UnknownLimitClass, classify, limited, open_to_closed,
+    open_to_paused, operation_class, operations,
 };
 pub use message_tagger::MessageTagger;
 pub use migrate::{Migration, migrate, migrate_core_through};

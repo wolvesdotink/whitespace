@@ -16,10 +16,10 @@ use crate::IdentityDirectory;
 use crate::hooks::Point;
 
 fn spawn_deletion(hub: &Hub, account: &Account) -> tokio::task::JoinHandle<Reply> {
+    let envelope = deletion(&account.root, account.id, &hub.audience, hub.now());
+    let request = hub.deletion_request(account, &envelope, &account.device);
     let hub = hub.clone();
-    let id = account.id;
-    let envelope = deletion(&account.root, id, &hub.audience, hub.now());
-    tokio::spawn(async move { hub.delete(id, &envelope).await })
+    tokio::spawn(async move { hub.send(request).await })
 }
 
 async fn joined<T>(handle: tokio::task::JoinHandle<T>) -> T {
@@ -30,10 +30,12 @@ async fn joined<T>(handle: tokio::task::JoinHandle<T>) -> T {
 async fn a_deletion_waits_for_a_request_in_its_acceptance_step(pool: PgPool) {
     let (hub, gates) = gated_hub(pool).await;
     let account = hub.create_account().await;
+    let reader = device_key();
+    hub.add_device(&account, &reader).await;
     let accepted = gates.arm(Point::RequestAccepted);
     let request = tokio::spawn({
         let hub = hub.clone();
-        let request = hub.signed_keys_request(account.id, &account.device, account.id, T0);
+        let request = hub.signed_keys_request(account.id, &reader, account.id, T0);
         async move { hub.send(request).await }
     });
     accepted.reached().await;
@@ -233,7 +235,9 @@ async fn a_key_lock_and_a_deletion_exclude_each_other(pool: PgPool) {
     let (hub, gates) = gated_hub(pool.clone()).await;
     let directory = IdentityDirectory::with_clock(hub.clock.clone());
     let first = hub.create_account().await;
-    let key = key_id(&first.device);
+    let publishing = device_key();
+    hub.add_device(&first, &publishing).await;
+    let key = key_id(&publishing);
 
     // A post published under the key's lock commits before the deletion
     // takes the key.

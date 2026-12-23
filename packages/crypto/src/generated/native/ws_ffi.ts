@@ -2792,7 +2792,7 @@ private constructor(pointer: UniffiHandle) {
  * Signs an account deletion (identity section 9.5): this root key asks
  * the hub whose root key is `hub_root_key` to delete `account`.
  * Returns the envelope and the JSON body of `POST
- * /identity/accounts/{account}/deletion`, which is not signed.
+ * /identity/accounts/{account}/deletion`. A device key signs it.
  *
  * `signed_at` is the device's clock. The hub accepts the deletion only
  * while its clock is within 300 seconds of `signed_at`, so a retry
@@ -2870,7 +2870,7 @@ private constructor(pointer: UniffiHandle) {
  * Signs a device revocation (identity section 9.1): this root key
  * revokes the device key with key id `device_key_id` of `account`.
  * Returns the envelope and the JSON body of `POST
- * /identity/accounts/{account}/revocations`, which is not signed.
+ * /identity/accounts/{account}/revocations`. Another device key signs it.
  *
  * `signed_at` is the device's clock. The revocation takes effect when
  * the hub records it, not at `signed_at` (identity section 9.4).
@@ -4351,7 +4351,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_change() !== 59803) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_change");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_delete_account() !== 11930) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_delete_account() !== 17736) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_delete_account");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_key_id() !== 28104) {
@@ -4360,7 +4360,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_reservation_body() !== 3667) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_reservation_body");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_revoke_device() !== 34401) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_revoke_device() !== 56729) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_revoke_device");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_verifying_key() !== 30100) {
