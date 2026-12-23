@@ -509,6 +509,16 @@ impl Site {
         }
     }
 
+    /// Reads connected nodes from `nodes` from now on.
+    pub fn use_nodes(&mut self, nodes: impl ws_core::ConnectedNodes) {
+        self.state = self.state.clone().with_connected_nodes(nodes);
+        let mut registry = ModuleRegistry::new();
+        registry
+            .register(Directory::new())
+            .unwrap_or_else(|err| panic!("{err}"));
+        self.router = Router::from(registry.router()).with_state(self.state.clone());
+    }
+
     /// Starts a directory as the binary does, with the stand-in's clock:
     /// the certificate files `certificates`, the test directory key as its
     /// only working key, and `providers`.

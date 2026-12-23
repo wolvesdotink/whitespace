@@ -527,7 +527,9 @@ async fn root_key(
 /// The hub directory key states the provider's identity key and its
 /// addresses, in order of preference (section 9 of
 /// docs/protocol/directory.md). The hub answers for the providers in its
-/// settings. Signed and cached as the key standing answers are.
+/// settings and for the storage nodes people connected, except a suspended
+/// one. The entry of a node does not say whose it is. Signed and cached as
+/// the key standing answers are.
 #[utoipa::path(
     get,
     path = "/providers/{provider_id}",
@@ -550,7 +552,8 @@ async fn root_key(
         ),
         (
             status = 404,
-            description = "`unknown_provider`: the hub answers for no provider with this id.",
+            description = "`unknown_provider`: the hub answers for no provider with this id. A \
+                           suspended node gets the same answer.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -578,16 +581,14 @@ async fn provider(
     let directory = SignedDirectory::of(&state)?;
     let _admitted = directory.admit().await?;
     let cx = directory.context(&state, Class::Route)?;
-    let Some(setting) = directory.provider(&provider_id) else {
-        // The provider settings are part of the configuration: a process
-        // whose configuration is not the active one says so instead.
-        store::check_active(&cx).await?;
-        return Err(Failure::refuse(
-            Code::UnknownProvider,
-            "The hub answers for no provider with this id.",
-        ));
-    };
-    let served = store::provider_entry(&cx, setting).await?;
+    let served = store::provider_entry(&cx, &provider_id, directory.provider(&provider_id))
+        .await?
+        .ok_or_else(|| {
+            Failure::refuse(
+                Code::UnknownProvider,
+                "The hub answers for no provider with this id.",
+            )
+        })?;
     let cache = cached(served.cache_seconds);
     let view = ProviderView {
         entry: text::base64(&served.answers.envelope),

@@ -23,6 +23,8 @@
 //! - [`ManifestRecords`]: which media manifests the hub received, from
 //!   whom and when, and the display hints of their images, from the media
 //!   module.
+//! - [`ConnectedNodes`]: the address of a storage node a person connected,
+//!   from the media module.
 //! - [`ManifestUsers`]: whether a published post names a manifest, from
 //!   the posts module.
 //! - [`MediaDelisting`]: the hub's delist list, from the media module,
@@ -56,7 +58,7 @@ use std::pin::Pin;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, Postgres, Transaction};
 use utoipa::ToSchema;
-use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
+use ws_protocol::{AccountId, ContentId, KeyId, ProviderId, UnixTime};
 
 use crate::usage::parse_account;
 use crate::{AppState, Event};
@@ -656,6 +658,19 @@ pub trait ManifestRecords: Any + Send + Sync + 'static {
         state: &'a AppState,
         manifest_id: ContentId,
         object: ContentId,
+    ) -> LookupFuture<'a, Option<Vec<u8>>>;
+
+    /// The bytes of the small WebP preview the hub keeps of the image
+    /// `original` that the manifest `manifest_id` lists, whose bytes are on a
+    /// person's storage node, or `None` if it keeps none or delisted the
+    /// image. They are not the bytes `original` names, so whoever shows them
+    /// says that they are a preview. For moderators alone. Uses connections of
+    /// its own.
+    fn preview_for_case<'a>(
+        &'a self,
+        state: &'a AppState,
+        manifest_id: ContentId,
+        original: ContentId,
     ) -> LookupFuture<'a, Option<Vec<u8>>>;
 }
 
@@ -1489,6 +1504,32 @@ pub trait KeyRecords: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         account: &'a AccountId,
     ) -> LookupFuture<'a, Option<RecordedRootKey>>;
+}
+
+/// A storage node a person connected, as its connection statement named
+/// it. It does not say whose it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeAddress {
+    /// The encoded ML-DSA-65 verifying key of the node, whose key id is its
+    /// provider id, in the encoding of `ws-crypto`.
+    pub identity_key: Vec<u8>,
+    /// The base URL people load from.
+    pub base_url: String,
+}
+
+/// The storage nodes people connected, for the module that signs provider
+/// entries (section 9 of `docs/protocol/directory.md`).
+///
+/// The media module implements it.
+pub trait ConnectedNodes: Any + Send + Sync + 'static {
+    /// The address of the node `provider`, or `None` when the hub has no
+    /// record of it or suspended it. The two are one answer, so nobody
+    /// learns of a suspension from it. Locks nothing.
+    fn node_address<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        provider: &'a ProviderId,
+    ) -> LookupFuture<'a, Option<NodeAddress>>;
 }
 
 /// What a key standing answer states about its device key, as the

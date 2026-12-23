@@ -30,7 +30,8 @@ const PIECE: usize = 64 * 1024;
 /// Pieces that wait for the provider at once.
 const WAITING_PIECES: usize = 2;
 
-/// Why a derived object was not stored or a derivation not attached.
+/// Why a derived object or a preview was not stored or a derivation not
+/// attached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DerivationError {
     /// The hub or its hosted provider refused:
@@ -180,12 +181,18 @@ pub fn store_derived(
     }
     match stored.map_err(crate::store::storage)? {
         Ok(()) => Ok(entry),
-        Err(code) => Err(match code {
-            "delisted" => DerivationError::Refused(Code::Delisted),
-            "account_not_served" => DerivationError::Refused(Code::AccountDeleted),
-            "rate_limited" => DerivationError::Refused(Code::RateLimited),
-            other => DerivationError::Failed(format!("the provider refused an upload: {other}")),
-        }),
+        Err(code) => Err(refused_upload(code)),
+    }
+}
+
+/// The error for an upload of the hub's own that the hosted provider refused
+/// with `code`.
+pub(crate) fn refused_upload(code: &'static str) -> DerivationError {
+    match code {
+        "delisted" => DerivationError::Refused(Code::Delisted),
+        "account_not_served" => DerivationError::Refused(Code::AccountDeleted),
+        "rate_limited" => DerivationError::Refused(Code::RateLimited),
+        other => DerivationError::Failed(format!("the provider refused an upload: {other}")),
     }
 }
 

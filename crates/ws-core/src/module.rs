@@ -20,9 +20,9 @@ use crate::push::{PushKind, PushProvider};
 use crate::reading::ReadingAccess;
 use crate::record_signer::{DerivationSigner, HubRecordSigner};
 use crate::records::{
-    AccountStanding, AccountSuspension, BlockCheck, ContentCases, FollowGraph, HubDirectory,
-    KeyDirectory, KeyRecords, ManifestRecords, ManifestUsers, MediaDelisting, PublishedComments,
-    PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories,
+    AccountStanding, AccountSuspension, BlockCheck, ConnectedNodes, ContentCases, FollowGraph,
+    HubDirectory, KeyDirectory, KeyRecords, ManifestRecords, ManifestUsers, MediaDelisting,
+    PublishedComments, PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories,
 };
 use crate::review::CommentReviewer;
 use crate::staff::{StaffLog, StaffRequestVerifier};
@@ -70,6 +70,7 @@ pub struct AppState {
     content_cases: Option<Arc<dyn ContentCases>>,
     media_delisting: Option<Arc<dyn MediaDelisting>>,
     hub_directory: Option<Arc<dyn HubDirectory>>,
+    connected_nodes: Option<Arc<dyn ConnectedNodes>>,
     comment_reviewer: Option<Arc<dyn CommentReviewer>>,
     push_providers: Arc<HashMap<PushKind, Arc<dyn PushProvider>>>,
     extensions: Arc<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
@@ -109,6 +110,7 @@ impl AppState {
             content_cases: None,
             media_delisting: None,
             hub_directory: None,
+            connected_nodes: None,
             comment_reviewer: None,
             push_providers: Arc::default(),
             extensions: Arc::default(),
@@ -293,6 +295,12 @@ impl AppState {
         self
     }
 
+    /// Sets the records of the storage nodes people connected.
+    pub fn with_connected_nodes(mut self, nodes: impl ConnectedNodes) -> Self {
+        self.connected_nodes = Some(Arc::new(nodes));
+        self
+    }
+
     /// Sets the reviewer of comments. Without one, comments wait.
     pub fn with_comment_reviewer(mut self, reviewer: impl CommentReviewer) -> Self {
         self.comment_reviewer = Some(Arc::new(reviewer));
@@ -458,6 +466,11 @@ impl AppState {
     /// The key directory that signs answers, if one is set.
     pub fn hub_directory(&self) -> Option<&dyn HubDirectory> {
         self.hub_directory.as_deref()
+    }
+
+    /// The records of the storage nodes people connected, if they are set.
+    pub fn connected_nodes(&self) -> Option<&dyn ConnectedNodes> {
+        self.connected_nodes.as_deref()
     }
 
     /// The reviewer of comments, if one is set.

@@ -239,8 +239,7 @@ impl SignedDirectory {
     ///    and refuses. Otherwise it
     ///    updates the configuration fingerprint if it differs, records
     ///    each working key as the last working key for its role, marks any
-    ///    replaced working key as superseded, deletes stored entries for
-    ///    providers it no longer answers for, and commits.
+    ///    replaced working key as superseded, and commits.
     ///
     /// When a verification or working-key refusal commits, the stored hub
     /// clock is at least as late as the reading that decided the refusal.
@@ -354,8 +353,7 @@ impl SignedDirectory {
             .working_keys()
             .map(|(role, id)| (i16::from(role.code()), id))
             .collect();
-        let answered: Vec<ProviderId> = directory.providers.keys().copied().collect();
-        store::write_activation(&mut tx, &directory.fingerprint, &roles, &answered, now).await?;
+        store::write_activation(&mut tx, &directory.fingerprint, &roles, now).await?;
         tx.commit().await?;
         Ok((directory, now))
     }
@@ -487,7 +485,7 @@ impl SignedDirectory {
         &self.fingerprint
     }
 
-    /// The provider with id `provider`, if the hub answers for it.
+    /// The provider with id `provider`, if the settings name it.
     pub(crate) fn provider(&self, provider: &ProviderId) -> Option<&ProviderSetting> {
         self.providers.get(provider)
     }
@@ -513,6 +511,7 @@ impl SignedDirectory {
             records: state
                 .key_records()
                 .ok_or(Failure::Internal("the app has no key records"))?,
+            nodes: state.connected_nodes(),
             clock: state
                 .key_directory()
                 .ok_or(Failure::Internal("the app has no key directory"))?,

@@ -4,9 +4,12 @@
 
 mod common;
 
+use std::sync::{Arc, Mutex, PoisonError};
+
 use axum::http::StatusCode;
 use common::*;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
+use ws_core::{ConnectedNodes, LookupFuture, NodeAddress};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_directory::ProviderSetting;
 use ws_protocol::directory::{
@@ -14,7 +17,7 @@ use ws_protocol::directory::{
 };
 use ws_protocol::identity::DeviceState;
 use ws_protocol::post::KeyStatus;
-use ws_protocol::{AccountId, Error, KeyId};
+use ws_protocol::{AccountId, Error, KeyId, ProviderId};
 
 #[sqlx::test(migrations = false)]
 async fn hub_keys_lists_every_certificate_and_may_be_cached_an_hour(pool: PgPool) {
@@ -287,6 +290,84 @@ async fn a_provider_entry_comes_from_the_settings(pool: PgPool) {
     site.get(&format!("/directory/providers/{}", hex(&[0x01; 32])))
         .await
         .assert_refused(StatusCode::NOT_FOUND, "unknown_provider");
+}
+
+/// What the media module would answer about the one node of a test.
+#[derive(Clone, Default)]
+struct Node(Arc<Mutex<Option<(ProviderId, NodeAddress)>>>);
+
+impl Node {
+    fn set(&self, node: Option<(ProviderId, NodeAddress)>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = node;
+    }
+}
+
+impl ConnectedNodes for Node {
+    fn node_address<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        provider: &'a ProviderId,
+    ) -> LookupFuture<'a, Option<NodeAddress>> {
+        let node = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = node.clone().filter(|(id, _)| id == provider);
+        Box::pin(async move { Ok(found.map(|(_, address)| address)) })
+    }
+}
+
+/// The hub names a connected node by the address its record has at that
+/// moment, and stops at once when the record is gone or suspended. What it
+/// signed about the node then leaves the database with the next entry it
+/// signs after the stored one is too old to serve.
+#[sqlx::test(migrations = false)]
+async fn a_connected_node_is_named_only_while_its_record_stands(pool: PgPool) {
+    let hosted = provider(0x61);
+    let node = Node::default();
+    let mut site = Site::build(
+        pool,
+        hub_certificates(DEFAULT_LIFETIME),
+        vec![hosted.clone()],
+        |d| d,
+    )
+    .await;
+    site.use_nodes(node.clone());
+    let quill = site.account(1).await;
+    let viewer = site.viewer(&quill, START).await;
+    let identity = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &[0x62; 32]);
+    let id = ProviderId::of(identity.verifying_key());
+    let path = format!("/directory/providers/{}", hex(id.as_bytes()));
+    site.get(&path)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "unknown_provider");
+
+    for base_url in ["https://media.home.example", "https://media.away.example"] {
+        node.set(Some((
+            id,
+            NodeAddress {
+                identity_key: identity.verifying_key().as_bytes().to_vec(),
+                base_url: base_url.to_owned(),
+            },
+        )));
+        let entry = SignedProviderEntry::from_bytes(&site.get(&path).await.bytes("entry"))
+            .unwrap_or_else(|err| panic!("{err}"));
+        let verified = entry
+            .verify(viewer.keyring(), &id, t(START))
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(verified.contents().addresses(), [base_url]);
+    }
+
+    node.set(None);
+    site.get(&path)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "unknown_provider");
+    site.set_clock(START + 21_600).await;
+    let other = format!("/directory/providers/{}", hex(hosted.provider().as_bytes()));
+    assert_eq!(site.get(&other).await.status, StatusCode::OK);
+    let stored: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT provider FROM directory.provider_entries")
+            .fetch_all(&site.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(stored, [hosted.provider().as_bytes().to_vec()]);
 }
 
 /// A site whose directory key's certificate holds from [`START`] for 100
@@ -732,17 +813,9 @@ fn provider(seed: u8) -> ProviderSetting {
     .unwrap_or_else(|err| panic!("{err}"))
 }
 
-async fn provider_entries(site: &Site) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM directory.provider_entries")
-        .fetch_one(&site.pool)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"))
-}
-
 /// The process with the most recently activated configuration serves.
 /// Requests to the older process that reach the configuration check return
-/// 503 `hub_key_unusable`. Activation deletes stored answers for providers
-/// removed from the settings.
+/// 503 `hub_key_unusable`.
 #[sqlx::test(migrations = false)]
 async fn a_new_configuration_stops_the_old_one_from_serving(pool: PgPool) {
     let (first, second) = (provider(0x61), provider(0x62));
@@ -759,7 +832,6 @@ async fn a_new_configuration_stops_the_old_one_from_serving(pool: PgPool) {
     assert_eq!(old.standing(&phone).await.status, StatusCode::OK);
     let entry = format!("/directory/providers/{}", hex(removed.as_bytes()));
     assert_eq!(old.get(&entry).await.status, StatusCode::OK);
-    assert_eq!(provider_entries(&old).await, 1);
 
     // The new configuration drops the first provider.
     let new = Site::build(
@@ -769,7 +841,6 @@ async fn a_new_configuration_stops_the_old_one_from_serving(pool: PgPool) {
         |d| d,
     )
     .await;
-    assert_eq!(provider_entries(&new).await, 0);
     for path in [
         format!(
             "/directory/key-standings/{}",
@@ -795,5 +866,4 @@ async fn a_new_configuration_stops_the_old_one_from_serving(pool: PgPool) {
     new.get(&entry)
         .await
         .assert_refused(StatusCode::NOT_FOUND, "unknown_provider");
-    assert_eq!(provider_entries(&new).await, 0);
 }

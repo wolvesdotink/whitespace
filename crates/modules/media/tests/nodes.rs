@@ -11,6 +11,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::Notify;
+use ws_core::ConnectedNodes;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_fetch::{CheckedAddress, FetchError, NodeCheckError, Step, Trial};
 use ws_media::{NodeAccess, NodeFuture, Nodes};
@@ -137,6 +138,14 @@ impl World {
     async fn own(&self, account: AccountId) -> Value {
         let reply = self.site.call("GET", "/media/nodes", Some(account)).await;
         reply.assert_status(StatusCode::OK)["node"].clone()
+    }
+
+    /// The address the directory gets for the node of `seed`.
+    async fn address(&self, seed: u8) -> Option<String> {
+        let id = ProviderId::of(identity(seed).verifying_key());
+        let mut conn = self.site.pool.acquire().await.unwrap();
+        let node = ws_media::MediaRecords.node_address(&mut conn, &id).await;
+        node.unwrap().map(|node| node.base_url)
     }
 
     async fn disconnect(&self) {
@@ -374,14 +383,13 @@ async fn a_node_that_fails_its_daily_check_stays_connected(pool: PgPool) {
     assert_eq!(check_at(first + 1799).await, 0);
     // The owner sees the same for a name that leads into the hub's network.
     assert_eq!(world.own(me).await, silent);
-    let suspended = "SELECT count(*) FROM media.nodes WHERE suspended";
-    assert_eq!(world.count(suspended).await, 1);
+    assert_eq!(world.address(1).await, None);
 
     world.fails(None);
     assert_eq!(check_at(first + 1800).await, 1);
     let back = world.own(me).await;
     assert_eq!(back["answered_at"], first + 1800);
-    assert_eq!(world.count(suspended).await, 0);
+    assert_eq!(world.address(1).await.as_deref(), Some(URL));
 }
 
 /// The record of a node, with its address, goes when nothing needs it: no

@@ -83,7 +83,8 @@
 //!
 //! A person connects a node of their own with the code it printed, see
 //! [`Nodes`]. [`check_nodes`] asks every connected node once a day whether
-//! it still answers. Uploads do not go to a node yet.
+//! it still answers. Uploads do not go to a node yet. [`store_preview`]
+//! keeps the small preview of an image on a node, for moderators.
 //!
 //! # Account deletion
 //!
@@ -112,7 +113,8 @@
 //!   `media_type_not_supported`.
 //! - A scan of what an image or a video shows (moderation). The scans check
 //!   the structure, the limits and the metadata.
-//! - Display hints and previews from the scan, for posts section 10.4.
+//! - Previews in the feed (posts section 10.4), and [`store_preview`] for
+//!   what the scan yields: the scanner drops the preview it encodes.
 //! - Providers other than the hosted one. An entry that lists another
 //!   provider is refused with `unsupported_location`.
 //! - Usage metering.
@@ -193,6 +195,7 @@ pub use routes::{
     NodeView, ObjectView, OwnNodeView, ReceiptView, ScanView,
 };
 pub use scan::{ImageScanner, SCAN_SLOTS, SCANNER_REVISION, Scanner, scans};
+pub use store::previews::store_preview;
 pub use store::{
     GRANT_UPLOAD_RATE, MAX_OPEN_GRANTS, MIN_GRANT_LIFETIME_SECS, RENEW_BATCH, RENEW_MARGIN_SECS,
     RENEW_RETRY_MAX_SECS, RENEW_RETRY_MIN_SECS, RenewReport, grant_lifetime, renewed_objects,
@@ -295,6 +298,11 @@ impl Module for Media {
                 "manifests kept for a case",
                 include_str!("../migrations/0012_kept.sql"),
             ),
+            Migration::new(
+                13,
+                "previews of images on nodes",
+                include_str!("../migrations/0013_previews.sql"),
+            ),
         ]
     }
 
@@ -340,7 +348,8 @@ impl std::error::Error for RenewError {}
 /// processes may call it at once. Renewal attempts for a manifest run one at a time, and each attempt records its acknowledgement or failure before another attempt starts.
 /// Renews nothing while hosted storage is off, and still removes expired
 /// grants then. First it delists what was derived from an original after
-/// the decision that delisted the original.
+/// the decision that delisted the original, and drops the previews that
+/// nothing needs any more.
 ///
 /// # Errors
 ///
@@ -362,6 +371,10 @@ pub async fn renew_leases(state: &AppState) -> Result<RenewReport, RenewError> {
         });
     };
     store::tell_provider(state.pool()).await.map_err(failed)?;
+    let provider = hosted.storage.provider_id();
+    store::previews::drop_unneeded(state.pool(), directory, &provider)
+        .await
+        .map_err(failed)?;
     let report = store::renew_due(
         state.pool(),
         directory,

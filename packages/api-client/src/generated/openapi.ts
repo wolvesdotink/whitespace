@@ -491,7 +491,9 @@ export interface paths {
          * @description The hub directory key states the provider's identity key and its
          *     addresses, in order of preference (section 9 of
          *     docs/protocol/directory.md). The hub answers for the providers in its
-         *     settings. Signed and cached as the key standing answers are.
+         *     settings and for the storage nodes people connected, except a suspended
+         *     one. The entry of a node does not say whose it is. Signed and cached as
+         *     the key standing answers are.
          */
         get: operations["provider"];
         put?: never;
@@ -8937,7 +8939,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `unknown_provider`: the hub answers for no provider with this id. */
+            /** @description `unknown_provider`: the hub answers for no provider with this id. A suspended node gets the same answer. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

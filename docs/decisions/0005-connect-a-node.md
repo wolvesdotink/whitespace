@@ -1,6 +1,6 @@
 # 0005: Connecting a storage node to an account
 
-Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`, `bins/ws-conformance`, the protocol documents and `infra/`. Built so far: the connection statement (storage section 6.7), the node's identity key, `ws-node --connect` with the accounts a node serves, the fetcher (`crates/ws-fetch`), the node's HTTPS client and its reads of the hub's keys, the upload check (`check_node` in `crates/ws-fetch`), the delist list of each provider with its route, and the connection record with `/media/nodes` and the daily check (`crates/modules/media/README.md`, "Storage nodes").
+Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`, `bins/ws-conformance`, the protocol documents and `infra/`. Built so far: the connection statement (storage section 6.7), the node's identity key, `ws-node --connect` with the accounts a node serves, the fetcher (`crates/ws-fetch`), the node's HTTPS client and its reads of the hub's keys, the upload check (`check_node` in `crates/ws-fetch`), the delist list of each provider with its route, the connection record with `/media/nodes` and the daily check (`crates/modules/media/README.md`, "Storage nodes"), the provider entries of connected nodes (`crates/modules/directory/README.md`), and the store of previews (`crates/modules/media/README.md`, "Previews of images on nodes").
 
 ## Decision
 
@@ -73,7 +73,7 @@ One photo post, bytes on the person's node:
 4. **Fetch and scan.** The hub fetches each object through the fetcher and verifies it against content id and size. This runs in a task that outlives the request, as scans do today; the app's retry finds the verdict. A verdict kept from an earlier scan of the same bytes counts for an object on a node only if the hub also holds the preview of step 7; otherwise it fetches and scans again.
 5. **Lease.** The hub delivers leases over `POST {base}/v1/leases`, in a task too: a node may take 60 seconds to answer (HTTP binding section 6.4), longer than the request timeout. Over HTTP a lease applies to every listed object, present or not. So the hub first sends a lease of one hour; when every object is acknowledged present it sends the full lease, and publishes on that acknowledgement. A registration that fails leaves holds of at most an hour, beside the six-hour upload hold.
 6. **Provider entry.** The directory signs an entry with the node's key and address (directory section 9), read from the provider record through a trait, as `KeyRecords` works for keys. A client may use an old address for up to 86,700 seconds after a change (directory section 10.1).
-7. **Preview.** The hub stores the small preview the scan already encodes and drops today, on hosted storage and at the platform's cost: 1 to 9 KiB, at most 64 KiB. A moderator can then see a reported picture while the node is silent. The preview goes with the last live manifest that names its original, and with the account. A delisting hides it from viewers like the original; a moderator's open case keeps it.
+7. **Preview.** The hub stores the small preview the scan already encodes and drops today, on hosted storage and at the platform's cost: 1 to 9 KiB, at most 64 KiB. A moderator can then see a reported picture while the node is silent. The preview goes with the last live manifest that names its original, and with the account. A moderator's open case keeps it, as it keeps a photo on hosted storage. A delisting ends it for everybody, also as it ends such a photo.
 8. **Download.** The viewer who agreed fetches from the node and verifies the content id. Everyone else sees the blurhash and dominant colour.
 
 A node can lie in every answer it gives. It can say it stores what it dropped, and the viewer sees the placeholder. It cannot show other bytes than those the hub scanned.
@@ -90,8 +90,7 @@ A node can lie in every answer it gives. It can say it stores what it dropped, a
 | `media/src/routes.rs`, `fn hosted`, and `HostedMedia` | Split the grant key and the scanner from hosted storage, so that a hub without it can serve nodes |
 | `media/src/hosted.rs`, `fn fetch_object`, and the size question before it | Fetch through `ws-fetch`, which has `GET` and `POST` only |
 | `media/src/store.rs`, lease delivery and renewal | Deliver over HTTP, in the two steps above |
-| `media/src/store.rs`, erase and export | Include the upload target, the attempt counters and the previews |
-| `crates/modules/directory`, static providers | Read connected nodes through the trait, and keep their entries at start |
+| `media/src/store.rs`, erase and export | Include the upload target and the attempt counters, which step 9 did. Erase ends the previews; the export leaves them out, as it does every copy the hub makes of an original |
 
 ## Delisting and the law
 
@@ -160,9 +159,9 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 5. **`infra/` egress** for the fetcher (question 4).
 6. **The upload check as a library** over HTTPS and for a named account. Done: `check_node` in `crates/ws-fetch`. `ws-conformance` signs the same grant and lease and sends them over plain HTTP for a fixed account.
 7. **The delist feed per provider.** Done. A node gets its list when it connects.
-8. **The preview store.**
-9. **The connection record.** Done, but for the egress of the fetcher (step 5), which stays open: `POST`, `GET` and `DELETE /media/nodes`, the daily check, deletion and export. The node's delist list opens in the transaction that writes the record, and every grant the hub signs, also for what it derives itself, is recorded there. A connected node gets no upload before step 11. The record keeps `suspended`, which steps 10 and 11 must read.
-10. **The directory's read of connected nodes.** Needs 9.
+8. **The preview store.** Done, for media on nodes alone: `store_preview` in `crates/modules/media` keeps one through the interface of hosted storage, which serves it to nobody. Step 11 calls it after the scan, whose `Scanner` must hand the preview on instead of dropping it, and moves `waits_until` of the row in the transaction that registers the manifest. The moderation module and the staff app do not ask for a preview yet (`ManifestRecords::preview_for_case`): the staff app checks an image against its content id, so it needs a view that says this is a preview.
+9. **The connection record.** Done, but for the egress of the fetcher (step 5), which stays open: `POST`, `GET` and `DELETE /media/nodes`, the daily check, deletion and export. The node's delist list opens in the transaction that writes the record, and every grant the hub signs, also for what it derives itself, is recorded there. A connected node gets no upload before step 11. The record keeps `suspended`, which the directory reads and step 11 must read.
+10. **The directory's read of connected nodes.** Done: `GET /directory/providers/{provider_id}` answers for a connected node too, by the record at that moment, and with the 404 of an unknown provider for a suspended one. It names no account, and nobody can ask it for the node of an account: a viewer learns the provider id from the manifest of a post they may read. For step 3 this gives the provider id and the address. The app asks before its first request to that address, and keys "Always" by the account and the provider id.
 11. **Grants, location check, fetch, leases and renewals at half the term for the node**, behind one switch so that publishing never half works. Needs 2, 3, 5 and 7 to 10, and 16.
 12. **The app's connect screen.** Needs 9 and 16.
 13. **The node on the footprint screen.**
@@ -216,7 +215,7 @@ Storage at a node is the person's own, and the hub charges nothing for it. The h
 5. **How an operator stops serving an account.** Nothing removes an account from the node's table. Recommended: `ws-node --disconnect <account id>`, after which the node refuses its uploads and leases, and the bytes go when their leases end. Alternative: the operator ends it at once, which deletes the person's media without notice.
 6. **The older of two codes on one node.** Recommended: accept a statement when it is newer than the last one of this account at this node, and take its address only when it is newer than the record's. The account's row keeps that time, also after a disconnect, and goes with the account. Storage section 6.7 and the parameter `last_accepted` of `Signed<ConnectionStatement>::verify` then change their meaning. Alternative: keep the rule, and the person runs the command again.
 7. **The lease term at a node.** Answered: seven days, see "Deletion and the lease term".
-8. **The stored preview.** Whether viewers see it when a node is slow, and whether the hub also stores one for hosted media. Without hosted storage it has no place yet.
+8. **The stored preview.** Whether viewers see it when a node is slow, and whether the hub also stores one for hosted media. Built until the owner decides: moderators alone see it, and the hub stores one only for media on nodes. Both can change without moving what is stored. Without hosted storage it has no place yet.
 9. **A code for a phone that cannot paste from the node.** The node could show it on a local web page, or push it to the hub under a short pairing word.
 10. **Photos only in version 1, or also video?** This decision covers photos, the types the hub scans today. Video follows decision 0004.
 11. **The 60 minutes a connection code is good for.** Long enough to hand it over, short enough that a leaked one expires. Built so.

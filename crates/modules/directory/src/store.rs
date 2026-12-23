@@ -12,7 +12,8 @@
 //! transaction:
 //!
 //! 1. the facts it states equal the identity module's records, read in
-//!    that transaction, or the provider settings of the process;
+//!    that transaction, or the provider settings of the process, or the
+//!    media module's record of a connected node, read in that transaction;
 //! 2. the directory key the process signs with signed it;
 //! 3. it is younger than [`REFRESH_AGE_SECS`](crate::fresh::REFRESH_AGE_SECS)
 //!    at the final hub clock reading of the transaction, the one it
@@ -64,9 +65,8 @@
 //! set verifies. It then rejects superseded working keys with
 //! [`is_superseded`] and checks the configured working keys. On successful
 //! activation, [`write_activation`] ensures the row holds the process's
-//! fingerprint, records the last working key for each configured role,
-//! marks replaced working keys as superseded, and removes entries for
-//! providers no longer in the settings. Omitting a role deactivates it and
+//! fingerprint, records the last working key for each configured role, and
+//! marks replaced working keys as superseded. Omitting a role deactivates it and
 //! preserves the identity of its last working key. Activating a different
 //! key for that role supersedes the previous key.
 //!
@@ -167,16 +167,16 @@
 //! replaces the root key and an account deletion removes it. The account
 //! row lock makes both wait until a statement about the account is stored,
 //! so the deletion's handler removes it ([`erase`]). The provider settings
-//! are the process's own.
+//! are the process's own. The record of a connected node is read without a
+//! lock, and again once the signing lock is held: a change that commits
+//! after that read shows in the next lookup.
 //!
 //! The activation at start takes the configuration row exclusively, then
 //! the rows of `hub_key_certificates` it inserts, then the clock row
 //! through [`KeyDirectory::hub_clock_at_least`], then rows of
-//! `working_keys`, `superseded_keys` and `provider_entries`, and nothing
-//! else. Only startup writes `hub_key_certificates`, `working_keys` and
-//! `superseded_keys`. Provider lookups write `provider_entries` while
-//! holding the configuration row shared, so activation obtains its
-//! exclusive configuration lock before it reaches any provider rows.
+//! `working_keys` and `superseded_keys`, and nothing else. Only startup
+//! writes these tables. A provider lookup that signed deletes the entries
+//! that are too old to serve and skips the ones another lookup holds.
 //!
 //! The other transactions that take these locks:
 //!
@@ -281,7 +281,7 @@ use std::time::Duration;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tokio::sync::{Semaphore, SemaphorePermit};
-use ws_core::{KeyDirectory, KeyRecords, RecordedDevice};
+use ws_core::{ConnectedNodes, KeyDirectory, KeyRecords, RecordedDevice};
 use ws_crypto::{ContentHash, VerifyingKey};
 use ws_protocol::directory::{
     HubKeyRole, KeyStanding, ProviderEntry, Revocation, RootKeyChain, RootKeyPins, RootKeyStatement,
@@ -370,6 +370,8 @@ impl Default for Limits {
 pub(crate) struct Context<'a> {
     pub(crate) pool: &'a PgPool,
     pub(crate) records: &'a dyn KeyRecords,
+    /// The storage nodes people connected, if the app has their records.
+    pub(crate) nodes: Option<&'a dyn ConnectedNodes>,
     pub(crate) clock: &'a dyn KeyDirectory,
     pub(crate) keys: &'a HubKeys,
     pub(crate) signer: &'a DirectoryKey,
@@ -1178,14 +1180,43 @@ pub(crate) async fn root_key_statement(
 
 // Provider entries.
 
-/// The provider entry of `setting`.
+/// What an entry for `provider` states now: `setting`, the one of the
+/// process's settings, or else the record of a connected node. `None` when
+/// the hub answers for no such provider, a suspended node included.
+async fn stated(
+    cx: &Context<'_>,
+    conn: &mut PgConnection,
+    provider: &ProviderId,
+    setting: Option<&ProviderSetting>,
+) -> Result<Option<ProviderSetting>, Failure> {
+    if let Some(setting) = setting {
+        return Ok(Some(setting.clone()));
+    }
+    let Some(nodes) = cx.nodes else {
+        return Ok(None);
+    };
+    let Some(node) = nodes.node_address(conn, provider).await? else {
+        return Ok(None);
+    };
+    VerifyingKey::from_bytes(&node.identity_key)
+        .ok()
+        .and_then(|key| ProviderSetting::new(key, vec![node.base_url]).ok())
+        .map(Some)
+        .ok_or(Failure::Internal(
+            "the record of a connected node makes no provider entry",
+        ))
+}
+
+/// The provider entry of `provider`, which `setting` describes if the
+/// process's settings name it, or `None` if the hub answers for no such
+/// provider.
 pub(crate) async fn provider_entry(
     cx: &Context<'_>,
-    setting: &ProviderSetting,
-) -> Result<Served<Answer>, Failure> {
-    let provider: ProviderId = setting.provider();
+    provider: &ProviderId,
+    setting: Option<&ProviderSetting>,
+) -> Result<Option<Served<Answer>>, Failure> {
     let signer = cx.signer.key_id();
-    let reusable = |stored: &Option<StoredProvider>, now| {
+    let reusable = |stored: &Option<StoredProvider>, setting: &ProviderSetting, now| {
         stored.as_ref().is_some_and(|(by, digest, answer)| {
             *by == signer
                 && digest.as_slice() == setting.digest()
@@ -1195,13 +1226,16 @@ pub(crate) async fn provider_entry(
     let mut permit = None;
     for _ in 0..MAX_ATTEMPTS {
         let mut tx = begin(cx).await?;
+        let Some(mut current) = stated(cx, &mut tx, provider, setting).await? else {
+            return Ok(None);
+        };
         let mut now = cx.clock.peek_hub_clock(&mut tx).await?;
         if cx.check_signing(now).is_err() {
             return Err(refuse_at(tx, cx, now).await);
         }
-        let mut stored = stored_provider(&mut tx, &provider).await?;
+        let mut stored = stored_provider(&mut tx, provider).await?;
         let mut signed = None;
-        if !reusable(&stored, now) {
+        if !reusable(&stored, &current, now) {
             if permit.is_none() {
                 tx.rollback().await?;
                 permit = Some(cx.permit().await?);
@@ -1213,14 +1247,19 @@ pub(crate) async fn provider_entry(
                 vec![lock_key(provider.as_bytes())],
             )
             .await?;
-            stored = stored_provider(&mut tx, &provider).await?;
+            // A node can move or be suspended while this waits.
+            let Some(after) = stated(cx, &mut tx, provider, setting).await? else {
+                return Ok(None);
+            };
+            current = after;
+            stored = stored_provider(&mut tx, provider).await?;
             now = now.max(cx.clock.peek_hub_clock(&mut tx).await?);
             if cx.check_signing(now).is_err() {
                 return Err(refuse_at(tx, cx, now).await);
             }
-            if !reusable(&stored, now) {
+            if !reusable(&stored, &current, now) {
                 let envelope =
-                    ProviderEntry::new(setting.identity_key(), now, setting.addresses().to_vec())
+                    ProviderEntry::new(current.identity_key(), now, current.addresses().to_vec())
                         .and_then(|entry| entry.sign(cx.signer.signing_key()))
                         .map_err(|_| Failure::Internal("signing a provider entry failed"))?;
                 signed = Some(Answer {
@@ -1235,8 +1274,8 @@ pub(crate) async fn provider_entry(
         }
         let signed_now = signed.is_some();
         if let Some(answer) = signed {
-            let fresh = Some((signer, setting.digest().to_vec(), answer));
-            if reusable(&fresh, at) {
+            let fresh = Some((signer, current.digest().to_vec(), answer));
+            if reusable(&fresh, &current, at) {
                 let Some((_, _, answer)) = &fresh else {
                     return Err(Failure::Internal("a signed provider entry went missing"));
                 };
@@ -1252,10 +1291,11 @@ pub(crate) async fn provider_entry(
                 .bind(&provider.as_bytes()[..])
                 .bind(&signer.as_bytes()[..])
                 .bind(text::time_to_db(answer.answered_at)?)
-                .bind(&setting.digest()[..])
+                .bind(&current.digest()[..])
                 .bind(&answer.envelope)
                 .execute(&mut *tx)
                 .await?;
+                drop_stale_entries(&mut tx, at).await?;
                 stored = fresh;
             }
         }
@@ -1263,17 +1303,32 @@ pub(crate) async fn provider_entry(
         if signed_now {
             permit = None;
         }
-        if reusable(&stored, at) {
+        if reusable(&stored, &current, at) {
             let (_, _, answer) = stored.ok_or(Failure::Internal("no provider entry to serve"))?;
             let cache_seconds = cx.cache_seconds([&answer], at);
-            return Ok(Served {
+            return Ok(Some(Served {
                 answers: answer,
                 now: at,
                 cache_seconds,
-            });
+            }));
         }
     }
     Err(Failure::Busy)
+}
+
+/// Deletes the entries no lookup at `now` serves any more because of their
+/// age, so that the address of a node nobody has any more does not stay.
+/// It skips one another lookup writes.
+async fn drop_stale_entries(conn: &mut PgConnection, now: UnixTime) -> Result<(), Failure> {
+    sqlx::query(
+        "DELETE FROM directory.provider_entries WHERE provider IN (
+             SELECT provider FROM directory.provider_entries WHERE answered_at <= $1
+             FOR UPDATE SKIP LOCKED)",
+    )
+    .bind(text::time_to_db(now)?.saturating_sub(fresh::REFRESH_AGE_SECS.cast_signed()))
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 // The configuration and the certificates.
@@ -1377,8 +1432,7 @@ pub(crate) async fn mark_unusable(conn: &mut PgConnection) -> Result<(), sqlx::E
 
 /// Makes `fingerprint` the configuration that serves, records the working
 /// keys `working`, as role codes and key ids, as the last working key of
-/// their roles, and deletes the stored entries of providers not in
-/// `providers`, in the activation transaction. The last working key of a
+/// their roles, in the activation transaction. The last working key of a
 /// role that `working` gives another key is recorded as superseded. A
 /// role that `working` leaves out keeps its last working key, so the next
 /// start that activates a different key for it supersedes that key. See
@@ -1387,7 +1441,6 @@ pub(crate) async fn write_activation(
     conn: &mut PgConnection,
     fingerprint: &[u8; 32],
     working: &[(i16, KeyId)],
-    providers: &[ProviderId],
     now: UnixTime,
 ) -> Result<(), sqlx::Error> {
     let at = i64::try_from(now.as_secs()).unwrap_or(i64::MAX);
@@ -1425,11 +1478,6 @@ pub(crate) async fn write_activation(
         .execute(&mut *conn)
         .await?;
     }
-    let kept: Vec<Vec<u8>> = providers.iter().map(|p| p.as_bytes().to_vec()).collect();
-    sqlx::query("DELETE FROM directory.provider_entries WHERE NOT (provider = ANY($1))")
-        .bind(&kept)
-        .execute(&mut *conn)
-        .await?;
     Ok(())
 }
 
