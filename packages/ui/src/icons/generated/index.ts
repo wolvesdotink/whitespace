@@ -23,6 +23,7 @@ import { MoreFill, MoreLine } from "./more";
 import { RefreshFill, RefreshLine } from "./refresh";
 import { SearchFill, SearchLine } from "./search";
 import { SettingsFill, SettingsLine } from "./settings";
+import { ShareFill, ShareLine } from "./share";
 import { SignOutFill, SignOutLine } from "./signOut";
 import { UserFill, UserLine } from "./user";
 import { UsersFill, UsersLine } from "./users";
@@ -51,6 +52,7 @@ export const GLYPHS = {
   refresh: { line: RefreshLine, fill: RefreshFill },
   search: { line: SearchLine, fill: SearchFill },
   settings: { line: SettingsLine, fill: SettingsFill },
+  share: { line: ShareLine, fill: ShareFill },
   signOut: { line: SignOutLine, fill: SignOutFill },
   user: { line: UserLine, fill: UserFill },
   users: { line: UsersLine, fill: UsersFill },

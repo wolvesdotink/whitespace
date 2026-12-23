@@ -9,6 +9,7 @@ import { bylineOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
 import { ReportLink } from "../report/ReportLink";
 import type { AccountApi } from "../session/controller";
+import { ShareButton } from "../share/ShareButton";
 import { type FeedEntry, storesFor } from "../state/accountStores";
 
 /**
@@ -46,6 +47,7 @@ export function useEntryItems(
             <>
               {!own && <LikeControl store={likes} postId={id} />}
               <CommentsLink postId={id} author={post.author} />
+              <ShareButton post={id} />
               {!own && <ReportLink postId={id} author={byline.name} />}
             </>
           ),

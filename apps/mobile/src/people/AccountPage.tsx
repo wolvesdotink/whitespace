@@ -1,6 +1,14 @@
 import { IconButton, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useIsFocused, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { CommentsLink } from "../comments/CommentsLink";
@@ -13,12 +21,16 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { LikeControl, useLatest, useShownPosts } from "../page/LikeControl";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
-import { Timeline } from "../page/Timeline";
+import { Timeline, type TimelineProps } from "../page/Timeline";
 import { ReportLink, ReportPageLink } from "../report/ReportLink";
-import type { AccountApi, Post, PublicProfile } from "../session/controller";
+import type { AccountApi, Post, PublicProfile, ReaderApi, VisitorApi } from "../session/controller";
+import { ShareButton } from "../share/ShareButton";
 import { storesFor, useSnapshot } from "../state/accountStores";
+import type { ImageStore } from "../state/images";
 import { PagedList } from "../state/pagedList";
 import { StoriesLink } from "../stories/StoriesLink";
+import { useVisitorImages } from "../visitor/useVisitorImages";
+import { VisitorLine } from "../visitor/VisitorLine";
 import { BlockControl } from "./BlockControl";
 import { FollowControl } from "./FollowControl";
 import { type PageTarget, resolvePage } from "./resolvePage";
@@ -31,14 +43,15 @@ type PageState = { readonly kind: "loading" } | PageTarget;
  * Another account's page, by handle: the page header, the follow control
  * and the account's posts, with the same components as the own profile
  * and without any number. Opening the account's own handle leads to the
- * profile tab.
+ * profile tab. A person without an account reads the same page without the
+ * controls that need one.
  */
 export function AccountPage({
   api,
   handle,
   account,
 }: {
-  api: AccountApi;
+  api: ReaderApi;
   handle: string;
   account?: string;
 }) {
@@ -66,7 +79,13 @@ export function AccountPage({
     if (front && state.kind === "own") router.replace("/profile");
   }, [front, state.kind, router]);
 
-  if (state.kind === "found") return <FoundPage api={api} profile={state.profile} />;
+  if (state.kind === "found") {
+    return api.account === null ? (
+      <VisitorPage api={api} profile={state.profile} />
+    ) : (
+      <FoundPage api={api} profile={state.profile} />
+    );
+  }
 
   const back = <PillButton label={intl.formatMessage({ id: "common.back" })} onPress={leave} />;
   let body: React.ReactElement;
@@ -81,6 +100,12 @@ export function AccountPage({
       );
       break;
     case "error":
+      if (state.problem.kind === "signed_in_only") {
+        body = <ProblemNotice problem={state.problem} />;
+        // Without its page: the form cannot find a profile the hub keeps from strangers.
+        other = <VisitorLine />;
+        break;
+      }
       body = (
         <ProblemNotice
           problem={state.problem}
@@ -171,10 +196,43 @@ export function AccountPage({
   );
 }
 
+/** The account's posts. They live as long as the page: nothing keeps them after it closes. */
+function usePostsOf(api: ReaderApi, account: string) {
+  const [list] = useState(
+    () =>
+      new PagedList<Post>(async (cursor) => {
+        const answer = await api.readPostsOf(account, cursor);
+        return answer.ok
+          ? { ok: true, value: { items: answer.value.posts, nextCursor: answer.value.nextCursor } }
+          : answer;
+      }),
+  );
+  useEffect(() => void list.load(), [list]);
+  return list;
+}
+
+function VisitorPage({ api, profile }: { api: VisitorApi; profile: PublicProfile }) {
+  const intl = useIntl();
+  const store = useVisitorImages(api);
+  const list = usePostsOf(api, profile.account);
+  const { items: posts } = useSnapshot(list);
+  const items = useMemo(
+    () => posts.map((post) => postItem(post, intl, { menu: <CommentsLink postId={post.id} /> })),
+    [posts, intl],
+  );
+  return (
+    <PostsPage
+      profile={profile}
+      list={list}
+      items={items}
+      images={store}
+      links={<VisitorLine page={pageHref(profile.handle)} />}
+    />
+  );
+}
+
 function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }) {
   const intl = useIntl();
-  const theme = useTheme();
-  const leave = useLeave();
   const { followStore, blockStore, images, likes } = storesFor(api);
   useEffect(() => blockStore.watch(profile.account), [blockStore, profile.account]);
   const readBlock = useCallback(
@@ -185,20 +243,8 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
   const blocked = blockState.kind === "ready" && blockState.on;
   const focused = useIsFocused();
   const start = useRef<FocusTarget>(null);
-  // The page's posts live as long as the page: nothing keeps them after it closes.
-  const [list] = useState(
-    () =>
-      new PagedList<Post>(async (cursor) => {
-        const answer = await api.readPostsOf(profile.account, cursor);
-        return answer.ok
-          ? { ok: true, value: { items: answer.value.posts, nextCursor: answer.value.nextCursor } }
-          : answer;
-      }),
-  );
+  const list = usePostsOf(api, profile.account);
   const snapshot = useSnapshot(list);
-  useEffect(() => {
-    void list.load();
-  }, [list]);
   // Only a verified post can be liked: its id is the post the person reads.
   const likeable = useMemo(
     () => snapshot.items.filter((post) => post.kind === "text").map((post) => post.id),
@@ -236,6 +282,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
                 postId={post.id}
                 {...(post.kind !== "unverified" && { author: post.author })}
               />
+              {post.kind === "text" && <ShareButton post={post.id} />}
               {!own && <ReportLink postId={post.id} author={author} />}
             </>
           ),
@@ -244,13 +291,62 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
     [snapshot.items, intl, likes, own, author],
   );
   const name = profile.display_name;
+  return (
+    <PostsPage
+      profile={profile}
+      list={list}
+      items={items}
+      images={images}
+      startRef={start}
+      links={<StoriesLink api={api} account={profile.account} />}
+    >
+      {!blocked && <FollowControl store={followStore} account={profile.account} name={name} />}
+      <BlockControl
+        store={blockStore}
+        account={profile.account}
+        handle={profile.handle}
+        name={name}
+        api={api}
+      />
+      {!own && (
+        <ReportPageLink
+          href={reportProfileHref(profile.account)}
+          labels="reportProfile"
+          name={author}
+        />
+      )}
+    </PostsPage>
+  );
+}
 
+/** The page of `profile` for every reader: its header with `links`, its posts, and what `children` can do. */
+function PostsPage({
+  profile,
+  list,
+  items,
+  images,
+  startRef,
+  links,
+  children,
+}: Pick<TimelineProps, "items" | "startRef"> & {
+  profile: PublicProfile;
+  list: PagedList<Post>;
+  images: ImageStore;
+  links?: ReactNode;
+  children?: ReactNode;
+}) {
+  const intl = useIntl();
+  const theme = useTheme();
+  const leave = useLeave();
+  const focused = useIsFocused();
+  const snapshot = useSnapshot(list);
+  const name = profile.display_name;
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.frame }} testID="account-page">
       <Timeline
         testID="account-timeline"
         images={{ store: images, active: focused }}
-        startRef={start}
+        {...(startRef !== undefined && { startRef })}
         header={
           <PageHeader
             testID="account-header"
@@ -259,7 +355,8 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
             {...(profile.bio !== null && profile.bio !== undefined && { description: profile.bio })}
             actions={
               <>
-                <StoriesLink api={api} account={profile.account} />
+                {links}
+                <ShareButton handle={profile.handle} />
                 <View style={{ marginStart: "auto" }}>
                   <IconButton
                     icon="refresh"
@@ -286,21 +383,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
       />
       <BottomBar testID="account-actions">
         <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
-        {!blocked && <FollowControl store={followStore} account={profile.account} name={name} />}
-        <BlockControl
-          store={blockStore}
-          account={profile.account}
-          handle={profile.handle}
-          name={name}
-          api={api}
-        />
-        {!own && (
-          <ReportPageLink
-            href={reportProfileHref(profile.account)}
-            labels="reportProfile"
-            name={author}
-          />
-        )}
+        {children}
       </BottomBar>
     </View>
   );

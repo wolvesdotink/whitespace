@@ -49,6 +49,7 @@ function mockSignedIn(api: AccountApi): SessionState {
 }
 jest.mock("../session/SessionProvider", () => ({
   useAccountApi: () => mockAccountApi(),
+  useReaderApi: () => mockAccountApi(),
   useSession: () => {
     const api = mockAccountApi();
     return { state: api === null ? { status: "none" } : mockSignedIn(api), actions: {} };

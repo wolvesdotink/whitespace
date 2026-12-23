@@ -20,11 +20,16 @@ export function likersHref(postId: string): Href {
 /**
  * The published comments under a post. `author`, when the app knows it,
  * lets the screen offer the post's author what only the author can do.
+ * `comment` names one of them, for a report.
  */
-export function commentsHref(postId: string, author?: string): Href {
+export function commentsHref(postId: string, author?: string, comment?: string): Href {
   return {
     pathname: "/post-comments/[post]",
-    params: { post: postId, ...(author !== undefined && { author }) },
+    params: {
+      post: postId,
+      ...(author !== undefined && { author }),
+      ...(comment !== undefined && { comment }),
+    },
   };
 }
 
