@@ -6924,6 +6924,7 @@ export interface components {
              * @description What the platform owes the supporter after a failed refund.
              */
             refund_owed: number;
+            supporter?: components["schemas"]["SupportState"] | null;
             /** @description Whether staff hold back the transfers to the recipient. */
             suspended: boolean;
             transfer?: components["schemas"]["TransferState"] | null;

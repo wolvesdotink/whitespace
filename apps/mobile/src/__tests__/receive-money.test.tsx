@@ -72,6 +72,16 @@ it("goes on without a second statement after the provider gave no page", async (
   expect(memory.requests).toEqual([START, LINK]);
 });
 
+it("asks again for somebody who is back before the hub heard from the provider", async () => {
+  await open("pending", "in_review", "enabled");
+  await fireEvent.press(await button(en["money.payment.check"]));
+  await saying(en["money.receive.in_review"]);
+  expect(screen.queryByRole("button", { name: en["money.toProvider"] })).toBeNull();
+  await fireEvent.press(await button(en["money.payment.check"]));
+  await saying(en["money.receive.enabled"]);
+  expect(screen.queryByRole("button", { name: en["money.payment.check"] })).toBeNull();
+});
+
 it("reads how far the account is again when the person comes back, and drops an error about before", async () => {
   const listen = jest.mocked(AppState.addEventListener);
   listen.mockClear();

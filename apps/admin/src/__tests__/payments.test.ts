@@ -15,6 +15,7 @@ import {
   reasonText,
   rowsOf,
   sentOf,
+  supporterText,
 } from "../payments/words";
 
 const intl = createIntl({ locale: "en", messages: ADMIN_MESSAGES.en });
@@ -28,6 +29,7 @@ const VIEW: PaymentView = {
   amount: 1050,
   currency: "EUR",
   opened_at: 1_790_000_000,
+  supporter: "paid",
   refund_owed: 990,
   suspended: false,
   recipient_deleted: false,
@@ -62,6 +64,31 @@ test("every action has a label and a question with its amount: what is owed for 
   const suspended = { ...VIEW, suspended: true };
   expect(questionOf(intl, suspended, "send_transfer")).toContain("nothing is sent until");
   expect(questionOf(intl, VIEW, "send_transfer")).not.toContain("until");
+});
+
+test("staff read what the supporter reads, and nothing before the money is there", () => {
+  const said = (supporter: NonNullable<PaymentView["supporter"]> | null) =>
+    supporterText(intl, { ...VIEW, supporter });
+  expect(said("disputed")).toBe(ADMIN_MESSAGES.en["payments.supporter.disputed"]);
+  expect(said("given_back")).toBe(ADMIN_MESSAGES.en["payments.supporter.given_back"]);
+  expect(said("partly_given_back")).toBe(ADMIN_MESSAGES.en["payments.supporter.partly_given_back"]);
+  expect(said(null)).toBeNull();
+});
+
+test("a note that staff pay a refund themselves never reads as money that went back", () => {
+  const note = {
+    staff: ID,
+    action: "settle_refund",
+    reason: "By bank transfer",
+    at: 43_200,
+  } as const;
+  const said = (supporter: "paid" | "given_back") =>
+    supporterText(intl, { ...VIEW, supporter, actions: [note] });
+  expect(said("paid")).toMatch(
+    /^Staff noted on Jan 1, 1970.* cannot see whether the money arrived/,
+  );
+  // The bank gave it back after all.
+  expect(said("given_back")).toBe(ADMIN_MESSAGES.en["payments.supporter.given_back"]);
 });
 
 test("a payment with two reasons is one row, where it first stood", () => {

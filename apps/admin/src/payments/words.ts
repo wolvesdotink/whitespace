@@ -6,7 +6,7 @@ import type { ApiError, components } from "@whitespace/api-client";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import type { IntlShape } from "react-intl";
 import { type Sent, sentWith } from "../moderation/decision";
-import { caseIdIn, isMessageId, plain } from "../moderation/words";
+import { caseIdIn, isMessageId, plain, when } from "../moderation/words";
 
 export type PaymentView = components["schemas"]["PaymentCaseView"];
 export type PaymentAction = components["schemas"]["PaymentAction"];
@@ -38,6 +38,18 @@ export function reasonText(intl: IntlShape, code: string): string {
   return isMessageId(id)
     ? intl.formatMessage({ id })
     : intl.formatMessage({ id: "payments.reason_unknown" }, { code: plain(code) });
+}
+
+/** Where the payment stands as its supporter reads it, or `null` before the money is there. */
+export function supporterText(intl: IntlShape, view: PaymentView): string | null {
+  const { supporter, actions } = view;
+  // Whoever reads this has to know that the note itself paid nobody.
+  const note = actions.findLast(({ action }) => action === "settle_refund");
+  if (supporter === "paid" && note !== undefined) {
+    return intl.formatMessage({ id: "payments.supporter.noted" }, { date: when(intl, note.at) });
+  }
+  const id = `payments.supporter.${supporter}`;
+  return isMessageId(id) ? intl.formatMessage({ id }) : null;
 }
 
 /** What a button for `action` says, or `null` for one this version does not know. */

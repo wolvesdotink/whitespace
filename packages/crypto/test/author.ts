@@ -80,6 +80,16 @@ export interface Author {
   publish(text: string, pictures: readonly Picture[], film?: Film): Promise<PublishResult>;
 }
 
+const plainFetch: FetchFunction = (input, init) => globalThis.fetch(input, init);
+
+/** For `createAccount`: accepts the terms of a hub that has some, as the app does. */
+export async function acceptedTerms(baseUrl: string, fetch = plainFetch) {
+  const shown = await createApiClient({ baseUrl, fetch }).get("/legal/{document}/{language}", {
+    path: { document: "terms", language: "en" },
+  });
+  return shown.ok ? { terms: { text: shown.data, minimumAge: 16 } } : {};
+}
+
 /**
  * Creates an account at the hub at `url` with the profile `handle` and
  * `name`. `fetch` carries every request, the provider's included.
@@ -88,15 +98,10 @@ export async function imageAuthor(
   crypto: WhitespaceCrypto,
   hub: { readonly url: string; readonly rootKey: Uint8Array },
   profile: { readonly handle: string; readonly name: string },
-  fetch: FetchFunction = (input, init) => globalThis.fetch(input, init),
+  fetch = plainFetch,
 ): Promise<Author> {
-  // Accepts the terms of a hub that has some, as the app does.
-  const shown = await createApiClient({ baseUrl: hub.url, fetch }).get(
-    "/legal/{document}/{language}",
-    { path: { document: "terms", language: "en" } },
-  );
   const created = await createAccount(crypto, {
-    ...(shown.ok && { terms: { text: shown.data, minimumAge: 16 } }),
+    ...(await acceptedTerms(hub.url, fetch)),
     baseUrl: hub.url,
     hubRootKey: hub.rootKey,
     store: new MemorySecretStore(),
@@ -120,7 +125,7 @@ export function authorOf(
   crypto: WhitespaceCrypto,
   url: string,
   session: Session,
-  fetch: FetchFunction = (input, init) => globalThis.fetch(input, init),
+  fetch = plainFetch,
 ): Author {
   const client = createApiClient({
     baseUrl: url,

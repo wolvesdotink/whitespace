@@ -1,5 +1,5 @@
-// The way to the payment provider and back in one browser tab. No hub has a
-// provider yet, so the spec stands in for the hub's answers about money and
+// The way to the payment provider and back in one browser tab. This suite's
+// hub takes no payments, so the spec stands in for its answers about money and
 // for the provider's page.
 
 import { expect, test } from "../fixtures";

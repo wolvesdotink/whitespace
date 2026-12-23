@@ -1,5 +1,5 @@
-// What an account got and gave. No hub has a payment provider yet, so the
-// spec stands in for the hub's answers about money. The legal notice in the
+// What an account got and gave. This suite's hub takes no payments, so
+// the spec stands in for its answers about money. The legal notice in the
 // receipt is the hub's own.
 
 import { readFile } from "node:fs/promises";

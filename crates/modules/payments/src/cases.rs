@@ -21,7 +21,7 @@ use ws_protocol::UnixTime;
 use crate::book::Book;
 use crate::error::{Code, Failure};
 use crate::store::{Error, begin, book, clock, lock, needs_staff, save, seconds};
-use crate::words::{Act, State as TransferState};
+use crate::words::{Act, State as TransferState, SupportState};
 
 /// How many characters the reason of an action may have.
 const LONGEST_REASON: usize = 500;
@@ -56,6 +56,9 @@ struct PaymentCaseView {
     /// The ISO 4217 code.
     currency: String,
     opened_at: i64,
+    /// Where the payment stands as its supporter reads it: paid, disputed,
+    /// or given back. `null` until the hub entered the money.
+    supporter: Option<SupportState>,
     /// Where the newest transfer to the recipient is, if there is one.
     transfer: Option<TransferState>,
     /// What the platform owes the supporter after a failed refund.
@@ -289,6 +292,7 @@ async fn view(
         amount: book.amount,
         currency: book.currency.clone(),
         opened_at: book.opened_at,
+        supporter: book.is_charged().then(|| book.supporter_state()),
         transfer: book.transfer_state(),
         refund_owed: book.refunds_owed(),
         suspended: book.suspended == Some(true),

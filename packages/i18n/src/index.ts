@@ -43,13 +43,3 @@ export function formatCurrency(
   }
   return intl.formatNumber(amount, { style: "currency", currency });
 }
-
-declare global {
-  // Makes react-intl check message ids against `MessageId`, so a typo in an id
-  // is a type error in every package that imports this one.
-  namespace FormatjsIntl {
-    interface Message {
-      ids: MessageId;
-    }
-  }
-}

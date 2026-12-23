@@ -111,6 +111,7 @@ async fn a_failed_refund_is_made_good_in_one_way(pool: PgPool) {
         let case = read(&site, &payment).await;
         assert_eq!(case["reasons"], json!(["refund_owed"]));
         assert_eq!(case["refund_owed"], 1000);
+        assert_eq!(case["supporter"], "paid");
         let closed = act(&site.pool, payment.id, "close_case").await;
         assert_eq!(closed.0, 409, "the supporter is still owed");
 
@@ -125,6 +126,13 @@ async fn a_failed_refund_is_made_good_in_one_way(pool: PgPool) {
         let case = read(&site, &payment).await;
         assert_eq!(case["reasons"], json!([]), "{way}");
         assert_eq!(case["refund_owed"], 0, "{way}");
+        // A note is no payment, and nobody may take it for one.
+        let supporter = if way == "refund" {
+            "given_back"
+        } else {
+            "paid"
+        };
+        assert_eq!(case["supporter"], supporter, "{way}");
     }
 }
 

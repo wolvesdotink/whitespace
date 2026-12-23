@@ -926,14 +926,16 @@ impl Book {
 
     // What the book says.
 
-    /// What a supporter reads about a payment whose charge is entered.
+    /// What a supporter reads about a payment whose charge is entered. A note
+    /// of staff that they pay a failed refund in another way gives nothing
+    /// back: the hub cannot see whether they did.
     pub(crate) fn supporter_state(&self) -> SupportState {
         let mut stages = self.claims.values();
         if stages.any(|stage| matches!(stage, Stage::Inquiry | Stage::Open)) {
             return SupportState::Disputed;
         }
         let back = self.entries.iter().fold(0, |back: i64, e| match e.kind {
-            Kind::Refund | Kind::RefundSettled | Kind::Dispute => back.saturating_add(e.amount),
+            Kind::Refund | Kind::Dispute => back.saturating_add(e.amount),
             Kind::RefundFailed | Kind::DisputeWon => back.saturating_sub(e.amount),
             _ => back,
         });

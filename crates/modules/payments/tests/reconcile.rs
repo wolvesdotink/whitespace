@@ -233,3 +233,43 @@ async fn a_look_reopens_no_case_that_staff_closed(pool: PgPool) {
     look(&site, 3 * DAY).await;
     assert_eq!(reasons().await, ["refund_beside_dispute"]);
 }
+
+/// Two disputes over the whole of one charge, open at the same time, however
+/// each ends: the payee pays for a loss once, and what the banks took beside
+/// that is the platform's loss.
+#[sqlx::test(migrations = false)]
+async fn two_disputes_open_at_once_cost_the_payee_one_payment(pool: PgPool) {
+    use DisputeStatus::{Lost, Won};
+    let site = Site::start(pool).await;
+    let ends = [[Lost, Lost], [Lost, Won], [Won, Lost], [Won, Won]];
+    let mut payments = Vec::new();
+    for ends in ends {
+        payments.push((site.charged().await, ends));
+    }
+    for (week, (payment, ends)) in (1..).zip(payments) {
+        let day = 7 * week * DAY;
+        let kept = if ends.contains(&Lost) { 0 } else { 300 };
+        site.work(day).await;
+        let open = || site.provider.open_dispute(&payment.charge, 1000, 2000);
+        let disputes = [open().unwrap(), open().unwrap()];
+        for dispute in &disputes {
+            let read = site.provider.read_dispute(dispute).await.unwrap();
+            site.see(Seen::Dispute(read), day + HOUR).await;
+        }
+        for (dispute, (end, after)) in disputes.iter().zip(ends.iter().zip([DAY, 2 * DAY])) {
+            site.provider.end_dispute(dispute, end.clone()).unwrap();
+            let read = site.provider.read_dispute(dispute).await.unwrap();
+            site.see(Seen::Dispute(read), day + after).await;
+            site.work(day + after).await;
+        }
+        let transfers = site.transfers(payment.id).await;
+        let back = transfers.iter().flat_map(|t| &t.reversals);
+        let back: u64 = back.map(|r| r.amount.amount()).sum();
+        let sent: u64 = transfers.iter().map(|t| t.amount.amount()).sum();
+        assert_eq!(sent - back, kept, "{ends:?}");
+        look(&site, day + 3 * DAY).await;
+        assert_eq!(look(&site, day + 4 * DAY).await, [""; 0], "{ends:?}");
+        let (ledger, provider) = balances(&site).await;
+        assert_eq!(ledger, provider, "{ends:?}");
+    }
+}
