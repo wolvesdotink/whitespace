@@ -3644,8 +3644,6 @@ export interface components {
              *     was decided, only that first one counts.
              */
             removals: components["schemas"]["CountedRemoval"][];
-            /** @description The grounds on which a removal in this case can suspend the author. */
-            suspend_on: components["schemas"]["Ground"][];
         };
         /** @description Whether the caller blocks an account. */
         BlockView: {
@@ -5390,7 +5388,7 @@ export interface components {
              *     time, in seconds since the Unix epoch, 1 to 184 days from now. On the
              *     ground `illegal` it takes an earlier removal of illegal content of the
              *     author, and on either ground two earlier removals that count do, each
-             *     decided before the author sent this content, see `AuthorRecord`. `suspend_on` in the case says whether they are there.
+             *     decided before the author sent this content, see `AuthorRecord`.
              *     Absent or null means no suspension.
              */
             suspend_until?: number | null;
@@ -11865,7 +11863,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case, and without two earlier removals that count, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and was decided at or before the opening of this case; the case stays open. */
+            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands, decided the same way; the case stays open. */
             409: {
                 headers: {
                     [name: string]: unknown;

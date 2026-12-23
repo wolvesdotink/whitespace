@@ -5860,7 +5860,7 @@
             }
           },
           "409": {
-            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case, and without two earlier removals that count, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and was decided at or before the opening of this case; the case stays open.",
+            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands, decided the same way; the case stays open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15675,8 +15675,7 @@
         "type": "object",
         "description": "The earlier decisions about the author of a case that stand and were made\nat or before its opening, as far as they count now. It names no other\ncase, nothing of the content, and no report that led to no removal.",
         "required": [
-          "removals",
-          "suspend_on"
+          "removals"
         ],
         "properties": {
           "after_illegal": {
@@ -15715,13 +15714,6 @@
               "$ref": "#/components/schemas/CountedRemoval"
             },
             "description": "The removals of the last 184 days that count as a warning, oldest\nfirst. Of several whose content was all sent before the first of them\nwas decided, only that first one counts."
-          },
-          "suspend_on": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Ground"
-            },
-            "description": "The grounds on which a removal in this case can suspend the author."
           }
         }
       },
@@ -18853,7 +18845,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "For `removed` only: also suspend the content's author until this\ntime, in seconds since the Unix epoch, 1 to 184 days from now. On the\nground `illegal` it takes an earlier removal of illegal content of the\nauthor, and on either ground two earlier removals that count do, each\ndecided before the author sent this content, see `AuthorRecord`. `suspend_on` in the case says whether they are there.\nAbsent or null means no suspension."
+            "description": "For `removed` only: also suspend the content's author until this\ntime, in seconds since the Unix epoch, 1 to 184 days from now. On the\nground `illegal` it takes an earlier removal of illegal content of the\nauthor, and on either ground two earlier removals that count do, each\ndecided before the author sent this content, see `AuthorRecord`.\nAbsent or null means no suspension."
           }
         },
         "additionalProperties": false

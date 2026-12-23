@@ -80,8 +80,8 @@ impl Site {
         (post, case_id)
     }
 
-    /// Reports what `named` names, a post, a comment or the author's profile. Returns its
-    /// open case.
+    /// Reports what `named` names, a post, a comment or the author's profile.
+    /// Returns its open case.
     async fn report(&self, named: Value) -> String {
         let mut body = json!({"category": "hate", "ground": "guideline",
                               "explanation": "It calls for violence."});
@@ -93,7 +93,7 @@ impl Site {
         assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
         let (_, cases) = self.staff("GET", "/moderation/cases", None).await;
         let mut cases = cases["cases"].as_array().into_iter().flatten();
-        let case = cases.find(|case| {
+        let case = cases.rfind(|case| {
             let same = |id| named[id].is_null() || case["content"][id] == named[id];
             same("post_id") && same("comment_id")
         });
@@ -247,6 +247,9 @@ async fn only_an_author_warned_before_the_case_is_suspended_and_for_1_to_184_day
         let (_, refused) = site.remove(case_id, until).await;
         assert_eq!(refused["code"], "no_prior_warning", "{step}: {refused}");
     };
+    // The hub clock is ahead of the database's.
+    site.clock.set(start + 60);
+    let old = publish(&site.setup, &site.author, "From before the warning.").await;
     let (_, first) = site.reported("The first call for violence.").await;
     let (_, waiting) = site.reported("One reported with it.").await;
     unwarned(&first, "no removal").await;
@@ -254,6 +257,8 @@ async fn only_an_author_warned_before_the_case_is_suspended_and_for_1_to_184_day
     ok(earlier.execute(&pool).await);
     assert_eq!(site.remove(&first, None).await.0, StatusCode::CREATED);
     unwarned(&waiting, "a removal after the case opened").await;
+    let old = site.report(json!({"post_id": old})).await;
+    unwarned(&old, "content from before the removal").await;
     site.pass(1).await;
     let (_, later) = site.reported("Another call for violence.").await;
     site.reverse(&first).await;
@@ -316,7 +321,7 @@ async fn breaches_after_two_warnings_suspend_an_author_and_then_close_the_accoun
     ] {
         let case_id = site.report(before).await;
         let read = site.record(&case_id).await;
-        assert_eq!(read["suspend_on"], json!([]), "{read}");
+        assert_eq!(read["after_illegal"], Value::Null, "{read}");
         refused(&case_id, "sent before the second warning").await;
         let (_, illegal) = site.sanction(&case_id, suspend.clone()).await;
         assert_eq!(illegal["code"], "no_prior_warning", "{illegal}");
@@ -330,7 +335,7 @@ async fn breaches_after_two_warnings_suspend_an_author_and_then_close_the_accoun
     let read = site.record(&third).await;
     let grounds = [&read["removals"][0], &read["removals"][1]].map(|one| &one["ground"]);
     assert_eq!(grounds, ["guideline", "illegal"], "{read}");
-    assert_eq!(read["suspend_on"], json!(["illegal", "guideline"]));
+    assert_eq!(read["after_removals"], json!([]));
     assert_eq!(
         (&read["after_illegal"], &read["after_suspension"]),
         (&json!([]), &Value::Null)
@@ -344,17 +349,19 @@ async fn breaches_after_two_warnings_suspend_an_author_and_then_close_the_accoun
     assert!(!site.follows().await);
 
     // Two breaches of the guidelines warn before a first illegal post too.
+    site.pass(1).await;
     site.clock.set(until);
     site.grant(&complaint).await;
     let (_, worse) = site.reported("A call for violence, again.").await;
     let read = site.record(&worse).await;
     assert_eq!(read["after_illegal"], Value::Null);
-    assert_eq!(read["suspend_on"], json!(["illegal", "guideline"]));
+    assert_eq!(read["after_removals"], json!([]));
     let until = until + 7 * DAY;
     let (_, decided) = site.remove(&worse, Some(until)).await;
     assert_eq!(decided["counted_removals"], json!(2), "{decided}");
 
     site.clock.set(until);
+    site.pass(7).await;
     let (_, last) = site.reported("Hateful after the suspension.").await;
     assert_eq!(site.record(&last).await["after_suspension"], json!([]));
     assert_eq!(site.breach(&last, closing).await.0, StatusCode::CREATED);
@@ -366,11 +373,17 @@ async fn breaches_after_two_warnings_suspend_an_author_and_then_close_the_accoun
 #[sqlx::test(migrations = false)]
 async fn words_a_profile_had_before_a_warning_neither_count_nor_suspend(pool: PgPool) {
     let site = Site::start(pool.clone()).await;
-    let suspend = json!(site.setup.now().as_secs() + 7 * DAY);
-    let says = async |name: &str, bio: &str| {
+    let until = site.setup.now().as_secs() + 7 * DAY;
+    let ahead =
+        sqlx::query("UPDATE profiles.clock SET value = floor(extract(epoch FROM now())) + 60");
+    ok(ahead.execute(&pool).await);
+    let writes = async |name: &str, bio: &str| {
         let words = json!({"handle": "moss.eater", "display_name": name, "bio": bio});
         let saved = site.send(&site.author, "PUT", "/profiles/me", &words).await;
         assert!(saved.status.is_success(), "{:?}", saved.body);
+    };
+    let says = async |name: &str, bio: &str| {
+        writes(name, bio).await;
         site.report(json!({"account": id(&site.author)})).await
     };
     for (name, bio, field, counted) in [
@@ -389,16 +402,26 @@ async fn words_a_profile_had_before_a_warning_neither_count_nor_suspend(pool: Pg
         assert_eq!(status, StatusCode::CREATED);
         site.pass(1).await;
     }
-    let case_id = says("Ann", "Hateful once more.").await;
-    assert_eq!(
-        site.record(&case_id).await["after_removals"],
-        json!(["bio"])
-    );
-    let with = |field: &str| json!({"fields": [field], "suspend_until": suspend});
+    // The removed bio in another field is new there.
+    let case_id = says("Hateful again.", "Hateful once more.").await;
+    let read = site.record(&case_id).await;
+    assert_eq!(read["after_removals"], json!(["display_name", "bio"]));
+    let with = |field: &str| json!({"fields": [field], "suspend_until": until});
     let (_, refused) = site.breach(&case_id, with("handle")).await;
     assert_eq!(refused["code"], "no_repeated_breaches", "{refused}");
+    // The words of a suspension are old also when it withheld nothing.
+    writes("Hateful again.", "Changed in time.").await;
     let (_, decided) = site.breach(&case_id, with("bio")).await;
-    assert_eq!(decided["counted_removals"], json!(2), "{decided}");
+    // Written before the suspension and reported after it, by a clock ahead.
+    let late = site.report(json!({"account": id(&site.author)})).await;
+    assert_eq!(site.record(&late).await["after_suspension"], Value::Null);
+    let counted = (&decided["counted_removals"], &decided["withheld"]);
+    assert_eq!(counted, (&json!(2), &json!(false)), "{decided}");
+    site.clock.set(until);
+    site.pass(1).await;
+    let case_id = says("Hateful again.", "Hateful after it.").await;
+    let read = site.record(&case_id).await;
+    assert_eq!(read["after_suspension"], json!(["bio"]));
 }
 
 #[sqlx::test(migrations = false)]

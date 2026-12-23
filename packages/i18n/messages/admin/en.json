@@ -185,7 +185,7 @@
   "case.rule": "Rule: {rule}",
   "case.delist_media": "The decision orders the {kind, select, story {story's picture} other {post's media}} taken off the platform (delisted). This cannot be undone.",
   "case.suspended": "With this decision the hub suspended the account of {kind, select, comment {the comment's writer} story {the story's author} profile {the profile's owner} other {the post's author}} until {until, date, full}, {until, time, short}.",
-  "case.counted_removals": "The suspension rests on repeated breaches of the guideline: {count, plural, one {# earlier removal} other {# earlier removals}} of this person's content counted.",
+  "case.counted_removals": "The suspension rests on repeated breaches: {count, plural, one {# earlier removal} other {# earlier removals}} of this person's content counted.",
   "case.prior_warning": "The suspension rests on an earlier removal of this person's content as against the law.",
   "case.suspension_reversed": "With this decision the hub had suspended the account of {kind, select, comment {the comment's writer} story {the story's author} profile {the profile's owner} other {the post's author}} until {until, date, full}, {until, time, short}. The reversal ended that suspension.",
   "case.account_closed": "With this decision the hub closed the account of {kind, select, comment {the comment's writer} story {the story's author} profile {the profile's owner} other {the post's author}}{basis, select, grave {, because the moderator held the content to be so grave that no warning was due} after_suspension {, after an earlier suspension} other {}}. It stays closed unless a complaint reverses this decision.",

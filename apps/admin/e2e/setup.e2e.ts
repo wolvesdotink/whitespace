@@ -1317,7 +1317,6 @@ test("a moderator suspends the author of a second illegal post, once, also when 
       const response = await route.fetch();
       const author_record = {
         removals: [],
-        suspend_on: ["illegal"],
         after_illegal: [],
         after_suspension: [],
         after_removals: null,

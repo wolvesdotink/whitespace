@@ -450,8 +450,6 @@ pub struct AuthorRecord {
     /// first. Of several whose content was all sent before the first of them
     /// was decided, only that first one counts.
     pub removals: Vec<CountedRemoval>,
-    /// The grounds on which a removal in this case can suspend the author.
-    pub suspend_on: Vec<Ground>,
     /// Not null if the author sent this content after a removal of illegal
     /// content that stands, however long ago. A suspension on the ground
     /// `illegal` then rests on it. For a profile it holds the fields sent
@@ -659,7 +657,7 @@ pub struct NewDecision {
     /// time, in seconds since the Unix epoch, 1 to 184 days from now. On the
     /// ground `illegal` it takes an earlier removal of illegal content of the
     /// author, and on either ground two earlier removals that count do, each
-    /// decided before the author sent this content, see `AuthorRecord`. `suspend_on` in the case says whether they are there.
+    /// decided before the author sent this content, see `AuthorRecord`.
     /// Absent or null means no suspension.
     #[serde(default)]
     pub suspend_until: Option<i64>,
