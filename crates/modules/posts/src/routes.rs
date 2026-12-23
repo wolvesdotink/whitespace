@@ -38,7 +38,7 @@ use ws_protocol::{AccountId, ContentId, KeyId};
 
 use crate::env::Env;
 use crate::error::{Code, Failure};
-use crate::ordering::Rule;
+use crate::ordering::{Rule, explore_hour};
 use crate::store::{self, Eligibility, Outcome, Served};
 use crate::text;
 use ws_core::HubRecordSigner;
@@ -1200,22 +1200,24 @@ async fn list_account_posts(
 /// Explore: a random sample of recent posts.
 ///
 /// A random sample of posts published in the last 24 hours, the same for
-/// everyone who asks in the same hour. Each account contributes at most
-/// three posts, its newest. The hub draws the sample once per period at
-/// random, and nobody can know the order before the period is drawn. The
+/// everyone who asks in the same period, an hour at most. While
+/// those are fewer than 100 posts, the sample holds up to the newest 100 of any
+/// age, and a new period begins within a minute of a publication. Each
+/// account contributes at most three posts, its newest. The hub draws the
+/// sample once per period at random, and nobody can know the order before
+/// the period is drawn. The
 /// answer names the rule in `rule`. Nothing about the caller decides the
 /// order: the request is not signed and the hub learns nothing about who
 /// looked.
 ///
-/// A cursor from the current period continues where it left off. A
-/// cursor from an earlier period starts the new period from the
-/// beginning.
+/// A cursor continues in the sample it came from until the hour ends. A
+/// cursor from an earlier hour starts the current sample from the beginning.
 #[utoipa::path(
     get,
     path = "/explore",
     tag = "posts",
     params(
-        ("cursor" = Option<String>, Query, description = "A place in the sample, as the `next_cursor` of the page before gives it. Without it, the first page. A cursor from an earlier period starts the new period from the beginning."),
+        ("cursor" = Option<String>, Query, description = "A place in the sample, as the `next_cursor` of the page before gives it. Without it, the first page. A cursor from an earlier hour starts the current sample from the beginning."),
         ("limit" = Option<u32>, Query, description = "How many posts a page holds at most: 1 to 50, by default 20.", minimum = 1, maximum = 50),
     ),
     security((), ("whitespace_reading_pass" = [])),
@@ -1262,9 +1264,11 @@ async fn get_explore(
         &shared.env,
     )
     .await?;
-    let from = match cursor {
-        Some((of, from)) if of == period => from,
-        _ => 0,
+    // The store keeps every sample of the hour, so a walk goes on in its own
+    // after a new draw and shows each post once.
+    let (period, from) = match cursor {
+        Some((of, from)) if explore_hour(of) == explore_hour(period) => (of, from),
+        _ => (period, 0),
     };
 
     let mut found = None;

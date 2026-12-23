@@ -82,23 +82,32 @@ use ws_protocol::{AccountId, ContentId, UnixTime};
 // Explore constants. They live here because the rule that uses them lives
 // here, and the README states them with the rule.
 
-/// How far back the explore sample reaches: posts published in the last
-/// 24 hours. 86400 seconds is long enough for variety and short enough
-/// that every post in it is recent.
+/// How far back the explore sample reaches while that gives
+/// [`EXPLORE_ENOUGH`] posts: 24 hours before the draw. 86400 seconds is
+/// long enough for variety and short enough that every post in it is recent.
 pub const EXPLORE_WINDOW_SECS: u64 = 86_400;
 
-/// How often the sample rotates: every hour. Two people who ask in the
-/// same hour see the same posts in the same order. 3600 seconds is long
-/// enough that a walk finishes within one period, and short enough that
-/// the sample stays fresh.
+/// How long a sample holds at most: until the hour ends. 3600 seconds is
+/// long enough that a walk finishes, and short enough that the sample stays
+/// fresh.
 pub const EXPLORE_PERIOD_SECS: u64 = 3_600;
+
+/// A sample is small if the window gives fewer posts than this. It then
+/// holds the newest posts of any age, up to this many. 100 is five full
+/// pages of 20.
+pub const EXPLORE_ENOUGH: u32 = 100;
+
+/// How long a small sample holds at least. After that it is drawn again
+/// once the hub published something. 60 seconds let a new post appear soon,
+/// and keep strangers who ask on purpose to one draw a minute.
+pub const EXPLORE_REDRAW_SECS: u64 = 60;
 
 /// The most posts the sample holds, taken after the shuffle. 500 is 25
 /// full pages of 20, more than a person scrolls through in an hour.
 pub const EXPLORE_MAX_SAMPLE: u32 = 500;
 
 /// How many posts one account may contribute to a sample: its newest
-/// three of the window. Without this limit an account that posted fifty
+/// three. Without this limit an account that posted fifty
 /// times in a day would be fifty times as likely to appear as one that
 /// posted once. Three lets varied content through without crowding.
 pub const EXPLORE_POSTS_PER_ACCOUNT: u32 = 3;
@@ -146,7 +155,8 @@ pub enum Rule {
     /// is inserted.
     NewestFirst,
     /// A random sample of recent posts, the same for everyone who asks in
-    /// the same period. The hub draws the order once per period at random,
+    /// the same period: an hour, or less while the hub has few posts. The
+    /// hub draws the order once per period at random,
     /// and nobody can know it before the period is drawn. Nothing about
     /// the caller, and no count of likes, comments or follows, decides
     /// the order.
@@ -218,9 +228,14 @@ pub fn explore_key(seed: &[u8; 32], post_id: &ContentId) -> [u8; 32] {
     *ContentHash::of(&buf).as_bytes()
 }
 
-/// The period number from a time.
+/// The number of a period that begins at a time: its minute.
 pub fn explore_period(now_secs: u64) -> u64 {
-    now_secs / EXPLORE_PERIOD_SECS
+    now_secs / EXPLORE_REDRAW_SECS
+}
+
+/// The first number a period of the same hour can have.
+pub fn explore_hour(period: u64) -> u64 {
+    period - period % (EXPLORE_PERIOD_SECS / EXPLORE_REDRAW_SECS)
 }
 
 #[cfg(test)]

@@ -6,11 +6,10 @@ use axum::http::StatusCode;
 use common::*;
 use sqlx::PgPool;
 use std::collections::HashSet;
-use ws_posts::ordering::{EXPLORE_PERIOD_SECS, EXPLORE_POSTS_PER_ACCOUNT, EXPLORE_WINDOW_SECS};
+use ws_posts::ordering::{EXPLORE_PERIOD_SECS, EXPLORE_REDRAW_SECS, EXPLORE_WINDOW_SECS};
 
-/// The time at which explore requests are made: one period after START,
-/// so that posts published at or just after START fall inside the window
-/// `[EXPLORE_AT - 86400, EXPLORE_AT)`.
+/// The time at which explore requests are made: the hour after START, so
+/// that posts published at or just after START are in the window of 24 hours.
 const EXPLORE_AT: u64 = START + EXPLORE_PERIOD_SECS;
 
 async fn publish_at(site: &Site, creator: &Creator, text: &str, at: u64) -> String {
@@ -75,7 +74,7 @@ async fn two_requests_in_one_period_agree_when_the_clock_moved(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_walk_over_a_deletion_and_a_publication_sees_every_other_post_once(pool: PgPool) {
+async fn a_walk_over_a_deletion_and_a_new_draw_sees_every_other_post_once(pool: PgPool) {
     let site = Site::start(pool).await;
     let mut creators = Vec::new();
     let mut ids = Vec::new();
@@ -97,7 +96,8 @@ async fn a_walk_over_a_deletion_and_a_publication_sees_every_other_post_once(poo
         .await
         .assert_status(StatusCode::NO_CONTENT);
     let extra = site.creator(account(99), 99).await;
-    publish_at(&site, &extra, "New", EXPLORE_AT + 20).await;
+    let new = publish_at(&site, &extra, "New", EXPLORE_AT + EXPLORE_REDRAW_SECS).await;
+    assert!(walk(&site, 20).await.contains(&new));
     let mut all: Vec<String> = first.post_ids();
     let mut next = Some(cursor);
     for _ in 0..10 {
@@ -135,26 +135,51 @@ async fn a_withheld_post_is_not_served(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn an_account_with_ten_posts_has_exactly_three(pool: PgPool) {
+async fn a_quiet_hub_shows_week_old_posts_and_a_new_one_after_a_minute(pool: PgPool) {
     let site = Site::start(pool).await;
     let c = site.creator(account(1), 1).await;
     let mut ids = Vec::new();
-    for i in 0..10u64 {
+    for i in 0..4u64 {
         ids.push(publish_at(&site, &c, &format!("P{i}"), START + i).await);
     }
-    site.set_clock(EXPLORE_AT).await;
-    let reply = site.call("GET", &explore_path("limit=50"), None).await;
-    reply.assert_status(StatusCode::OK);
-    let served = reply.post_ids();
-    assert_eq!(served.len(), EXPLORE_POSTS_PER_ACCOUNT as usize);
-    let newest: HashSet<&String> = ids[7..].iter().collect();
-    for id in &served {
-        assert!(newest.contains(id), "{id} is not among the three newest");
+    let later = START + 7 * EXPLORE_WINDOW_SECS;
+    site.set_clock(later).await;
+    let first = walk(&site, 20).await;
+    let shown = |ids: &[String]| ids.iter().cloned().collect::<HashSet<String>>();
+    assert_eq!(shown(&first), shown(&ids[1..]));
+    ids.push(publish_at(&site, &c, "New", later + 1).await);
+    // Whoever asks again at once draws nothing.
+    assert_eq!(walk(&site, 20).await, first);
+    site.set_clock(later + EXPLORE_REDRAW_SECS).await;
+    assert_eq!(shown(&walk(&site, 20).await), shown(&ids[2..]));
+}
+
+#[sqlx::test(migrations = false)]
+async fn each_account_adds_its_newest_three_and_a_quiet_hub_the_newest_hundred(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let mut creators = Vec::new();
+    for i in 1..=34u8 {
+        creators.push(site.creator(account(i), i).await);
+    }
+    let mut ids = Vec::new();
+    for round in 0..4u64 {
+        for (c, i) in creators.iter().zip(0..) {
+            let at = START + round * 34 + i;
+            ids.push(publish_at(&site, c, &format!("P{round}_{i}"), at).await);
+        }
+    }
+    // The first round is the fourth newest of each account. The window holds
+    // the other 102, and a week later the two oldest of them are left out.
+    for (at, left_out) in [(EXPLORE_AT, 34), (EXPLORE_AT + 7 * EXPLORE_WINDOW_SECS, 36)] {
+        site.set_clock(at).await;
+        let shown: HashSet<String> = walk(&site, 50).await.into_iter().collect();
+        let expected: HashSet<String> = ids[left_out..].iter().cloned().collect();
+        assert_eq!(shown, expected, "at {at}");
     }
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_cursor_of_an_earlier_period_starts_anew(pool: PgPool) {
+async fn a_cursor_of_an_earlier_hour_starts_anew(pool: PgPool) {
     let site = Site::start(pool).await;
     let c = site.creator(account(1), 1).await;
     for i in 0..5u64 {
@@ -199,17 +224,15 @@ async fn two_first_requests_at_once_draw_one_sample(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_sample_is_full_and_holds_posts_of_its_window_only(pool: PgPool) {
+async fn a_full_sample_holds_posts_of_its_window_only_and_lasts_the_hour(pool: PgPool) {
     let site = Site::start(pool).await;
-    // The draw happens a window and a period after START, so its window
-    // is `[START + period, START + period + window)`. Three posts from
-    // before it and three from the period itself: none may be drawn. Were
-    // a bound missing, the chance that the draw of 500 from 513 left all
-    // three out would be about one in a hundred thousand.
+    // The draw happens a window and an hour after START, so its window
+    // begins at `START + hour`. Were that bound missing, the chance that
+    // the draw of 500 from 507 left out all three posts from before it
+    // would be about one in a million.
     let from = START + EXPLORE_PERIOD_SECS;
     let drawn_at = from + EXPLORE_WINDOW_SECS;
     let early = site.creator(account(171), 171).await;
-    let late = site.creator(account(172), 172).await;
     let mut outside = Vec::new();
     for j in 0..3u64 {
         outside.push(publish_at(&site, &early, &format!("early{j}"), START + j).await);
@@ -222,14 +245,12 @@ async fn a_sample_is_full_and_holds_posts_of_its_window_only(pool: PgPool) {
             ids.push(publish_at(&site, &c, &format!("P{i}_{j}"), at).await);
         }
     }
-    for j in 0..3u64 {
-        outside.push(publish_at(&site, &late, &format!("late{j}"), drawn_at + j).await);
-    }
     // Two accounts the hub deleted: the sample takes the next posts
     // instead, and 504 are left to fill it.
     for i in [169u8, 170] {
         TestStanding::delete(&site.pool, account(i)).await;
     }
+    site.set_clock(drawn_at).await;
     let all = walk(&site, 50).await;
     assert_eq!(all.len(), 500, "sample capped at 500, got {}", all.len());
     assert!(outside.iter().all(|id| !all.contains(id)));
@@ -238,6 +259,10 @@ async fn a_sample_is_full_and_holds_posts_of_its_window_only(pool: PgPool) {
         all.iter().any(|id| old_set.contains(id)),
         "no old post appeared"
     );
+    // A publication draws a full sample again only in the next hour.
+    let late = site.creator(account(172), 172).await;
+    publish_at(&site, &late, "late", drawn_at + EXPLORE_REDRAW_SECS).await;
+    assert_eq!(walk(&site, 50).await, all);
 }
 
 #[sqlx::test(migrations = false)]
