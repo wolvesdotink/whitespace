@@ -191,6 +191,7 @@
   "case.decided": "Decided {decided} by staff id {staff}.",
   "case.post": "The reported post",
   "case.author": "{author, select, none {The author's account was deleted.} other {Author's account: {author}}}",
+  "case.advertising": "{marked, select, true {The author marked this {kind, select, story {story} other {post}} as advertising: everyone reads the label “Advertisement” on it.} other {The author did not mark this {kind, select, story {story} other {post}} as advertising: it carries no such label.}}",
   "case.post_text": "Text of the post",
   "case.image": "Image {position} of {count}",
   "case.image_alt": "The author's alt text",
