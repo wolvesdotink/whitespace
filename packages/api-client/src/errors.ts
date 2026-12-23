@@ -504,6 +504,7 @@ export const postProblemCodes = [
   "poster_missing",
   "post_id_mismatch",
   "post_deleted",
+  "page_not_public",
   "post_not_found",
   "invalid_cursor",
   "invalid_limit",

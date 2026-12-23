@@ -7907,7 +7907,7 @@
           "moderation"
         ],
         "summary": "The statements of reasons about the caller's own content, or about what an\norganisation published.",
-        "description": "With `organisation` an owner or an admin of an organisation that has a voice\nkey reads the statements about its page and what it published in its own\nname. Until it has one, its owners read those about its page among their own.\n\nEach decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment, a story or\nthe page of an organisation, one from the caller's\nprofile, or one that suspended the caller until `suspended_until` or closed\ntheir account, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words the case is about,\nand which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
+        "description": "With `organisation` an owner or an admin of an organisation that has a voice\nkey reads the statements about its page and what it published in its own\nname. Every other member reads there those about the posts they published\nthemselves, and complains about none: the posts are the organisation's.\nUntil it has a key, its owners read those about its page among their own.\n\nEach decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment, a story or\nthe page of an organisation, one from the caller's\nprofile, or one that suspended the caller until `suspended_until` or closed\ntheir account, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words the case is about,\nand which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
         "operationId": "list_statements",
         "parameters": [
           {
@@ -7961,7 +7961,7 @@
             }
           },
           "404": {
-            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key.",
+            "description": "`organisation_not_found`: the caller is no member of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12553,7 +12553,7 @@
           "posts"
         ],
         "summary": "Read a post of the caller that a moderator removed.",
-        "description": "The author of a post that a moderation decision withholds reads it\nhere, with the id of the case that withheld it, which the statement of\nreasons at `GET /moderation/statements` names. The request is signed by\na device key of the account. The answer is the post as stored, with\nwhat `GET /posts/{post_id}` serves beside it, so the author's device\nverifies it as any post. That route still answers `post_not_found` for\nit, to everyone: a withheld post is never served under the address\neveryone asks. A post id the caller did not write, one that is\npublished, deleted or never existed, and a withheld post the hub may\nnot serve for a reason of its keys or its manifest all get the same\n404. The read writes nothing.",
+        "description": "The author of a post that a moderation decision withholds reads it\nhere, with the id of the case that withheld it, which the statement of\nreasons at `GET /moderation/statements` names. The request is signed by\na device key of the account. The answer is the post as stored, with\nwhat `GET /posts/{post_id}` serves beside it, so the author's device\nverifies it as any post. That route still answers `post_not_found` for\nit, to everyone: a withheld post is never served under the address\neveryone asks. A post id the caller did not write, one that is\npublished, deleted or never existed, and a withheld post the hub may\nnot serve for a reason of its keys or its manifest all get the same\n404. The read writes nothing.\n\nWith `organisation` its owners and admins read a post of the organisation,\nand every other member one that they published themselves.",
         "operationId": "get_withheld_post",
         "parameters": [
           {
@@ -12561,6 +12561,15 @@
             "in": "path",
             "description": "The post id, 66 lowercase hex digits.",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose post to read, 32 lowercase hex digits.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -12578,7 +12587,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "description": "`malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query than `organisation`, or a body. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12598,7 +12607,7 @@
             }
           },
           "404": {
-            "description": "`post_not_found`: no post of the caller with this id is withheld by a moderation decision.",
+            "description": "`post_not_found`: no post of the caller with this id is withheld by a moderation decision. `organisation_not_found`: the caller is no member of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12780,7 +12789,7 @@
           "posts"
         ],
         "summary": "Publish a post.",
-        "description": "The body carries the post envelope the creator's device key signed. The\nrequest must be signed by a device key of the post's account, any one,\nand binds the post id in its path. The hub runs the checks of section\n12.1 of docs/protocol/posts.md in this order, and the first that fails\ndecides the answer:\n\n1. The path, the query (none) and the body.\n2. The post id in the path against the content id of the envelope's\n   raw bytes: `post_id_mismatch`.\n3. The envelope layout.\n4. Steps 4 to 11 of section 11 with the hub's own receipt times for\n   the post and its manifest, its record of each signing key's\n   standing and the hub clock: `wrong_signer`, `wrong_structure_type`,\n   `unsupported_algorithm`, `bad_signature`, the payload's parse\n   errors, `wrong_account`, `not_yet_valid`, then the manifest the post\n   names: `manifest_mismatch` if the hub holds none of that id, then\n   the manifest's own signer, signature and account, `expired`,\n   `expiring_manifest` for a story's manifest, `unknown_source` and\n   `media_mismatch` for a block.\n5. A post id that was deleted: `post_deleted`. One that was published:\n   200 with the first record, whose times never change.\n6. The publish rule, in block order, with the block's index in\n   `block`: `unsupported_block` and the text rules for each block, then\n   `too_long` for all text together, then `unused_media` for an\n   original no block names, then for each block in order whether its\n   files are ready and what it says of them: `poster_missing`,\n   `media_refused`, `media_not_scanned`, `duration_mismatch`,\n   `aspect_mismatch` and `unsupported_ratio`.\n\nThe hub then records the receipt time, read when the checks before the\npublication counter passed, and the publication time, read under the\ncounter, both from the hub clock, and signs the publication record with\nthe hub media key in the same step. The record names the manifest with\nthe time the hub received it.",
+        "description": "The body carries the post envelope the creator's device key signed. The\nrequest must be signed by a device key of the post's account, any one,\nand binds the post id in its path. A post can name an organisation as its\naccount, signed with its voice key: then the request is signed by a device\nkey of an editor, an admin or an owner of it. The answer to everybody else\nis `wrong_account`, and no public read says who published it. The hub runs the checks of section\n12.1 of docs/protocol/posts.md in this order, and the first that fails\ndecides the answer:\n\n1. The path, the query (none) and the body.\n2. The post id in the path against the content id of the envelope's\n   raw bytes: `post_id_mismatch`.\n3. The envelope layout.\n4. For a post that names another account than the request: `wrong_account`\n   unless it is an organisation the caller may publish for, then the rate\n   limit its members share, and for a new post `page_not_public`.\n5. Steps 4 to 11 of section 11 with the hub's own receipt times for\n   the post and its manifest, its record of each signing key's\n   standing and the hub clock: `wrong_signer`, `wrong_structure_type`,\n   `unsupported_algorithm`, `bad_signature`, the payload's parse\n   errors, `wrong_account`, `not_yet_valid`, then the manifest the post\n   names: `manifest_mismatch` if the hub holds none of that id, then\n   the manifest's own signer, signature and account, `expired`,\n   `expiring_manifest` for a story's manifest, `unknown_source` and\n   `media_mismatch` for a block.\n6. A post id that was deleted: `post_deleted`. One that was published:\n   200 with the first record, whose times never change.\n7. The publish rule, in block order, with the block's index in\n   `block`: `unsupported_block` and the text rules for each block, then\n   `too_long` for all text together, then `unused_media` for an\n   original no block names, then for each block in order whether its\n   files are ready and what it says of them: `poster_missing`,\n   `media_refused`, `media_not_scanned`, `duration_mismatch`,\n   `aspect_mismatch` and `unsupported_ratio`.\n\nThe hub then records the receipt time, read when the checks before the\npublication counter passed, and the publication time, read under the\ncounter, both from the hub clock, and signs the publication record with\nthe hub media key in the same step. The record names the manifest with\nthe time the hub received it.",
         "operationId": "put_post",
         "parameters": [
           {
@@ -12854,7 +12863,7 @@
             }
           },
           "403": {
-            "description": "`wrong_signer`: the hub has no record of the post's signing key, the key is not a device key of the request's account, its revocation is recorded at or before the receipt time, or a hub key certificate the hub retained names the key; the same for the manifest's signing key, against the time the hub received the manifest. `bad_signature`: the post's or the manifest's signature does not verify. `wrong_account`: the post names another account than the request, or the manifest another account than the post.",
+            "description": "`wrong_signer`: the hub has no record of the post's signing key, the key is no device or voice key of the post's account, its revocation is recorded at or before the receipt time, or a hub key certificate the hub retained names the key; the same for the manifest's signing key, against the time the hub received the manifest. `bad_signature`: the post's or the manifest's signature does not verify. `wrong_account`: the post names another account than the request, which is no organisation the caller may publish for, or the manifest another account than the post.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12864,7 +12873,7 @@
             }
           },
           "409": {
-            "description": "`post_deleted`: the post id was deleted and is never published again. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so.",
+            "description": "`post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names is not verified, a moderator removed its page, or none of its owners has an open account. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12926,7 +12935,7 @@
           "posts"
         ],
         "summary": "Delete a post.",
-        "description": "The caller deletes one of its own posts. The request is signed by a\ndevice key of the account, binds the post id in its path, and is\naccepted only if the post's publication record names the caller's\naccount (section 5.3 of docs/protocol/posts.md). Idempotent: 204 also\nwhen the post was deleted before. The hub never publishes the post id\nagain. A post id the hub never published, and a post of another\naccount, get the same 404.",
+        "description": "The caller deletes one of its own posts. The request is signed by a\ndevice key of the account, binds the post id in its path, and is\naccepted only if the post's publication record names the caller's\naccount (section 5.3 of docs/protocol/posts.md). Idempotent: 204 also\nwhen the post was deleted before. The hub never publishes the post id\nagain. A post id the hub never published, and a post of another\naccount, get the same 404.\n\nWith `organisation` an editor, an admin or an owner deletes a post of the\norganisation, whoever published it.",
         "operationId": "delete_post",
         "parameters": [
           {
@@ -12937,6 +12946,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose post to delete, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -12944,7 +12962,7 @@
             "description": "The post is deleted."
           },
           "400": {
-            "description": "`malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "description": "`malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query than `organisation`, or a body. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12963,8 +12981,18 @@
               }
             }
           },
+          "403": {
+            "description": "`account_suspended`: a suspended person deletes nothing for an organisation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "`post_not_found`: no post of the caller has this id.",
+            "description": "`post_not_found`: no post of the caller, or of the organisation, has this id. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13010,6 +13038,104 @@
           }
         ],
         "x-whitespace-limit-class": "post_write"
+      }
+    },
+    "/posts/{post_id}/publisher": {
+      "get": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Read who published a post of an organisation.",
+        "description": "Its owners and admins read which member published the post in its voice.\nNobody else does, the member included, and no other answer names them.",
+        "operationId": "get_publisher",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose post it is, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Who published the post.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublisherView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, the query is not one `organisation`, or the request has a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`: the organisation has no post with this id. `organisation_not_found`: the caller is no admin or owner of an organisation with this id that has a voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
       }
     },
     "/profiles/by-account/{account}": {
@@ -19929,7 +20055,7 @@
           },
           {
             "type": "object",
-            "description": "The platform does not take a complaint about this decision: an\nappeal's decision, which the appeal itself was the complaint\nagainst the reviewer's verdict.",
+            "description": "The platform does not take a complaint about this decision from the\nreader: an appeal's decision, which the appeal itself was the complaint\nagainst the reviewer's verdict, or one about a post that they published\nfor an organisation, whose owners and admins complain.",
             "required": [
               "state"
             ],
@@ -24855,6 +24981,19 @@
           "publication": {
             "type": "string",
             "description": "The publication record the hub media key signed, structure type 33,\nin base64url without padding. It states when the hub received and\npublished the post. A successful retry of the same post gets the\noriginal record."
+          }
+        }
+      },
+      "PublisherView": {
+        "type": "object",
+        "description": "Who published a post of an organisation.",
+        "properties": {
+          "published_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account id of the member, 32 lowercase hex digits, also once they\nleft the organisation. Null once they deleted their account."
           }
         }
       },

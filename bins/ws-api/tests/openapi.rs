@@ -389,7 +389,13 @@ fn documents_the_posts_routes() {
             "/posts/{post_id}",
             "delete",
             true,
-            &["204", "400", "401", "404", "410", "413", "429"][..],
+            &["204", "400", "401", "403", "404", "410", "413", "429"][..],
+        ),
+        (
+            "/posts/{post_id}/publisher",
+            "get",
+            true,
+            &["200", "400", "401", "404", "413", "429"][..],
         ),
         (
             "/posts/by-account/{account}",

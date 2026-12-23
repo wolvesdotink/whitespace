@@ -222,7 +222,7 @@ pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
 pub use organisations::{
     ActingRole, ActsFor, OrganisationAccounts, OrganisationFuture, VoicesOpen, acting_account,
-    acting_account_on, contesting_account, reading_account,
+    acting_account_on, contesting_account, may_act, reading_account, reading_member,
 };
 pub use page::{
     DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, page_query, search_page_query,

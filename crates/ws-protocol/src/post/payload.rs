@@ -842,6 +842,17 @@ impl Signed<Post> {
     pub fn unverified_manifest(&self) -> Result<Option<ContentId>, Error> {
         Ok(envelope::read_unverified(self)?.manifest)
     }
+
+    /// The account the post names, read without checking the signature or the
+    /// signer: a hub asks with it whether the caller may publish for that
+    /// account, then verifies against it. Nothing else may rest on it.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`unverified_manifest`](Self::unverified_manifest).
+    pub fn unverified_account(&self) -> Result<AccountId, Error> {
+        Ok(envelope::read_unverified(self)?.account)
+    }
 }
 
 impl Verified<Post> {
@@ -962,7 +973,7 @@ mod tests {
     }
 
     #[test]
-    fn the_unverified_manifest_is_read_without_the_signature() {
+    fn the_unverified_manifest_and_account_are_read_without_the_signature() {
         let key =
             SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
         let manifest = ContentId::of(b"manifest");
@@ -986,6 +997,8 @@ mod tests {
         }
         let changed = SignedPost::from_bytes(&bytes).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(changed.unverified_manifest(), Ok(Some(manifest)));
+        let account = AccountId::from_bytes([1; 16]);
+        assert_eq!(changed.unverified_account(), Ok(account));
         let text = Post::new(
             AccountId::from_bytes([1; 16]),
             UnixTime::from_secs(1_800_000_000),

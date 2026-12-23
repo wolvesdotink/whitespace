@@ -976,6 +976,14 @@ export const operationTable = {
       }
     }
   },
+  "/posts/{post_id}/publisher": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/profiles/by-account/{account}": {
     "get": {
       "signed": false,

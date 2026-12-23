@@ -3,7 +3,7 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use tracing::error;
-use ws_core::{HUB_KEY_UNUSABLE, LookupError, Problem};
+use ws_core::{HUB_KEY_UNUSABLE, LookupError, Problem, RateLimited};
 use ws_protocol::post::{PostError, PublishCode, PublishError};
 
 /// A machine-readable error code, the `code` member of a problem.
@@ -97,6 +97,10 @@ pub enum Code {
     /// `post_deleted`: the post id was deleted and is never published
     /// again.
     PostDeleted,
+    /// `page_not_public`: the post names an organisation whose page is not
+    /// public: its website is not verified, a moderator removed it, or none of
+    /// its owners has an open account.
+    PageNotPublic,
     /// `post_not_found`: no published post has this id, or it was deleted,
     /// or it belongs to another account than the one the request acts for.
     PostNotFound,
@@ -113,7 +117,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -144,6 +148,7 @@ impl Code {
         Self::PosterMissing,
         Self::PostIdMismatch,
         Self::PostDeleted,
+        Self::PageNotPublic,
         Self::PostNotFound,
         Self::InvalidCursor,
         Self::InvalidLimit,
@@ -183,6 +188,7 @@ impl Code {
             Self::PosterMissing => "poster_missing",
             Self::PostIdMismatch => "post_id_mismatch",
             Self::PostDeleted => "post_deleted",
+            Self::PageNotPublic => "page_not_public",
             Self::PostNotFound => "post_not_found",
             Self::InvalidCursor => "invalid_cursor",
             Self::InvalidLimit => "invalid_limit",
@@ -200,7 +206,7 @@ impl Code {
     /// break a rule: the manifest's expiry, a block that names no original of
     /// it or the wrong kind, an unused original, a file that is not what its
     /// block says. A deleted post id is 409: the hub's records rule it
-    /// out. So is a manifest the hub does not hold and an original it has not
+    /// out. So is a page that is not public, a manifest the hub does not hold and an original it has not
     /// finished with: the client registers the manifest, and the same
     /// post then passes. An unknown post is 404. A request for a deleted
     /// account is 410.
@@ -233,9 +239,10 @@ impl Code {
             | Self::DurationMismatch
             | Self::UnsupportedRatio
             | Self::PosterMissing => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::PostDeleted | Self::ManifestMismatch | Self::MediaNotScanned => {
-                StatusCode::CONFLICT
-            }
+            Self::PostDeleted
+            | Self::PageNotPublic
+            | Self::ManifestMismatch
+            | Self::MediaNotScanned => StatusCode::CONFLICT,
             Self::PostNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
         }
@@ -292,6 +299,10 @@ pub(crate) enum Failure {
         detail: &'static str,
         block: Option<u32>,
     },
+    /// The refusal of [`ws_core::acting_account`], as it is.
+    Problem(Problem),
+    /// The organisation the post names has no budget left.
+    RateLimited(RateLimited),
     /// The account shows its content only to people who are signed in, and
     /// the request carries no reading pass.
     SignInRequired,
@@ -364,6 +375,12 @@ impl From<sqlx::Error> for Failure {
     }
 }
 
+impl From<Problem> for Failure {
+    fn from(problem: Problem) -> Self {
+        Self::Problem(problem)
+    }
+}
+
 impl From<LookupError> for Failure {
     fn from(error: LookupError) -> Self {
         match error {
@@ -391,6 +408,8 @@ impl IntoResponse for Failure {
                 }
                 problem.into_response()
             }
+            Self::Problem(problem) => problem.into_response(),
+            Self::RateLimited(refused) => refused.into_response(),
             Self::SignInRequired => ws_core::sign_in_required(),
             Self::Database(err) => {
                 error!(error = %ws_core::loggable_database_error(&err), "posts: database error");

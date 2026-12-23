@@ -392,11 +392,18 @@ async fn every_refusal_of_the_envelope_and_its_signer(pool: PgPool) {
         .assert_refused(StatusCode::FORBIDDEN, "wrong_signer");
     // wrong_signer: a key of another account than the request's.
     let wren = site.creator(account(2), 2).await;
-    let wrens_post = wren.post("Hello.");
+    let wrens_key = Creator {
+        account: quill.account,
+        key: device_key(2),
+    };
+    let wrens_post = wrens_key.post("Hello.");
     site.publish_as(quill.account, &wrens_post)
         .await
         .assert_refused(StatusCode::FORBIDDEN, "wrong_signer");
-    // wrong_account: the request's own key signs a post of another account.
+    // wrong_account: a post of another account, whoever signed it.
+    site.publish_as(quill.account, &wren.post("Hello."))
+        .await
+        .assert_refused(StatusCode::FORBIDDEN, "wrong_account");
     let for_wren = quill.sign(
         &Post::new(
             wren.account,

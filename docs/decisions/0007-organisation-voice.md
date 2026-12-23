@@ -174,11 +174,25 @@ No format that a reader verifies changes.
 
 `PUT /posts/{id}` stays as it is. The member's own key signs the request, and the post inside names the organisation as its account. Today the hub refuses a post whose account is not the caller's **[code]**. The new rule: if the post names another account, ask who may act for it.
 
-A new `ws-core` trait, working name `ActsFor`, answers whether a person holds at least a given role in an organisation. The organisations module implements it. It locks the organisation's row and then the membership row in shared mode, so a role cannot end between the check and the commit. In `publish` it comes after the locks of the post id, the account and its keys. Someone without the role gets the same `wrong_account` as today.
+A new `ws-core` trait, working name `ActsFor`, answers whether a person holds at least a given role in an organisation. The organisations module implements it. It locks the organisation's row in shared mode, which every change of a role takes exclusively, so a role cannot end between the check and the commit. In `publish` it comes after the locks of the post id and the accounts, and before those of the keys. Someone without the role gets the same `wrong_account` as today.
 
 The post's row gets one new column, `published_by`. The hub already stores the signed publication request **[code]**, which is the evidence. Only owners and admins read the column. A story's row gets the same column. The stories module stores no publication request today **[code]**, and does not need to: the column is enough for a story, which is gone after a day.
 
 Rejected: a signed statement by the member inside or beside the post. Whoever obtained it could show who wrote the post.
+
+### Posts
+
+Built in step 8:
+
+- An editor or above publishes, and the role and the account of the organisation hold until the publication commits. The page is asked in the same transaction and can stop being public just before the commit. How long the uploads before it took does not matter. The posts README says what each refusal answers.
+- A new post needs a public page, `page_not_public` otherwise, since docs/PLAN.md lets an organisation only draft before its website is verified. Rejected: publishing while a moderator keeps the page down, to an account that no reader can look up.
+- A voice key that was replaced works until it is revoked, or the editors who have no share of the new one yet could not publish. Rejected: the newest key alone.
+- An editor or above deletes, whoever published. Who published a post and lost the role does not.
+- Owners and admins read who published a post at `GET /posts/{post_id}/publisher`. The member does not read it there, but finds the post in their export, also after they left.
+- The member who published reads the statement about a removal of that post at `GET /moderation/statements?organisation=…`, and the post at `GET /posts/withheld/{post_id}`, while they are a member. They do not complain. No other member below admin learns that there is a statement.
+- A post counts for the budget of the member and of the organisation. A deletion counts for the member alone, so that a flood keeps nobody from taking posts down.
+
+Step 18 names the organisation as the account of the post and shows owners and admins who published it.
 
 ### Reading and acting for an organisation
 
@@ -240,11 +254,10 @@ Built in step 6:
 - A removal counts against no person's account: the hub stored no publisher, and an owner need not know of the post. The decision keeps who owned the organisation, for 184 days, and the next case of any of their organisations, or of their own, tells the moderator how many removals there were. Rejected: counting them as the owner's own.
 - No decision suspends an organisation, so a moderator can only remove one thing after another. Whether that is enough is a question for the owner before step 18.
 
-What steps 7 and 8 rely on:
+What later steps rely on:
 
 - A route that writes calls `acting_account` first on its transaction, one that also touches other accounts `acting_account_on`, and one that reads `reading_account`. All answer 404 `organisation_not_found` to everybody without the role.
 - A post whose account is the organisation's needs nothing more: its cases, statements, complaints and rows are the organisation's, and so is `post_commented`. `followed` is never stored for one.
-- Step 8 gives the member who published the reasons, from `published_by` in the posts module, while they hold a role. Moderation keeps no member. `GET /posts/withheld/{post_id}` then needs the parameter too, or the statement's readers cannot open the removed post.
 - Step 18 shows the organisation's list and its statements in the app, which reads neither yet. Step 20 exports them. A person's export says that a removal names them as an owner before step 18 opens the voice.
 
 ### Export and deletion
@@ -252,7 +265,7 @@ What steps 7 and 8 rely on:
 - **A member's export** lists the ids and times of what they published in a voice, not the content. The content belongs to the organisation.
 - **A member's deletion** leaves the post up. It clears `published_by` and the stored request, whose header names the member. These request columns must become nullable. Owners then see "a former member".
 - **An organisation's closing** ends its account and publishes `identity.account_deleted` for its id. The modules then erase its data through the handlers they already have. The projects module's handler finds people only **[code]** and must learn organisations: it passes on a project the organisation owned and takes it out of the others. Attached posts stay with their authors, and the posts module clears their attachment.
-- **Automatic closing** does the same. Every transaction locks accounts and their keys before organisations, as the organisations and the social module do today **[code]**. Closing locks the organisation's account and keys, then its row, then its members. The erasure of a person first locks the accounts of the organisations they belong to, because which of them closes shows only under the locks of the rows.
+- **Automatic closing** does the same. Every transaction locks accounts before organisations, as the organisations and the social module do today **[code]**. Closing locks the organisation's account and keys, then its row, then its members. The erasure of a person first locks the accounts of the organisations they belong to, because which of them closes shows only under the locks of the rows.
 - **An organisation's export** is for owners and comes in step 20.
 
 The hub closes an orphaned organisation without a root-signed statement, because no one is left to sign. Readers lose nothing by this: the hub can stop serving any account anyway.
@@ -338,7 +351,7 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 5 | Media: grants, manifests, usage and upload target for an organisation. **Built**: see "Media" in section 2 | 3 | 400 |
 | 6 | Moderation and notifications: statements, complaints and rows for an organisation. **Built**: `acting_account` and `reading_account` in `ws-core` read the query parameter `organisation` for every later step | 3 | 500 |
 | 7 | Comments and likes: who acts as the post's author, who sees counts, and blocks for the organisation. **Built** | 3 | 350 |
-| 8 | Posts in the voice: role check, `published_by`, member's erasure and export | 5, 6, 7 | 600 |
+| 8 | Posts in the voice: role check, `published_by`, member's erasure and export. **Built**: see "Posts" in section 2 | 5, 6, 7 | 600 |
 | 9 | Stories in the voice | 8 | 450 |
 | 10 | Social: follow public pages only, the kind of page, follower count for members. **Built**: `Pages` in `ws-core`, which organisations implement, behind the switch until step 18, and which step 13 implements for projects | 3 | 350 |
 | 11 | Posts: the three columns, attach and detach, and every read of section 3 with its rule, the explore sample and the answer to comments and likes included | 8 | 600 |
@@ -370,7 +383,7 @@ Every module that asks for the standing of an account gets `Standing::Organisati
 | Notifications | Stored since step 6, apart from new followers | |
 | Suspension and closing by a moderator | Refused. A case can take the organisation's page and posts off, and not its account | |
 | The author a moderation case names | The organisation, since step 6 | |
-| Likes and comments under a post of an organisation | Accepted, as under a person's. Its members act as the author, by role. There is no such post yet | 8 |
+| Likes and comments under a post of an organisation | Accepted, as under a person's. Its members act as the author, by role | |
 | Invitations to a chat, an organisation or a project, and support with money | Refused | 13b for projects |
 | Export and deletion by the operator without a signature | Answered as for an unknown account | 20 for the export |
 | Root key and key standing in the directory | Shown. A reader needs them to verify a post | |

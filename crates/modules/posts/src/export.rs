@@ -17,9 +17,10 @@ fn export_error(failure: Failure) -> ExportError {
     match failure {
         Failure::Database(e) => ExportError::Database(e),
         Failure::Internal(what) => ExportError::Internal(what),
-        Failure::SignInRequired | Failure::Refused { .. } => {
-            ExportError::Internal("a read was refused")
-        }
+        Failure::SignInRequired
+        | Failure::Problem(_)
+        | Failure::RateLimited(_)
+        | Failure::Refused { .. } => ExportError::Internal("a read was refused"),
         // The export's reads sign nothing and have no work limit.
         Failure::HubKeyUnusable(_) | Failure::Busy => {
             ExportError::Internal("a read of the export found the directory unavailable")
@@ -27,30 +28,30 @@ fn export_error(failure: Failure) -> ExportError {
     }
 }
 
-/// Writes every post of the account, then every deleted post id of it,
-/// each oldest first. The format is in the crate README.
+/// Writes every post of the account, then every deleted post id of it, then
+/// what the account published in the voice of an organisation, each oldest first. The format is in the crate README.
 pub(crate) struct PostsExport;
 
 fn record(row: &ExportRow) -> (&'static str, serde_json::Value) {
-    let request = &row.request;
-    let mut request_json = json!({
-        "key_id": text::hex(&request.key_id),
-        "signature": text::base64(&request.signature),
-        "method": request.method,
-        "path": request.path,
-        "query": request.query,
-        "body_hash": text::hex(&request.body_hash),
-    });
-    if let Some(body) = &request.body {
-        request_json["body"] = json!(text::base64(body));
-    }
     let mut data = json!({
         "post_id": row.post_id.to_text(),
         "seq": row.seq,
         "received_at": row.received_at,
         "published_at": row.published_at,
-        "request": request_json,
     });
+    if let Some(request) = &row.request {
+        data["request"] = json!({
+            "key_id": text::hex(&request.key_id),
+            "signature": text::base64(&request.signature),
+            "method": request.method,
+            "path": request.path,
+            "query": request.query,
+            "body_hash": text::hex(&request.body_hash),
+        });
+        if let Some(body) = &request.body {
+            data["request"]["body"] = json!(text::base64(body));
+        }
+    }
     match &row.published {
         Some(published) => {
             data["envelope"] = json!(text::base64(&published.envelope));
@@ -84,7 +85,24 @@ async fn write(
             }
         }
     }
-    Ok(())
+    let mut after = 0;
+    loop {
+        let page = store::voice_page(conn, account, after)
+            .await
+            .map_err(export_error)?;
+        for post in &page {
+            let data = json!({
+                "post_id": post.post_id.to_text(),
+                "organisation": text::hex(post.organisation.as_bytes()),
+                "published_at": post.published_at,
+            });
+            sink.record("voice_post", &data).await?;
+        }
+        match page.last() {
+            Some(last) if page.len() == store::export_page_len() => after = last.seq,
+            _ => return Ok(()),
+        }
+    }
 }
 
 impl AccountExport for PostsExport {
@@ -112,7 +130,10 @@ pub(crate) fn handler_error(failure: Failure) -> HandlerError {
     match failure {
         Failure::Database(err) => ws_core::loggable_database_error(&err).into(),
         Failure::Internal(what) => what.into(),
-        Failure::SignInRequired | Failure::Refused { .. } => "a refusal".into(),
+        Failure::SignInRequired
+        | Failure::Problem(_)
+        | Failure::RateLimited(_)
+        | Failure::Refused { .. } => "a refusal".into(),
         Failure::HubKeyUnusable(_) => "a hub key unusable".into(),
         Failure::Busy => "busy".into(),
     }
