@@ -152,15 +152,29 @@ export type ProviderAddresses = (
 ) => Promise<readonly string[] | "unverified">;
 
 /**
- * Leave to ask a provider. `downloadImage` calls it with the provider id
- * before its first request to that provider's addresses, and waits. It
- * resolves with the function that gives the leave back, which the download
- * calls once, as soon as it moves on to the next location or ends. A gate
- * should resolve at once with a function that does nothing when `signal`
- * aborts while it waits; a leave granted after the download stopped
- * waiting is given back at once all the same.
+ * How a provider did while a download had leave to ask it: `answered` with
+ * the bytes or with a status that says it serves none, `failed` with no
+ * answer, a wrong or slow one, or a status that says it cannot now, or
+ * `stopped`, when the caller ended the download first.
  */
-export type ProviderGate = (providerId: string, signal?: AbortSignal) => Promise<() => void>;
+export type ProviderHeard = "answered" | "failed" | "stopped";
+
+/**
+ * Leave to ask a provider. `downloadImage` calls it with the provider id
+ * and the addresses of its verified entry before its first request to any
+ * of them, and waits. It resolves with the function that gives the leave
+ * back, which the download calls once, as soon as it moves on to the next
+ * location or ends, or with `null` when the provider may not be asked: the
+ * download then sends nothing there and goes on to the next location. A
+ * gate should resolve at once with a function that does nothing when
+ * `signal` aborts while it waits; a leave granted after the download
+ * stopped waiting is given back at once all the same.
+ */
+export type ProviderGate = (
+  providerId: string,
+  addresses: readonly string[],
+  signal?: AbortSignal,
+) => Promise<((heard: ProviderHeard) => void) | null>;
 
 /** `wait`, or `null` as soon as `signal` aborts, whichever comes first. */
 function unlessAborted<T>(wait: Promise<T>, signal: AbortSignal | undefined): Promise<T | null> {
@@ -316,7 +330,7 @@ export type DownloadResult =
    * No bytes. `reason`:
    *
    * - `not_served`: no address of any location served the object; the
-   *   attempts say why.
+   *   attempts say why. A provider the gate refused has no attempt.
    * - `too_large`: the signed size is above what the hub accepts for an
    *   image (`WhitespaceCrypto.hubImageMaxBytes`), so no honest post names
    *   it. Nothing was fetched.
@@ -346,8 +360,8 @@ export interface DownloadOptions {
   readonly signal?: AbortSignal;
   /**
    * Waited for before each provider is asked, so the caller can bound how
-   * many downloads one provider holds at once. Without one, a provider is
-   * asked as soon as its addresses are known.
+   * many downloads one provider holds at once, and refuse a provider.
+   * Without one, a provider is asked as soon as its addresses are known.
    */
   readonly gate?: ProviderGate;
   /** Defaults to the platform's timers. */
@@ -399,7 +413,8 @@ export async function downloadImage(options: DownloadOptions): Promise<DownloadR
       continue;
     }
     // The leave to ask this provider, taken before its first request.
-    let giveBack: (() => void) | null = null;
+    let giveBack: ((heard: ProviderHeard) => void) | null = null;
+    let heard: ProviderHeard = "stopped";
     try {
       for (const address of addresses) {
         if (aborted()) return end();
@@ -408,12 +423,13 @@ export async function downloadImage(options: DownloadOptions): Promise<DownloadR
           continue;
         }
         if (giveBack === null && options.gate !== undefined) {
-          const leave = options.gate(provider, signal);
+          const leave = options.gate(provider, addresses, signal);
           giveBack = await unlessAborted(leave, signal);
           if (giveBack === null) {
+            if (!aborted()) break;
             // Granted after the download stopped waiting: given back at once.
             leave.then(
-              (late) => late(),
+              (late) => late?.("stopped"),
               () => undefined,
             );
             return end();
@@ -430,15 +446,24 @@ export async function downloadImage(options: DownloadOptions): Promise<DownloadR
           image.original,
           signal,
         );
-        if (attempt.ok) return { ok: true, bytes: attempt.bytes, mediaType: image.mediaType };
+        if (attempt.ok) {
+          heard = "answered";
+          return { ok: true, bytes: attempt.bytes, mediaType: image.mediaType };
+        }
         if (attempt.outcome === "unsupported_platform") return end("unsupported_platform");
+        heard = aborted() ? "stopped" : refusal(attempt) ? "answered" : "failed";
         attempts.push({ address, outcome: attempt.outcome, status: attempt.status });
       }
     } finally {
-      giveBack?.();
+      giveBack?.(heard);
     }
   }
   return end();
+}
+
+/** Whether a status says that the provider does not serve the object, and not that it cannot answer now. */
+function refusal({ outcome, status }: Extract<Fetched, { ok: false }>): boolean {
+  return outcome === "status" && status !== null && status < 500 && status !== 429;
 }
 
 type Fetched =

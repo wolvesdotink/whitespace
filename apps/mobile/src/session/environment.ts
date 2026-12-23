@@ -10,6 +10,7 @@ import { storedPushChoice } from "../push/push";
 import { webPush } from "../push/webPush";
 import { RECORDINGS_OFFERED } from "../recordings/offered";
 import { removeCopies, webRecordings } from "../recordings/webRecordings";
+import { storedNodes } from "../state/nodeChoices";
 import { storedOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
 import { buildHubSettings, readHubConfig } from "./config";
@@ -38,6 +39,7 @@ export function defaultEnvironment(): SessionEnvironment {
     progress: storage === undefined ? memoryProgress() : localStorageProgress(storage),
     opened: storedOpened(storage),
     seen: storedSeen(storage),
+    nodes: storedNodes(storage),
     dismissed: storedDismissed(storage),
     pushChoice: storedPushChoice(storage),
     payment: storedPayment(storage),

@@ -10,6 +10,7 @@ import { storedPushChoice } from "../push/push";
 import { SessionController, type SessionState } from "../session/controller";
 import type { SessionChannel, SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
+import { storedNodes } from "../state/nodeChoices";
 import { storedOpened } from "../stories/opened";
 import { memoryStorage } from "./memoryStorage";
 
@@ -17,7 +18,7 @@ type Environment = Extract<SessionEnvironment, { kind: "available" }>;
 
 export type TestDevice = Pick<
   Environment,
-  "store" | "progress" | "opened" | "seen" | "dismissed" | "pushChoice" | "payment"
+  "store" | "progress" | "opened" | "seen" | "nodes" | "dismissed" | "pushChoice" | "payment"
 >;
 
 /** A device: its key store and what it remembers, which outlive one controller. */
@@ -27,6 +28,7 @@ export function newDevice(): TestDevice {
     progress: memoryProgress(),
     opened: storedOpened(memoryStorage()),
     seen: storedSeen(memoryStorage()),
+    nodes: storedNodes(memoryStorage()),
     dismissed: storedDismissed(memoryStorage()),
     pushChoice: storedPushChoice(memoryStorage()),
     payment: storedPayment(memoryStorage()),

@@ -18,6 +18,7 @@ import {
 } from "../photos/nativePhotos";
 import { nativePush } from "../push/nativePush";
 import { storedPushChoice } from "../push/push";
+import { storedNodes } from "../state/nodeChoices";
 import { storedOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
 import { buildHubSettings, readHubConfig } from "./config";
@@ -62,6 +63,7 @@ export function defaultEnvironment(): SessionEnvironment {
     progress: localStorageProgress(values),
     opened: storedOpened(values),
     seen: storedSeen(values),
+    nodes: storedNodes(values),
     dismissed: storedDismissed(values),
     pushChoice: storedPushChoice(values),
     payment: storedPayment(values),

@@ -11,6 +11,7 @@ import {
   hintsFit,
   imagesOf,
   loadCrypto,
+  type ProviderGate,
   toBase64Url,
   type ViewerState,
   type WhitespaceCrypto,
@@ -652,12 +653,12 @@ describe("a gate per provider", () => {
   function gateLog(held: readonly string[] = []) {
     const log: string[] = [];
     const grants = new Map<string, () => void>();
-    const gate = (provider: string) =>
-      new Promise<() => void>((resolve) => {
+    const gate: ProviderGate = (provider) =>
+      new Promise((resolve) => {
         const name = provider.slice(0, 2);
         const grant = () => {
           log.push(`take ${name}`);
-          resolve(() => log.push(`give ${name}`));
+          resolve((heard) => log.push(`give ${name}: ${heard}`));
         };
         if (held.includes(name)) grants.set(name, grant);
         else grant();
@@ -688,10 +689,10 @@ describe("a gate per provider", () => {
       "take aa",
       "fetch one",
       "fetch two",
-      "give aa",
+      "give aa: answered",
       "take bb",
       "fetch three",
-      "give bb",
+      "give bb: answered",
     ]);
   });
 
@@ -713,7 +714,7 @@ describe("a gate per provider", () => {
     expect(await soon(result)).toEqual({ ok: false, reason: "aborted", attempts: [] });
     grant("aa");
     await settle();
-    expect(log).toEqual(["take aa", "give aa"]);
+    expect(log).toEqual(["take aa", "give aa: stopped"]);
     expect(seen).toEqual([]);
   });
 
@@ -765,7 +766,34 @@ describe("a gate per provider", () => {
     expect(log).toEqual(["take aa"]);
     controller.abort();
     expect(await soon(result)).toMatchObject({ ok: false, reason: "aborted" });
-    expect(log).toEqual(["take aa", "give aa"]);
+    expect(log).toEqual(["take aa", "give aa: stopped"]);
+  });
+
+  test("sends nothing to a provider the gate refuses, and goes on to the next location", async () => {
+    const asked: unknown[] = [];
+    const { fetch, seen } = providers({ "https://": () => new Response(bytes) });
+    const gate: ProviderGate = async (provider, given) => {
+      asked.push(given);
+      return provider === "aa".repeat(32) ? null : () => undefined;
+    };
+    const result = await downloadImage({ crypto, image: imageOf(), addresses, fetch, gate });
+    expect(result.ok).toBe(true);
+    expect(asked).toEqual([["https://one.test", "https://two.test/base"], ["https://three.test"]]);
+    expect(seen.map(({ url }) => new URL(url).host)).toEqual(["three.test"]);
+  });
+
+  test.each<[string, () => Response, string]>([
+    ["no answer", () => Promise.reject(new TypeError()) as never, "failed"],
+    ["cannot serve now", () => new Response("", { status: 503 }), "failed"],
+    ["asks to slow down", () => new Response("", { status: 429 }), "failed"],
+    ["other bytes", () => new Response(bytes.slice(1)), "failed"],
+    ["does not serve it", () => new Response("", { status: 404 }), "answered"],
+  ])("tells the gate how the provider did: %s", async (_, answer, heard) => {
+    const { gate, log } = gateLog();
+    const image = { ...imageOf(), locations: ["bb".repeat(32)] };
+    const { fetch } = providers({ "https://three.test": answer });
+    await downloadImage({ crypto, image, addresses, fetch, gate });
+    expect(log).toEqual(["take bb", `give bb: ${heard}`]);
   });
 
   test("takes no leave for a provider with no address it may ask", async () => {

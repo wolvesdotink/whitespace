@@ -143,6 +143,7 @@ it("drops the hub's hints once the decoded image disagrees with them", async () 
 
 it.each<[ImageFailure, string, boolean]>([
   ["unreachable", en["image.failed.unreachable"], true],
+  ["away", en["image.failed.away"], false],
   ["altered", en["image.failed.altered"], false],
   ["unlisted", en["image.failed.unlisted"], false],
   ["format", en["image.failed.format"], false],

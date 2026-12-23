@@ -1,7 +1,8 @@
 // A video or a recording of a verified post, as the app shows and plays it.
 
-import type { OpenRecording } from "@whitespace/crypto/feed";
+import type { RecordingRead } from "@whitespace/crypto/feed";
 import type { PostImage } from "../images/read";
+import type { ImageGate } from "../state/images";
 
 export type PostRecording = {
   readonly medium: "video" | "sound";
@@ -20,7 +21,14 @@ export type PostRecording = {
   /**
    * Asks the hub for the post again and for what to play, so that a video
    * taken down since does not start. Nothing calls it before a person
-   * presses play. A draft gives the address of its file instead.
+   * presses play. Each download, now and later, waits for `gate` before it
+   * asks a provider. A draft gives the address of its file instead.
    */
-  readonly open: OpenRecording;
+  readonly open:
+    | {
+        /** The account that signed it, 32 lowercase hex digits. */
+        readonly account: string;
+        readonly read: (signal: AbortSignal, gate: ImageGate) => Promise<RecordingRead>;
+      }
+    | string;
 };

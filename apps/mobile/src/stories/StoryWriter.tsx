@@ -316,6 +316,7 @@ function previewOf({ contentId, size, mediaType, aspect, uri, width, height }: P
   return {
     store: new ImageStore(async () => ({ kind: "shown", image: drawn, hintsFit: false })),
     image: {
+      account: "",
       original: contentId,
       size,
       mediaType,

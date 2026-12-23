@@ -75,7 +75,8 @@ export interface WorkerFixtures {
   hubEnv: Record<string, string>;
   /**
    * Where the app calls the hub: `same`, the page's own origin through the
-   * server, or `other`, the hub's own address. `other` gets a stack of its own.
+   * server, `other`, the hub's own address, or `named`, a host name its
+   * storage does not have. Each but `same` gets a stack of its own.
    */
   hubOrigin: HubOrigin;
   /** Whether the hub runs the modules' event handlers. `true` gets a stack of its own. */
@@ -85,9 +86,9 @@ export interface WorkerFixtures {
   stack: Stack;
 }
 
-/** The origins the app may call: its own and the hub's. */
-function allowedOrigins(stack: Stack): string[] {
-  return [new URL(stack.url).origin, new URL(stack.hubUrl).origin];
+/** The origins the app may call: its own, the hub's and that of the hub's storage. */
+function allowedOrigins({ url, hubUrl, storageUrl = hubUrl }: Stack): string[] {
+  return [url, hubUrl, storageUrl].map((one) => new URL(one).origin);
 }
 
 function sharedStack(): Stack {

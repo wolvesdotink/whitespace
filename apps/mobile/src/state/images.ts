@@ -3,9 +3,10 @@
 // fetched again on the author's page, and nothing else holds a copy of the
 // bytes or of their address.
 
-import type { ProviderGate } from "@whitespace/crypto";
+import type { ProviderGate, ProviderHeard } from "@whitespace/crypto";
 import type { DecodedImage, ImageFailure, ImageRead, PostImage } from "../images/read";
 import { canRetry } from "../images/read";
+import { NodeChoices } from "./nodeChoices";
 
 /** What a screen shows in the place of one image. */
 export type ImageState =
@@ -13,6 +14,8 @@ export type ImageState =
   | { readonly kind: "waiting" }
   /** Wanted, and on its way or waiting for a free download. */
   | { readonly kind: "loading" }
+  /** Kept at the storage node `provider`, which hears nothing before the person says yes (`NodeChoices`). */
+  | { readonly kind: "asks"; readonly provider: string }
   | {
       readonly kind: "shown";
       readonly uri: string;
@@ -25,13 +28,21 @@ export type ImageState =
   | { readonly kind: "failed"; readonly failure: ImageFailure; readonly retry: boolean };
 
 /**
- * Reads one image. `gate` is the store's leave to ask a provider, which the
- * read hands to the client core's download.
+ * The store's leave to ask a provider, as the client core's `ProviderGate`.
+ * `node` says whether the provider is a storage node, somebody's own
+ * computer, and not the hub's storage.
  */
+export type ImageGate = (
+  provider: string,
+  node: boolean,
+  signal?: AbortSignal,
+) => ReturnType<ProviderGate>;
+
+/** Reads one image. The read asks no provider before `gate` gives it leave. */
 export type ReadImage = (
   image: PostImage,
   signal: AbortSignal,
-  gate: ProviderGate,
+  gate: ImageGate,
 ) => Promise<ImageRead>;
 
 /**
@@ -52,6 +63,16 @@ export const DOWNLOADS_PER_PROVIDER = 2;
 export const DOWNLOADS_AT_ONCE = 6;
 
 /**
+ * After this many failures of a storage node in a row the store sends it
+ * nothing for `NODE_PAUSE_MS`. Its operator can point its name at a victim
+ * (decision 0005, "Viewers' requests to third parties"): with
+ * `DOWNLOADS_PER_PROVIDER` downloads at a time, one reader makes at most 4
+ * attempts before the pause. The hub's own storage takes no pause.
+ */
+const NODE_FAILURES = 3;
+export const NODE_PAUSE_MS = 10 * 60 * 1000;
+
+/**
  * The encoded bytes the store keeps of images no screen shows, so scrolling
  * back a few posts shows them again without another request: 32 MiB, about
  * eight photos of 4 MiB or sixty of 512 KiB. Images on screen are never
@@ -62,13 +83,14 @@ export const DOWNLOADS_AT_ONCE = 6;
 export const IMAGE_BUDGET_BYTES = 32 * 1024 * 1024;
 
 /**
- * Which entry an image belongs to: what its author signed of it, not its
- * content id alone. A post that names someone else's content id with its
+ * Which entry an image belongs to: its author and what they signed of it,
+ * not its content id alone. A post that names someone else's content id with its
  * own type, size or providers shares nothing with the post it copies,
  * neither a failure nor an image decoded under the other post's type.
  */
 function keyOf(image: PostImage): string {
-  return JSON.stringify([image.original, image.mediaType, image.size, image.locations]);
+  const { account, original, mediaType, size, locations } = image;
+  return JSON.stringify([account, original, mediaType, size, locations]);
 }
 
 type Entry = {
@@ -86,6 +108,7 @@ type Entry = {
 
 const WAITING: ImageState = Object.freeze({ kind: "waiting" });
 const LOADING: ImageState = Object.freeze({ kind: "loading" });
+const AWAY: ImageState = Object.freeze({ kind: "failed", failure: "away", retry: false });
 
 /**
  * Downloads an image only while a screen shows it or is about to (`want`),
@@ -95,11 +118,22 @@ const LOADING: ImageState = Object.freeze({ kind: "loading" });
  * and releases an image only when no screen shows it, so an address is
  * never revoked under a drawn image. `end` releases everything, for a
  * sign-out. Nothing is kept across a reload: it lives in memory only.
+ *
+ * It asks no storage node before `nodes` allows it for the image's author,
+ * and leaves a node that fails alone for a while (`NODE_PAUSE_MS`). Then
+ * the images on screen load again by themselves.
  */
 export class ImageStore {
   readonly #read: ReadImage;
   readonly #budget: number;
   readonly #slots: ProviderSlots;
+  /** The nodes' own slots: slow ones, however many, leave the hub's storage its `perProvider`. */
+  readonly #nodeSlots: ProviderSlots;
+  readonly nodes: NodeChoices;
+  /** The failures in a row of each node. */
+  readonly #failures = new Map<string, number>();
+  /** The nodes in their pause, each with the function that cancels its end. */
+  readonly #away = new Map<string, () => void>();
   readonly #entries = new Map<string, Entry>();
   #clock = 0;
   #ended = false;
@@ -111,11 +145,22 @@ export class ImageStore {
       budget = IMAGE_BUDGET_BYTES,
       perProvider = DOWNLOADS_PER_PROVIDER,
       atOnce = DOWNLOADS_AT_ONCE,
-    }: { budget?: number; perProvider?: number; atOnce?: number } = {},
+      nodes = new NodeChoices(),
+    }: { budget?: number; perProvider?: number; atOnce?: number; nodes?: NodeChoices } = {},
   ) {
     this.#read = read;
     this.#budget = budget;
     this.#slots = new ProviderSlots(perProvider, atOnce);
+    this.#nodeSlots = new ProviderSlots(perProvider, atOnce - perProvider);
+    this.nodes = nodes;
+    nodes.subscribe(() => {
+      for (const entry of this.#entries.values()) {
+        const { image, state } = entry;
+        if (state.kind === "asks" && nodes.allows(image.account, state.provider)) {
+          this.#again(entry);
+        }
+      }
+    });
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -168,6 +213,10 @@ export class ImageStore {
   retry(image: PostImage): void {
     const entry = this.#entries.get(keyOf(image));
     if (entry === undefined || entry.state.kind !== "failed" || !entry.state.retry) return;
+    this.#again(entry);
+  }
+
+  #again(entry: Entry): void {
     this.#set(entry, WAITING);
     if (entry.watchers > 0) void this.#load(entry);
   }
@@ -184,7 +233,71 @@ export class ImageStore {
       entry.decoded?.release();
     }
     this.#entries.clear();
+    for (const cancel of this.#away.values()) cancel();
+    this.#away.clear();
     this.#notify();
+  }
+
+  /**
+   * The gate of a video or a recording of `account`. The answers, the pause
+   * and the slots of nodes are those of the images. At the hub's own storage
+   * it waits for no image: a player loads one part at a time.
+   */
+  recordingGate(account: string, refused: (state: ImageState) => void): ImageGate {
+    const gate = this.#gate(account, refused);
+    return async (provider, node, signal) =>
+      node ? gate(provider, node, signal) : () => undefined;
+  }
+
+  /** The gate of one read for `account`. `refused` hears what to show when it may not ask a node. */
+  #gate(account: string, refused: (state: ImageState) => void): ImageGate {
+    const refuses = (provider: string, node: boolean): boolean => {
+      if (!node) return false;
+      const allowed = this.nodes.allows(account, provider);
+      if (allowed && !this.#away.has(provider)) return false;
+      refused(allowed ? AWAY : { kind: "asks", provider });
+      return true;
+    };
+    return async (provider, node, signal) => {
+      if (refuses(provider, node)) return null;
+      const slots = node ? this.#nodeSlots : this.#slots;
+      const giveBack = await slots.gate(provider, signal);
+      // The yes was taken back, or the node failed, while this one waited.
+      if (refuses(provider, node)) {
+        giveBack();
+        return null;
+      }
+      return (heard) => {
+        if (node) this.#heard(provider, heard);
+        giveBack();
+      };
+    };
+  }
+
+  /** Counts how a node did, and starts its pause after `NODE_FAILURES` failures in a row. */
+  #heard(provider: string, heard: ProviderHeard): void {
+    if (this.#ended || heard === "stopped" || this.#away.has(provider)) return;
+    const failures = heard === "failed" ? (this.#failures.get(provider) ?? 0) + 1 : 0;
+    this.#failures.set(provider, failures);
+    if (failures < NODE_FAILURES) return;
+    this.#failures.delete(provider);
+    const timer = setTimeout(() => {
+      this.#away.delete(provider);
+      for (const entry of this.#entries.values()) {
+        if (entry.state === AWAY && entry.image.locations.includes(provider)) this.#again(entry);
+      }
+    }, NODE_PAUSE_MS);
+    this.#away.set(provider, () => clearTimeout(timer));
+    // Those that failed before say the same as those that wait, and load again with them.
+    for (const entry of this.#entries.values()) {
+      const { image, state } = entry;
+      if (state.kind === "failed" && this.#isAway(image, state.failure)) this.#set(entry, AWAY);
+    }
+  }
+
+  /** Whether `image` failed for want of an answer, and a node of it is in its pause now. */
+  #isAway({ locations }: PostImage, failure: ImageFailure): boolean {
+    return failure === "unreachable" && locations.some((provider) => this.#away.has(provider));
   }
 
   #unwant(entry: Entry): void {
@@ -204,8 +317,12 @@ export class ImageStore {
     entry.stop = stop;
     this.#set(entry, LOADING);
     let result: ImageRead;
+    let refused: ImageState | undefined;
+    const gate = this.#gate(entry.image.account, (state) => {
+      refused = state;
+    });
     try {
-      result = await this.#read(entry.image, stop.signal, this.#slots.gate);
+      result = await this.#read(entry.image, stop.signal, gate);
     } catch {
       result = { kind: "failed", failure: "unreachable" };
     } finally {
@@ -223,11 +340,13 @@ export class ImageStore {
         break;
       }
       case "failed":
-        this.#set(entry, {
-          kind: "failed",
-          failure: result.failure,
-          retry: canRetry(result.failure),
-        });
+        this.#set(
+          entry,
+          refused ??
+            (this.#isAway(entry.image, result.failure)
+              ? AWAY
+              : { kind: "failed", failure: result.failure, retry: canRetry(result.failure) }),
+        );
         break;
       case "aborted":
         this.#set(entry, WAITING);
@@ -287,7 +406,7 @@ class ProviderSlots {
     this.#atOnce = atOnce;
   }
 
-  readonly gate: ProviderGate = (provider, signal) =>
+  readonly gate = (provider: string, signal?: AbortSignal): Promise<() => void> =>
     new Promise((resolve) => {
       if (signal?.aborted === true) {
         resolve(() => undefined);

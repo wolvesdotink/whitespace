@@ -9,6 +9,8 @@ import type { DecodedImage, ImageDecoder } from "@whitespace/crypto/web-decoder"
 
 /** One image of a verified post, as the app needs it to fetch and frame it. */
 export type PostImage = {
+  /** The account that signed it, 32 lowercase hex digits. */
+  readonly account: string;
   /** The content id of the original, from the signed manifest. */
   readonly original: string;
   /** Its exact size in bytes, from the signed manifest. */
@@ -31,10 +33,12 @@ export type PostImage = {
   readonly addresses: ProviderAddresses;
 };
 
-/** Why an image is not shown. Only `unreachable` can change on another try. */
+/** Why an image is not shown. Only `unreachable` can change on another try by the person. */
 export type ImageFailure =
   /** No provider answered with the bytes: no answer, a time limit, a status. */
   | "unreachable"
+  /** A person's own computer failed so often that the image store leaves it alone for a while. */
+  | "away"
   /** Every provider that answered sent other bytes than the creator signed. */
   | "altered"
   /** No provider has an address the app may use: a directory entry that does not verify, one in clear text, or no provider named at all. */

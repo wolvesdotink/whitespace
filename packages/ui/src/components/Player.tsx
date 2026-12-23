@@ -104,14 +104,17 @@ export type PlayerProps = {
   picture: ((start?: () => void) => ReactNode) | null;
   /**
    * Feeds `element` from `from` seconds after the beginning, and answers how
-   * to take it off again: `attach` of `@whitespace/crypto/feed`.
+   * to take it off again: `attach` of `@whitespace/crypto/feed`. `failed`
+   * hears `null` when the app says why with `instead`.
    */
   attach: (
     element: HTMLVideoElement,
     from: () => number,
     begins: (at: number) => void,
-    failed: (failure: PlayerFailure) => void,
+    failed: (failure: PlayerFailure | null) => void,
   ) => () => void;
+  /** Stands in place of the controls until the app takes it away, such as a question, with what starts it. */
+  instead?: (start: () => void) => ReactNode;
   /** Whether it may play. Once it may not, it neither plays nor loads. */
   near: boolean;
   /** Whether it was taken down before the page was read. */
@@ -143,6 +146,7 @@ export function Player({
   words,
   picture,
   attach,
+  instead,
   near,
   removed = false,
   muted = false,
@@ -221,15 +225,16 @@ export function Player({
   const left = useEffectEvent(stop);
   // Runs as the post stops being near, and as it goes from the page.
   useEffect(() => (near ? () => left() : undefined), [near]);
-  const failed = useRef(failure);
+  const shown = instead === undefined ? failure : "instead";
+  const before = useRef(shown);
   useEffect(() => {
-    // The control that held focus gave way to the message, or the other way round.
+    // The control that held focus gave way to the message or to `instead`, or the other way round.
     const active = document.activeElement;
-    if (failed.current !== failure && (active === null || active === document.body)) {
+    if (before.current !== shown && (active === null || active === document.body)) {
       webElement(button.current)?.focus();
     }
-    failed.current = failure;
-  }, [failure]);
+    before.current = shown;
+  }, [shown]);
 
   const retry = () => {
     setFailure(null);
@@ -264,7 +269,7 @@ export function Player({
             ...(full && { flex: 1, justifyContent: "center" }),
           }}
         >
-          {!drawn && picture?.(failure === null && now === null ? toggle : undefined)}
+          {!drawn && picture?.(shown === null && now === null ? toggle : undefined)}
           <video
             ref={element}
             playsInline
@@ -308,7 +313,9 @@ export function Player({
           }}
         >
           {title !== undefined && <Text variant="label">{title}</Text>}
-          {failure !== null ? (
+          {instead !== undefined ? (
+            instead(toggle)
+          ) : failure !== null ? (
             <Notice
               text={words.failed(failure)}
               {...(failure === "unreachable" && {

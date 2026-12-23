@@ -8,15 +8,20 @@ import { serveApp } from "./server";
 /**
  * Where the app calls the hub: `same`, the app's own origin, where the
  * server forwards the hub's routes; `other`, the hub's own address, where
- * the browser sends preflights and reads the hub's CORS answers.
+ * the browser sends preflights and reads the hub's CORS answers; `named`,
+ * the hub's own port under the name `localhost`, while its storage stays at
+ * `127.0.0.1`: a host other than the hub's, which the app takes for
+ * somebody's own computer.
  */
-export type HubOrigin = "same" | "other";
+export type HubOrigin = "same" | "other" | "named";
 
 export interface Stack {
   /** The app's origin, `http://127.0.0.1:PORT`. */
   readonly url: string;
   /** Where the app sends hub requests: `url` itself, or the hub's own address. */
   readonly hubUrl: string;
+  /** The hub's storage, where it has a host of its own (`named`). */
+  readonly storageUrl?: string;
   /** The path of the client core chunk, for specs that delay it. */
   readonly coreChunk: string;
   /** The hub root key, base64url, for specs that create an account outside a page. */
@@ -60,17 +65,20 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
     ...(options.handlers === true && withHandlers),
   });
   try {
-    const other = options.hubOrigin === "other";
+    const named = options.hubOrigin === "named";
+    const other = named || options.hubOrigin === "other";
+    const hubUrl = named ? hub.url.replace("127.0.0.1", "localhost") : hub.url;
     const hubRootKey = Buffer.from(hub.rootKey).toString("base64url");
     const build = await buildExport({
       rootKey: hubRootKey,
-      hubUrl: other ? hub.url : "/",
+      hubUrl: other ? hubUrl : "/",
       recordings: options.recordings === true,
     });
     const server = await serveApp(build.dir, other ? null : hub.url);
     return {
       url: server.url,
-      hubUrl: other ? hub.url : server.url,
+      hubUrl: other ? hubUrl : server.url,
+      ...(named && { storageUrl: hub.url }),
       coreChunk: build.coreChunk,
       hubRootKey,
       ...(hub.firstOwner !== null && { firstOwner: hub.firstOwner }),

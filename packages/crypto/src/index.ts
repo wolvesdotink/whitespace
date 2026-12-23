@@ -109,6 +109,7 @@ export {
   imagesOf,
   type ProviderAddresses,
   type ProviderGate,
+  type ProviderHeard,
   pictureOf,
   storyImageOf,
   type Timers,

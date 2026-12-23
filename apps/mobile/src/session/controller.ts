@@ -40,6 +40,7 @@ import type {
   SignedComment,
   SignedStory,
   SignInResult,
+  VerifiedPost,
   ViewerState,
   WhitespaceCrypto,
 } from "@whitespace/crypto";
@@ -53,7 +54,7 @@ import { ratioOf } from "@whitespace/crypto/image-ratio";
 import { problemOfImageStory } from "../compose/refusals";
 import { type Device, type DeviceList, deviceOf, type Replacements } from "../devices/devices";
 import { answerOf, type ReplacementApi } from "../devices/replacement";
-import { type ImageRead, type PostImage, readImage } from "../images/read";
+import { type PostImage, readImage } from "../images/read";
 import { MINIMUM_AGE } from "../legal/routes";
 import type { LegalText } from "../legal/useLegalText";
 import { isPageId } from "../members/api";
@@ -72,6 +73,7 @@ import type { PostRecording } from "../player/read";
 import { type ProjectsApi, projectsApi } from "../projects/api";
 import { NO_PUSH, type PushPlatform } from "../push/push";
 import type { RecordingCopy, RecordingKit } from "../recordings/prepare";
+import type { ImageGate, ReadImage } from "../state/images";
 import type { OpenedStorage } from "../stories/opened";
 import {
   checkBundle,
@@ -752,6 +754,8 @@ export interface AccountApi {
   openedStorage(): OpenedStorage;
   /** The highest notification id this device showed the account (`notifications/seen.ts`). */
   seenStorage(): SeenStorage;
+  /** From whose own computers this device always loads photos (`state/nodeChoices.ts`). */
+  nodeStorage(): AccountValue<readonly string[]>;
   /**
    * All device keys of the account from every page of the hub's list, which
    * nothing signs: this device's, then those that act, then those that
@@ -818,9 +822,11 @@ export interface AccountApi {
    * match the manifest. The image store is its one caller. `signal` stops
    * it, also while it waits for a provider's address. `gate` is waited for
    * before each provider is asked, and given back when the download moves
-   * on from it (`ProviderGate` of `@whitespace/crypto`).
+   * on from it (`ImageGate`). It hears whether the provider is a storage
+   * node: an address on another host than the hub's is somebody else's
+   * computer, so an operator's `WS_STORAGE_BASE_URL` must name the hub's.
    */
-  readImage(image: PostImage, signal: AbortSignal, gate: ProviderGate): Promise<ImageRead>;
+  readImage: ReadImage;
 }
 
 /**
@@ -1021,6 +1027,7 @@ export class SessionController {
   #forget(account: string): void {
     this.#ready?.opened.clear(account);
     this.#ready?.seen.clear(account);
+    this.#ready?.nodes.clear(account);
     this.#ready?.dismissed.clear(account);
     this.#ready?.pushChoice.clear(account);
     this.#ready?.removeRecordings?.().catch(() => {});
@@ -2157,13 +2164,20 @@ export class SessionController {
     /** Verifies a page of other accounts' posts: the list of one account, or `null` for a mix. */
     const verifyOthers = (page: PostsToVerify, list: string | null) =>
       this.#verifyOthers(env, crypto, hub, page, { own: account, list }, live, stored, mediaOf);
+    const hubHost = new URL(env.hub.baseUrl).hostname;
+    const elsewhere = (address: string) => new URL(address).hostname !== hubHost;
+    /** The image store's `gate` for a download, told whether the provider is a storage node. */
+    const gateOf =
+      (gate: ImageGate): ProviderGate =>
+      (provider, addresses, waiting) =>
+        gate(provider, addresses.some(elsewhere), waiting);
     /**
      * Reads the post of a video or a recording again and verifies what the
      * hub derived from `original`, for a person who presses play: the read
      * says what was taken down since, and brings the key standings that
      * hold now.
      */
-    const openRecording: PostMedia["open"] = async (postId, original, signal) => {
+    const openRecording: PostMedia["open"] = async (postId, original, signal, gate) => {
       const failed = (failure: RecordingFailure) => ({ kind: "failed", failure }) as const;
       const answer = await hub.get("/posts/{post_id}", { path: { post_id: postId }, signal });
       if (!answer.ok) {
@@ -2209,6 +2223,7 @@ export class SessionController {
           },
           addresses,
           signal: stop,
+          gate: gateOf(gate),
         });
       return recordingRead(
         await env.core.readPlayback(objects, (object) => load(object, signal)),
@@ -2999,6 +3014,7 @@ export class SessionController {
         return { read: stored.read, write: (ids) => live() && stored.write(ids) };
       },
       seenStorage: () => whileLive(env.seen.of(account)),
+      nodeStorage: () => whileLive(env.nodes.of(account)),
       readDevices: async () => {
         const session = this.#session;
         if (!live() || session === undefined) {
@@ -3219,7 +3235,7 @@ export class SessionController {
                 image: shown,
                 addresses: shown.addresses,
                 signal: stop,
-                gate,
+                gate: gateOf(gate),
                 fetch: platformFetch,
               }),
             decode: env.decodeImage,
@@ -3335,6 +3351,7 @@ export class SessionController {
             storyContent = {
               kind: "image",
               image: {
+                account: shown.story.accountText,
                 original: content.imageOriginal,
                 size: content.imageSize,
                 mediaType: content.imageMediaType,
@@ -3685,7 +3702,12 @@ type PostMedia = {
   /** The directory lookup of the viewer state that verified the post. */
   readonly addresses: ProviderAddresses;
   /** Reads what to play for the original `original` of the post `postId`. */
-  readonly open: (postId: string, original: string, signal: AbortSignal) => Promise<RecordingRead>;
+  readonly open: (
+    postId: string,
+    original: string,
+    signal: AbortSignal,
+    gate: ImageGate,
+  ) => Promise<RecordingRead>;
 };
 
 /** Posts and the directory answers that verify them: a page, or one post as a page of one. */
@@ -3740,7 +3762,7 @@ function verifyPage(
         if (block.kind === "video" || block.kind === "audio") {
           return {
             kind: "recording",
-            recording: recordingOf(core, media, view, post.postIdText, block),
+            recording: recordingOf(core, media, view, post, block),
           };
         }
         if (block.kind !== "image") return { kind: "unsupported" };
@@ -3752,6 +3774,7 @@ function verifyPage(
         return {
           kind: "image",
           image: {
+            account: post.accountText,
             original: image.original,
             size: image.size,
             mediaType: image.mediaType,
@@ -3787,7 +3810,7 @@ function recordingOf(
   core: CryptoCore,
   { addresses, open }: PostMedia,
   { display_hints: hints, delisted }: PostsToVerify["posts"][number],
-  postId: string,
+  { postIdText: postId, accountText: account }: VerifiedPost,
   block: PostBlock,
 ): PostRecording {
   const { recordingOriginal: original, durationMs, width, height } = block;
@@ -3804,11 +3827,11 @@ function recordingOf(
     picture:
       picture === null || delisted.includes(picture.original)
         ? null
-        : { ...picture, ratio, altText, hints: picture.hub, addresses },
+        : { ...picture, account, ratio, altText, hints: picture.hub, addresses },
     ratio,
     seconds: durationMs / 1000,
     removed: delisted.includes(original),
-    open: (signal) => open(postId, original, signal),
+    open: { account, read: (signal, gate) => open(postId, original, signal, gate) },
   };
 }
 
