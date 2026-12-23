@@ -401,8 +401,10 @@ pub(crate) async fn decide(
     if !of_appeal && let Some(earlier) = lock_case(&mut tx, case_id, caller, decision).await? {
         return Ok(Written::Existing(earlier));
     }
-    let decided_at =
-        record_decision(&mut tx, caller, case_id, &content, decision, &withheld).await?;
+    let decided_at = record_decision(
+        &mut tx, with, caller, case_id, &content, decision, &withheld,
+    )
+    .await?;
     let sanction = decision.ruling.sanction();
     let mut counted_removals = None;
     if let Ruling::Removed(basis, Some(sanction)) = &decision.ruling {
@@ -584,7 +586,7 @@ async fn lock_case(
 /// block stands between its writer and the post's author, or comments are
 /// closed for the post. The answer does not name a block.
 async fn publish_appealed(
-    conn: &mut PgConnection,
+    conn: &mut Transaction<'static, Postgres>,
     with: &Restrictions<'_>,
     writer: Option<AccountId>,
     post_id: &ContentId,
@@ -701,16 +703,25 @@ pub(super) fn refuse_fields(
 /// or a profile whose author the case still names, [`OrganisationRemoved`] for
 /// each owner of an organisation whose page it withheld,
 /// and [`ReportDecided`] for each report that still names its reporter.
-/// Returns when the hub recorded it. A decision of a case and a removal
-/// on a complaint's reversal share it.
+/// Returns when the hub recorded it: the latest of the database's clock, the
+/// hub clock, by which the modules time posts, comments and stories, and the
+/// last change of the author's profile, which has a clock of its own. So
+/// nothing sent before it seems to come after it. A decision of a case and a
+/// removal on a complaint's reversal share it.
 pub(super) async fn record_decision(
     tx: &mut Transaction<'static, Postgres>,
+    with: &Restrictions<'_>,
     caller: StaffCaller,
     case_id: [u8; 16],
     content: &Content,
     decision: &Decision,
     withheld: &Withheld,
 ) -> Result<i64, Failure> {
+    let hub_clock = with.directory.peek_hub_clock(tx).await?.as_secs();
+    let profile_at = match &content.author {
+        Some(author) => with.profiles.sent_at(tx, author).await?,
+        None => None,
+    };
     let (outcome, ground, law, rule) = decision.ruling.columns();
     let (suspended_until, closed) = decision.ruling.sanction_columns();
     let started_by = if decision.ruling.is_appeal() {
@@ -724,8 +735,8 @@ pub(super) async fn record_decision(
               staff, decided_at, delist_media, withheld, suspended_until, fields,
               withheld_fields, closed)
          VALUES ($1, $2, $3, $4, $5, $6, $7, false, $8, $9,
-                 floor(extract(epoch FROM now()))::bigint, $10, $11, $12, $13, $14,
-                 $15)
+                 greatest($16, $17, floor(extract(epoch FROM now()))::bigint), $10, $11, $12,
+                 $13, $14, $15)
          RETURNING decided_at",
     )
     .bind(&case_id[..])
@@ -743,6 +754,8 @@ pub(super) async fn record_decision(
     .bind(field_names(&decision.fields))
     .bind(field_names(&withheld.fields))
     .bind(closed.map(Closing::as_str))
+    .bind(i64::try_from(hub_clock).map_err(|_| Failure::Internal("the hub clock is no time"))?)
+    .bind(profile_at)
     .fetch_one(&mut **tx)
     .await?;
     // The author as the locked row names them: an account deletion may have

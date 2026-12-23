@@ -1,8 +1,8 @@
-// One case: its reports, its decision, the post, comment, story or profile
-// it names, and the complaints against the decision. Every string of the
-// hub's answers is other people's words and, for an illegal report,
-// a name and an email address: this screen shows them as plain text and
-// keeps them in its own state only, which goes with the screen.
+// One case: its reports, its decision, the post, comment, story, profile or
+// organisation it names, and the complaints against the decision. Every
+// string of the hub's answers is other people's words and, for an illegal
+// report, a name and an email address: this screen shows them as plain text
+// and keeps them in its own state only, which goes with the screen.
 
 import type { StaffClient } from "@whitespace/crypto";
 import { Notice, Panel, PillButton, Text, webElement } from "@whitespace/ui";
@@ -24,10 +24,12 @@ import {
 import {
   Quoted,
   ReportedComment,
+  ReportedOrganisation,
   ReportedPost,
   ReportedProfile,
   ReportedStory,
   useComment,
+  useOrganisation,
   usePost,
   usePostUnder,
   useProfile,
@@ -257,6 +259,12 @@ function CaseBody({
   const comment = useComment(client, hub, kind === "comment" ? view : null, reversed);
   const story = useStory(client, hub, kind === "story" ? view : null, reversed);
   const profile = useProfile(client, hub, kind === "profile" ? view : null, reversed);
+  const organisation = useOrganisation(
+    client,
+    hub,
+    kind === "organisation" ? view : null,
+    reversed,
+  );
   // A case shows the images of a post or of a story, never of both.
   const read = kind === "comment" ? under.shown : (post.shown?.read ?? null);
   const pictured = kind === "story" ? story.shown : read;
@@ -278,6 +286,8 @@ function CaseBody({
         return { kind, shown: story.shown, seen };
       case "profile":
         return { kind, shown: profile.shown };
+      case "organisation":
+        return { kind, shown: organisation.shown };
     }
   })();
   return (
@@ -349,6 +359,7 @@ function CaseBody({
       )}
       {kind === "story" && <ReportedStory view={view} story={story} frames={frames} />}
       {kind === "profile" && <ReportedProfile view={view} profile={profile} />}
+      {kind === "organisation" && <ReportedOrganisation view={view} organisation={organisation} />}
       {view.complaints.length > 0 && (
         <Text variant="title" level={2}>
           {t("case.complaints")}

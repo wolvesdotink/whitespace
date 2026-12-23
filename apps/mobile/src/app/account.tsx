@@ -1,7 +1,6 @@
 import type { MessageId } from "@whitespace/i18n";
-import { IconButton, Panel, PillButton, Text } from "@whitespace/ui";
-import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback } from "react";
+import { Panel, PillButton, Text } from "@whitespace/ui";
+import { useRouter } from "expo-router";
 import { useIntl } from "react-intl";
 import { ReadersPanel } from "../account/Readers";
 import { ActionScreen } from "../components/ActionScreen";
@@ -12,6 +11,7 @@ import { LegalLinks } from "../legal/LegalLinks";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { ORGANISATIONS_PATH } from "../organisations/routes";
+import { useLeave } from "../people/useLeave";
 import { PROJECTS_PATH } from "../projects/routes";
 import { PushControl } from "../push/PushControl";
 import type { SessionState } from "../session/controller";
@@ -73,19 +73,13 @@ function SignedInDevice({
   const intl = useIntl();
   const router = useRouter();
   const linkTo = useLinkTo();
+  const leave = useLeave(needsOnboarding(state) ? "/welcome" : "/profile");
   // A post the composer began to publish. Signing out gives it up at the
   // hub first, so the question says so, and closes if that changes while
   // it is open.
   const atStake = useSnapshot(storesFor(state.api).draft).pending !== "none";
-  // One question to the hub each time this page comes to the front, and at
-  // no other time: no timer, no other screen (app README, "Decisions").
-  const mark = storesFor(state.api).newNotifications;
-  const fresh = useSnapshot(mark);
-  useFocusEffect(
-    useCallback(() => {
-      void mark.check();
-    }, [mark]),
-  );
+  // The tab bar asks the hub (`useNewMark`).
+  const fresh = useSnapshot(storesFor(state.api).newNotifications);
   const asks: MessageId[] = ["account.confirm"];
   if (state.phraseDue) asks.push("account.confirmDue");
   if (atStake) asks.push("account.confirmUnsent");
@@ -95,6 +89,7 @@ function SignedInDevice({
   return (
     <ActionScreen
       testID="account"
+      back={leave}
       actions={
         confirming ? (
           <Confirm
@@ -126,15 +121,6 @@ function SignedInDevice({
         )
       }
     >
-      <IconButton
-        icon="back"
-        label={intl.formatMessage({ id: "common.back" })}
-        onPress={() =>
-          router.canGoBack()
-            ? router.back()
-            : router.replace(needsOnboarding(state) ? "/welcome" : "/profile")
-        }
-      />
       <Text variant="title" level={1}>
         {intl.formatMessage({ id: "account.title" })}
       </Text>

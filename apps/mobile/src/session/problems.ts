@@ -118,6 +118,7 @@ const PAGE_MESSAGES = {
     invalid_legal_contact: "organisations.error.legalContact",
     invalid_website: "organisations.error.website",
     legal_notice_missing: "organisations.error.noticeMissing",
+    words_changed: "organisations.error.wordsChanged",
     website_missing: "organisations.error.websiteMissing",
     website_changed: "organisations.error.websiteChanged",
     website_unreachable: "organisations.error.websiteUnreachable",
@@ -207,6 +208,8 @@ export type Problem =
    * (the codes of `creation_refused`).
    */
   | { readonly kind: "sign_in"; readonly why: SignInFault }
+  /** Newer words replaced these ones, at `at` in seconds since the Unix epoch. */
+  | { readonly kind: "phrase_replaced"; readonly at: number }
   /** The hub deleted the account. */
   | { readonly kind: "account_deleted" }
   /**
@@ -250,6 +253,8 @@ export type Problem =
   | { readonly kind: "story_gone" }
   /** The hub shows no profile of the account a report named (404 `profile_not_found`). */
   | { readonly kind: "profile_gone" }
+  /** The organisation a report named has no public page (404 `organisation_not_found`). */
+  | { readonly kind: "organisation_gone" }
   /**
    * The comment can no longer be appealed (404 `comment_not_found`): it
    * was published, deleted or replaced. A repeat of an open or rejected
@@ -272,6 +277,8 @@ export type Problem =
    * no deletion.
    */
   | { readonly kind: "account_busy" }
+  /** This device signed in too recently to delete the account (403 `device_too_new`). */
+  | { readonly kind: "device_too_new" }
   /** The account's storage at the hub is full (409 `storage_full`): a photo would pass its byte limit. */
   | { readonly kind: "storage_full" }
   /**
@@ -546,6 +553,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (context === "report" && error.status === 404 && code === "profile_not_found") {
         return { kind: "profile_gone" };
       }
+      if (context === "report" && error.status === 404 && code === "organisation_not_found") {
+        return { kind: "organisation_gone" };
+      }
       const field = data.pointer === null ? undefined : FIELDS[data.pointer];
       if (field !== undefined && isFieldCode(code)) {
         const retryAt = retryAtOf(data.headers.get("Retry-After"));
@@ -576,14 +586,24 @@ export function problemOfExport(error: ApiError): Problem {
 
 /**
  * What a refusal of the account deletion, `POST
- * /identity/accounts/{account}/deletion`, means. The route is not signed:
- * a 401 cannot come from it.
+ * /identity/accounts/{account}/deletion`, means.
  */
 export function problemOfDeletion(error: ApiError): Problem {
   if (error.kind === "problem" && error.status === 409 && error.is("account_busy")) {
     return { kind: "account_busy" };
   }
-  return problemOf(error);
+  if (error.kind === "problem" && error.is("device_too_new")) return { kind: "device_too_new" };
+  return problemOf(error, "signed");
+}
+
+/**
+ * Whether the hub can have deleted the account although a deletion ended in
+ * `error`: there was no answer of its own, or it knows this device's key no
+ * more. The deletion status tells.
+ */
+export function mayBeDeleted(error: ApiError): boolean {
+  if (error.kind !== "problem") return true;
+  return error.status >= 500 || error.is("wrong_signer") || error.is("account_deleted");
 }
 
 /**
@@ -600,6 +620,8 @@ export function problemOfSignIn(
       return { kind: "phrase", fault: result.fault };
     case "lookup":
       return problemOf(result.error);
+    case "replaced":
+      return { kind: "phrase_replaced", at: result.at };
     case "no_account":
     case "other_root_key":
     case "unverified":
@@ -616,6 +638,10 @@ export function searchProblemOf(error: ApiError): Problem {
   }
   return problemOf(error);
 }
+
+/** Whether the hub refused the text of a search: the same text again gets the same answer. */
+export const refusesText = ({ kind }: Problem) =>
+  kind === "query_too_short" || kind === "search_malformed";
 
 /** A `Retry-After` HTTP-date or delay in seconds, as seconds since the Unix epoch. */
 function retryAtOf(header: string | null, now: number = Date.now()): number | undefined {
@@ -675,6 +701,8 @@ export function messageOf(problem: Problem): {
       return problem.fault.kind === "wrong_word"
         ? { id: "signIn.error.wrong_word", values: { number: problem.fault.position } }
         : { id: `signIn.error.${problem.fault.kind}` };
+    case "phrase_replaced":
+      return { id: "signIn.error.replaced", values: { date: new Date(problem.at * 1000) } };
     case "sign_in":
       return { id: `signIn.error.${problem.why}` };
     case "account_deleted":
@@ -704,6 +732,8 @@ export function messageOf(problem: Problem): {
       return { id: "report.storyGone" };
     case "profile_gone":
       return { id: "report.profileGone" };
+    case "organisation_gone":
+      return { id: "report.organisationGone" };
     case "appeal_gone":
       return { id: "comments.appealGone" };
     case "export_busy":
@@ -712,6 +742,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.exportFailed" };
     case "account_busy":
       return { id: "problem.accountBusy" };
+    case "device_too_new":
+      return { id: "problem.deviceTooNew" };
     case "storage_full":
       return { id: "problem.storageFull" };
     case "post_settling":

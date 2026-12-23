@@ -26,7 +26,9 @@ import {
   IMAGE_TEXT,
   REVOKED_POST_ID,
   ROOT_KEY_STATEMENT,
+  rootKeyChange,
   SIGNED_AT,
+  SUCCESSOR_STATEMENT,
   signedPage,
   TEXT,
 } from "../testing/signedPosts";
@@ -104,6 +106,33 @@ describe("posts of other accounts", () => {
     });
     expect(await api.readPostsOf(AUTHOR, null)).toEqual(feed);
     expect(rootKeyRequests(hub, AUTHOR)).toBe(1);
+  });
+
+  it("verify after the author replaced the root key that certified the device", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, SUCCESSOR_STATEMENT);
+    hub.rootKeyChanges.set(AUTHOR, [rootKeyChange(crypto)]);
+    hub.pages.set("feed", signedPage());
+    expect(await api.readFeed(null)).toMatchObject({
+      ok: true,
+      value: { posts: [{ kind: "text", author: AUTHOR }] },
+    });
+  });
+
+  it("verify again with the changes that the browser's cache did not hold yet", async () => {
+    const { hub, api } = await signedIn({
+      fetch: (hub) => async (input, init) => {
+        const cached = String(input).endsWith("/root-key") && init.cache !== "reload";
+        return cached
+          ? Response.json({ statement: SUCCESSOR_STATEMENT, changes: [] })
+          : hub.fetch(input, init);
+      },
+    });
+    hub.rootKeys.set(AUTHOR, SUCCESSOR_STATEMENT);
+    hub.rootKeyChanges.set(AUTHOR, [rootKeyChange(crypto)]);
+    hub.pages.set("feed", signedPage());
+    const verified = { ok: true, value: { posts: [{ kind: "text", author: AUTHOR }] } };
+    expect(await api.readFeed(null)).toMatchObject(verified);
   });
 
   it("take no other post for the one that was asked for", async () => {
@@ -284,7 +313,7 @@ describe("posts of other accounts", () => {
 });
 
 describe("posts that claim the own account", () => {
-  it("never take the own root key from the hub, so a key the hub made up verifies nothing", async () => {
+  it("verify nothing with a root key that the hub made up for the own account", async () => {
     // The hub hands this device the fixture's account id, and states a
     // root key for it that the hub chose: the fixture's, which signed the
     // post. The device's own root key is another one.
@@ -299,7 +328,6 @@ describe("posts that claim the own account", () => {
     expect(await api.readFeed(null)).toEqual(unverified);
     expect(await api.readPostsOf(AUTHOR, null)).toEqual(unverified);
     expect(await api.readPosts(null)).toEqual(unverified);
-    expect(rootKeyRequests(hub, AUTHOR)).toBe(0);
   });
 });
 
@@ -525,16 +553,22 @@ it("reads the reports and the statements of a hub from before reports of stories
   }
 });
 
-it("sends a report of a profile by its account alone, and none for an id that is not one", async () => {
-  const { hub, api } = await signedIn();
-  const report = { category: "fraud", ground: "guideline", explanation: "Not them." } as const;
-  expect(await api.reportPost({ ...report, account: B })).toMatchObject({ ok: true });
-  expect(await api.reportPost({ ...report, account: "x" })).toEqual({
-    ok: false,
-    problem: { kind: "profile_gone" },
-  });
-  expect(hub.requests.filter(({ path }) => path === "/moderation/reports")).toHaveLength(1);
-});
+it.each([
+  ["a profile", "account", "profile_gone"],
+  ["an organisation", "organisation_id", "organisation_gone"],
+])(
+  "sends a report of %s by its id alone, and none for an id that is not one",
+  async (_, member, kind) => {
+    const { hub, api } = await signedIn();
+    const report = { category: "fraud", ground: "guideline", explanation: "Not them." } as const;
+    expect(await api.reportPost({ ...report, [member]: B })).toMatchObject({ ok: true });
+    expect(await api.reportPost({ ...report, [member]: "x" })).toEqual({
+      ok: false,
+      problem: { kind },
+    });
+    expect(hub.requests.filter(({ path }) => path === "/moderation/reports")).toHaveLength(1);
+  },
+);
 
 describe("a malformed answer", () => {
   it("makes each post of a page with standings that do not decode unverified", async () => {

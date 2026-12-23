@@ -18,6 +18,7 @@ import { tabBarMotion } from "../tokens/motion";
 import { borderWidth, type SpaceName, space, tabBarCompact, touch } from "../tokens/scale";
 import { webElement } from "../web";
 import { Glass } from "./Glass";
+import { Mark } from "./Mark";
 
 /** The space between the capsule's edge and the tabs. */
 const CAPSULE_PADDING: SpaceName = "xs";
@@ -63,6 +64,8 @@ export type TabBarItem = {
   /** The destination's name, already translated. Screen readers read it. */
   label: string;
   icon: IconName;
+  /** Draws a dot on the icon: something is new there. `label` must say it too. */
+  mark?: boolean;
   /**
    * The id of the tab element on the web, for a panel's `aria-labelledby`.
    * Ids are unique in the document. Native platforms ignore it.
@@ -517,7 +520,10 @@ function IconSlot({
         backgroundColor: pressed ? surface.pressed : undefined,
       }}
     >
-      <Icon name={item.icon} active={selected} decorative testID={`tab-${item.key}-icon`} />
+      <View>
+        <Icon name={item.icon} active={selected} decorative testID={`tab-${item.key}-icon`} />
+        {item.mark === true && <Mark testID={`tab-${item.key}-mark`} />}
+      </View>
     </View>
   );
 }

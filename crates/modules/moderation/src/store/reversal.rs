@@ -200,7 +200,7 @@ pub(super) async fn remove_on_reversal(
     if !locked {
         return Ok(Removed::Changed);
     }
-    record_decision(tx, caller, case_id, content, removal, &withheld).await?;
+    record_decision(tx, with, caller, case_id, content, removal, &withheld).await?;
     Ok(Removed::Now(Made {
         case_id,
         delisted,

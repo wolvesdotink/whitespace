@@ -2,6 +2,8 @@ import { TabBar, type TabBarItem } from "@whitespace/ui";
 import type { BottomTabBarProps } from "expo-router/js-tabs";
 import { useContext, useEffect, useSyncExternalStore } from "react";
 import { useIntl } from "react-intl";
+import { useNewMark } from "../notifications/useNewMark";
+import { useAccountApi } from "../session/SessionProvider";
 import { panelIdOf, TABS, tabIdOf } from "./tabs";
 import { TabBarMinimizerContext } from "./useTabBarScroll";
 
@@ -27,17 +29,21 @@ export function AppTabBar({
   onHeightChange,
 }: BottomTabBarProps & { onHeightChange: (height: number) => void }) {
   const intl = useIntl();
+  const selected = state.routes[state.index];
+  const fresh = useNewMark(useAccountApi(), selected?.name);
   // A route the navigator has not loaded yet has a placeholder descriptor
   // without a route, and the navigator renders nothing for it.
   const mounted = (key: string) => descriptors[key]?.route?.key !== undefined;
   const items: TabBarItem[] = state.routes.flatMap((route) => {
     const tab = TABS.find((t) => t.name === route.name);
     if (tab === undefined) return [];
+    const mark = fresh && tab.name === "profile";
     return [
       {
         key: route.key,
-        label: intl.formatMessage({ id: tab.label }),
+        label: intl.formatMessage({ id: mark ? "tabs.profileNew" : tab.label }),
         icon: tab.icon,
+        mark,
         tabId: tabIdOf(route.name),
         // The navigator mounts a screen, and with it its panel, the first
         // time its tab opens. Until then the tab names no panel.
@@ -45,7 +51,6 @@ export function AppTabBar({
       },
     ];
   });
-  const selected = state.routes[state.index];
   const minimizer = useContext(TabBarMinimizerContext);
   const compact = useSyncExternalStore(
     minimizer?.subscribe ?? noSubscription,

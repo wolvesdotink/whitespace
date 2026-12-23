@@ -1,4 +1,4 @@
-import { IconButton, Panel, PillButton, Text } from "@whitespace/ui";
+import { Panel, PillButton, Text } from "@whitespace/ui";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import type { TextInput } from "react-native";
@@ -27,7 +27,7 @@ export function SignIn({
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const running = useRef(false);
   const why = problem?.kind === "sign_in" ? problem.why : problem?.kind;
-  const atWords = why === "phrase" || why === "no_account";
+  const atWords = why === "phrase" || why === "phrase_replaced" || why === "no_account";
   useEffect(() => {
     if (problem !== null && atWords) field.current?.focus();
   }, [problem, atWords]);
@@ -48,6 +48,8 @@ export function SignIn({
   return (
     <ActionScreen
       testID="sign-in"
+      back={onBack}
+      backDisabled={busy}
       actions={
         <PillButton
           variant="primary"
@@ -57,12 +59,6 @@ export function SignIn({
         />
       }
     >
-      <IconButton
-        icon="back"
-        label={intl.formatMessage({ id: "common.back" })}
-        onPress={onBack}
-        disabled={busy}
-      />
       <Panel gap="lg">
         <Text variant="title" level={1}>
           {intl.formatMessage({ id: "signIn.title" })}

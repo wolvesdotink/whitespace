@@ -85,7 +85,11 @@ async function openExplore() {
   const profiles = new Map(
     accounts.map((account, at) => [account, profileOf(account, `ada.${at}`, `Ada ${at}`)]),
   );
-  const memory = memoryApi({ profiles }, { pageSize: 2 });
+  const page = { description: "", members: [], invitations: [], website: "https://a.example" };
+  const organisations = new Map(
+    accounts.map((id, at) => [id, { ...page, name: `Ada Works ${at}`, verifiedAt: 1 }]),
+  );
+  const memory = memoryApi({ profiles, organisations }, { pageSize: 2 });
   await open(<ExploreScreen api={memory.api} />);
   return memory;
 }
@@ -113,6 +117,8 @@ it("moves focus to the first new row after Show more, and to the last row when a
   await press(en["search.showMore"]);
   expect(rows()).toHaveLength(3);
   expect(focused()).toEqual([rows()[2]]);
+  await press(en["organisations.more"]);
+  expect(focused()).toEqual([expect.stringContaining("Ada Works 2")]);
 });
 
 it("keeps the field and the pressed control on the page, with focus, while a search or a new sort runs", async () => {

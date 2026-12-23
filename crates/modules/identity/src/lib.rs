@@ -16,10 +16,11 @@
 //! | `POST /identity/account-lookups` | nobody | A person who signs in holds only the recovery phrase, and a root key is public. |
 //! | `POST /identity/accounts` | the device key that the certificate in the body certifies, for the reserved account | The certificate proves the caller holds the root key, the signature that it holds the device key (section 10.8). |
 //! | `POST /identity/accounts/{account}/certificates` | the device key that the certificate in the body certifies, for this account | As above. The root key never signs requests. |
-//! | `POST /identity/accounts/{account}/revocations` | nobody, the revocation in the body is signed by the root key | A user who lost every device still holds the root key. |
+//! | `POST /identity/accounts/{account}/revocations` | another device key of this account, the revocation in the body is signed by the root key | A device that is new cannot end an older one at once. |
 //! | `POST /identity/accounts/{account}/sign-outs` | nobody, the sign-out in the body is signed by the device key | A request signature would come from the same key and add nothing. |
-//! | `GET /identity/accounts/{account}/keys` | any device key that acts for any account | The app signs every request to the hub. |
-//! | `POST /identity/accounts/{account}/deletion` | nobody, the deletion in the body is signed by the root key | A stolen device must not end the account, and a user who lost every device can still delete it. |
+//! | `GET /identity/accounts/{account}/keys` | a device key of this account | How many devices a person has, and when they signed in, is their own business. |
+//! | `POST /identity/accounts/{account}/root-key-changes` | a device key of this account that is not new, the change in the body is signed by the old and the new root key | Somebody who only has the recovery phrase cannot replace it at once. |
+//! | `POST /identity/accounts/{account}/deletion` | a device key of this account that is not new, the deletion in the body is signed by the root key | A stolen device must not end the account, and somebody who only has the recovery phrase not at once. |
 //! | `GET /identity/accounts/{account}/deletion` | nobody | It says only whether and when the account was deleted. |
 //! | `POST /identity/accounts/{account}/export` | a device key of this account | Only the account exports its own data, sealed for the device that asks. |
 //!
@@ -57,7 +58,7 @@
 //!
 //! Every refusal is an RFC 9457 problem whose `code` member is the error
 //! code of section 16 of the identity protocol, or one of the API codes
-//! `key_in_use`, `revoked`, `unknown_account`, `account_exists`,
+//! `key_in_use`, `root_key_in_use`, `revoked`, `unknown_account`, `account_exists`,
 //! `account_deleted`, `not_deleted`, `account_busy`, `export_in_progress`,
 //! `export_busy`, `export_unavailable`, `terms_not_current`,
 //! `sign_up_closed`, `invitation_unknown` and `invitation_over`. The status
@@ -69,10 +70,11 @@
 //! | `unknown_critical_extension`, `wrong_structure_type` | | 400 |
 //! | `missing_signature`, `replayed` | 401 | |
 //! | `wrong_signer`, `wrong_account`, `bad_signature` | 401 | 403 |
-//! | `wrong_audience`, `sign_up_closed`, `invitation_unknown`, `invitation_over` | | 403 |
+//! | `wrong_audience`, `device_too_new`, `sign_up_closed`, `invitation_unknown`, `invitation_over` | | 403 |
+//! | `device_paused` | 403 | |
 //! | `not_yet_valid` | 401 | 422 |
 //! | `expired` | 401 | 422 |
-//! | `key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress` | | 409 |
+//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress` | | 409 |
 //! | `unknown_account`, `not_deleted` | | 404 |
 //! | `account_deleted` | | 410 |
 //! | `export_busy` | | 429 |
@@ -113,8 +115,8 @@
 //!
 //! The root key deletes the account (section 9.5 of the identity
 //! protocol). The hub records the deletion at once, in one transaction that
-//! removes the account's keys, revocations and replay records, keeps the
-//! account id and the bare key ids, and publishes
+//! removes the account's keys, root key changes, revocations, also those that
+//! wait, and replay records, keeps the account id and the bare key ids, and publishes
 //! [`ws_core::AccountDeleted`] through [`ws_core::erase_account`]. Every
 //! other module that stores data about an account (profiles, social,
 //! posts, directory and media) removes it in its handler of that event,
@@ -178,9 +180,10 @@ mod verifier;
 extern crate self as ws_identity;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AccountExport, AppState, Migration, Module};
+use ws_core::{AccountExport, AppState, CancellationToken, Migration, Module, Task, TaskExit};
 
 use crate::env::Env;
 
@@ -193,8 +196,9 @@ pub use invitations::{SignUp, invite};
 pub use readers::{Readers, ReadersSetting};
 pub use routes::{
     AccountCreated, AccountKeysView, AccountLookup, DeletionView, DeviceView, FoundAccount,
-    NewAccount, NewAccountDeletion, NewCertificate, NewRevocation, NewSignOut, Reservation,
-    ReservationRequest, RevocationKindView, RevocationReceipt, RevocationView, SignUpView,
+    ListedDevice, NewAccount, NewAccountDeletion, NewCertificate, NewRevocation, NewRootKeyChange,
+    NewSignOut, Reservation, ReservationRequest, RevocationKindView, RevocationReceipt,
+    RootKeyChangeReceipt, SignUpView, WaitingRevocation,
 };
 pub use store::RESERVATION_LIFETIME_SECS;
 pub use terms::{CurrentTerms, TermsAcceptance};
@@ -259,6 +263,32 @@ impl Default for Identity {
     }
 }
 
+/// How often the worker writes down the waiting revocations that are due. They
+/// count without it.
+const DUE_INTERVAL: Duration = Duration::from_secs(60);
+
+async fn write_due_revocations(env: Env, state: AppState, shutdown: CancellationToken) -> TaskExit {
+    loop {
+        let round = async {
+            match store::write_due_revocations(state.pool(), &env).await {
+                Ok(()) => {}
+                Err(error::Failure::Database(error)) => tracing::warn!(
+                    error = %ws_core::loggable_database_error(&error),
+                    "identity: writing down due revocations failed"
+                ),
+                Err(failure) => {
+                    tracing::warn!(?failure, "identity: writing down due revocations failed");
+                }
+            }
+            tokio::time::sleep(DUE_INTERVAL).await;
+        };
+        tokio::select! {
+            () = shutdown.cancelled() => return TaskExit::ShutDown,
+            () = round => {}
+        }
+    }
+}
+
 impl Module for Identity {
     fn name(&self) -> &'static str {
         "identity"
@@ -311,11 +341,39 @@ impl Module for Identity {
                 "reasons of the operator's exports and deletions",
                 include_str!("../migrations/0013_operator_reasons.sql"),
             ),
+            Migration::new(
+                14,
+                "root key changes",
+                include_str!("../migrations/0014_root_key_changes.sql"),
+            ),
+            Migration::new(
+                15,
+                "device keys that a root key change leaves out",
+                include_str!("../migrations/0015_left_out_keys.sql"),
+            ),
+            Migration::new(
+                16,
+                "root keys that a change replaced",
+                include_str!("../migrations/0016_replaced_root_keys.sql"),
+            ),
+            Migration::new(
+                17,
+                "revocations that wait",
+                include_str!("../migrations/0017_waiting_revocations.sql"),
+            ),
         ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
         routes::router(self.env.clone())
+    }
+
+    fn tasks(&self) -> Vec<Task> {
+        let env = self.env.clone();
+        vec![Task::new(
+            "write_due_revocations",
+            move |state, shutdown| write_due_revocations(env.clone(), state, shutdown),
+        )]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {

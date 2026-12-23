@@ -22,10 +22,9 @@ export type Membership<R extends string> = { readonly account: string; readonly 
 /** An open invitation as those who may withdraw it see it. */
 export type SentInvitation<R extends string> = Membership<R> & { readonly id: string };
 
+export type Words = { readonly name: string; readonly description: string };
 /** What a form asks for to make a new one. */
-export type Draft = {
-  readonly name: string;
-  readonly description: string;
+export type Draft = Words & {
   /** 32 hex digits, drawn once per form: a repeat with the same key makes no second one. */
   readonly creationKey: string;
 };
@@ -80,6 +79,8 @@ export type SentPage = Omit<SentEntry, "role"> & {
   } | null;
   /** Missing on the public page of a verified organisation the account is no member of. */
   readonly role?: string;
+  /** Of an organisation: the cases whose decision removed its page, while one does. */
+  readonly removed_by_cases?: readonly string[];
 };
 
 /** Whether the hub can have a page with this id. */

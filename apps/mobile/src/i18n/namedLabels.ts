@@ -28,6 +28,8 @@ export const NAMED_LABELS = {
   reportStory: { label: "report.open", name: "report.openStoryName" },
   /** The link that reports another account's profile, with its display name in its name. */
   reportProfile: { label: "report.open", name: "report.openProfileName" },
+  /** The link that reports the page of an organisation, with its name in its name. */
+  reportOrganisation: { label: "report.open", name: "report.openOrganisationName" },
   /** The buttons that hide a comment under the own post and show it again, with its writer in their names. */
   hideComment: { label: "comments.hide", name: "comments.hideName" },
   showComment: { label: "comments.showAgain", name: "comments.showAgainName" },

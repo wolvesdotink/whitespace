@@ -192,7 +192,9 @@ impl std::fmt::Display for Quota {
 pub struct ClassLimits {
     /// The budget of each client address, checked before any other work.
     pub client: Option<Quota>,
-    /// The budget of each account, checked after the signature verified.
+    /// The budget of each account, or of each device key in a class with
+    /// [`LimitClass::counts_device_keys`], checked after the signature
+    /// verified.
     pub account: Option<Quota>,
 }
 
@@ -206,7 +208,8 @@ pub struct ClassLimits {
 /// A budget the value leaves out keeps its default. A plain `off` turns
 /// both budgets of the class off. An `account=` budget other than `off`
 /// for a class whose routes never spend one, see
-/// [`LimitClass::has_account_budget`], stops the start.
+/// [`LimitClass::has_account_budget`], stops the start. A class with
+/// [`LimitClass::counts_device_keys`] takes `device=` in place of `account=`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RateLimits {
     /// `WS_API_TRUSTED_PROXY_HOPS`: how many proxies in front of the hub
@@ -292,6 +295,7 @@ pub fn class_var(class: LimitClass) -> &'static str {
         LimitClass::Preflight => "WS_API_RATE_LIMIT_PREFLIGHT",
         LimitClass::AccountCreation => "WS_API_RATE_LIMIT_ACCOUNT_CREATION",
         LimitClass::DeviceKeys => "WS_API_RATE_LIMIT_DEVICE_KEYS",
+        LimitClass::OwnKeys => "WS_API_RATE_LIMIT_OWN_KEYS",
         LimitClass::AccountDeletion => "WS_API_RATE_LIMIT_ACCOUNT_DELETION",
         LimitClass::AccountExport => "WS_API_RATE_LIMIT_ACCOUNT_EXPORT",
         LimitClass::HandleLookup => "WS_API_RATE_LIMIT_HANDLE_LOOKUP",
@@ -343,6 +347,7 @@ pub const fn default_class_limits(class: LimitClass) -> ClassLimits {
         LimitClass::Preflight => (Some(Quota::of(6000, 60)), None),
         LimitClass::AccountCreation => (Some(Quota::of(100, 600)), None),
         LimitClass::DeviceKeys => (SIGNED, Some(Quota::of(10, 3600))),
+        LimitClass::OwnKeys => (SIGNED, Some(Quota::of(60, 60))),
         LimitClass::AccountDeletion => (SIGNED, None),
         LimitClass::AccountExport => (SIGNED, Some(Quota::of(3, 3600))),
         LimitClass::HandleLookup => (Some(Quota::of(3000, 60)), None),
@@ -415,6 +420,10 @@ fn parse_class_limits(
             account: None,
         });
     }
+    let signer = match class.counts_device_keys() {
+        true => "device",
+        false => "account",
+    };
     let mut limits = default;
     let (mut client, mut account) = (false, false);
     for part in value.split(',') {
@@ -433,7 +442,7 @@ fn parse_class_limits(
                 limits.client = budget;
                 &mut client
             }
-            "account" => {
+            name if name == signer => {
                 limits.account = budget;
                 &mut account
             }
@@ -1727,6 +1736,7 @@ mod tests {
             ),
             ("WS_API_RATE_LIMIT_HANDLE_LOOKUP", "client=1000000/1"),
             ("WS_API_RATE_LIMIT_FEED", "account=off"),
+            ("WS_API_RATE_LIMIT_OWN_KEYS", "device=2/60"),
             ("WS_API_RATE_LIMIT_MEDIA_GRANT", " off "),
             ("WS_API_RATE_LIMIT_HEALTH", "client=5/1"),
         ])?;
@@ -1743,6 +1753,8 @@ mod tests {
         let feed = rate.class(LimitClass::Feed);
         assert_eq!(feed.client, default_class_limits(LimitClass::Feed).client);
         assert_eq!(feed.account, None);
+        let own_keys = rate.class(LimitClass::OwnKeys);
+        assert_eq!(own_keys.account, Quota::new(2, 60).ok());
         // A plain off turns both budgets off.
         let grant = rate.class(LimitClass::MediaGrant);
         assert_eq!((grant.client, grant.account), (None, None));

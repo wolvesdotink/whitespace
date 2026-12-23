@@ -1,7 +1,9 @@
 // The device keys of the account, as the hub lists them, and what the app
 // tells the person about them (identity protocol section 6.5, "Notices").
 
+import type { AccountApi } from "../session/controller";
 import { type DeviceValue, storedValue } from "../session/deviceValue";
+import { PagedList } from "../state/pagedList";
 import type { KeyValue } from "../stories/opened";
 
 /** The list's address. `public/push-worker.js` opens it too. */
@@ -15,11 +17,55 @@ export type Device = {
   readonly own: boolean;
   /** When the hub recorded it, in seconds since the Unix epoch. */
   readonly signedInAt: number;
-  /** When it stopped acting for the account, and whether by its own sign-out. */
-  readonly ended: { readonly at: number; readonly signedOut: boolean } | null;
+  /** Until when the hub counts it as new (identity protocol section 9.7), or null. */
+  readonly newUntil: number | null;
+  /** While another device's block pauses it: when that signs it out for good. */
+  readonly pausedUntil: number | null;
+  /** When it stopped acting for the account, or null while it acts. */
+  readonly endedAt: number | null;
 };
 
-/** The key ids whose sign-in the person dismissed on this device. */
+/** What the replacements of the recovery words say of this device (`AccountApi.readReplacements`). */
+export type Replacements = { readonly kept: readonly number[]; readonly endedAt: number | null };
+
+/**
+ * From when `own`, this device, can block `device`, or `null` if it can now.
+ * A new device cannot block one that is new too and signed in before it
+ * (section 9.7).
+ */
+export function blockableFrom(device: Device, own: Device | undefined): number | null {
+  if (own === undefined || own.newUntil === null || device.newUntil === null) return null;
+  const order = device.signedInAt - own.signedInAt;
+  // The one that signed in before also stops being new before.
+  return order < 0 || (order === 0 && device.id < own.id) ? device.newUntil : null;
+}
+
+/** How many devices the page shows before it offers more. */
+const SHOWN = 50;
+
+/**
+ * The devices of the account, a part at a time. A refresh reads every page of
+ * the hub's list, and all of it is the list's `meta`: the notice goes by that,
+ * so it also tells of a sign-in that the page does not show yet.
+ */
+export function devicesList(
+  api: Pick<AccountApi, "readDevices">,
+): PagedList<Device, readonly Device[]> {
+  let all: readonly Device[] = [];
+  return new PagedList(async (cursor) => {
+    if (cursor === null) {
+      const answer = await api.readDevices();
+      if (!answer.ok) return answer;
+      all = answer.value;
+    }
+    const from = Number(cursor ?? 0);
+    const to = from + SHOWN;
+    const nextCursor = to < all.length ? String(to) : null;
+    return { ok: true, value: { items: all.slice(from, to), nextCursor, meta: all } };
+  });
+}
+
+/** What the person dismissed on this device: the `ids` of notices, and `someoneElse`. */
 export function storedDismissed(storage: KeyValue | undefined): DeviceValue<readonly string[]> {
   return storedValue<readonly string[]>(storage, "whitespace.dismissedDevices", (value) =>
     Array.isArray(value) ? value.filter((id: unknown) => typeof id === "string") : null,
@@ -27,35 +73,57 @@ export function storedDismissed(storage: KeyValue | undefined): DeviceValue<read
 }
 
 /**
- * What the app shows until the person dismisses it on this device: the keys
- * it is about, and when the hub recorded the last of them. Section 6.5 has
- * more kinds, for what this version of the protocol cannot do yet.
+ * What the app shows until the person dismisses it on this device: what
+ * happened, the last time that it did (or, for `blocked`, when the first
+ * device ends), and the `ids` that dismiss it. Those of `signed_in` are key
+ * ids.
  */
 export type AccountNotice = {
-  readonly kind: "signed_in";
+  readonly kind: "signed_in" | "blocked" | "replaced";
   readonly ids: readonly string[];
-  readonly lastAt: number;
+  readonly at: number;
 };
 
+/** The id that dismisses the notice of the block that signs `device` out at `until`. */
+export const blockedId = (device: string, until: number) => `blocked:${device}:${until}`;
+
 /**
- * The notice that `devices` give, without those `dismissed`. A key recorded
- * before this device's own was there when this device signed in, so only
- * later ones count: also those that ended again, and one of the same
- * second, whose order nobody knows.
+ * The id that says a person answered "It was someone else", until the words
+ * are replaced: that someone has the words of the last of `replacements`.
  */
-export function noticeOf(
+export const someoneElse = (replacements: Replacements) =>
+  `someone:${replacements.kept.at(-1) ?? 0}`;
+
+/**
+ * The notices that the account's `devices` and `replacements` give, without
+ * what is `dismissed`. A key recorded before this device's own was there
+ * when this device signed in, so only later ones count: also those that
+ * ended again, and one of the same second, whose order nobody knows.
+ */
+export function noticesOf(
   devices: readonly Device[],
+  replacements: Replacements | null,
   dismissed: readonly string[],
-): AccountNotice | null {
+): readonly AccountNotice[] {
   const since = devices.find((device) => device.own)?.signedInAt;
-  if (since === undefined) return null;
-  const untold = devices.filter(
-    ({ id, own, signedInAt }) => !own && signedInAt >= since && !dismissed.includes(id),
-  );
-  if (untold.length === 0) return null;
-  return {
-    kind: "signed_in",
-    ids: untold.map(({ id }) => id),
-    lastAt: Math.max(...untold.map(({ signedInAt }) => signedInAt)),
+  if (since === undefined) return [];
+  const others = devices.filter(({ own }) => !own);
+  const found = {
+    replaced: (replacements?.kept ?? []).map((at) => ({ id: `replaced:${at}`, at })),
+    blocked: others.flatMap(({ id, pausedUntil, endedAt }) =>
+      pausedUntil !== null && endedAt === null
+        ? [{ id: blockedId(id, pausedUntil), at: pausedUntil }]
+        : [],
+    ),
+    signed_in: others
+      .filter(({ signedInAt }) => signedInAt >= since)
+      .map(({ id, signedInAt }) => ({ id, at: signedInAt })),
   };
+  return (["replaced", "blocked", "signed_in"] as const).flatMap((kind) => {
+    const untold = found[kind].filter(({ id }) => !dismissed.includes(id));
+    if (untold.length === 0) return [];
+    const times = untold.map(({ at }) => at);
+    const at = kind === "blocked" ? Math.min(...times) : Math.max(...times);
+    return [{ kind, ids: untold.map(({ id }) => id), at }];
+  });
 }

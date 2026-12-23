@@ -181,7 +181,7 @@ fn proves(answer: Result<Answer, FetchError>, code: &str) -> Result<(), Failure>
 
 /// Locks the organisation for an owner. Anyone who is not a member gets the
 /// 404 of an organisation that does not exist, and never waits.
-async fn lock_for_owner(
+pub(crate) async fn lock_for_owner(
     conn: &mut PgConnection,
     org: &[u8; 16],
     caller: &AccountId,

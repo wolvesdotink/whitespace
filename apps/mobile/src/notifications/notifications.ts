@@ -4,7 +4,10 @@
 
 import type { MessageId } from "@whitespace/i18n";
 import type { Href } from "expo-router";
+import { ORGANISATIONS_PATH } from "../organisations/routes";
+import { commentsHref } from "../people/routes";
 import type { AccountApi, Notification, Outcome } from "../session/controller";
+import type { Byline } from "../state/accountStores";
 import type { Page } from "../state/pagedList";
 import { onlyKnownMembers } from "../statements/sentences";
 
@@ -12,25 +15,45 @@ export type NotificationEntry = {
   /** The notification's id, as a string for the list. */
   readonly id: string;
   readonly notification: Notification;
+  /** The account that follows now, if that is what the notification says. */
+  readonly follower?: { readonly account: string; readonly byline: Byline };
 };
 
-/** Reads one page of notifications, and tells `shown` the highest id of a first page. */
+/** The account a notification names, whose block takes it off the list. */
+export const followerOf = (entry: NotificationEntry): string | null =>
+  entry.follower?.account ?? null;
+
+/**
+ * Reads one page of notifications with the names of the followers, and
+ * tells `shown` the highest id of a first page, or null if it is empty.
+ */
 export async function readNotificationsPage(
   api: AccountApi,
   cursor: string | null,
-  shown: (id: number) => void,
+  bylinesOf: (accounts: readonly string[]) => Promise<ReadonlyMap<string, Byline>>,
+  shown: (id: number | null) => void,
 ): Promise<Outcome<Page<NotificationEntry>>> {
   const answer = await api.readNotifications({ cursor, newerThan: null });
   if (!answer.ok) return answer;
   const { notifications, nextCursor } = answer.value;
+  const bylines = await bylinesOf(notifications.flatMap((entry) => followerIn(entry) ?? []));
   // Newest first: the first of a first page is the highest id.
-  const newest = notifications[0];
-  if (cursor === null && newest !== undefined) shown(newest.id);
-  const items = notifications.map((notification) => ({
-    id: String(notification.id),
-    notification,
-  }));
+  if (cursor === null) shown(notifications[0]?.id ?? null);
+  const items = notifications.map((notification): NotificationEntry => {
+    const entry = { id: String(notification.id), notification };
+    const account = followerIn(notification);
+    if (account === null) return entry;
+    const byline = bylines.get(account) ?? { kind: "unknown" };
+    return { ...entry, follower: { account, byline } };
+  });
   return { ok: true, value: { items, nextCursor } };
+}
+
+/** The account that a notification this version can show says follows now. */
+function followerIn(notification: Notification): string | null {
+  const { about } = notification;
+  const { sentence } = notificationSentence(notification, "");
+  return sentence === "notifications.followed" && about.kind === "followed" ? about.account : null;
 }
 
 /** What an entry says, by message id, and where its links lead. */
@@ -39,13 +62,23 @@ type EntryWords = {
   readonly links: ReadonlyArray<{ readonly label: MessageId; readonly href: Href }>;
 };
 
-/** The words of one kind, with the members of it this version knows. */
-type KindWords = EntryWords & { readonly members: ReadonlySet<string> };
+/**
+ * The words of one kind, with the members of it this version knows: `kind`
+ * and one id. A link that needs the id gets it, with the reader's account.
+ */
+type KindWords = {
+  readonly members: ReadonlySet<string>;
+  readonly sentence: MessageId;
+  readonly links: ReadonlyArray<{
+    readonly label: MessageId;
+    readonly href: Href | ((id: string, account: string) => Href);
+  }>;
+};
 
 /**
- * The kinds this version has words for. Each link leads to a page, not to
- * the one statement or report: neither page has an address for one, and an
- * id in the address would stay in the browser's history.
+ * The kinds this version has words for. The link of a decision leads to a
+ * page, not to the one statement or report: neither page has an address for
+ * one, and an id in the address would stay in the browser's history.
  */
 const KINDS: ReadonlyMap<string, KindWords> = new Map([
   [
@@ -77,6 +110,14 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map([
     {
       members: new Set(["kind", "case_id"]),
       sentence: "notifications.profileRemoved",
+      links: [{ label: "statements.link", href: "/decisions" }],
+    },
+  ],
+  [
+    "organisation_removed",
+    {
+      members: new Set(["kind", "case_id"]),
+      sentence: "notifications.organisationRemoved",
       links: [{ label: "statements.link", href: "/decisions" }],
     },
   ],
@@ -115,17 +156,38 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map([
       ],
     },
   ],
+  [
+    "post_commented",
+    {
+      members: new Set(["kind", "post_id"]),
+      sentence: "notifications.postCommented",
+      links: [{ label: "comments.open", href: commentsHref }],
+    },
+  ],
+  // The follower's name is the link: see `NotificationsScreen`.
+  [
+    "followed",
+    { members: new Set(["kind", "account"]), sentence: "notifications.followed", links: [] },
+  ],
+  [
+    "organisation_invited",
+    {
+      members: new Set(["kind", "organisation"]),
+      sentence: "notifications.organisationInvited",
+      links: [{ label: "organisations.link", href: ORGANISATIONS_PATH }],
+    },
+  ],
 ]);
 
 const UNKNOWN: EntryWords = { sentence: "notifications.unknown", links: [] };
 
 /**
- * What an entry says. A kind this version has no words for, a member of a
+ * What an entry of `account` says. A kind this version has no words for, a member of a
  * known kind it does not know, or a known kind without the id its members
  * name says that the app cannot show it, with no link: never another
  * kind's sentence.
  */
-export function notificationSentence(notification: Notification): EntryWords {
+export function notificationSentence(notification: Notification, account: string): EntryWords {
   // Read as unknown: a newer hub may send what the generated types do not name.
   const about: unknown = notification.about;
   if (
@@ -139,9 +201,12 @@ export function notificationSentence(notification: Notification): EntryWords {
   const words = KINDS.get(about.kind);
   if (words === undefined || !onlyKnownMembers(about, words.members)) return UNKNOWN;
   const values = new Map<string, unknown>(Object.entries(about));
-  const whole = [...words.members].every((member) => {
-    const value = values.get(member);
-    return typeof value === "string" && value !== "";
-  });
-  return whole ? words : UNKNOWN;
+  values.delete("kind");
+  const id = [...values].find(([member]) => words.members.has(member))?.[1];
+  if (typeof id !== "string" || id === "") return UNKNOWN;
+  const links = words.links.map(({ label, href }) => ({
+    label,
+    href: typeof href === "function" ? href(id, account) : href,
+  }));
+  return { sentence: words.sentence, links };
 }

@@ -487,6 +487,29 @@ impl RootKey {
         .map(SignedStatement::from)
     }
 
+    /// Signs a root key change to `new_root_key`.
+    #[expect(clippy::too_many_arguments, reason = "the fields of a change")]
+    pub fn change(
+        &self,
+        account: &[u8],
+        hub_root_key: &[u8],
+        new_root_key: &RootKey,
+        previous_change: Option<Vec<u8>>,
+        keep: Vec<Uint8Array>,
+        end: Vec<Uint8Array>,
+        signed_at: f64,
+    ) -> JsResult<Vec<u8>> {
+        wrap(self.0.change(
+            account,
+            hub_root_key,
+            &new_root_key.0,
+            previous_change,
+            keep.iter().map(Uint8Array::to_vec).collect(),
+            end.iter().map(Uint8Array::to_vec).collect(),
+            time(signed_at)?,
+        ))
+    }
+
     /// Signs an account deletion.
     #[wasm_bindgen(js_name = deleteAccount)]
     pub fn delete_account(
@@ -886,10 +909,19 @@ impl ViewerState {
         wrap(self.0.add_hub_key_certificate(envelope, time(system_time)?))
     }
 
-    /// Pins a root key from a root key statement.
+    /// Pins a root key from a root key statement and the root key changes
+    /// served with it.
     #[wasm_bindgen(js_name = pinRootKey)]
-    pub fn pin_root_key(&self, account: &[u8], envelope: &[u8], system_time: f64) -> JsResult<()> {
-        wrap(self.0.pin_root_key(account, envelope, time(system_time)?))
+    pub fn pin_root_key(
+        &self,
+        account: &[u8],
+        envelope: &[u8],
+        changes: Vec<Uint8Array>,
+        system_time: f64,
+    ) -> JsResult<f64> {
+        let changes = changes.iter().map(Uint8Array::to_vec).collect();
+        let now = time(system_time)?;
+        number(wrap(self.0.pin_root_key(account, envelope, changes, now))?)
     }
 
     /// Pins the account's own root key.
@@ -904,10 +936,49 @@ impl ViewerState {
         wrap(self.0.pinned_root_key(account))
     }
 
-    /// Verifies a key standing answer.
+    /// The verified root key changes that lead to the pinned root key.
+    #[wasm_bindgen(js_name = rootKeyChanges)]
+    pub fn root_key_changes(&self, account: &[u8]) -> JsResult<Vec<Uint8Array>> {
+        let changes = wrap(self.0.root_key_changes(account))?;
+        Ok(changes.iter().map(|c| c.as_slice().into()).collect())
+    }
+
+    /// When the change that replaced the root key was signed, if one did.
+    #[wasm_bindgen(js_name = rootKeyReplacedAt)]
+    pub fn root_key_replaced_at(&self, account: &[u8], root_key: &[u8]) -> JsResult<Option<f64>> {
+        let at = self.0.root_key_replaced_at(account, root_key);
+        wrap(at)?.map(number).transpose()
+    }
+
+    /// When each root key change that lists the device key was signed.
+    #[wasm_bindgen(js_name = rootKeyChangesNaming)]
+    pub fn root_key_changes_naming(
+        &self,
+        account: &[u8],
+        device_key_id: &[u8],
+        ended: bool,
+    ) -> JsResult<Vec<f64>> {
+        let changes = self
+            .0
+            .root_key_changes_naming(account, device_key_id, ended);
+        wrap(changes)?.into_iter().map(number).collect()
+    }
+
+    /// When the hub recorded the device key, if the key standing answer says
+    /// that it acts for the account.
     #[wasm_bindgen(js_name = verifyStanding)]
-    pub fn verify_standing(&self, envelope: &[u8], system_time: f64) -> JsResult<()> {
-        wrap(self.0.verify_standing(envelope, time(system_time)?))
+    pub fn verify_standing(
+        &self,
+        account: &[u8],
+        device_key_id: &[u8],
+        envelope: &[u8],
+        system_time: f64,
+    ) -> JsResult<Option<f64>> {
+        let now = time(system_time)?;
+        let at = self
+            .0
+            .verify_standing(account, device_key_id, envelope, now);
+        wrap(at)?.map(number).transpose()
     }
 
     /// Whether the state knows a revocation of the device key.

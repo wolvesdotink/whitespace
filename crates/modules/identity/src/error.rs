@@ -37,6 +37,15 @@ pub enum Code {
     WrongAccount,
     /// `wrong_audience`
     WrongAudience,
+    /// `broken_chain`: a root key change does not follow the account's
+    /// recorded ones.
+    BrokenChain,
+    /// `device_too_new`: the device key that signed the request is new, and
+    /// what it asks for needs one that is not.
+    DeviceTooNew,
+    /// `device_paused`: a revocation of the device key that signed the
+    /// request waits.
+    DevicePaused,
     /// `missing_signature`
     MissingSignature,
     /// `replayed`
@@ -44,13 +53,16 @@ pub enum Code {
     /// `key_in_use`: the device key is certified for another account, or
     /// under another certificate.
     KeyInUse,
+    /// `root_key_in_use`: the new root key of a change is the root key of
+    /// another account, or one that a change replaced.
+    RootKeyInUse,
     /// `revoked`: the device key has a recorded revocation or sign-out.
     Revoked,
     /// `unknown_account`: no account and no open reservation has this id,
     /// or no account has this root key.
     UnknownAccount,
     /// `account_exists`: the account was already created, with another
-    /// first certificate, or the root key has another account.
+    /// first certificate, or the root key has another account or had one.
     AccountExists,
     /// `terms_not_current`: the request that creates an account does not
     /// accept a text of the terms the hub serves now.
@@ -83,7 +95,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 32] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -96,9 +108,13 @@ impl Code {
         Self::Expired,
         Self::WrongAccount,
         Self::WrongAudience,
+        Self::BrokenChain,
+        Self::DeviceTooNew,
+        Self::DevicePaused,
         Self::MissingSignature,
         Self::Replayed,
         Self::KeyInUse,
+        Self::RootKeyInUse,
         Self::Revoked,
         Self::UnknownAccount,
         Self::AccountExists,
@@ -129,9 +145,13 @@ impl Code {
             Self::Expired => "expired",
             Self::WrongAccount => "wrong_account",
             Self::WrongAudience => "wrong_audience",
+            Self::BrokenChain => "broken_chain",
+            Self::DeviceTooNew => "device_too_new",
+            Self::DevicePaused => "device_paused",
             Self::MissingSignature => "missing_signature",
             Self::Replayed => "replayed",
             Self::KeyInUse => "key_in_use",
+            Self::RootKeyInUse => "root_key_in_use",
             Self::Revoked => "revoked",
             Self::UnknownAccount => "unknown_account",
             Self::AccountExists => "account_exists",
@@ -218,12 +238,15 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
             Code::WrongSigner | Code::BadSignature | Code::WrongAccount | Code::WrongAudience,
             Place::Content,
         )
-        | (Code::SignUpClosed | Code::InvitationUnknown | Code::InvitationOver, _) => {
+        | (Code::DeviceTooNew | Code::DevicePaused, _) => StatusCode::FORBIDDEN,
+        (Code::SignUpClosed | Code::InvitationUnknown | Code::InvitationOver, _) => {
             StatusCode::FORBIDDEN
         }
         (Code::NotYetValid | Code::Expired, Place::Content) => StatusCode::UNPROCESSABLE_ENTITY,
         (
-            Code::KeyInUse
+            Code::BrokenChain
+            | Code::KeyInUse
+            | Code::RootKeyInUse
             | Code::Revoked
             | Code::AccountExists
             | Code::TermsNotCurrent

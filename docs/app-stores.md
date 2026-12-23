@@ -14,7 +14,7 @@ Steps 1 to 4 give the values that a build needs.
 6. Run `apps/mobile/scripts/release.sh android <out-dir>` and, on a Mac, `apps/mobile/scripts/release.sh ios <out-dir>`. If Apple answers that the team has no devices, register one iPhone under [Devices](https://developer.apple.com/account/resources/devices/list) and run it again.
 7. In [App Store Connect](https://appstoreconnect.apple.com/apps), make the app with the bundle id `ink.wolves.whitespace`. Upload the `.ipa` with Apple's app Transporter. It appears under TestFlight.
 8. In the [Play Console](https://play.google.com/console), make the app and accept Play App Signing. Upload the `.aab` under "Internal testing".
-9. Copy Google's fingerprint from the Play Console, "App signing", and serve the two files of "Links that open the app". Do this before testers install: a phone reads the files at the installation.
+9. Copy Google's fingerprint from the Play Console, "App signing", and fill in the settings of "Links that open the app". Do this before testers install: a phone reads the files at the installation.
 10. Enter the answers below, the texts and the screenshots. At Google, fill in the declaration on child safety too, see "Child safety".
 11. Try on a real phone what no simulator shows: a push after a second sign-in, and a link in a message.
 
@@ -40,7 +40,7 @@ An app belongs to the hub it was built for. `release.sh ios-unsigned` needs only
 
 ## Links that open the app
 
-`https://<web app>/u/…` and `https://<web app>/post-comments/…` open the app where it is installed. These are the pages people send each other: a person's page, and the comments on a post. The second does not show the post itself yet.
+`https://<web app>/u/…`, `https://<web app>/post-comments/…` and `https://<web app>/organisation-page/…` open the app where it is installed. These are the pages people send each other: a person's page, a post with its comments, and the public page of an organisation.
 
 The phone compares only the start of an address. The app then looks at all of it (`src/app/+native-intent.tsx`) and opens nothing but these two pages of its own web app; with any other address it opens the feed. An address scheme of its own, which any other app could use, only the development build has. On an iPhone Expo registers two more, the bundle id and `exp+whitespace`; an address with them opens the feed too.
 
@@ -50,25 +50,17 @@ Everything else stays in the browser:
 - **The report without an account.** Anyone may send one, and who has no account needs nothing of the app for it.
 - **The pages about the own account.** Nobody sends a link to them, and a link that opens a deletion or an export in the app would help a trickster.
 
-The phones trust only a file that the web app's own host serves over HTTPS, with status 200, without a redirect, as `application/json`. Today `deploy/files/Caddyfile` answers both addresses with the web app's page, which the phones refuse. It needs this in the block of `{$APP_HOST}`, before `import web app`:
+The phones trust only a file that the web app's own host serves. The hub's server writes both, `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json`, from these lines of the site file ([docs/deploy.md](deploy.md), "Fill in the site file"):
 
-```text
-	handle /.well-known/apple-app-site-association {
-		header Content-Type application/json
-		respond `{"applinks":{"details":[{"appIDs":["{$APPLE_TEAM_ID}.ink.wolves.whitespace"],"components":[{"/":"/u/*"},{"/":"/post-comments/*"}]}]}}`
-	}
-	handle /.well-known/assetlinks.json {
-		header Content-Type application/json
-		respond `[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"ink.wolves.whitespace","sha256_cert_fingerprints":[{$ANDROID_CERTS}]}}]`
-	}
-```
+| Setting | Value |
+|---|---|
+| `WS_APPLE_PUSH_TEAM_ID`, `WS_APPLE_PUSH_TOPIC` | The team id and `ink.wolves.whitespace`, the same lines that pushes to iPhones need |
+| `ANDROID_PACKAGE` | `ink.wolves.whitespace` |
+| `ANDROID_CERTS` | The SHA-256 fingerprints of the keys that sign the Android app, with commas between them and no spaces. Google signs what people install from the store, so its fingerprint from the Play Console has to be there. The upload key's fingerprint, which `release.sh` prints, is needed only for an `.apk` that was installed by hand |
 
-and in `site.env`:
+Without the lines of a phone, the address of its file answers 404, and links stay in the browser there. A part of them, or a value that cannot be right, stops `setup.sh` with the name of the setting. After a change, run `pack` and the commands after it as for a renewal in [docs/deploy.md](deploy.md), without `certify`.
 
-- `APPLE_TEAM_ID`: the team id.
-- `ANDROID_CERTS`: the fingerprints in double quotes, with commas between them, the whole value in single quotes. Google signs what people install from the store, so its fingerprint from the Play Console has to be there. The upload key's fingerprint, which `release.sh` prints, is needed only for an `.apk` that was installed by hand.
-
-Caddy has not run this block yet: it goes into `deploy/files/Caddyfile` together with a proof in `deploy/prove`. Apple's servers fetch the first file and hand it to the phones, so it has to be reachable from the internet, and a change can take a day.
+Apple's servers fetch the first file and hand it to the phones, so it has to be reachable from the internet, and a change can take a day.
 
 ## Privacy answers
 
@@ -100,7 +92,7 @@ Collected means for Apple that it reaches the hub and stays there longer than th
 - **User-generated content:** yes, and anybody can read posts and profiles, unless their owner shows them only to people who are signed in. **Messages between people:** no, in this version. **Advertising, gambling, purchases, loot boxes, open web access, location shared with others:** no.
 - **Age check:** none; the person confirms the age by creating the account.
 - **Violence, sexual content, drugs, strong language:** the app itself shows none. **Owner:** what the community guidelines allow people to post decides these answers.
-- **What the stores ask of an app with user content** is there: terms before the account, a report on posts, comments, stories and profiles, blocking, a review of each comment before others see it, and contact points.
+- **What the stores ask of an app with user content** is there: terms before the account, a report on posts, comments, stories, profiles and the public pages of organisations, blocking, a review of each comment before others see it, and contact points.
 - **What the reviewers may miss:** nobody reviews posts and stories before they show. Apple's rule 1.2 asks for a way to filter objectionable material, and both stores for a report of content and of users, for blocking, and for moderation that goes on. **Owner:** say in the notes how fast a report is looked at.
 
 ## Child safety
@@ -119,7 +111,7 @@ For `guidelines.en.md`:
 
 Sexual abuse and exploitation of children have no place on Whitespace: no such pictures, texts or drawings, no sexual remarks about children, and no contact with them for that purpose.
 
-- Report it with "Report" at a post, a comment, a story or a profile, in the category "Child sexual abuse". We ask for no name and no email address for it.
+- Report it with "Report" at a post, a comment, a story, a profile or the public page of an organisation, in the category "Child sexual abuse". We ask for no name and no email address for it.
 - Without an account you can report a post, a comment or a profile on the page "Report content without an account".
 - A person looks at each report. What breaks this rule is taken down, and its author can be suspended.
 - Our contact for child safety: [name and email address]
@@ -175,6 +167,7 @@ Google wants the page to name the app, to give the steps, and to say what is del
 
 - Open your profile in the app or here in the web app, then "Your account", then "Delete your account".
 - Type your handle to confirm. If this device no longer holds your 24 words, the app asks for them.
+- If you signed in on this device less than 14 days ago, the app names the day from which it can delete the account. The wait gives you time to act if somebody else has your words.
 - Press "Delete my account for good". It takes effect at once and cannot be undone.
 
 If you cannot sign in any more, write to us at the address above.
@@ -196,6 +189,7 @@ and for `contact.de.md`:
 
 - Öffne in der App oder hier in der Web-App dein Profil, dann „Dein Konto“, dann „Dein Konto löschen“.
 - Gib zum Bestätigen deinen Handle ein. Hat dieses Gerät deine 24 Wörter nicht mehr, fragt die App danach.
+- Hast du dich auf diesem Gerät vor weniger als 14 Tagen angemeldet, nennt die App den Tag, ab dem es dein Konto löschen kann. Die Wartezeit gibt dir Zeit zu handeln, falls jemand anderes deine Wörter hat.
 - Drücke „Mein Konto endgültig löschen“. Das wirkt sofort und lässt sich nicht rückgängig machen.
 
 Wenn du dich nicht mehr anmelden kannst, schreib uns an die Adresse oben.
@@ -223,7 +217,7 @@ Notes for the reviewers, in English for both stores:
 ```text
 Sign in: on the first screen choose "I already have an account", then enter the handle as user name and the 24 words as recovery phrase. There is no password.
 Report: at a post, a comment, a story or an account's page. Block: an account's page.
-Delete the account: profile, "Your account", "Delete your account".
+Delete the account: profile, "Your account", "Delete your account". A device that signed in with the words can do it after 14 days, and the screen names the day. To see a deletion at once, create an account in the app and delete that one.
 Notifications: the app offers them after the sign-in. They tell a person that another device signed in to their account.
 The app sells nothing and shows no advertising. Its source code is public under the AGPL-3.0.
 ```
@@ -292,4 +286,5 @@ Du musst mindestens 16 Jahre alt sein. Der Quellcode ist öffentlich.
 | How Apple signs | A key of App Store Connect, with which Xcode makes the certificate | An account signed in to Xcode: it changes the Mac for all projects. A certificate by hand: more steps, and it runs out unnoticed |
 | Who signs the Android app | Google, with an upload key of ours | A key of ours alone: Google takes no new app without its own signing, and a lost key would end the app |
 | Which processors | 64-bit ARM alone | 32-bit ARM too: the client core is built and tested for 64 bits, and a phone without it could not start the app |
-| Which links open the app | Two paths | All paths: the pages above would leave the browser, where they belong |
+| Which links open the app | Three paths | All paths: the pages above would leave the browser, where they belong |
+| Which iPhone app opens them | The one the hub sends pushes to | Settings of their own: the team id would stand in the site file twice. The cost: no links to an iPhone app without its push key |

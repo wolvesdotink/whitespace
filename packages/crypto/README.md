@@ -82,7 +82,7 @@ The helpers that change a record take the `AccountRecord` the app read. `finaliz
 
 Discarding a version with zero attempts prevents any helper from sending its enrolment. With a recorded attempt, a sender may still invoke the transport after discard, or its request may already have reached the hub. A call whose result processing observes the missing or replaced record throws `AccountRecordChangedError` without writing an acknowledgement. Concurrent resumes can both succeed if they obtain send permission and observe a compatible record while processing their responses.
 
-A write must leave enough revision increments through `2^32 - 1` for the remaining transitions. That is three after an attempt on a pending record that holds the root key (acknowledge, finalize, and sign out or forget the root key), two after acknowledgement and one after finalization, and one less in each state without the root key. A write that would break this throws a `RangeError`, and an attempt write throws it before sending.
+A write must leave enough revision increments through `2^32 - 1` for the remaining transitions. That is three after an attempt on a pending record that holds the root key (acknowledge, finalize, and sign out or forget the root key), two after acknowledgement and one after finalization, one less in each state without the root key, and one more while a root key change is stored. A write that would break this throws a `RangeError`, and an attempt write throws it before sending.
 
 The device key and the root key, or its public half, share one record. The record ends in a CRC-32 checksum of its bytes, which finds accidental damage such as a changed seed byte. Helpers that parse stored bytes check the structure and checksum, and `createAccount` treats any occupied slot as occupied without parsing it. `loadRootKey` and `loadRootPublicKey` read any record that is not pending, and `loadSession` restores both keys and checks the session's account only for a finalized record. `resumeAccount` and a finalization that advances a pending or acknowledged record restore both keys, check the session's account and reconstruct the enrolment body from the verified certificate. `finalizeAccount` returns an already finalized record only after restoring both keys and checking the session's account. A session restoration for another hub fails with `wrong_hub`.
 
@@ -115,6 +115,7 @@ No helper deletes a damaged record on its own. A record that does not read still
 | `ok: true` | The hub enrolled this device. Call `finalizeAccount`. |
 | `phrase` | The text is no recovery phrase. `fault` is `wrong_word` with its `position` from 1, `wrong_count` or `wrong_checksum`. No request was sent. |
 | `no_account` | No account of this hub has the phrase's root key: a word is wrong, or the phrase is of an account at another hub or of a wallet. A deleted account looks the same. |
+| `replaced` | Newer words replaced these ones, as the change says that both signed. `at` is when they signed it, not when the hub recorded it: up to a day later, if the first try was cut off. |
 | `unverified` | The hub's signed statement does not confirm the account it named: another hub answers at `baseUrl`, the device clock is wrong, or the statement names another root key. `code` says what failed. |
 | `lookup` | The hub did not answer one of the three reads. |
 | `account` | As for `createAccount`: the record stays `pending`, for `resumeAccount`. |
@@ -125,6 +126,24 @@ After every result from `phrase` to `lookup` the device has enrolled nothing and
 - The body in the record says which route takes it: a creation's names the account, a sign-in's does not. Rejected: a field for the route, a second statement of what the body already says.
 - `account_deleted` removes the record of a sign-in, although the answer is unsigned: the person has the phrase, so nothing is lost if it was forged. Rejected: keeping the record as after a creation, which would leave the device between signed in and signed out until the person discards it.
 - The words alone find the account. Rejected: asking for the handle too, which locks out a person without a public profile.
+
+### Replacing the recovery phrase
+
+`src/phrase.ts` follows identity protocol section 6.5, on a signed-in device that is not new:
+
+1. `prepareReplacement` reads the root key changes and every page of the device list. It says why the phrase cannot be replaced now, or gives the devices to show.
+2. The app makes the new phrase with `crypto.generateRootKey().phrase()`, lets the person confirm it, and lets them pick the devices to keep.
+3. `replacePhrase` takes both phrases and those devices as shown, checks each against the hub's signed answer, stores the signed change in the account record and sends it.
+
+While `AccountRecord.replacing` is true either phrase can hold, and the app says to keep both papers and calls `resumeReplacement` at each start. Only `ok: true` means that the new one holds. Only `expired` means that the old one does. `new_phrase_used` comes before anything is signed, and the person needs other new words. `replaced_elsewhere` means that neither does. After a refusal, such as `revoked`, the same two phrases go into `replacePhrase` again.
+
+- The functions take phrases and no `RootKey`, so one call opens, uses and wipes both keys, and a second try after a restart has the same form as the first. Rejected: passing the new `RootKey`, which the app would have to keep and dispose.
+- The answer to the change decides nothing, because it is not signed. The directory does, read past the browser's cache.
+- A device that another one kept finds the new root key in `prepareReplacement`, and its record takes it over.
+- All of them write what they learned to the viewer state, also when they end without a new root key, so that a hub cannot show an older answer later. An app that holds a state in memory loads it again after them.
+- Two tabs can run them at once. One that lost the race throws `AccountRecordChangedError` or gives the result of the other.
+
+`blockDevice` revokes another device with the phrase, at once from a device that is not new, and else at `dueAt`.
 
 A session after a restart:
 
@@ -164,6 +183,7 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `reservationBody()` | The body of `POST /identity/reservations`. |
 | `certifyDevice(account, deviceKey, issuedAt)` | A device certificate for a session's `deviceKey`. |
 | `revokeDevice(account, deviceKeyId, signedAt)` | The envelope and the body of `POST /identity/accounts/{account}/revocations`. |
+| `change({ account, hubRootKey, newRootKey, previous, keep, end, signedAt })` | The envelope of a root key change (identity protocol section 9.6), signed by this root key and by `newRootKey`. It checks no device: the caller fills `keep` and `end` as that section says. No route takes it yet. |
 | `deleteAccount(account, hubRootKey, signedAt)` | The envelope and the body of `POST /identity/accounts/{account}/deletion`: the deletion of identity protocol section 9.5, which names the hub. The hub takes it within 300 seconds of `signedAt`, so a retry signs again. |
 | `exportForDeviceStorage()` | The secret key in its stored form. |
 | `phrase()` | The recovery phrase, 24 words (identity protocol section 6.1). |
@@ -190,7 +210,7 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 
 Every string that is signed (the text, the language, the method, path and query of a request) must be well-formed UTF-16. A lone surrogate fails with `invalid_input` before the module sees the string, because encoding it would replace it with U+FFFD and sign another text.
 
-`ViewerState` adds hub key certificates, pins root keys, checks key standing answers and verifies posts (posts protocol section 11). `verifyPost` returns a frozen `VerifiedPost` with the author, the times and the blocks. An image block carries what the verified manifest says of its original: `imageSize`, `imageMediaType` and `imageLocations`, the provider ids to fetch it from. `verifyComment` checks a published comment by comments protocol section 9 and returns a frozen `VerifiedComment`. `verifyOwnComment` checks a comment of the viewer's own account, which has no record, by section 9.1; pin the account's root key with `pinOwnRootKey` first. `verifyStory` checks one story of an account's list by stories protocol section 9, including that it has not ended by the viewer's floor, and returns a frozen `VerifiedStory` whose `content` is a `VerifiedTextContent` or a `VerifiedImageContent`. An image story's content carries the same fields as a post's image block: `imageOriginal`, `imageSize`, `imageMediaType` and `imageLocations`. `verifyProviderEntry(provider, envelope)` checks a provider entry from `GET /directory/providers/{provider_id}` with the hub directory key and returns the provider's base URLs.
+`ViewerState` adds hub key certificates, pins root keys, checks key standing answers and verifies posts (posts protocol section 11). A pin follows the root key changes that the hub serves with a statement (directory protocol section 8.6): `pinServedRootKey` passes both on. `pinRootKey` takes the changes as an argument of its own, so that no caller leaves them out by accident; `rootKeyReplacedAt` then says whether, and since when, a root key is an older one. `verifyPost` returns a frozen `VerifiedPost` with the author, the times and the blocks. An image block carries what the verified manifest says of its original: `imageSize`, `imageMediaType` and `imageLocations`, the provider ids to fetch it from. `verifyComment` checks a published comment by comments protocol section 9 and returns a frozen `VerifiedComment`. `verifyOwnComment` checks a comment of the viewer's own account, which has no record, by section 9.1; pin the account's root key with `pinOwnRootKey` first. `verifyStory` checks one story of an account's list by stories protocol section 9, including that it has not ended by the viewer's floor, and returns a frozen `VerifiedStory` whose `content` is a `VerifiedTextContent` or a `VerifiedImageContent`. An image story's content carries the same fields as a post's image block: `imageOriginal`, `imageSize`, `imageMediaType` and `imageLocations`. `verifyProviderEntry(provider, envelope)` checks a provider entry from `GET /directory/providers/{provider_id}` with the hub directory key and returns the provider's base URLs.
 
 The account helpers:
 
@@ -229,12 +249,14 @@ Times that come out are checked against the same range before they get the brand
 
 ### Storage
 
-`SecretStore` is the interface for storing the account record and the viewer state on the device, under the names `account` and `viewer-state`: `get`, `set` and `delete` of bytes, and `replace(name, expected, next)`, which writes `next` only if the current value is byte for byte `expected` (`null` for no value) and resolves whether it did. The account helpers use only `get` and `replace`, and `forgetRootKey` where a store has it (see "Storage on a phone"). An implementation must guarantee:
+`SecretStore` is the interface for storing the account record and the viewer state on the device, under the names `account` and `viewer-state-2`: `get`, `set` and `delete` of bytes, and `replace(name, expected, next)`, which writes `next` only if the current value is byte for byte `expected` (`null` for no value) and resolves whether it did. The account helpers use only `get` and `replace`, and `forgetRootKey` where a store has it (see "Storage on a phone"). An implementation must guarantee:
 
 - Atomicity: each call acts on one name in one step, also across tabs or processes that share the storage. Each `replace` compares against the value present at its own atomic write point.
 - Durability: a persistent implementation must retain a completed change across restart and return it on a later read unless another operation has changed the value.
 - Failure: a call that rejects changed nothing or made its whole change, never part of one. Callers read again before they rely on either.
 - Copies: `get` returns a new array. The store must finish using caller-owned buffers before the operation settles, including on rejection.
+
+`viewer-state` is the name of the form before root key changes. `loadViewerState` reads it while there is no newer one, `saveViewerState` removes it after it stored the new one, and `deleteViewerState` removes both. A new version of the form gets a new name, because a tab that still runs the code from before an update takes a state it cannot read for damaged and writes an empty one in its place. Rejected: one name and only the version inside the bytes, which loses the pins, the clock floor and the known revocations to such a tab; and a new version of the browser's database, which that tab would block or fail on for the account record too.
 
 The account helpers and viewer-state storage helpers wipe their temporary storage buffers when they finish using them. The caller retains responsibility for wiping its damaged-record snapshot.
 
@@ -570,7 +592,7 @@ Decisions:
 
 A staff key is what a staff member of the hub signs staff requests with (`docs/protocol/staff.md`). It is an ML-DSA-65 key like a device key, but a type of its own: `crypto.generateStaffKey()` makes one on the member's device, `verifyingKeyText` is the public key an owner sends to `POST /staff/members` or puts into `WS_STAFF_FIRST_OWNER_KEY`, and `exportForDeviceStorage` and `crypto.restoreStaffKey` store and load it in a stored form with its own kind tag, so it never loads as a session or a root key. The key names no staff id: the hub assigns one at enrolment, and the owner hands it to the member. `crypto.staffKeyIdText(text)` gives the key id of a staff key's text, as `GET /staff/members` lists it.
 
-`staffKey.staffSigner({ hubRootKey, staffId })` gives a `StaffSigner` for that member at that hub, and `new StaffClient({ baseUrl, signer })` gives one call per staff route: `me`, `members`, `enrol`, `setRoles`, `addKey`, `revokeMember`, `revokeKey`, `log`, and for the permission `moderate` the queue, `cases`, one case, `readCase`, which the hub records in the staff log, the post, the comment and the story a case names, `casePost`, `caseComment` and `caseStory`, each verified as the case's, the words of a profile's case, `caseProfile`, which nothing signs, its decision, `decide`, the open complaints, `complaints`, and a complaint's decision, `decideComplaint`. Each answers what the generated client answers. `new StaffOpsClient({ baseUrl, signer })`, with the operations service's address (`bins/ws-ops`), signs with the same `StaffSigner` for the hub's audience, which the service verifies, and has `servers` for `GET /ops/servers`.
+`staffKey.staffSigner({ hubRootKey, staffId })` gives a `StaffSigner` for that member at that hub, and `new StaffClient({ baseUrl, signer })` gives one call per staff route: `me`, `members`, `enrol`, `setRoles`, `addKey`, `revokeMember`, `revokeKey`, `log`, and for the permission `moderate` the queue, `cases`, one case, `readCase`, which the hub records in the staff log, the post, the comment and the story a case names, `casePost`, `caseComment` and `caseStory`, each verified as the case's, the words of a profile's or an organisation's case, `caseProfile` and `caseOrganisation`, which nothing signs, its decision, `decide`, the open complaints, `complaints`, and a complaint's decision, `decideComplaint`. Each answers what the generated client answers. `new StaffOpsClient({ baseUrl, signer })`, with the operations service's address (`bins/ws-ops`), signs with the same `StaffSigner` for the hub's audience, which the service verifies, and has `servers` for `GET /ops/servers`.
 
 `readPost` reads one post by its id through the public `GET /posts/{post_id}` and verifies it as the post of the account it names itself, pinning that account's root key from the hub's signed statement as `readPostComments` does. It answers `verified`, with the content ids the hub says it delisted, `not_found` (deleted, withheld or never published: the hub answers all three alike), `unverified` or `failed`. The admin app reads the post a reported comment stands under with it, unsigned, as anyone reads a post. `casePost` verifies the post a case is about the same way, but only as the post and the author the case names.
 

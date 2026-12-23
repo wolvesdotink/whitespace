@@ -10,7 +10,7 @@ import type { PagedList } from "../state/pagedList";
  * failed page moves none. Each row takes `rowRef` of its id as its ref.
  */
 export function useShowMore<T extends { readonly id: string }>(
-  list: PagedList<T>,
+  list: PagedList<T, unknown>,
 ): {
   readonly showMore: () => void;
   readonly rowRef: (id: string) => RefObject<FocusTarget | null> | undefined;

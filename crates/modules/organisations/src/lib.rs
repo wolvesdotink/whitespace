@@ -24,6 +24,9 @@
 //! |---|---|
 //! | `POST /organisations` | The caller creates an organisation and becomes its owner |
 //! | `GET /organisations/{id}` | One organisation the caller is a member of, or the page of a verified one that no moderator removed |
+//! | `PUT /organisations/{id}` | An owner changes the name and the description |
+//! | `DELETE /organisations/{id}` | An owner closes the organisation |
+//! | `GET /organisations/search` | The public pages whose name matches, for anyone with a reading pass |
 //! | `GET /organisations` | The organisations the caller is a member of, in pages |
 //! | `POST /organisations/{id}/invitations` | An admin or owner invites an account with a role |
 //! | `GET /organisations/{id}/invitations` | The open invitations (admin or owner) |
@@ -99,6 +102,7 @@ mod invitations;
 mod members;
 mod moderation;
 mod routes;
+mod search;
 mod store;
 mod text;
 mod verification;
@@ -109,11 +113,12 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use error::Code;
+pub use invitations::InvitationRecords;
 pub use moderation::OrganisationRecords;
 pub use routes::{
-    AcceptView, CreateInput, InvitationPage, InvitationView, InviteInput, MemberEntry, MemberPage,
-    OrgInvitationEntry, OrgInvitationPage, OrganisationEntry, OrganisationPage, OrganisationView,
-    SetRoleInput, WebsiteCode, WebsiteInput,
+    AcceptView, CreateInput, FoundOrganisation, FoundPage, InvitationPage, InvitationView,
+    InviteInput, MemberEntry, MemberPage, OrgInvitationEntry, OrgInvitationPage, OrganisationEntry,
+    OrganisationPage, OrganisationView, SetRoleInput, WebsiteCode, WebsiteInput, WordsInput,
 };
 pub use verification::{ReadFuture, WebsiteReader};
 
@@ -179,6 +184,11 @@ impl Module for Organisations {
                 6,
                 "pages a moderator removed",
                 include_str!("../migrations/0006_removed_by.sql"),
+            ),
+            Migration::new(
+                7,
+                "index of the search by name",
+                include_str!("../migrations/0007_search.sql"),
             ),
         ]
     }

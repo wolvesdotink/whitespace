@@ -204,9 +204,8 @@ export const operationTable = {
       }
     },
     "post": {
-      "signed": false,
+      "signed": true,
       "success": {
-        "200": "json",
         "202": "json"
       }
     }
@@ -229,7 +228,17 @@ export const operationTable = {
   },
   "/identity/accounts/{account}/revocations": {
     "post": {
-      "signed": false,
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json",
+        "202": "json"
+      }
+    }
+  },
+  "/identity/accounts/{account}/root-key-changes": {
+    "post": {
+      "signed": true,
       "success": {
         "200": "json",
         "201": "json"
@@ -627,11 +636,32 @@ export const operationTable = {
       }
     }
   },
+  "/organisations/search": {
+    "get": {
+      "signed": false,
+      "pass": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/organisations/{id}": {
     "get": {
       "signed": true,
       "success": {
         "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
       }
     }
   },

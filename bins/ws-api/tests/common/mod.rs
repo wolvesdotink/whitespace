@@ -26,7 +26,10 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_api::config::Limits;
-use ws_core::{AppState, LimitClass, Module, ModuleRegistry, SignedRequest, limited};
+use ws_core::{
+    AppState, Dispatcher, DispatcherConfig, LimitClass, Module, ModuleRegistry, SignedRequest,
+    limited,
+};
 
 /// The legal texts of the browser suite's hub.
 pub const LEGAL_TEXTS: &str = concat!(
@@ -249,6 +252,21 @@ pub fn get(uri: &str) -> Request<Body> {
     Request::get(uri)
         .body(Body::empty())
         .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// Delivers every pending event to the handlers of the complete application.
+pub async fn run_outbox(pool: &PgPool) {
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    let dispatcher = Dispatcher::new(
+        ws_app::handler_state(pool.clone()),
+        &registry,
+        DispatcherConfig::default(),
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    dispatcher
+        .run_until_idle()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
 }
 
 /// The URL of the database `sqlx::test` created for this test.

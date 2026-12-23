@@ -33,20 +33,27 @@ export type StatementText = {
 
 /**
  * What `statement` removed, for the one decision this version has words
- * for: a post, a comment, a story or a profile that was removed; null for any other. Every
- * sentence about the removal and the content itself, and the read of the
- * content, depend on it. The sentences take it as the value `content`.
+ * for: a post, a comment, a story, a profile or the page of an organisation
+ * that was removed; null for any other. Every sentence about the removal and
+ * the content itself, and the read of the content, depend on it. The sentences take it as the value `content`.
  */
 export function removedContent(
   statement: Statement,
-): "post" | "comment" | "story" | "profile" | null {
+): "post" | "comment" | "story" | "profile" | "organisation" | null {
   // Read as strings: a newer hub may send what the generated types do not name.
   const outcome: string = statement.outcome;
   const kind: string = statement.content.kind;
   if (outcome !== "removed") return null;
-  return kind === "post" || kind === "comment" || kind === "story" || kind === "profile"
-    ? kind
-    : null;
+  switch (kind) {
+    case "post":
+    case "comment":
+    case "story":
+    case "profile":
+    case "organisation":
+      return kind;
+    default:
+      return null;
+  }
 }
 
 /**
@@ -105,11 +112,15 @@ export type ComplaintText = {
  * the moderation protocol allows: no last day, no promise of when or how
  * it is decided; once decided, the outcome, the reasons and that the
  * decision of the complaint is final, never a second complaint and never
- * automated means. Null for a state or an outcome this version has no
- * words for. The one place for these words, for the author and the
+ * automated means. When somebody else's complaint reversed the decision at
+ * `reversedAt` after this one was upheld, that comes last. Null for a state or
+ * an outcome this version has no words for. The one place for these words, for the author and the
  * reporter alike.
  */
-export function complaintText(complaint: ComplaintState): ComplaintText | null {
+export function complaintText(
+  complaint: ComplaintState,
+  reversedAt: number | null,
+): ComplaintText | null {
   const only = (line: Line): ComplaintText => ({ lines: [line], reasons: null, after: [] });
   // A newer hub may send a state the generated types do not name: it falls through.
   switch (complaint.state) {
@@ -136,7 +147,17 @@ export function complaintText(complaint: ComplaintState): ComplaintText | null {
       return {
         lines: [{ id, values: { date: dateOf(complaint.decided_at) } }],
         reasons: complaint.reasons,
-        after: [{ id: "statements.complaintFinal" }],
+        after: [
+          { id: "statements.complaintFinal" },
+          ...(outcome === "upheld" && reversedAt !== null
+            ? [
+                {
+                  id: "reports.reversedBesideAnswer",
+                  values: { date: dateOf(reversedAt) },
+                } as const,
+              ]
+            : []),
+        ],
       };
     }
   }
@@ -175,6 +196,7 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
   "media_delisted",
   "profile",
   "withheld_fields",
+  "organisation",
   "complaint",
   "reversed_at",
 ]);
@@ -193,11 +215,13 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
  * its own end, whatever the hub's null in `ends_at` says of the decision. A
  * profile has no photos either. Its statement names each part that was
  * removed, or says that none was, and its owner can replace each at any time.
+ * The page of an organisation has none either, and no change of its owners
+ * brings it back.
  * A suspension of the author has a sentence of its own, with its end, which
  * a reversal turns to the past, and while it stands another for what it rests
- * on: an earlier removal of illegal content, or repeated breaches of the
- * guidelines, with how many earlier removals counted. So has closing the
- * account, with what it rests on.
+ * on: an earlier removal of illegal content, or repeated breaches, with how
+ * many earlier removals counted. So has closing the account, with what it
+ * rests on.
  */
 export function statementText(statement: Statement): StatementText {
   // Read as strings: a newer hub may send what the generated types do not name.
@@ -217,7 +241,7 @@ export function statementText(statement: Statement): StatementText {
     decision.push({ id, values: { date: dateOf(statement.decided_at) } });
     known.push(startedBy === "appeal");
     if (startedBy === "appeal") facts.push({ id: "statements.startedByAppeal" });
-    const complaint = complaintText(statement.complaint);
+    const complaint = complaintText(statement.complaint, reversedAt);
     known.push(complaint !== null);
     return {
       decision,
@@ -305,11 +329,14 @@ export function statementText(statement: Statement): StatementText {
       id: statement.automated ? "statements.automated" : "statements.byPerson",
       values: { content },
     });
-    if (content === "comment" || content === "profile") {
+    if (content === "comment" || content === "profile" || content === "organisation") {
       known.push(!statement.media_delisted);
       if (content === "profile" && removedSome && reversedAt === null && closed === null) {
         const handle = parts.includes("handle") ? "yes" : "no";
         facts.push({ id: "statements.profileWayBack", values: { handle } });
+      }
+      if (content === "organisation" && reversedAt === null) {
+        facts.push({ id: "statements.organisationWayBack" });
       }
     } else {
       facts.push({
@@ -324,7 +351,7 @@ export function statementText(statement: Statement): StatementText {
       }
     }
   }
-  const complaint = complaintText(statement.complaint);
+  const complaint = complaintText(statement.complaint, reversedAt);
   known.push(complaint !== null);
   return {
     decision,

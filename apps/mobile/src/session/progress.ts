@@ -14,15 +14,10 @@ export type OnboardingStep = "profile" | "done";
  * Why this device signed out without a sign-out the hub recorded. After a
  * sign-out, the hub answered 410 `account_deleted` or 404
  * `unknown_account`. After a deletion the person asked for on this device,
- * the hub answered that it deleted the account (`deletion_accepted`) or
- * that it does not have it (`deletion_unknown`). Every one of these answers
- * is unsigned, so the app knows only what the hub said.
+ * the hub answered that it deleted the account (`deletion_accepted`). Every
+ * one of these answers is unsigned, so the app knows only what the hub said.
  */
-export type GoneReason =
-  | "account_deleted"
-  | "unknown_account"
-  | "deletion_accepted"
-  | "deletion_unknown";
+export type GoneReason = "account_deleted" | "unknown_account" | "deletion_accepted";
 
 /** How the session of an account this device just left ended: by a sign-out, or as the hub answered. */
 export type Ended = "signed_out" | GoneReason;
@@ -48,12 +43,7 @@ type Entry =
   | { readonly account: string; readonly gone: GoneReason };
 
 const STEPS: readonly OnboardingStep[] = ["profile", "done"];
-const REASONS: readonly GoneReason[] = [
-  "account_deleted",
-  "unknown_account",
-  "deletion_accepted",
-  "deletion_unknown",
-];
+const REASONS: readonly GoneReason[] = ["account_deleted", "unknown_account", "deletion_accepted"];
 const KEY = "whitespace.onboarding";
 
 function isStep(value: unknown): value is OnboardingStep {

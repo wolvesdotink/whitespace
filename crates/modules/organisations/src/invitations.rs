@@ -4,8 +4,9 @@
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, BlockCheck, Caller, Page, Position, Standing, begin_read_as, begin_write,
-    begin_write_as, begin_write_on, one_more, without_blocked,
+    AccountInvited, AccountStanding, BlockCheck, Caller, LookupFuture, OpenInvitations, Page,
+    Position, Standing, begin_read_as, begin_write, begin_write_as, begin_write_on, hex, one_more,
+    publish, without_blocked,
 };
 use ws_protocol::AccountId;
 
@@ -184,6 +185,14 @@ pub(crate) async fn invite(
     .bind(id(caller))
     .fetch_one(&mut *tx)
     .await?;
+    let event = AccountInvited {
+        organisation: hex(org),
+        account: hex(id(target)),
+    };
+    publish(&mut tx, &event).await.map_err(|err| match err {
+        ws_core::Error::Database(err) => Failure::Database(err),
+        _ => Failure::Internal("an event could not be published"),
+    })?;
     tx.commit().await?;
     let invitation = Invitation {
         id: inv_id,
@@ -371,6 +380,36 @@ pub(crate) async fn mine(
     Ok(Page::new(shown, limit, CURSOR_MINE, |inv| {
         (inv.created_at, inv.id)
     }))
+}
+
+/// The module's [`OpenInvitations`]. Put it into the app state with
+/// [`AppState::with_open_invitations`](ws_core::AppState::with_open_invitations).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct InvitationRecords;
+
+impl OpenInvitations for InvitationRecords {
+    fn open_invitations<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        ids: &'a [[u8; 16]],
+    ) -> LookupFuture<'a, Vec<([u8; 16], Option<AccountId>)>> {
+        Box::pin(async move {
+            let ids: Vec<&[u8]> = ids.iter().map(|id| &id[..]).collect();
+            let rows: Vec<([u8; 16], Option<[u8; 16]>)> = sqlx::query_as(
+                "SELECT organisation, invited_by FROM organisations.invitations
+                 WHERE account = $1 AND organisation = ANY($2)",
+            )
+            .bind(id(account))
+            .bind(&ids)
+            .fetch_all(conn)
+            .await?;
+            Ok(rows
+                .into_iter()
+                .map(|(id, by)| (id, by.map(AccountId::from_bytes)))
+                .collect())
+        })
+    }
 }
 
 /// The open invitations of an organisation, newest first, for its admins and

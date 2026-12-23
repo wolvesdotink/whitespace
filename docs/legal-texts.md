@@ -81,7 +81,7 @@ curl -s "$HUB/legal/terms/de" | sha256sum
 - **The comment review.** The text and the language of every comment go to a model, without the writer's name. The statement says who runs the model's server. This platform's promise is that the operator does, on their own servers: check that `WS_REVIEWER_URL` points there.
 - **Who else gets data:** the hosting company, the payment provider where payments are on, and the storage nodes people connect.
 - **What the app keeps on the device:** the account's keys and the app's own state, and no cookie or tracker.
-- How a person gets a copy of their data and deletes the account: both are in the app, on the account screen (the deletion needs the 24 words), and somebody without their keys asks at the contact point, where the operator has to be sure who they are.
+- How a person gets a copy of their data and deletes the account: both are in the app, on the account screen (the deletion needs the 24 words, on the device that made the account or on one signed in for 14 days), and somebody without their keys asks at the contact point, where the operator has to be sure who they are.
 
 ## Terms
 
@@ -90,8 +90,8 @@ curl -s "$HUB/legal/terms/de" | sha256sum
 - **How moderation works**, in plain words:
   - A model reviews each comment before anyone else sees it. It judges the manner, never the opinion, and lets a comment pass, sends it back to be rephrased or holds it.
   - The writer of a comment that was held or sent back can ask once for a person to look again. No further complaint follows.
-  - Posts, profiles and stories are not reviewed before they show. A moderator looks at them after a report and decides.
-  - A removed post, comment, story or profile comes with a statement of reasons, in the app.
+  - Posts, profiles, stories and the public pages of organisations are not reviewed before they show. A moderator looks at them after a report and decides.
+  - A removed post, comment, story, profile or public page of an organisation comes with a statement of reasons, in the app. For the page of an organisation every owner reads it.
 - **How a complaint works.** The person affected, and the person who reported, can contest a decision in the app, free of charge. A person decides, not a model. The code sets no last day for it. The law may ask for at least six months, so the terms must not promise less.
 - **What happens to an account that breaks the terms.** The code holds two measures, and the terms must name both, the numbers below and when each comes. For each, what the person sent before a measure is no breach after it: only content sent after the removal or the suspension it rests on can lead to the next one.
   - A suspension for 1 to 184 days for illegal content, after an earlier removal of illegal content that stands, or after two earlier removals that count as in the next point.
@@ -117,7 +117,7 @@ curl -s "$HUB/legal/terms/de" | sha256sum
 - **For users:** an electronic way to reach a person directly, not only a machine.
 - **For authorities,** the European Commission and the European Board for Digital Services: an electronic address, and the languages it takes, at least one of them an official language of the country where the operator sits.
 - For orders to remove terrorist content, which leave one hour: an address that somebody reads at any hour.
-- **For a report without an account.** The app takes one at `/report-content`, and the contact page links there. The page still has to name an address for a complaint about the decision, for a story, which cannot be reported there yet, and for people who cannot use the app. It should ask for the reference of the report and never for its code.
+- **For a report without an account.** The app takes one at `/report-content`, and the contact page links there. The page still has to name an address for a complaint about the decision, for a story and the public page of an organisation, which cannot be reported there, and for people who cannot use the app. It should ask for the reference of the report and never for its code.
 
 ## Questions for the lawyer
 

@@ -341,6 +341,11 @@ export enum ErrorCode {
      */
     RootKeyChanged,
     /**
+     * The root key changes served for an account do not form one chain that
+     * leads to its root key.
+     */
+    BrokenChain,
+    /**
      * A hub key certificate names a key held for another role.
      */
     RoleConflict,
@@ -468,28 +473,29 @@ const FfiConverterTypeErrorCode = (() => {
                 case 23: return ErrorCode.WrongAccount;
                 case 24: return ErrorCode.RevocationMismatch;
                 case 25: return ErrorCode.RootKeyChanged;
-                case 26: return ErrorCode.RoleConflict;
-                case 27: return ErrorCode.ClockWentBack;
-                case 28: return ErrorCode.MissingSignature;
-                case 29: return ErrorCode.Replayed;
-                case 30: return ErrorCode.SigningFailed;
-                case 31: return ErrorCode.UnsupportedBlock;
-                case 32: return ErrorCode.UnusedMedia;
-                case 33: return ErrorCode.InvalidCharacters;
-                case 34: return ErrorCode.NotNormalized;
-                case 35: return ErrorCode.InvalidFormat;
-                case 36: return ErrorCode.ClusterTooLong;
-                case 37: return ErrorCode.TooLong;
-                case 38: return ErrorCode.MissingPartnershipLabel;
-                case 39: return ErrorCode.AspectMismatch;
-                case 40: return ErrorCode.MediaTypeNotSupported;
-                case 41: return ErrorCode.InvalidInput;
-                case 42: return ErrorCode.WrongKeyKind;
-                case 43: return ErrorCode.WrongHub;
-                case 44: return ErrorCode.SignedOut;
-                case 45: return ErrorCode.StateCorrupt;
-                case 46: return ErrorCode.Randomness;
-                case 47: return ErrorCode.Unexpected;
+                case 26: return ErrorCode.BrokenChain;
+                case 27: return ErrorCode.RoleConflict;
+                case 28: return ErrorCode.ClockWentBack;
+                case 29: return ErrorCode.MissingSignature;
+                case 30: return ErrorCode.Replayed;
+                case 31: return ErrorCode.SigningFailed;
+                case 32: return ErrorCode.UnsupportedBlock;
+                case 33: return ErrorCode.UnusedMedia;
+                case 34: return ErrorCode.InvalidCharacters;
+                case 35: return ErrorCode.NotNormalized;
+                case 36: return ErrorCode.InvalidFormat;
+                case 37: return ErrorCode.ClusterTooLong;
+                case 38: return ErrorCode.TooLong;
+                case 39: return ErrorCode.MissingPartnershipLabel;
+                case 40: return ErrorCode.AspectMismatch;
+                case 41: return ErrorCode.MediaTypeNotSupported;
+                case 42: return ErrorCode.InvalidInput;
+                case 43: return ErrorCode.WrongKeyKind;
+                case 44: return ErrorCode.WrongHub;
+                case 45: return ErrorCode.SignedOut;
+                case 46: return ErrorCode.StateCorrupt;
+                case 47: return ErrorCode.Randomness;
+                case 48: return ErrorCode.Unexpected;
                 default: throw new UniffiInternalError.UnexpectedEnumCase();
             }
         }
@@ -520,28 +526,29 @@ const FfiConverterTypeErrorCode = (() => {
                 case ErrorCode.WrongAccount: return c.writeI32(23);
                 case ErrorCode.RevocationMismatch: return c.writeI32(24);
                 case ErrorCode.RootKeyChanged: return c.writeI32(25);
-                case ErrorCode.RoleConflict: return c.writeI32(26);
-                case ErrorCode.ClockWentBack: return c.writeI32(27);
-                case ErrorCode.MissingSignature: return c.writeI32(28);
-                case ErrorCode.Replayed: return c.writeI32(29);
-                case ErrorCode.SigningFailed: return c.writeI32(30);
-                case ErrorCode.UnsupportedBlock: return c.writeI32(31);
-                case ErrorCode.UnusedMedia: return c.writeI32(32);
-                case ErrorCode.InvalidCharacters: return c.writeI32(33);
-                case ErrorCode.NotNormalized: return c.writeI32(34);
-                case ErrorCode.InvalidFormat: return c.writeI32(35);
-                case ErrorCode.ClusterTooLong: return c.writeI32(36);
-                case ErrorCode.TooLong: return c.writeI32(37);
-                case ErrorCode.MissingPartnershipLabel: return c.writeI32(38);
-                case ErrorCode.AspectMismatch: return c.writeI32(39);
-                case ErrorCode.MediaTypeNotSupported: return c.writeI32(40);
-                case ErrorCode.InvalidInput: return c.writeI32(41);
-                case ErrorCode.WrongKeyKind: return c.writeI32(42);
-                case ErrorCode.WrongHub: return c.writeI32(43);
-                case ErrorCode.SignedOut: return c.writeI32(44);
-                case ErrorCode.StateCorrupt: return c.writeI32(45);
-                case ErrorCode.Randomness: return c.writeI32(46);
-                case ErrorCode.Unexpected: return c.writeI32(47);
+                case ErrorCode.BrokenChain: return c.writeI32(26);
+                case ErrorCode.RoleConflict: return c.writeI32(27);
+                case ErrorCode.ClockWentBack: return c.writeI32(28);
+                case ErrorCode.MissingSignature: return c.writeI32(29);
+                case ErrorCode.Replayed: return c.writeI32(30);
+                case ErrorCode.SigningFailed: return c.writeI32(31);
+                case ErrorCode.UnsupportedBlock: return c.writeI32(32);
+                case ErrorCode.UnusedMedia: return c.writeI32(33);
+                case ErrorCode.InvalidCharacters: return c.writeI32(34);
+                case ErrorCode.NotNormalized: return c.writeI32(35);
+                case ErrorCode.InvalidFormat: return c.writeI32(36);
+                case ErrorCode.ClusterTooLong: return c.writeI32(37);
+                case ErrorCode.TooLong: return c.writeI32(38);
+                case ErrorCode.MissingPartnershipLabel: return c.writeI32(39);
+                case ErrorCode.AspectMismatch: return c.writeI32(40);
+                case ErrorCode.MediaTypeNotSupported: return c.writeI32(41);
+                case ErrorCode.InvalidInput: return c.writeI32(42);
+                case ErrorCode.WrongKeyKind: return c.writeI32(43);
+                case ErrorCode.WrongHub: return c.writeI32(44);
+                case ErrorCode.SignedOut: return c.writeI32(45);
+                case ErrorCode.StateCorrupt: return c.writeI32(46);
+                case ErrorCode.Randomness: return c.writeI32(47);
+                case ErrorCode.Unexpected: return c.writeI32(48);
             }
         }
         allocationSize(value: TypeName): number {
@@ -2644,9 +2651,9 @@ export type RootKeyLike = RootKey;
  * An account's root key: ML-DSA-87 (identity section 6).
  *
  * The root key is the account. It signs device certificates, device
- * revocations and the deletion of the account, and nothing else: it has
- * no method that signs a request,
- * a post or a sign-out, so it cannot be used for one by mistake.
+ * revocations, the change to another root key and the deletion of the
+ * account, and nothing else: it has no method that signs a request, a post
+ * or a sign-out, so it cannot be used for one by mistake.
  *
  * The secret stays inside this handle. Two methods give it out:
  * [`export_for_device_storage`](Self::export_for_device_storage), in the
@@ -2730,10 +2737,62 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
+ * Signs a root key change (identity section 9.6): this root key and
+ * `new_root_key` state to the hub whose root key is `hub_root_key` that
+ * `new_root_key` takes over `account`. Returns the envelope.
+ *
+ * `previous_change` is the envelope of the account's change before this
+ * one, or `None` for its first. `keep` holds the key ids of the devices
+ * that go on, at least one, and `end` those that end with the change
+ * but whose earlier posts stay valid. Nothing that a device in neither
+ * list signed verifies any more. This method checks no device: the
+ * caller fills the lists and verifies the kept ones as identity section
+ * 9.6 says. `signed_at` is the device's clock.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](crate::ErrorCode::InvalidInput) for an account
+ * that is not 16 bytes, a key id that is not 32 bytes or a hub root key
+ * that does not decode,
+ * [`UnsupportedAlgorithm`](crate::ErrorCode::UnsupportedAlgorithm) for
+ * a hub root key that is not ML-DSA-87, the envelope errors of
+ * `previous_change`,
+ * [`WrongStructureType`](crate::ErrorCode::WrongStructureType) if it
+ * is another statement,
+ * [`Malformed`](crate::ErrorCode::Malformed) if the two root keys are
+ * the same, a device is listed twice or none goes on,
+ * [`OverLimit`](crate::ErrorCode::OverLimit) for too many devices, and
+ * the signing errors.
+ */
+    change(account: Uint8Array, hubRootKey: Uint8Array, newRootKey: RootKeyLike, previousChange: Uint8Array | undefined, keep: Array<Uint8Array>, end: Array<Uint8Array>, signedAt: bigint): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_rootkey_change(
+                uniffiTypeRootKeyObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(hubRootKey, nativeModule().rustbuffer_alloc),
+        FfiConverterTypeRootKey.lower(newRootKey, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalBytes.lower(previousChange, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(keep, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(end, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(signedAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Signs an account deletion (identity section 9.5): this root key asks
  * the hub whose root key is `hub_root_key` to delete `account`.
  * Returns the envelope and the JSON body of `POST
- * /identity/accounts/{account}/deletion`, which is not signed.
+ * /identity/accounts/{account}/deletion`. A device key signs it.
  *
  * `signed_at` is the device's clock. The hub accepts the deletion only
  * while its clock is within 300 seconds of `signed_at`, so a retry
@@ -2811,7 +2870,7 @@ private constructor(pointer: UniffiHandle) {
  * Signs a device revocation (identity section 9.1): this root key
  * revokes the device key with key id `device_key_id` of `account`.
  * Returns the envelope and the JSON body of `POST
- * /identity/accounts/{account}/revocations`, which is not signed.
+ * /identity/accounts/{account}/revocations`. Another device key signs it.
  *
  * `signed_at` is the device's clock. The revocation takes effect when
  * the hub records it, not at `signed_at` (identity section 9.4).
@@ -3575,8 +3634,8 @@ export type ViewerStateLike = ViewerState;
  * type leaves to its caller:
  *
  * - It keeps the bytes the protocol says to store: every hub key
- * certificate it added, every pin, the floor and the revocation
- * evidence. [`export_for_device_storage`](Self::export_for_device_storage)
+ * certificate it added, every pin with its root key changes, the floor
+ * and the revocation evidence. [`export_for_device_storage`](Self::export_for_device_storage)
  * writes them as one byte string and [`restore`](Self::restore) reads
  * them back in the order directory section 10.4 asks for: keyring,
  * pins, floor, evidence.
@@ -3630,11 +3689,13 @@ export class ViewerState extends UniffiAbstractObject {
 /**
  * Loads a state from the bytes that
  * [`export_for_device_storage`](Self::export_for_device_storage)
- * returned, for the hub whose root key is `hub_root_key`.
+ * returned, in this version of the crate or an earlier one, for the hub
+ * whose root key is `hub_root_key`.
  *
  * Each hub key certificate is verified again with the hub root key,
- * and the embedded certificate and revocation of each piece of
- * evidence again against the pins (directory section 10.4). The pins,
+ * the root key changes of each pin again up to its root key, and the
+ * embedded certificate and revocation of each piece of evidence again
+ * against the pins (directory section 10.4). The root keys of the pins,
  * the floor, and the roles and bounds of the evidence are taken as
  * stored.
  *
@@ -3773,27 +3834,41 @@ export class ViewerState extends UniffiAbstractObject {
     
 /**
  * Pins the root key that the hub's root key statement `envelope`
- * names for `account`, or checks it against the pin (directory
- * section 8.2). `account` is the account the viewer asked about.
+ * names for `account`, checks it against the pin, or follows `changes`
+ * to it from the pin (directory sections 8.2 and 8.6). `account` is the
+ * account the viewer asked about, and `changes` are the root key change
+ * envelopes the hub served with the statement, oldest first. Returns
+ * when the hub signed the statement.
+ *
+ * Persist the state afterwards as one: the pin, its changes and the
+ * revocation evidence that still holds under it belong together.
  *
  * # Errors
  *
  * The envelope and verification errors of directory section 11.4,
  * [`WrongAccount`](ErrorCode::WrongAccount) for a statement about
- * another account, and [`RootKeyChanged`](ErrorCode::RootKeyChanged)
- * if another root key is pinned. On an error no pin changes.
+ * another account, [`Expired`](ErrorCode::Expired) for one that names
+ * a root key the pin shows as replaced, the errors of a change,
+ * [`OverLimit`](ErrorCode::OverLimit) for too many of them,
+ * [`BrokenChain`](ErrorCode::BrokenChain) if they do not lead to the
+ * statement's root key, and
+ * [`RootKeyChanged`](ErrorCode::RootKeyChanged) if another root key is
+ * pinned and they do not lead on from it. On an error no pin changes.
  */
-    pinRootKey(account: Uint8Array, envelope: Uint8Array, systemTime: bigint): void /*throws*/ {uniffiCaller.rustCallWithError(
+    pinRootKey(account: Uint8Array, envelope: Uint8Array, changes: Array<Uint8Array>, systemTime: bigint): bigint /*throws*/ {
+    return FfiConverterUInt64.lift(uniffiCaller.rustCallWithError(
             /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_viewerstate_pin_root_key(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_pin_root_key(
                 uniffiTypeViewerStateObjectFactory.clonePointer(this),
         FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
         FfiConverterUint8Array.lower(envelope, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(changes, nativeModule().rustbuffer_alloc),
         FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
                 callStatus);
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
+    ));
     }
     
 /**
@@ -3817,6 +3892,89 @@ export class ViewerState extends UniffiAbstractObject {
     );
     try {
         return FfiConverterOptionalBytes.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The root key changes that lead to the pinned root key of `account`, as
+ * this state verified them, oldest first. Empty without a pin.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+ * 16 bytes.
+ */
+    rootKeyChanges(account: Uint8Array): Array<Uint8Array> /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_root_key_changes(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceBytes.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The signed at of each verified change of `account` that lists
+ * `device_key_id` as going on, or with `ended` as ended, oldest first.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for ids of the wrong length.
+ */
+    rootKeyChangesNaming(account: Uint8Array, deviceKeyId: Uint8Array, ended: boolean): Array<bigint> /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_root_key_changes_naming(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(deviceKeyId, nativeModule().rustbuffer_alloc),
+        FfiConverterBool.lower(ended, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceUInt64.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The signed at of the verified change that replaced `root_key` as the
+ * root key of `account`, or `None` if the pin shows no such change.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+ * 16 bytes.
+ */
+    rootKeyReplacedAt(account: Uint8Array, rootKey: Uint8Array): bigint | undefined /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_root_key_replaced_at(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(rootKey, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalUInt64.lift(__rb);
     } finally {
         nativeModule().rustbuffer_free(__rb);
     }
@@ -3984,22 +4142,37 @@ export class ViewerState extends UniffiAbstractObject {
     
 /**
  * Verifies a key standing answer (directory section 11.3) and keeps
- * it as revocation evidence if it carries a revocation.
+ * it as revocation evidence if it carries a revocation. Returns when
+ * the hub recorded the key's certificate, or `None` if the answer does
+ * not say that `device_key_id` acts for `account`: the key is revoked,
+ * also by what the state learned before from another answer, or the
+ * answer is about another one.
  *
  * # Errors
  *
- * The envelope and verification errors of directory section 11.3.
+ * [`InvalidInput`](ErrorCode::InvalidInput) for ids of the wrong
+ * length, and the envelope and verification errors of directory section
+ * 11.3.
  */
-    verifyStanding(envelope: Uint8Array, systemTime: bigint): void /*throws*/ {uniffiCaller.rustCallWithError(
+    verifyStanding(account: Uint8Array, deviceKeyId: Uint8Array, envelope: Uint8Array, systemTime: bigint): bigint | undefined /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
             /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_standing(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_standing(
                 uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(deviceKeyId, nativeModule().rustbuffer_alloc),
         FfiConverterUint8Array.lower(envelope, nativeModule().rustbuffer_alloc),
         FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
                 callStatus);
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
     );
+    try {
+        return FfiConverterOptionalUInt64.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
     }
     
 /**
@@ -4206,6 +4379,9 @@ const FfiConverterOptionalBytes = new FfiConverterOptional(FfiConverterUint8Arra
 // FfiConverter for Array<Uint8Array>
 const FfiConverterSequenceBytes = new FfiConverterArray(FfiConverterUint8Array);
 
+// FfiConverter for Array<bigint>
+const FfiConverterSequenceUInt64 = new FfiConverterArray(FfiConverterUInt64);
+
 // FfiConverter for DraftFault | undefined
 const FfiConverterOptionalTypeDraftFault = new FfiConverterOptional(FfiConverterTypeDraftFault);
 
@@ -4276,7 +4452,10 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_certify_device() !== 25825) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_certify_device");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_delete_account() !== 11930) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_change() !== 59803) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_change");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_delete_account() !== 17736) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_delete_account");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_key_id() !== 28104) {
@@ -4285,7 +4464,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_reservation_body() !== 3667) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_reservation_body");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_revoke_device() !== 34401) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_revoke_device() !== 56729) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_revoke_device");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_verifying_key() !== 30100) {
@@ -4342,7 +4521,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_constructor_viewerstate_new() !== 18165) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_viewerstate_new");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_constructor_viewerstate_restore() !== 14736) {
+    if (nativeModule().uniffi_ws_ffi_checksum_constructor_viewerstate_restore() !== 27846) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_viewerstate_restore");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_add_hub_key_certificate() !== 11430) {
@@ -4360,11 +4539,20 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_pin_own_root_key() !== 43175) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_pin_own_root_key");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_pin_root_key() !== 10769) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_pin_root_key() !== 21880) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_pin_root_key");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_pinned_root_key() !== 35296) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_pinned_root_key");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_root_key_changes() !== 17396) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_root_key_changes");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_root_key_changes_naming() !== 29399) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_root_key_changes_naming");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_root_key_replaced_at() !== 55590) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_root_key_replaced_at");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_comment() !== 43891) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_comment");
@@ -4378,7 +4566,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_provider_entry() !== 64406) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_provider_entry");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_standing() !== 52264) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_standing() !== 44743) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_standing");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_story() !== 8984) {

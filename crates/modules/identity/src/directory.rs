@@ -106,7 +106,7 @@ impl KeyDirectory for IdentityDirectory {
         key_id: &'a KeyId,
     ) -> LookupFuture<'a, Option<DeviceKeyRecord>> {
         Box::pin(async move {
-            store::lock_key_standing(conn, key_id)
+            store::lock_key_standing(conn, key_id, &self.env)
                 .await
                 .map(|standing| standing.map(record))
                 .map_err(lookup_error)
@@ -279,13 +279,9 @@ impl KeyRecords for IdentityDirectory {
         account: &'a AccountId,
     ) -> LookupFuture<'a, Option<RecordedRootKey>> {
         Box::pin(async move {
-            let recorded = store::recorded_root_key(conn, account)
+            store::recorded_root_key(conn, account)
                 .await
-                .map_err(lookup_error)?;
-            Ok(recorded.map(|(root_key, recorded_at)| RecordedRootKey {
-                root_key,
-                recorded_at,
-            }))
+                .map_err(lookup_error)
         })
     }
 
@@ -295,13 +291,9 @@ impl KeyRecords for IdentityDirectory {
         account: &'a AccountId,
     ) -> LookupFuture<'a, Option<RecordedRootKey>> {
         Box::pin(async move {
-            let recorded = store::lock_recorded_root_key(conn, account)
+            store::lock_recorded_root_key(conn, account)
                 .await
-                .map_err(lookup_error)?;
-            Ok(recorded.map(|(root_key, recorded_at)| RecordedRootKey {
-                root_key,
-                recorded_at,
-            }))
+                .map_err(lookup_error)
         })
     }
 }

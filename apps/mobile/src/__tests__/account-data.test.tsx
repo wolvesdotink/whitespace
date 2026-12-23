@@ -7,7 +7,7 @@ import { loadCrypto, readAccountRecord, type WhitespaceCrypto } from "@whitespac
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, renderRouter, screen, waitFor } from "expo-router/testing-library";
 import { type ReactNode, useState } from "react";
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, AppState } from "react-native";
 import { DeleteScreen, typedMatches } from "../account/DeleteScreen";
 import { ExportScreen } from "../account/ExportScreen";
 import type { ExportFile } from "../session/accountExport";
@@ -107,6 +107,29 @@ async function openDeletion(m = en) {
   await fireEvent.press(await button(m["deleteAccount.delete"]));
 }
 
+it("a blocked device shows that in place of the app, until the block is lifted or it signs out", async () => {
+  const { device, hub } = await accountScreen("quill");
+  const toFront = () =>
+    act(async () => {
+      for (const [, changed] of jest.mocked(AppState.addEventListener).mock.calls)
+        changed("active");
+    });
+  hub.pause(1_800_000_000);
+  await toFront();
+  expect(await screen.findByText(en["stopped.blocked"])).toBeOnTheScreen();
+  // Nothing of the app is left for a screen reader.
+  expect(screen.queryByRole("heading", { name: en["account.title"] })).toBeNull();
+  hub.pause(null);
+  await toFront();
+  expect(await heading(en["account.title"])).toBeOnTheScreen();
+  expect(screen.queryByText(en["stopped.blocked"])).toBeNull();
+  hub.pause(1_800_000_000);
+  await toFront();
+  await fireEvent.press(await button(en["account.signOut"]));
+  await heading(en["signedOut.title"]);
+  expect(await readAccountRecord(device.store)).toMatchObject({ state: "signed_out" });
+});
+
 describe("deleting the account", () => {
   it("asks for the handle, deletes, and ends on the signed-out screen", async () => {
     const { device, hub } = await accountScreen("quill");
@@ -130,6 +153,17 @@ describe("deleting the account", () => {
     expect(screen.queryByText(en["signedOut.title"])).toBeNull();
     expect(hub.deleted.size).toBe(1);
     expect((await readAccountRecord(device.store))?.state).toBe("signed_out");
+  });
+
+  it.each([
+    ["en-US", en, "January 5, 2027"],
+    ["de-DE", de, "5. Januar 2027"],
+  ])("says from which day a new device can, and offers no button (%s)", async (tag, m, day) => {
+    const { hub } = await accountScreen("quill", { tag });
+    hub.countAsNewUntil(1_799_150_400);
+    await fireEvent.press(await button(m["account.delete"]));
+    expect(await screen.findByText(new RegExp(day))).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: m["deleteAccount.delete"] })).toBeNull();
   });
 
   it("asks for the word when the account has no profile", async () => {
@@ -354,6 +388,8 @@ describe("the typed confirmation", () => {
     expect(typedMatches("", "", true)).toBe(false);
     expect(typedMatches("@", "", true)).toBe(false);
     expect(typedMatches("quil", "quill", true)).toBe(false);
+    // A keyboard may send an accent as a character of its own.
+    expect(typedMatches("cafe\u0301", "Caf\u00e9", false)).toBe(true);
   });
 
   it("takes the word in any case, also when a translation writes it with a capital", () => {
@@ -380,7 +416,9 @@ describe("exporting the account", () => {
   });
 
   it("says what it saved, and says so out loud", async () => {
-    const spoken = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation();
+    const spoken = jest
+      .spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions")
+      .mockImplementation();
     const memory = memoryApi();
     const answer = deferred<Awaited<ReturnType<typeof memory.api.exportAccount>>>();
     memory.queue("exportAccount", answer.promise);
@@ -400,6 +438,7 @@ describe("exporting the account", () => {
     await waitFor(() =>
       expect(spoken).toHaveBeenCalledWith(
         "Your export is saved as whitespace-export-x-2027-01-15.jsonl.",
+        { queue: true },
       ),
     );
     spoken.mockRestore();

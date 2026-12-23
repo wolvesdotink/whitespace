@@ -71,6 +71,9 @@ function StatementPanel({
           removed={entry.statement.withheld_fields ?? []}
         />
       )}
+      {entry.statement.organisation != null && (
+        <RemovedOrganisation words={entry.statement.organisation} />
+      )}
       {entry.content.kind !== "none" && (
         <>
           <Text variant="label" level={3}>
@@ -133,6 +136,22 @@ function RemovedProfile({
       {shows("display_name") && <Text {...UNKNOWN_LANGUAGE}>{words.display_name}</Text>}
       {shows("handle") && <Text tone="muted" {...UNKNOWN_LANGUAGE}>{`@${words.handle}`}</Text>}
       {shows("bio") && words.bio != null && <Text {...UNKNOWN_LANGUAGE}>{words.bio}</Text>}
+    </>
+  );
+}
+
+/** The reported words of an organisation's page, whatever it says by now, and that its legal notice is left out. */
+function RemovedOrganisation({ words }: { words: NonNullable<Statement["organisation"]> }) {
+  const intl = useIntl();
+  return (
+    <>
+      <Text variant="label" level={3}>
+        {intl.formatMessage({ id: "statements.organisationTitle" })}
+      </Text>
+      <Text {...UNKNOWN_LANGUAGE}>{words.name}</Text>
+      {words.description !== "" && <Text {...UNKNOWN_LANGUAGE}>{words.description}</Text>}
+      {words.website != null && <Text>{words.website}</Text>}
+      <Text tone="muted">{intl.formatMessage({ id: "statements.organisationNotice" })}</Text>
     </>
   );
 }

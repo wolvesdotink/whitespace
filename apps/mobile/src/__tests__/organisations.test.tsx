@@ -190,7 +190,49 @@ describe("after a lost answer, the page shows what the hub holds and sends nothi
   });
 });
 
+it("deletes only after its name was typed, and then says so", async () => {
+  const memory = hubWith("owner");
+  await openOrganisation(memory);
+  await press(en["organisation.delete"]);
+  await fireEvent.changeText(screen.getByTestId("type-name"), "Studio Nort");
+  await confirm(en["organisation.delete"]);
+  expect(memory.count(`DELETE /organisations/${ID}`)).toBe(0);
+  await fireEvent.changeText(screen.getByTestId("type-name"), " studio north");
+  await confirm(en["organisation.delete"]);
+  expect(await screen.findByText(`You deleted ${inSentence("Studio North")}.`)).toBeOnTheScreen();
+});
+
 describe("a refusal", () => {
+  it("of a new name stands at its field and keeps what was typed", async () => {
+    const memory = hubWith("owner", "member", { verifiedAt: 1 });
+    memory.queue("setWords", refused({ kind: "organisation", code: "name_too_long" }));
+    await openOrganisation(memory);
+    await press(en["organisation.changeWords"]);
+    await fireEvent.changeText(screen.getByTestId("organisation-name"), "Studio South");
+    await press(en["organisation.saveWords"]);
+    expect(await screen.findByText(en["profileForm.error.nameTooLong"])).toBeOnTheScreen();
+    expect(screen.getByTestId("words-warning")).toHaveTextContent(en["organisation.wordsShow"]);
+    expect(screen.getByTestId("organisation-name").props["value"]).toBe("Studio South");
+    await press(en["organisation.saveWords"]);
+    expect(await screen.findByRole("heading", { name: "Studio South" })).toBeOnTheScreen();
+  });
+
+  it("of a name that would replace another owner's shows theirs before it does", async () => {
+    const memory = hubWith("owner");
+    await openOrganisation(memory);
+    await press(en["organisation.changeWords"]);
+    await fireEvent.changeText(screen.getByTestId("organisation-name"), "Studio South");
+    stored(memory).name = "Studio West";
+    // The screen reads the page again when another change fails, and the person may miss it.
+    memory.queue("invite", LOST);
+    await inviteNoa();
+    expect(await screen.findByRole("heading", { name: "Studio West" })).toBeOnTheScreen();
+    await press(en["organisation.saveWords"]);
+    expect(await screen.findByText(en["organisations.error.wordsChanged"])).toBeOnTheScreen();
+    await press(en["organisation.saveWords"]);
+    expect(await screen.findByRole("heading", { name: "Studio South" })).toBeOnTheScreen();
+  });
+
   it("tells the last owner why they cannot leave, and they stay", async () => {
     const memory = hubWith("owner");
     memory.queue("leaveOrganisation", refused({ kind: "organisation", code: "last_owner" }));
@@ -312,6 +354,10 @@ describe("making the page public", () => {
     await nameWebsite("https://new.example", en["organisation.changeWebsite"]);
     expect(await screen.findByTestId("organisation-missing")).toBeOnTheScreen();
     expect(screen.queryByText(en["organisation.isPublic"])).toBeNull();
+    // What naming a website reads also says that a moderator removed the page since.
+    Object.assign(stored(memory), { pageRemoved: true });
+    await nameWebsite("https://third.example", en["organisation.changeWebsite"]);
+    expect(await screen.findByText(en["organisation.pageRemoved"])).toBeOnTheScreen();
   });
 
   it("takes down no page that another owner made public since it was read", async () => {
@@ -331,13 +377,31 @@ describe("making the page public", () => {
     expect(screen.getByRole("link", { name: en["organisation.seePublicPage"] })).toBeOnTheScreen();
     expect(screen.queryByTestId("legal-notice")).toBeNull();
     expect(screen.queryByTestId("organisation-website")).toBeNull();
+    for (const owners of ["organisation.changeWords", "organisation.delete"] as const)
+      expect(screen.queryByRole("button", { name: en[owners] })).toBeNull();
   });
+
+  it.each<Role>(["owner", "member"])(
+    "tells a member with the role %s that a moderator removed the page, and never that it is public",
+    async (role) => {
+      const page = { legalNotice: NOTICE, website: SITE, verifiedAt: 1, pageRemoved: true };
+      await openOrganisation(hubWith(role, "owner", page));
+      expect(screen.getByText(en["organisation.pageRemoved"])).toBeOnTheScreen();
+      expect(screen.getByText(en["organisation.private"])).toBeOnTheScreen();
+      expect(screen.queryByText(en["organisation.isPublic"])).toBeNull();
+      expect(screen.queryByRole("link", { name: en["organisation.seePublicPage"] })).toBeNull();
+      if (role !== "owner") return;
+      await press(en["organisation.changeWebsite"]);
+      expect(screen.queryByTestId("website-warning")).toBeNull();
+    },
+  );
 });
 
 describe("the public page", () => {
   const open = (memory: ReturnType<typeof memoryApi>) =>
     renderScreens(memory.api, {
       index: () => <PublicPageScreen api={memory.api} id={ID} />,
+      "report/organisation/[organisation]": () => null,
     });
 
   it("shows a member what others see, and opens the website only when it is pressed", async () => {
@@ -352,6 +416,10 @@ describe("the public page", () => {
       screen.getByRole("link", { name: `Open ${inSentence(SITE)} in the browser` }),
     );
     expect(opened).toHaveBeenCalledWith(SITE);
+    await fireEvent.press(
+      screen.getByRole("link", { name: `Report the page of ${inSentence("Studio North")}` }),
+    );
+    expect(screen).toHavePathname(`/report/organisation/${ID}`);
   });
 
   const verified = {
@@ -366,6 +434,11 @@ describe("the public page", () => {
   const gone = { kind: "organisation", code: "not_found" };
   it.each([
     ["not verified, also for a member", { ...verified, verified_at: null, role: "owner" }, gone],
+    [
+      "a removal, also for a member",
+      { ...verified, role: "member", removed_by_cases: ["c".repeat(32)] },
+      gone,
+    ],
     [
       "a website in letters that can pass for others",
       { ...verified, website: "https://nоrth.example" },
@@ -382,6 +455,12 @@ describe("the public page", () => {
       problem,
     });
   });
+});
+
+it("shows no match of a search whose website it cannot read", async () => {
+  const hub = answering({ organisations: [{ id: ID, name: "Studio North", website: null }] });
+  const found = await organisationsApi(hub).search("studio", null, new AbortController().signal);
+  expect(found).toEqual({ ok: false, problem: { kind: "unexpected" } });
 });
 
 describe("what a role is offered", () => {

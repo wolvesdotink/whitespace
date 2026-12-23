@@ -1,4 +1,4 @@
-import { IconButton, List, Panel, PillButton, Text, TextField } from "@whitespace/ui";
+import { List, Panel, PillButton, Text, TextField } from "@whitespace/ui";
 import { useRouter } from "expo-router";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
@@ -8,6 +8,7 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { PhraseField } from "../onboarding/PhraseField";
+import { useLeave } from "../people/useLeave";
 import type { SessionState } from "../session/controller";
 import { messageOf } from "../session/problems";
 
@@ -41,7 +42,8 @@ type Expected = { readonly kind: "handle"; readonly handle: string } | { readonl
  * asks the person to type their handle. The screen says what goes, what
  * stays and for how long, and offers the export first. A device that no
  * longer has the recovery phrase asks for it instead of the handle: only
- * the key it holds can sign the deletion.
+ * the key it holds can sign the deletion. A device that signed in too
+ * recently says from when it can delete the account, in place of the button.
  *
  * It shows the session's problem only after it sent a deletion itself:
  * the session keeps the problem of its last action, which can be a
@@ -56,8 +58,11 @@ export function DeleteScreen({
 }) {
   const intl = useIntl();
   const router = useRouter();
+  const leave = useLeave("/account");
   const api = state.api;
   const [expected, setExpected] = useState<Expected | null>(null);
+  // Until when this device is too new to delete the account.
+  const [newUntil, setNewUntil] = useState<number | null>(null);
   const [typed, setTyped] = useState("");
   const [sent, setSent] = useState(false);
   // The question closes when another tab confirms the phrase: from then on
@@ -82,6 +87,14 @@ export function DeleteScreen({
           : { kind: "word" },
       );
     }, word);
+    // Without the list the hub still refuses a device that is too new.
+    api.readDevices().then(
+      (read) => {
+        if (!live || !read.ok) return;
+        setNewUntil(read.value.find((device) => device.own)?.newUntil ?? null);
+      },
+      () => {},
+    );
     return () => {
       live = false;
     };
@@ -106,8 +119,9 @@ export function DeleteScreen({
   return (
     <ActionScreen
       testID="delete-account"
+      back={leave}
       actions={
-        confirming ? (
+        newUntil !== null ? undefined : confirming ? (
           <Confirm
             question={intl.formatMessage({ id: "deleteAccount.confirm" })}
             confirmLabel={intl.formatMessage({
@@ -178,11 +192,6 @@ export function DeleteScreen({
         )
       }
     >
-      <IconButton
-        icon="back"
-        label={intl.formatMessage({ id: "common.back" })}
-        onPress={() => (router.canGoBack() ? router.back() : router.replace("/account"))}
-      />
       <Panel gap="lg">
         <Text variant="title" level={1}>
           {intl.formatMessage({ id: "deleteAccount.title" })}
@@ -196,11 +205,20 @@ export function DeleteScreen({
           {intl.formatMessage({ id: "deleteAccount.staysTitle" })}
         </Text>
         <List testID="delete-stays" items={STAYS.map((id) => intl.formatMessage({ id }))} />
-        <Text tone="muted">
-          {intl.formatMessage({
-            id: state.phraseDue ? "deleteAccount.key" : "deleteAccount.phrase",
-          })}
-        </Text>
+        {newUntil !== null ? (
+          <Text>
+            {intl.formatMessage(
+              { id: "deleteAccount.tooNew" },
+              { date: new Date(newUntil * 1000) },
+            )}
+          </Text>
+        ) : (
+          <Text tone="muted">
+            {intl.formatMessage({
+              id: state.phraseDue ? "deleteAccount.key" : "deleteAccount.phrase",
+            })}
+          </Text>
+        )}
         {problem !== null && phraseProblem === null && <ProblemNotice problem={problem} />}
         {problem !== null && (problem.kind === "unreachable" || problem.kind === "server") && (
           <Text role="alert">{intl.formatMessage({ id: "deleteAccount.unknown" })}</Text>
@@ -228,7 +246,7 @@ export function DeleteScreen({
  * count, and a handle may start with `@`.
  */
 export function typedMatches(typed: string, expected: string, handle: boolean): boolean {
-  let given = typed.trim().toLowerCase();
+  let given = typed.trim().normalize("NFC").toLowerCase();
   if (handle && given.startsWith("@")) given = given.slice(1);
-  return given !== "" && given === expected.toLowerCase();
+  return given !== "" && given === expected.normalize("NFC").toLowerCase();
 }

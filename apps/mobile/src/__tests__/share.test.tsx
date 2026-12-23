@@ -63,6 +63,23 @@ it.each([
   await waitFor(() => expect(shared).toHaveBeenCalledWith(address));
 });
 
+it("says of an organisation's page that it needs an account, and asks the hub nothing", async () => {
+  mockWebUrl = "https://app.example";
+  const asked = jest.fn();
+  globals.fetch = asked;
+  const id = "0a".repeat(16);
+  await renderScreens(memoryApi().api, { index: () => <ShareButton organisation={id} /> });
+  jest.useRealTimers();
+  const pressPage = () => fireEvent.press(screen.getByRole("button", { name: en["share.page"] }));
+  await pressPage();
+  expect(await screen.findByText(en["share.closed"])).toBeOnTheScreen();
+  expect(shared).not.toHaveBeenCalled();
+  await pressPage();
+  const message = `https://app.example/organisation-page/${id}`;
+  await waitFor(() => expect(shared).toHaveBeenCalledWith({ message }));
+  expect(asked).not.toHaveBeenCalled();
+});
+
 it("shares nothing once the person left before the hub answered", async () => {
   await open(200, "ok");
   const answer = deferred<Response>();

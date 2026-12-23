@@ -298,7 +298,9 @@ impl Modify for SecuritySchemes {
                  defines: base64url without padding of the signature block. The signature \
                  covers the method, the path, the canonical query, the BLAKE3 hash of the body, \
                  the account, the key id, the time, a nonce and the hub's audience. A refused \
-                 signature gets 401 with a problem whose code says why. While a moderator's \
+                 signature gets 401 with a problem whose code says why. While a revocation of \
+                 the device key waits, it can sign only a root key change and the read of its \
+                 account's keys, and any other request gets 403 `device_paused`. While a moderator's \
                  suspension of the account runs, a request that publishes, follows, \
                  uploads or otherwise reaches other people gets 403 `account_suspended` with \
                  its end in `until`.",
@@ -417,6 +419,7 @@ pub fn state(
         .with_account_suspension(IdentityDirectory::new())
         .with_follow_graph(SocialGraph::new())
         .with_block_check(SocialBlockCheck::new())
+        .with_open_invitations(ws_organisations::InvitationRecords)
         .with_account_exports(registry.account_exports())
         .with_hub_directory(directory)
         .with_export_signer(export_signer)

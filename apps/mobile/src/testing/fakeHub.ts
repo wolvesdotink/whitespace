@@ -98,6 +98,8 @@ export function fakeHub(
   const pages = new Map<string, PostPage>();
   /** The root key statement the hub serves for each account, in base64url. */
   const rootKeys = new Map<string, string>();
+  /** The root key changes served with that statement, in base64url. */
+  const rootKeyChanges = new Map<string, string[]>();
   /** The directory entry the hub serves for each provider id, in base64url. */
   const providers = new Map<string, string>();
   const script: Record<string, Scripted[]> = {};
@@ -182,17 +184,11 @@ export function fakeHub(
         for (const request of signedKeys.get(account) ?? []) revoked.add(request);
         return json(201, { key_id: "00".repeat(32), kind: "sign_out", recorded_at: now });
       }
-      // The deletion is signed by the root key in its body, not by a device.
-      case "POST /identity/accounts/{account}/deletion": {
-        if (next !== undefined) return answer(0, null);
-        if (!created.has(named)) return json(404, problem(404, "unknown_account").body);
-        const before = deleted.get(named);
-        deleted.set(named, before ?? now);
-        return json(before === undefined ? 202 : 200, {
-          account: named,
-          deleted_at: before ?? now,
-          complete: false,
-        });
+      case "GET /identity/accounts/{account}/deletion": {
+        const deleted_at = deleted.get(named);
+        return deleted_at === undefined
+          ? answer(404, problem(404, "not_deleted").body)
+          : answer(200, { account: named, deleted_at, complete: false });
       }
       // Reading posts, profiles and root keys needs no signature.
       case "GET /posts/explore":
@@ -209,10 +205,11 @@ export function fakeHub(
           : answer(200, { ...found.post, directory: found.directory });
       }
       case "GET /directory/accounts/{account}/root-key": {
-        const statement = rootKeys.get(pathname.split("/")[3] ?? "");
+        const account = pathname.split("/")[3] ?? "";
+        const statement = rootKeys.get(account);
         return statement === undefined
           ? answer(404, problem(404, "unknown_account").body)
-          : answer(200, { statement });
+          : answer(200, { statement, changes: rootKeyChanges.get(account) ?? [] });
       }
       // No post has comments, unless a test queues a page.
       case "GET /comments/by-post/{post_id}":
@@ -231,6 +228,9 @@ export function fakeHub(
       // No comment is withheld, unless a test queues one.
       case "GET /comments/withheld/{post_id}":
         return answer(404, problem(404, "comment_not_found").body);
+      // No organisation has a public page, unless a test queues one.
+      case "GET /organisations/{account}":
+        return answer(404, problem(404, "not_found").body);
       // No report and no statement, in the shape from before those of stories.
       case "GET /moderation/reports":
         return answer(200, { reports: [], comment_reports: [], next_cursor: null });
@@ -353,11 +353,32 @@ export function fakeHub(
           accounts: [],
           next_cursor: null,
         });
+      case "POST /identity/accounts/{account}/deletion":
+        if (next !== undefined) return answer(0, null);
+        deleted.set(named, now);
+        return json(202, { account: named, deleted_at: now, complete: false });
       case "POST /identity/accounts/{account}/export":
         if (next !== undefined) return answer(0, null);
         return new Response(sealed.slice(), {
           status: 200,
           headers: { "Content-Type": "application/vnd.whitespace.sealed-export" },
+        });
+      case "GET /notifications/push":
+        return answer(200, { kinds: [], application_server_key: "key" });
+      case "GET /identity/accounts/{account}/keys":
+        return answer(200, {
+          devices: [
+            // Another device of the account, signed in earlier and new.
+            { key_id: "0".repeat(64), recorded_at: now - 1, new_until: now, revoked_at: null },
+            {
+              key_id: signer.key,
+              recorded_at: now,
+              new_until: newUntil,
+              revocation_due_at: pausedUntil,
+              revoked_at: null,
+            },
+          ],
+          next_cursor: null,
         });
       case "GET /costs/usage":
         return answer(200, { days: [], next_before: null });
@@ -365,6 +386,8 @@ export function fakeHub(
     throw new Error(`the fake hub has no route ${route}`);
   };
   const signedKeys = new Map<string, Set<string>>();
+  let newUntil: number | null = null;
+  let pausedUntil: number | null = null;
 
   return {
     fetch,
@@ -373,10 +396,19 @@ export function fakeHub(
     closed,
     pages,
     rootKeys,
+    rootKeyChanges,
     providers,
     created,
     invitations,
     deleted,
+    /** Lists the device that asks as new until `at`. */
+    countAsNewUntil(at: number) {
+      newUntil = at;
+    },
+    /** The device that signs is paused, and signed out for good at `until`; `null` lifts it. */
+    pause: (until: number | null) => {
+      pausedUntil = until;
+    },
     /** Sets what the export route answers. */
     answerExportsWith(bytes: Uint8Array) {
       sealed = bytes;
