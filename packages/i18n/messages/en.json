@@ -1099,6 +1099,8 @@
   "notifications.projectOwned": "You are the owner of a project now.",
   "notifications.projectAnnounced": "From {date, date, long} on, everyone sees a project you are in: its page, who its members are and their roles, also yours. If you leave the project, you are not named there. Its owner can call this off before that day.",
   "notifications.supportReceived": "Somebody supported you with money.",
+  "notifications.supportGivenBack": "Money that you gave goes back to you.",
+  "notifications.supportTakenBack": "Money that somebody gave you went back to them.",
   "notifications.monthlyChargeFailed": "The payment for one of your monthly supports did not go through. The payment service tries it a few more times, and if that does not work, the support ends.",
   "notifications.monthlyEnded": "One of your monthly supports ended. You pay nothing more for it.",
   "notifications.monthlyTermsChanged": "The terms for support changed. One of your monthly supports ends before its next payment unless you agree to the new terms.",

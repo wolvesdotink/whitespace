@@ -102,6 +102,12 @@ pub(crate) enum Subject {
     ProjectAnnounced([u8; 16]),
     /// The account got the payment with this id.
     SupportReceived([u8; 16]),
+    /// Money that the account gave with the payment with this id goes back to
+    /// it.
+    SupportGivenBack([u8; 16]),
+    /// Money of the payment with this id, of which the account had a part, went
+    /// back.
+    SupportTakenBack([u8; 16]),
     /// The account could not be charged for a month of its support with this id.
     MonthlyChargeFailed([u8; 16]),
     /// The account's monthly support with this id ended.
@@ -146,6 +152,8 @@ impl Subject {
             Self::ProjectOwned(_) => "project_owned",
             Self::ProjectAnnounced(_) => ANNOUNCED,
             Self::SupportReceived(_) => "support_received",
+            Self::SupportGivenBack(_) => "support_given_back",
+            Self::SupportTakenBack(_) => "support_taken_back",
             Self::MonthlyChargeFailed(_) => "monthly_charge_failed",
             Self::MonthlyEnded(_) => "monthly_ended",
             Self::MonthlyTermsChanged(_) => "monthly_terms_changed",
@@ -176,6 +184,8 @@ impl Subject {
             | Self::ProjectOwned(id)
             | Self::ProjectAnnounced(id)
             | Self::SupportReceived(id)
+            | Self::SupportGivenBack(id)
+            | Self::SupportTakenBack(id)
             | Self::MonthlyChargeFailed(id)
             | Self::MonthlyEnded(id)
             | Self::MonthlyTermsChanged(id)
@@ -215,6 +225,8 @@ impl Subject {
             "project_owned" => Self::ProjectOwned,
             ANNOUNCED => Self::ProjectAnnounced,
             "support_received" => Self::SupportReceived,
+            "support_given_back" => Self::SupportGivenBack,
+            "support_taken_back" => Self::SupportTakenBack,
             "monthly_charge_failed" => Self::MonthlyChargeFailed,
             "monthly_ended" => Self::MonthlyEnded,
             "monthly_terms_changed" => Self::MonthlyTermsChanged,

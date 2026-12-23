@@ -15,7 +15,7 @@ use ws_core::{
     Followed, FormerOwnerLogin, HandlerError, KeyShared, MonthlyChange, MonthlySupportChanged,
     OrganisationRemoved, PayoutFailed, PostRemoved, ProfileRemoved, ProjectAnnounced,
     ProjectPlaceOffered, ProjectRemoved, ReportDecided, StoryRemoved, Subscription,
-    SupportReceived, SuspensionEnded, parse_hex,
+    SupportReceived, SupportWentBack, SuspensionEnded, parse_hex,
 };
 use ws_protocol::AccountId;
 
@@ -99,6 +99,18 @@ impl Notice for SupportReceived {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let payment = parse_hex(self.payment.as_bytes())?;
         Some((account(&self.recipient)?, Subject::SupportReceived(payment)))
+    }
+}
+
+impl Notice for SupportWentBack {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let subject = if self.is_giver {
+            Subject::SupportGivenBack
+        } else {
+            Subject::SupportTakenBack
+        };
+        let payment = parse_hex(self.payment.as_bytes())?;
+        Some((account(&self.account)?, subject(payment)))
     }
 }
 

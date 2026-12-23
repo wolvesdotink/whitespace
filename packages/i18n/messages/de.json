@@ -1099,6 +1099,8 @@
   "notifications.projectOwned": "Du hast in einem Projekt jetzt die Rolle Owner.",
   "notifications.projectAnnounced": "Ab dem {date, date, long} sehen alle ein Projekt, in dem du bist: seine Seite, seine Mitglieder und deren Rollen, auch deine. Wenn du das Projekt verlässt, wirst du dort nicht genannt. Wem das Projekt gehört, kann das vor diesem Tag absagen.",
   "notifications.supportReceived": "Jemand hat dich mit Geld unterstützt.",
+  "notifications.supportGivenBack": "Geld, das du gegeben hast, geht an dich zurück.",
+  "notifications.supportTakenBack": "Geld, das dir jemand gegeben hat, ging an diese Person zurück.",
   "notifications.monthlyChargeFailed": "Die Zahlung für eine deiner monatlichen Unterstützungen hat nicht geklappt. Der Zahlungsdienst versucht es noch einige Male, und wenn das nicht klappt, endet die Unterstützung.",
   "notifications.monthlyEnded": "Eine deiner monatlichen Unterstützungen ist zu Ende. Du zahlst dafür nichts mehr.",
   "notifications.monthlyTermsChanged": "Die Bedingungen für Unterstützung haben sich geändert. Eine deiner monatlichen Unterstützungen endet vor der nächsten Zahlung, wenn du den neuen Bedingungen nicht zustimmst.",

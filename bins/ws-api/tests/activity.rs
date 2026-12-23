@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{
     AccountDeleted, AccountSuspension, Event, MonthlyChange, MonthlySupportChanged, PayoutFailed,
-    ProfileRemoved, ProjectAnnounced, SupportReceived,
+    ProfileRemoved, ProjectAnnounced, SupportReceived, SupportWentBack,
 };
 use ws_identity::IdentityDirectory;
 
@@ -293,6 +293,25 @@ async fn a_recipient_is_told_of_each_support_once_and_of_a_returned_payout(pool:
     let newest = told(&setup, &quill, 0).await.remove(0).1;
     let expected = json!({"kind": "payout_failed", "payout": "03".repeat(16)});
     assert_eq!(newest, expected);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_giver_and_a_recipient_are_told_that_money_went_back(pool: PgPool) {
+    let setup = Setup::start(pool).await;
+    let quill = setup.device().await;
+    for is_giver in [true, false] {
+        let went_back = SupportWentBack {
+            payment: "01".repeat(16),
+            account: hex(quill.account.as_bytes()),
+            is_giver,
+        };
+        deliver(&setup, &went_back).await;
+    }
+    let shown = told(&setup, &quill, 0).await;
+    let shown: Vec<_> = shown.into_iter().map(|(_, about)| about).collect();
+    let about = |kind: &str| json!({"kind": kind, "payment": "01".repeat(16)});
+    let kinds = ["support_taken_back", "support_given_back"];
+    assert_eq!(shown, kinds.map(about));
 }
 
 #[sqlx::test(migrations = false)]

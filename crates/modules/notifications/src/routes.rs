@@ -180,6 +180,18 @@ pub enum About {
         /// The payment's id, 32 lowercase hex digits.
         payment: String,
     },
+    /// Money that the caller gave goes back to them. The payment is the one with
+    /// this id at `GET /payments/support`.
+    SupportGivenBack {
+        /// The payment's id, 32 lowercase hex digits.
+        payment: String,
+    },
+    /// Money of which the caller had a part went back to who gave it. The
+    /// payment is the one with this id at `GET /payments/received`.
+    SupportTakenBack {
+        /// The payment's id, 32 lowercase hex digits.
+        payment: String,
+    },
     /// A month of what the caller gives could not be charged. The support is
     /// the one with this id at `GET /payments/monthly`.
     MonthlyChargeFailed {
@@ -335,6 +347,12 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::SupportReceived(payment) => About::SupportReceived {
             payment: hex(&payment),
         },
+        Subject::SupportGivenBack(payment) => About::SupportGivenBack {
+            payment: hex(&payment),
+        },
+        Subject::SupportTakenBack(payment) => About::SupportTakenBack {
+            payment: hex(&payment),
+        },
         Subject::MonthlyChargeFailed(support) => About::MonthlyChargeFailed {
             support: hex(&support),
         },
@@ -408,6 +426,7 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `suspension_ended`, `payout_failed`, `comment_not_published`, `appeal_decided`,
 /// `post_commented`, `followed`, `organisation_invited`, `project_invited`,
 /// `project_owned`, `project_announced`, `key_shared`, `support_received`,
+/// `support_given_back`, `support_taken_back`,
 /// `monthly_charge_failed`, `monthly_ended`, `monthly_terms_changed` and
 /// `monthly_commission_changed`. Those from `comment_not_published` to
 /// `key_shared` are left out while the comments, the follow, the

@@ -18,8 +18,8 @@ use tracing::warn;
 use uuid::Uuid;
 use ws_core::{
     BalanceTransaction, BalanceTransactionKind, Charge, Dispute, LookupError, Money, Payout,
-    PayoutStatus, ProviderError, Refund, SupportReceived, Transfer, WebhookEventId, hex,
-    loggable_database_error, publish,
+    PayoutStatus, ProviderError, Refund, SupportReceived, SupportWentBack, Transfer,
+    WebhookEventId, hex, loggable_database_error, publish,
 };
 use ws_protocol::{AccountId, UnixTime};
 
@@ -251,7 +251,7 @@ pub(crate) async fn enter(
         book.split = in_force(&mut tx, service, project, charge.created_at).await?;
     }
     let entered = book.entries.len();
-    let was_charged = book.is_charged();
+    let (was_charged, had_gone) = (book.is_charged(), book.has_gone_back());
     let before = is_again.then(|| book.state());
     book.see(seen, service.rates.rate(&mut tx).await?, now);
     if book.staff.is_some() && before == Some(book.state()) {
@@ -265,6 +265,9 @@ pub(crate) async fn enter(
     save(&mut tx, id, &book, entered, now).await?;
     if book.is_charged() && !was_charged && !book.give_back {
         tell_recipients(&mut tx, service, id, &book).await?;
+    }
+    if book.has_gone_back() && !had_gone {
+        tell_of_return(&mut tx, service, id, &book).await?;
     }
     tx.commit().await?;
     if let Some(why) = book.staff {
@@ -295,6 +298,44 @@ async fn tell_recipients(
     for recipient in recipients {
         let payment = hex(id.as_bytes());
         let told = publish(tx, &SupportReceived { payment, recipient }).await;
+        told.map_err(|_| Error::Internal("publishing an event failed"))?;
+    }
+    Ok(())
+}
+
+/// Publishes to the giver of the payment `id`, and to everyone who has it in
+/// their list of what they got, that its money went back. Whoever is both hears
+/// it as the giver.
+async fn tell_of_return(
+    tx: &mut Transaction<'_, Postgres>,
+    service: &PaymentService,
+    id: Uuid,
+    book: &Book,
+) -> Result<(), Error> {
+    let (payees, fund_waits) = book.recipients();
+    let mut owner = None;
+    if let Some(project) = fund_waits {
+        let team = service.projects.members(tx, project.as_bytes()).await?;
+        owner = team.into_iter().find(|member| member.owner);
+    }
+    let accounts: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT encode(account, 'hex'), giver IS NOT NULL FROM payments.payees \
+         LEFT JOIN payments.support ON payment = $1 AND giver = payee \
+         WHERE account IS NOT NULL \
+             AND (giver IS NOT NULL OR payee = ANY($2) OR account = $3) ORDER BY payee",
+    )
+    .bind(id)
+    .bind(payees)
+    .bind(owner.map(|owner| owner.account.as_bytes().to_vec()))
+    .fetch_all(&mut **tx)
+    .await?;
+    for (account, is_giver) in accounts {
+        let went_back = SupportWentBack {
+            payment: hex(id.as_bytes()),
+            account,
+            is_giver,
+        };
+        let told = publish(tx, &went_back).await;
         told.map_err(|_| Error::Internal("publishing an event failed"))?;
     }
     Ok(())

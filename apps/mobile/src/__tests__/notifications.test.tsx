@@ -201,6 +201,18 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     ["/support-received"],
   ],
   [
+    "money of the account that comes back",
+    { kind: "support_given_back", payment: CASE },
+    "notifications.supportGivenBack",
+    ["/support-given"],
+  ],
+  [
+    "money that went back to who gave it",
+    { kind: "support_taken_back", payment: CASE },
+    "notifications.supportTakenBack",
+    ["/support-received"],
+  ],
+  [
     "a month that could not be charged",
     { kind: "monthly_charge_failed", support: CASE },
     "notifications.monthlyChargeFailed",

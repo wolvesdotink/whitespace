@@ -586,6 +586,49 @@ async fn a_recipient_is_told_once_of_money_that_stays(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn both_sides_are_told_once_that_money_went_back_and_nobody_why(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    // Whom the hub told of the payment `id`.
+    let told = async |id: u8| -> Vec<Value> {
+        let events = "SELECT payload FROM ws_core.events \
+             WHERE topic = 'payments.support_went_back' AND payload ->> 'payment' = $1 \
+             ORDER BY payload ->> 'account'";
+        let events = sqlx::query_scalar(events).bind(hex(&[id; 16]));
+        events.fetch_all(&hub.site.pool).await.unwrap()
+    };
+    let to = |id: u8, who: AccountId| {
+        let payment = hex(&[id; 16]);
+        json!({"payment": payment, "account": hex(who.as_bytes()), "is_giver": who == ADA})
+    };
+    hub.paid(ADA, &gift(1)).await;
+    let refunded = uuid::Uuid::from_bytes([1; 16]);
+    common::act(&hub.site.pool, refunded, "refund").await;
+    assert_eq!(told(1).await, [] as [Value; 0], "nothing went back yet");
+    hub.work(0).await;
+    let refund = hub.refunds().await.remove(0);
+    hub.tell(WebhookEvent::RefundChanged(refund.id)).await;
+    assert_eq!(told(1).await, [to(1, ADA), to(1, BEN)]);
+
+    let charge = hub.paid(ADA, &gift(2)).await;
+    let dispute = hub.provider.open_dispute(&charge, 1000, 0).unwrap();
+    let changed = WebhookEvent::DisputeChanged(dispute.clone());
+    hub.tell(changed.clone()).await;
+    assert_eq!(told(2).await, [] as [Value; 0], "the bank still decides");
+    let lost = DisputeStatus::Lost;
+    hub.provider.end_dispute(&dispute, lost).unwrap();
+    hub.tell(changed).await;
+    assert_eq!(told(2).await, [to(2, ADA), to(2, BEN)]);
+
+    // Cleo's account is deleted while she pays.
+    let page = session(&hub.give(CLEO, &gift(3)).await);
+    hub.site.erase(3).await;
+    hub.pay(&page);
+    hub.hear(&page).await;
+    hub.work(0).await;
+    assert_eq!(told(3).await, [to(3, BEN)]);
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_repeat_keeps_the_terms_of_its_first_request(pool: PgPool) {
     let hub = Hub::start(pool.clone()).await;
     let first = hub.give(ADA, &gift(1)).await;

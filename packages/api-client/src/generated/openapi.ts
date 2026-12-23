@@ -2546,6 +2546,7 @@ export interface paths {
          *     `suspension_ended`, `payout_failed`, `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `followed`, `organisation_invited`, `project_invited`,
          *     `project_owned`, `project_announced`, `key_shared`, `support_received`,
+         *     `support_given_back`, `support_taken_back`,
          *     `monthly_charge_failed`, `monthly_ended`, `monthly_terms_changed` and
          *     `monthly_commission_changed`. Those from `comment_not_published` to
          *     `key_shared` are left out while the comments, the follow, the
@@ -4923,6 +4924,16 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "support_received";
+            /** @description The payment's id, 32 lowercase hex digits. */
+            payment: string;
+        } | {
+            /** @enum {string} */
+            kind: "support_given_back";
+            /** @description The payment's id, 32 lowercase hex digits. */
+            payment: string;
+        } | {
+            /** @enum {string} */
+            kind: "support_taken_back";
             /** @description The payment's id, 32 lowercase hex digits. */
             payment: string;
         } | {

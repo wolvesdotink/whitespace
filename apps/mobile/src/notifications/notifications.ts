@@ -4,7 +4,7 @@
 
 import type { MessageId } from "@whitespace/i18n";
 import type { Href } from "expo-router";
-import { MONTHLY_PATH, RECEIVE_PATH, RECEIVED_PATH } from "../money/routes";
+import { GIVEN_PATH, MONTHLY_PATH, RECEIVE_PATH, RECEIVED_PATH } from "../money/routes";
 import { ORGANISATIONS_PATH, organisationDevicesHref } from "../organisations/routes";
 import { commentsHref } from "../people/routes";
 import { PROJECTS_PATH, projectHref } from "../projects/routes";
@@ -282,6 +282,22 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
     {
       members: new Set(["kind", "payment"]),
       sentence: "notifications.supportReceived",
+      links: [{ label: "money.received.title", href: RECEIVED_PATH }],
+    },
+  ],
+  [
+    "support_given_back",
+    {
+      members: new Set(["kind", "payment"]),
+      sentence: "notifications.supportGivenBack",
+      links: [{ label: "money.given.title", href: GIVEN_PATH }],
+    },
+  ],
+  [
+    "support_taken_back",
+    {
+      members: new Set(["kind", "payment"]),
+      sentence: "notifications.supportTakenBack",
       links: [{ label: "money.received.title", href: RECEIVED_PATH }],
     },
   ],

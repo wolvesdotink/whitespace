@@ -180,6 +180,29 @@ impl Event for SupportReceived {
     }
 }
 
+/// `payments.support_went_back`: money of the payment `payment`, which
+/// `account` gave or had a part of, went back to its giver. The payments module
+/// publishes one for each of them, in the transaction that enters the refund or
+/// the lost dispute. It does not say why, because the reason can tell of the
+/// other person: the account's list does, as far as it may.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SupportWentBack {
+    /// The payment's id, as 32 lowercase hex digits.
+    pub payment: String,
+    /// The account to tell, as 32 lowercase hex digits.
+    pub account: String,
+    /// Whether the account gave the money. Otherwise it had a part of it.
+    pub is_giver: bool,
+}
+
+impl Event for SupportWentBack {
+    const TOPIC: &'static str = "payments.support_went_back";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.account).into_iter().collect()
+    }
+}
+
 /// `payments.monthly_support_changed`: what `giver` has to know of a support
 /// they give each month. The payments module publishes it in the transaction
 /// that stores the change. It names neither the recipient nor an amount: the

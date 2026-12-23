@@ -123,7 +123,7 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 | `given_back`, `partly_given_back` | A refund or a lost dispute gave the money back, in full or in part. A refund that failed counts as `paid`, and staff see it. It still does after staff noted that they pay it in another way, because the hub cannot see whether they did. `gone_back` then says that the money goes back |
 | `disputed` | The giver's bank asks about the payment or disputes it |
 
-**What a person got** stands in `GET /payments/received` from the moment the ledger has the charge: `giver`, which is `null` for `unnamed` and for a deleted account, the visibility, the amount, the provider's `fee`, the `commission`, the `share` that is the recipient's after both, `goal`, as the giver reads it, `paid_at`, `gone_back` and the state. The hub then publishes `payments.support_received`, which the notifications module hears, unless the payment goes back at once because one side's account is gone. If the provider refuses that refund and staff let the recipient have the money, the list alone tells them.
+**What a person got** stands in `GET /payments/received` from the moment the ledger has the charge: `giver`, which is `null` for `unnamed` and for a deleted account, the visibility, the amount, the provider's `fee`, the `commission`, the `share` that is the recipient's after both, `goal`, as the giver reads it, `paid_at`, `gone_back` and the state. The hub then publishes `payments.support_received`, which the notifications module hears, unless the payment goes back at once because one side's account is gone. They hear of it when it went back. If the provider refuses that refund and staff let the recipient have the money, the list alone tells them.
 
 | State | Meaning |
 |---|---|
@@ -323,7 +323,9 @@ An action needs a reason of 1 to 500 characters, and an `id` the client made. Th
 
 A refund takes the whole charge, so the hub starts none by itself while the payee has a part. A refund goes out when staff ask for one, for a charge that lands after an account of it was deleted, for money that was not due when its payee's account was deleted, and for money its payee could not receive for 60 days.
 
-When the provider refuses, the money is held and staff are told: they ask again, or let the payee have it. A new request goes out a day after the last one, because the provider would repeat its refusal under the key of that day. Rejected: asking each day, which has no end when a dispute took a part of the charge. Nobody tells the two people of a refund yet: that needs the notifications module.
+When the provider refuses, the money is held and staff are told: they ask again, or let the payee have it. A new request goes out a day after the last one, because the provider would repeat its refusal under the key of that day. Rejected: asking each day, which has no end when a dispute took a part of the charge.
+
+**Both sides are told** once the ledger has the refund or the lost dispute: `payments.support_went_back` goes to the giver, to the recipient, to each member with a part of a project's payment, and to whom its fund was paid or, before that, to the project's owner. The notifications module hears it. The event names the payment and no reason, because a reason can tell of the other person, and an account that was deleted hears nothing. The lists say why, as far as they may. A refund that fails afterwards takes nothing back: staff then pay the giver in another way. Rejected: telling them when the hub decides on a refund, which the provider can refuse; and telling the recipient the reason, or only when there is one to tell, which says something of an `unnamed` giver.
 
 ## The platform's share
 
