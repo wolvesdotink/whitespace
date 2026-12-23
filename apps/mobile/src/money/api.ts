@@ -39,6 +39,8 @@ export type Payment = {
   /** In euro cents. */
   readonly amount: number;
   readonly visibility: Visibility;
+  /** Whether the same amount is given again each month until the person stops. */
+  readonly monthly: boolean;
   /** The version of the terms the person agreed to, see `versionOf`. */
   readonly terms: string;
 };
@@ -49,6 +51,9 @@ export type ReceivedPayment = components["schemas"]["SupportReceivedView"];
 
 /** What goes from this account's money at the provider to its bank. */
 export type Payouts = components["schemas"]["PayoutList"];
+
+/** What the hub says of a support this account gives each month. */
+export type MonthlySupport = components["schemas"]["MonthlyView"];
 
 /** What this device does for a payment. */
 type Device = {
@@ -83,6 +88,14 @@ export interface MoneyApi extends Device {
   /** What this account gave, and what it got. */
   readonly readGiven: PageReader<GivenPayment>;
   readonly readReceived: PageReader<ReceivedPayment>;
+  /** What this account gives each month, also what ended. */
+  readonly readMonthly: PageReader<MonthlySupport>;
+  /** Stops a monthly support, and answers how it stands then. A repeat changes nothing. */
+  stopMonthly(id: string): Promise<Outcome<MonthlySupport>>;
+  /** The text the person agreed to for a monthly support, also when the hub serves another by now. */
+  readAgreed(id: string): Promise<Outcome<LegalText>>;
+  /** Agrees to the version `terms` for the months to come, and answers how the support stands then. */
+  agreeMonthly(id: string, terms: string): Promise<Outcome<MonthlySupport>>;
   /** The id of the payment made last on this device, until its end is known. */
   underWay(): string | null;
 }
@@ -118,6 +131,11 @@ function pageOfPayments<T>(
   const { payments, next_cursor = null } = answer.data;
   return { ok: true, value: { items: payments, nextCursor: next_cursor } };
 }
+
+const answered = <T>(answer: ApiFailure | { ok: true; data: T }) =>
+  answer.ok
+    ? { ok: true as const, value: answer.data }
+    : failed(problemOf(answer.error, "payment"));
 
 const after = (cursor: string | null) => (cursor === null ? {} : { query: { cursor } });
 
@@ -193,6 +211,18 @@ export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Dev
     readGiven: async (cursor) => pageOfPayments(await hub.get("/payments/support", after(cursor))),
     readReceived: async (cursor) =>
       pageOfPayments(await hub.get("/payments/received", after(cursor))),
+    readMonthly: async (cursor) => {
+      const answer = await hub.get("/payments/monthly", after(cursor));
+      if (!answer.ok) return failed(problemOf(answer.error, "payment"));
+      const { supports, next_cursor = null } = answer.data;
+      return { ok: true, value: { items: supports, nextCursor: next_cursor } };
+    },
+    stopMonthly: async (id) =>
+      answered(await hub.delete("/payments/monthly/{id}", { path: { id } })),
+    readAgreed: async (id) =>
+      answered(await hub.get("/payments/monthly/{id}/terms", { path: { id } })),
+    agreeMonthly: async (id, terms) =>
+      answered(await hub.put("/payments/monthly/{id}/terms", { path: { id }, body: { terms } })),
     underWay: kept.read,
   };
 }

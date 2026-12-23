@@ -7,7 +7,6 @@
 // It runs after setup.e2e.ts, by its name: a test there lists every member of
 // the staff of the shared hub, and this one enrols another.
 
-import type { BrowserContext, Page } from "@playwright/test";
 import en from "../../../packages/i18n/messages/admin/en.json";
 import {
   findByHandle,
@@ -17,7 +16,7 @@ import {
 } from "../../mobile/e2e/support/app";
 import { text } from "../../mobile/e2e/support/messages";
 import { expect, test } from "./fixtures";
-import { link, signInMember } from "./support";
+import { answerProvider, leadToProvider, link, press, providerOf, signInMember } from "./support";
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
@@ -30,20 +29,7 @@ test("what a person gives reaches the other after seven days and their bank in t
   newContext,
   shoot,
 }) => {
-  const provider = async (path: string) => {
-    const answer = await fetch(`${admin.stack.hubUrl}/test-provider/${path}`, { method: "POST" });
-    if (!answer.ok) throw new Error(`${path}: ${await answer.text()}`);
-    return answer.status === 204 ? null : answer.json();
-  };
-  /** The double's pages have no address on this machine, so the way there leads to the hub. */
-  const leadToProvider = (context: BrowserContext) =>
-    context.route(/^https:\/\/(checkout|connect)\.example\.com\//, (route) => {
-      const { hostname, pathname } = new URL(route.request().url());
-      const location = `${admin.stack.hubUrl}/test-provider/${hostname.split(".")[0]}${pathname}`;
-      return route.fulfill({ status: 302, headers: { location } });
-    });
-  const press = (page: Page, name: string) =>
-    page.getByRole("button", { name, exact: true }).click();
+  const provider = providerOf(admin);
   /** What the two lists say of the newest payment, each read anew. */
   const newest = async () => {
     await Promise.all([openApp(giver, "/support-given"), openApp(recipient, "/support-received")]);
@@ -62,16 +48,10 @@ test("what a person gives reaches the other after seven days and their bank in t
   const staff = await (await newContext()).newPage();
   await staff.setViewportSize({ width: 1280, height: 800 });
   await Promise.all([signedInAccount(giver), signInMember(staff, admin, ["finance"])]);
-  await Promise.all([leadToProvider(giver.context()), leadToProvider(recipient.context())]);
+  await Promise.all([leadToProvider(admin, giver), leadToProvider(admin, recipient)]);
 
   await test.step("set up receiving", async () => {
-    await openApp(recipient, "/receive-money");
-    await press(recipient, text("money.receive.chooseCountry"));
-    await press(recipient, "Germany");
-    await recipient.getByRole("checkbox", { name: text("money.adult") }).click();
-    await recipient.getByRole("checkbox", { name: text("money.receive.notice") }).click();
-    await press(recipient, text("money.toProvider"));
-    await press(recipient, "Answer");
+    await answerProvider(recipient);
     const receiving = recipient.getByTestId("receiving");
     await expect(receiving).toHaveText(text("money.receive.pending"));
     await shoot(recipient, "back before the hub knows");

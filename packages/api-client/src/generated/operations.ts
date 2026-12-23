@@ -902,6 +902,12 @@ export const operationTable = {
     }
   },
   "/payments/monthly/{id}/terms": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
     "put": {
       "signed": true,
       "success": {

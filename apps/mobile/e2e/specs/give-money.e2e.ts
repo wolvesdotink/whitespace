@@ -30,7 +30,7 @@ test("a person gives money, closes the page, and learns later what became of it,
       return route.fulfill({ json: { url: PROVIDER, expires_at: 4_000_000_000 } });
     }
     const times = { opened_at: 1, expires_at: 4_000_000_000, paid_at: null };
-    return route.fulfill({ json: { ...sent[0], state, ...times } });
+    return route.fulfill({ json: { ...sent[0], state, monthly: null, ...times } });
   });
   const { profile } = await secondAccount(newContext);
   await signedInAccount(page);

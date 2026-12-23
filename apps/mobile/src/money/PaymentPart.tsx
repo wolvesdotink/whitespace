@@ -4,12 +4,14 @@ import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
+import { useLinkTo } from "../navigation/useLinkTo";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { euros } from "./amount";
 import { type GivenPayment, isClosed, type Payment } from "./api";
 import { leaveFor } from "./leaveFor";
+import { MONTHLY_PATH } from "./routes";
 import { givenState, isOver } from "./state";
 import { useRead } from "./useRead";
 
@@ -41,6 +43,7 @@ export function PaymentScreen({ api }: { api: AccountApi }) {
  */
 export function PaymentPart({ api, id }: { api: AccountApi; id: string }) {
   const intl = useIntl();
+  const linkTo = useLinkTo();
   const [closed, setClosed] = useState(false);
   const [here] = useState(() => new AbortController());
   useEffect(() => () => here.abort(), [here]);
@@ -102,9 +105,15 @@ export function PaymentPart({ api, id }: { api: AccountApi; id: string }) {
           variant="primary"
           label={intl.formatMessage({ id: asking ? "money.opening" : "money.payment.goOn" })}
           onPress={() => {
-            const { amount, visibility, terms } = held;
-            void pay({ id, recipient, amount, visibility, terms });
+            const { amount, visibility, terms, monthly } = held;
+            void pay({ id, recipient, amount, visibility, terms, monthly: monthly != null });
           }}
+        />
+      )}
+      {held?.monthly != null && !open && (
+        <PillButton
+          label={intl.formatMessage({ id: "money.monthly.title" })}
+          {...linkTo(MONTHLY_PATH)}
         />
       )}
       {answer !== null && (!answer.ok || open) && (

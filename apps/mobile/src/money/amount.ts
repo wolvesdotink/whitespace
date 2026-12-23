@@ -16,6 +16,14 @@ export function centsOf(text: string): number | null {
 /** Euro cents as a price in the reader's language. */
 export const euros = (intl: IntlShape, cents: number) => formatCurrency(intl, cents / 100, "EUR");
 
+/** The day of the next month on which a payment made today repeats, or that month's last day if it is shorter. */
+export function inAMonth(): Date {
+  const now = new Date(Date.now());
+  const [year, month] = [now.getFullYear(), now.getMonth()];
+  const last = new Date(year, month + 2, 0).getDate();
+  return new Date(year, month + 1, Math.min(now.getDate(), last));
+}
+
 /** What the platform keeps of `amount`, rounded down as the hub does, and what it leaves, both in cents. */
 export function shares(amount: number, commission: number) {
   const kept = Math.floor((amount * commission) / 10_000);

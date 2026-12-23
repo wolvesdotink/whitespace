@@ -26,12 +26,13 @@ use tower::ServiceExt;
 use uuid::Uuid;
 use ws_core::payment_double::InMemoryProvider;
 use ws_core::{
-    AccountStatus, BalanceOwner, BalanceTransactionKind, ChargeId, CheckoutId, CheckoutState,
-    ConnectedAccountId, Currency, DisputeStatus, Money, PaymentProvider, WebhookEvent,
+    AccountStatus, AppState, BalanceOwner, BalanceTransactionKind, ChargeId, CheckoutId,
+    CheckoutState, ConnectedAccountId, Currency, DisputeStatus, Money, PaymentProvider,
+    SubscriptionId, WebhookEvent,
 };
 use ws_payments::{
-    PaymentService, closing_step, payout_step, reconcile_step, refund_step, share_step,
-    transfer_step,
+    PaymentService, SupportTerms, closing_step, monthly_step, payout_step, reconcile_step,
+    refund_step, share_step, transfer_step,
 };
 use ws_protocol::UnixTime;
 
@@ -107,16 +108,19 @@ impl Provider {
         Ok(provider)
     }
 
-    /// The pages and the controls. The events go to `hub`.
-    pub fn routes(self, hub: Router) -> Router {
+    /// The pages and the controls. The worker's steps read `state`, and the
+    /// events go to `hub`.
+    pub fn routes(self, state: AppState, hub: Router) -> Router {
         Router::new()
             .route("/test-provider/{page}/{id}", get(show))
             .route("/test-provider/checkout/{id}/{press}", post(press))
             .route("/test-provider/connect/{id}/answer", post(answer))
             .route("/test-provider/events", post(deliver))
             .route("/test-provider/later/{seconds}", post(later))
+            .route("/test-provider/months/{support}/{end}", post(month))
+            .route("/test-provider/new-terms", post(new_terms))
             .route("/test-provider/disputes/{payment}/{end}", post(dispute))
-            .with_state((Arc::new(self), hub))
+            .with_state((Arc::new(self), state, hub))
     }
 
     fn happened(&self, event: WebhookEvent) {
@@ -135,7 +139,11 @@ impl Provider {
     }
 
     /// Does what the worker does at `now`, until nothing is due.
-    async fn work(&self, now: UnixTime) -> Result<(), Error> {
+    async fn work(&self, state: &AppState, now: UnixTime) -> Result<(), Error> {
+        let missing = "the hub has no standing or block check";
+        let standing = state.account_standing().ok_or(missing)?;
+        let blocks = state.block_check().ok_or(missing)?;
+        let checks = (standing, blocks, state.extension::<SupportTerms>());
         let (pool, service) = (&self.pool, &self.service);
         for _ in 0..ROUNDS {
             let did = transfer_step(pool, service, now).await?
@@ -143,7 +151,8 @@ impl Provider {
                 || closing_step(pool, service, now).await?
                 || share_step(pool, service, now).await?
                 || payout_step(pool, service, now).await?
-                || reconcile_step(pool, service, now).await?;
+                || reconcile_step(pool, service, now).await?
+                || monthly_step(pool, service, checks, now).await?;
             if !did {
                 return Ok(());
             }
@@ -154,15 +163,19 @@ impl Provider {
     /// Pays the session with a European card, whose fee settles at once.
     async fn pay(&self, id: CheckoutId) -> Result<(), Error> {
         let charge = self.double.complete_checkout(&id)?;
-        let amount = self.double.read_charge(&charge).await?.amount.amount();
-        let fee = Money::new(amount * 15 / 1000 + 25, Currency::Eur);
-        self.double.settle_charge(&charge, fee)?;
         self.happened(WebhookEvent::CheckoutChanged(id));
+        self.settle(&charge).await
+    }
+
+    async fn settle(&self, charge: &ChargeId) -> Result<(), Error> {
+        let amount = self.double.read_charge(charge).await?.amount.amount();
+        let fee = Money::new(amount * 15 / 1000 + 25, Currency::Eur);
+        self.double.settle_charge(charge, fee)?;
         Ok(())
     }
 }
 
-type Test = State<(Arc<Provider>, Router)>;
+type Test = State<(Arc<Provider>, AppState, Router)>;
 
 /// A failure of this file, or a control used wrongly: the test sees why.
 struct Wrong(Error);
@@ -200,7 +213,7 @@ fn checkout_page(text: &str, id: &str) -> Html<String> {
 }
 
 async fn show(
-    State((provider, _)): Test,
+    State((provider, ..)): Test,
     Path((kind, id)): Path<(String, String)>,
 ) -> Result<Html<String>, Wrong> {
     if kind == "connect" {
@@ -220,7 +233,7 @@ async fn show(
 }
 
 async fn press(
-    State((provider, _)): Test,
+    State((provider, ..)): Test,
     Path((id, press)): Path<(String, String)>,
 ) -> Result<Response, Wrong> {
     match press.as_str() {
@@ -233,7 +246,7 @@ async fn press(
     Ok(Redirect::to(&provider.service.support_page).into_response())
 }
 
-async fn answer(State((provider, _)): Test, Path(id): Path<String>) -> Result<Redirect, Wrong> {
+async fn answer(State((provider, ..)): Test, Path(id): Path<String>) -> Result<Redirect, Wrong> {
     let account = ConnectedAccountId::new(id);
     let enabled = AccountStatus::Enabled;
     provider.double.set_account_status(&account, enabled)?;
@@ -242,7 +255,7 @@ async fn answer(State((provider, _)): Test, Path(id): Path<String>) -> Result<Re
 }
 
 /// Delivers what happened to the hub's own webhook route, signed.
-async fn deliver(State((provider, hub)): Test) -> Result<StatusCode, Wrong> {
+async fn deliver(State((provider, _, hub)): Test) -> Result<StatusCode, Wrong> {
     let events = provider
         .events
         .lock()
@@ -267,11 +280,11 @@ async fn deliver(State((provider, hub)): Test) -> Result<StatusCode, Wrong> {
 /// recipients have at the provider and what the last comparison of the
 /// ledger with the provider found.
 async fn later(
-    State((provider, _)): Test,
+    State((provider, state, _)): Test,
     Path(seconds): Path<u32>,
 ) -> Result<Json<serde_json::Value>, Wrong> {
     let now = provider.pass(seconds.into()).await?;
-    provider.work(now).await?;
+    provider.work(&state, now).await?;
     let mut balances = Vec::new();
     for account in provider.double.list_connected_accounts(i64::MIN).await? {
         let owner = BalanceOwner::Connected(account.id);
@@ -286,10 +299,40 @@ async fn later(
     Ok(Json(found))
 }
 
+/// Charges the month of a support that is due, or tries to and fails.
+async fn month(
+    State((provider, ..)): Test,
+    Path((support, end)): Path<(Uuid, String)>,
+) -> Result<StatusCode, Wrong> {
+    let id = "SELECT subscription_id FROM payments.monthly WHERE id = $1";
+    let id = sqlx::query_scalar(id).bind(support);
+    let id = SubscriptionId::new(id.fetch_one(&provider.pool).await?);
+    if let Some(charge) = provider.double.charge_month(&id, end == "paid")? {
+        provider.settle(&charge).await?;
+    }
+    provider.happened(WebhookEvent::SubscriptionChanged(id));
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Has every monthly support run under a text that applied a year earlier, so
+/// the one the hub serves is new to its giver.
+async fn new_terms(State((provider, ..)): Test) -> Result<StatusCode, Wrong> {
+    let earlier = "WITH earlier AS ( \
+                       INSERT INTO payments.terms_texts \
+                       SELECT encode(sha256(convert_to(body, 'UTF8')), 'hex'), body \
+                       FROM (SELECT DISTINCT replace(t.body, '\"2027-', '\"2026-') AS body \
+                             FROM payments.terms_texts t JOIN payments.monthly m \
+                                 ON m.terms = t.version) AS texts \
+                       RETURNING version) \
+                   UPDATE payments.monthly SET terms = (SELECT version FROM earlier LIMIT 1)";
+    sqlx::query(earlier).execute(&provider.pool).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// The giver's bank opens a dispute over the whole of a payment, or the
 /// platform loses it.
 async fn dispute(
-    State((provider, _)): Test,
+    State((provider, ..)): Test,
     Path((payment, end)): Path<(Uuid, String)>,
 ) -> Result<StatusCode, Wrong> {
     let charge = "SELECT charge_id FROM payments.payments WHERE id = $1";

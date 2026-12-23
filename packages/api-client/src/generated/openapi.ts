@@ -2697,7 +2697,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Read the terms the giver of a monthly support agreed to.
+         * @description The answer to `GET /legal/support/{language}` as the hub gave it then, byte
+         *     for byte, so its SHA-256 is the version in `terms`.
+         */
+        get: operations["agreed_terms"];
         /**
          * Agree to the terms for a monthly support.
          * @description The months to come run under them. A support that ended stays as it is. A
@@ -6301,7 +6306,10 @@ export interface components {
             id: string;
             /** Format: int64 */
             last_paid_at?: number | null;
-            /** @description The newest payment that was charged, and when the hub entered it. */
+            /**
+             * @description The newest payment that was charged and does not go back, and when the
+             *     hub entered it.
+             */
             last_payment?: string | null;
             /**
              * Format: int64
@@ -15717,6 +15725,68 @@ export interface operations {
             200: {
                 content: {
                     "application/json": components["schemas"]["MonthlyView"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payment_not_found`: the caller gives nothing like this. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    agreed_terms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Its first payment, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The text. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["LegalText"];
                 };
             };
             /** @description `malformed`. */

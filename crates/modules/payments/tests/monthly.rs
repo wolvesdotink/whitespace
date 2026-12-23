@@ -32,9 +32,9 @@ const DAY: i64 = 24 * HOUR;
 const MONTH: i64 = 30 * DAY;
 const TOP_UP: i64 = 1_000_000;
 /// The operator's text for supporters.
-const TERMS: &str = "Your support is a gift.";
+const TERMS: &str = r#"{"text":"A gift."}"#;
 /// The text it serves later.
-const NEW_TERMS: &str = "Your support is a gift, each month.";
+const NEW_TERMS: &str = r#"{"text":"A gift, each month."}"#;
 
 fn version(terms: &str) -> String {
     hex(&Sha256::digest(terms))
@@ -290,7 +290,10 @@ async fn stopping_holds_at_once_whether_or_not_the_provider_answers(pool: PgPool
     let late = hub.charge(&id);
     hub.work(DAY).await;
     hub.work(9 * DAY).await;
-    assert_eq!(hub.stop(1, 3).await.assert_status(OK)["state"], "ended");
+    let ended = hub.stop(1, 3).await;
+    assert_eq!(ended.assert_status(OK)["state"], "ended");
+    // The page says of the last payment that it stays given.
+    assert_eq!(ended.body["last_payment"], hex(&[3; 16]));
     assert_eq!(hub.state(&id).await, SubscriptionState::Ended);
     assert_eq!(hub.refunded().await, [late]);
     assert_ne!(hub.refunded().await, [given]);
@@ -331,6 +334,10 @@ async fn a_change_is_told_and_new_terms_need_the_givers_agreement(pool: PgPool) 
     let of_another = agree(3, NEW_TERMS).await;
     assert_eq!(of_another.body["code"], "payment_not_found");
     assert_eq!(hub.view(1).await, view);
+    let read = hub.site.ask("GET", account(3), &path).await;
+    assert_eq!(read.body["code"], "payment_not_found");
+    let read = hub.site.ask("GET", account(1), &path).await;
+    assert_eq!(read.assert_status(OK).to_string(), TERMS);
     let agreed = agree(1, NEW_TERMS).await;
     assert_eq!(agreed.assert_status(OK)["terms_changed_at"], Value::Null);
 

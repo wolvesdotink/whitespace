@@ -39,14 +39,15 @@ export function LegalScreen({ document, title }: { document: LegalDocument; titl
             action={{ label: intl.formatMessage({ id: "common.tryAgain" }), onPress: retry }}
           />
         )}
-        {state.kind === "ready" && <Body text={state.text} />}
+        {state.kind === "ready" && <LegalBody text={state.text} />}
         {document === "contact" && <OpenReportLink />}
       </Panel>
     </ActionScreen>
   );
 }
 
-function Body({ text }: { text: LegalText }) {
+/** A text with the day it applies from. An `agreed` one is there in the language the person read. */
+export function LegalBody({ text, agreed = false }: { text: LegalText; agreed?: boolean }) {
   const intl = useIntl();
   const theme = useTheme();
   // Gives a screen reader on the web its voice. React Native's types lack it.
@@ -57,7 +58,7 @@ function Body({ text }: { text: LegalText }) {
   return (
     <>
       <Text tone="muted">{intl.formatMessage({ id: "legal.appliesFrom" }, { date })}</Text>
-      {!intl.locale.startsWith(text.language) && (
+      {!agreed && !intl.locale.startsWith(text.language) && (
         <Text tone="muted">
           {intl.formatMessage({ id: "legal.onlyIn" }, { language: text.language })}
         </Text>

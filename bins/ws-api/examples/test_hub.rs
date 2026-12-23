@@ -509,7 +509,9 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
         stored.router.clone(),
     );
     let app = match provider {
-        Some(provider) => app.clone().merge(provider.routes(app)),
+        Some(provider) => app
+            .clone()
+            .merge(provider.routes(review_state.clone(), app)),
         None => app,
     };
 
