@@ -275,6 +275,14 @@ export const operationTable = {
       }
     }
   },
+  "/identity/sign-up": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/legal/{document}/{language}": {
     "get": {
       "signed": false,

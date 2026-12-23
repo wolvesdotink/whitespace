@@ -114,6 +114,8 @@ export function fakeHub(
   const deleted = new Map<string, number>();
   let sealed = framedExport();
   let reservations = 0;
+  /** The invitation code each reservation carried. */
+  const invitations: (string | undefined)[] = [];
 
   const fetch: FetchFunction = async (url, init) => {
     const { pathname, searchParams } = new URL(url);
@@ -151,7 +153,11 @@ export function fakeHub(
       case "POST /identity/reservations": {
         const account = accounts[reservations] ?? (reservations + 1).toString(16).padStart(32, "a");
         reservations += 1;
-        const { root_key } = JSON.parse(body) as { root_key: string };
+        const { root_key, invitation } = JSON.parse(body) as {
+          root_key: string;
+          invitation?: string;
+        };
+        invitations.push(invitation);
         rootKeyIds.set(account, toHex(crypto.hubAudience(fromBase64(root_key))));
         return answer(201, { account, expires_at: now + 600 });
       }
@@ -221,6 +227,9 @@ export function fakeHub(
       // No comment is withheld, unless a test queues one.
       case "GET /comments/withheld/{post_id}":
         return answer(404, problem(404, "comment_not_found").body);
+      // No organisation has a public page, unless a test queues one.
+      case "GET /organisations/{account}":
+        return answer(404, problem(404, "not_found").body);
       // No report and no statement, in the shape from before those of stories.
       case "GET /moderation/reports":
         return answer(200, { reports: [], comment_reports: [], next_cursor: null });
@@ -365,6 +374,7 @@ export function fakeHub(
     rootKeys,
     providers,
     created,
+    invitations,
     deleted,
     /** Sets what the export route answers. */
     answerExportsWith(bytes: Uint8Array) {

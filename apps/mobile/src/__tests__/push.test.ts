@@ -10,11 +10,13 @@ import { memoryApi } from "../testing/memoryApi";
 const WORDS = { title: "t", body: "b" };
 const LOST = { ok: false, problem: { kind: "unreachable" } } as const;
 
-/** One browser and its hub. A test changes them as time does between two checks. */
-function world() {
+type Target = Parameters<AccountApi["registerPush"]>[0];
+
+/** One device and its hub. A test changes them as time does between two checks. */
+function world(kind: Target["kind"] = "web") {
   const { api: base } = memoryApi();
   const w = {
-    permission: "default" as ReturnType<PushPlatform["permission"]>,
+    permission: "default" as Awaited<ReturnType<PushPlatform["permission"]>>,
     /** What the person answers the browser's question. */
     answer: "granted" as NotificationPermission,
     asked: 0,
@@ -24,7 +26,9 @@ function world() {
     subscription: null as string | null,
     fresh: ["https://push.example/1", "https://push.example/2"],
     key: "key" as string | null,
+    kinds: ["web", "apple", "google"],
     target: null as string | null,
+    taken: null as Target | null,
     takes: true,
     /** The next answer of the hub, in place of its own, though it did as asked. */
     lost: null as "readPush" | "registerPush" | "removePush" | null,
@@ -35,7 +39,8 @@ function world() {
     return LOST;
   };
   const push: PushPlatform = {
-    permission: () => w.permission,
+    kind,
+    permission: async () => w.permission,
     ask: async () => {
       w.asked += 1;
       if (w.permission !== "unsupported") w.permission = w.answer;
@@ -57,12 +62,12 @@ function world() {
     push,
     readPush: async () =>
       answer("readPush", {
-        kinds: [],
+        kinds: w.kinds,
         application_server_key: w.key,
-        registered: w.target === null ? null : "web",
+        registered: w.target === null ? null : kind,
       }),
-    registerPush: async (endpoint) => {
-      if (w.takes) w.target = endpoint;
+    registerPush: async (target) => {
+      if (w.takes) [w.target, w.taken] = [w.subscription, target];
       return answer("registerPush", w.takes);
     },
     removePush: async () => {
@@ -136,6 +141,21 @@ it.each<[string, (w: ReturnType<typeof world>["w"]) => void]>([
   expect(kind(await start())).toBe("on");
   expect(w.target).not.toBeNull();
   expect(w.target).toBe(w.subscription);
+});
+
+it.each([
+  ["apple", { kind: "apple", token: "00fc" }],
+  ["google", { kind: "google", installation_id: "00fc" }],
+] as const)("registers a phone as %s, and only where the hub sends to it", async (kind_, taken) => {
+  const { w, start } = world(kind_);
+  // A phone needs no key of the hub.
+  [w.key, w.fresh] = [null, ["00fc"]];
+  const store = await start();
+  await store.press("turn_on", WORDS);
+  expect([kind(store), w.taken]).toEqual(["on", taken]);
+  w.kinds = ["web"];
+  expect(kind(await start())).toBe("no_key");
+  expect([w.target, w.subscription]).toEqual([null, null]);
 });
 
 it("ends the target and the subscription when turned off, also after a lost answer", async () => {

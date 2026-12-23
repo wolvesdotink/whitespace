@@ -252,12 +252,12 @@ test("a post the hub takes while the person is on another tab is announced, and 
   const held = await holdPublications(page);
   await postButton(page).click();
   await held.sent;
-  await openTab(page, "tabs.messages");
-  await expect(page.getByTestId("not-built")).toBeVisible();
+  await openTab(page, "tabs.explore");
+  await expect(page.getByRole("heading", { name: text("search.title") })).toBeVisible();
   await held.release("answer");
   await expectAnnounced(page, "announcements", text("compose.published"));
   await expect(
-    page.getByRole("tab", { name: new RegExp(`^${text("tabs.messages")}`) }),
+    page.getByRole("tab", { name: new RegExp(`^${text("tabs.explore")}`) }),
     "the app took the person away from the tab they chose",
   ).toHaveAttribute("aria-selected", "true");
 });

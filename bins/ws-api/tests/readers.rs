@@ -35,6 +35,7 @@ const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
     "GET /directory/key-standings/{key_id}",
     "GET /directory/providers/{provider_id}",
     "GET /identity/accounts/{account}/deletion",
+    "GET /identity/sign-up",
     "GET /healthz",
     "GET /legal/{document}/{language}",
     "GET /readyz",

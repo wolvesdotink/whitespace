@@ -6,7 +6,6 @@ import TabsLayout from "../app/(tabs)/_layout";
 import CreateScreen from "../app/(tabs)/create";
 import ExploreScreen from "../app/(tabs)/explore";
 import HomeScreen from "../app/(tabs)/index";
-import MessagesScreen from "../app/(tabs)/messages";
 import ProfileScreen from "../app/(tabs)/profile";
 import AccountScreen from "../app/account";
 import StoriesScreen from "../app/account-stories/[account]";
@@ -20,6 +19,7 @@ import FollowingScreen from "../app/following";
 import FootprintScreen from "../app/footprint";
 import HiddenCommentsScreen from "../app/hidden-comments/[post]";
 import NotificationsScreen from "../app/inbox";
+import InvitationScreen from "../app/invitation";
 import LegalRoute from "../app/legal-texts/[document]";
 import LikersScreen from "../app/likes/[post]";
 import NewOrganisationScreen from "../app/new-organisation";
@@ -49,7 +49,6 @@ export const ROUTES = {
   "(tabs)/index": HomeScreen,
   "(tabs)/explore": ExploreScreen,
   "(tabs)/create": CreateScreen,
-  "(tabs)/messages": MessagesScreen,
   "(tabs)/profile": ProfileScreen,
   "edit-profile": EditProfileScreen,
   followers: FollowersScreen,
@@ -75,6 +74,7 @@ export const ROUTES = {
   account: AccountScreen,
   footprint: FootprintScreen,
   "platform-costs": CostsScreen,
+  invitation: InvitationScreen,
   "legal-texts/[document]": LegalRoute,
   "export-data": ExportDataScreen,
   "who-can-see": WhoCanSeeScreen,

@@ -11,32 +11,13 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use common::database_url;
 use common::hub::{DIRECTORY_SEED, FRANKING_KEY, MEDIA_SEED, TempDir, certificate, root, seed_hex};
 use sqlx::PgPool;
 use ws_protocol::directory::{HubKeyRole, HubKeyState};
 
 /// Upper bound for any wait. Tests that pass never wait this long.
 const WAIT_LIMIT: Duration = Duration::from_secs(30);
-
-/// The URL of the database `sqlx::test` created for this test.
-fn database_url(pool: &PgPool) -> String {
-    let base = std::env::var("DATABASE_URL").unwrap_or_else(|err| panic!("DATABASE_URL: {err}"));
-    let database = pool
-        .connect_options()
-        .get_database()
-        .unwrap_or_else(|| panic!("the test pool has no database name"))
-        .to_owned();
-    // Keeps query options such as `sslmode`. The database name is the last
-    // path segment before the query.
-    let (location, query) = match base.split_once('?') {
-        Some((location, query)) => (location, format!("?{query}")),
-        None => (base.as_str(), String::new()),
-    };
-    let (server, _) = location
-        .rsplit_once('/')
-        .unwrap_or_else(|| panic!("DATABASE_URL has no database name"));
-    format!("{server}/{database}{query}")
-}
 
 fn system_now() -> u64 {
     // check-allow(test-clock): the ws-api process under test reads the system clock.
@@ -234,8 +215,8 @@ impl Drop for Server {
     }
 }
 
-/// Sends a bodiless GET and returns the status code.
-fn http_get(addr: SocketAddr, path: &str) -> std::io::Result<u16> {
+/// Sends a bodiless GET and returns the whole response.
+fn http_response(addr: SocketAddr, path: &str) -> std::io::Result<String> {
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))?;
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     write!(
@@ -244,6 +225,12 @@ fn http_get(addr: SocketAddr, path: &str) -> std::io::Result<u16> {
     )?;
     let mut response = String::new();
     stream.read_to_string(&mut response)?;
+    Ok(response)
+}
+
+/// Sends a bodiless GET and returns the status code.
+fn http_get(addr: SocketAddr, path: &str) -> std::io::Result<u16> {
+    let response = http_response(addr, path)?;
     response
         .split(' ')
         .nth(1)
@@ -268,6 +255,8 @@ async fn serves_until_sigterm_then_exits_cleanly(pool: PgPool) {
     }
     assert_eq!(http_get(addr, "/healthz").ok(), Some(200));
     assert_eq!(http_get(addr, "/legal/terms/en").ok(), Some(200));
+    let sign_up = http_response(addr, "/identity/sign-up").unwrap_or_default();
+    assert!(sign_up.ends_with(r#"{"sign_up":"invited"}"#), "{sign_up}");
 
     // The process migrated the database before it started serving.
     let migrated: bool = sqlx::query_scalar("SELECT to_regclass('ws_core.events') IS NOT NULL")
@@ -494,6 +483,24 @@ fn rejects_unknown_arguments() {
     assert_eq!(output.status.code(), Some(2), "{output:?}");
 }
 
+#[sqlx::test(migrations = false)]
+async fn invite_prints_a_code_for_at_least_one_account(pool: PgPool) {
+    migrate(&pool).await;
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_ws-api"))
+            .args(args)
+            .env_clear()
+            .env("DATABASE_URL", database_url(&pool))
+            .output()
+            .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"));
+        let answer = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        (output.status.code(), answer)
+    };
+    let (status, code) = run(&["--invite", "3", "14"]);
+    assert_eq!((status, code.len()), (Some(0), 14), "{code}");
+    assert_eq!(run(&["--invite", "0", "14"]).0, Some(2));
+}
+
 /// Runs `ws-api --enter-costs` on the file `text`, with only the database
 /// setting.
 fn enter_costs(database_url: &str, dir: &TempDir, text: &str) -> std::process::Output {
@@ -548,7 +555,7 @@ async fn enter_costs_takes_a_file_in_once_and_names_a_bad_line(pool: PgPool) {
     let refused = enter_costs(&url, &dir, bad);
     assert_eq!(refused.status.code(), Some(1), "{refused:?}");
     let stderr = String::from_utf8_lossy(&refused.stderr);
-    assert!(stderr.contains("took in nothing"), "{stderr}");
+    assert!(stderr.contains("took in nothing from "), "{stderr}");
     assert!(
         stderr.contains("line 2: the ledger holds an entry servers with other values"),
         "{stderr}"

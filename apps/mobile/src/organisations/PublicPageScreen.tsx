@@ -15,8 +15,8 @@ import { NoticeText, WebsiteMark } from "./WebsiteMark";
 
 /**
  * The public page of an organisation, the same for a member and for anyone
- * else who is signed in. One that is not verified and one that does not
- * exist read the same.
+ * else who is signed in. One that is not verified, one that a moderator
+ * removed and one that does not exist read the same.
  */
 export function PublicPageScreen({ api, id }: { api: AccountApi; id: string }) {
   const intl = useIntl();
