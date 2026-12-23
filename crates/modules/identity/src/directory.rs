@@ -210,6 +210,17 @@ impl ws_core::AccountStanding for IdentityDirectory {
                 .map_err(lookup_error)
         })
     }
+
+    fn is_organisation<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let found = store::is_organisation(conn, account).await;
+            found.map_err(lookup_error)
+        })
+    }
 }
 
 impl ws_core::AccountSuspension for IdentityDirectory {

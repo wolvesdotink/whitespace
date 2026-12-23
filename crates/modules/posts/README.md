@@ -400,11 +400,13 @@ The module adds the section `posts` to the account export of the identity module
 
 | Kind | Data |
 |---|---|
-| `post` | `post_id`, `seq` (the hub's publication sequence number), `received_at`, `published_at`, `envelope` (as received), `signer_key_id`, `record` (the publication record envelope), `media_key_id` (the hub media key that signed the record), `request`, `places` |
+| `post` | `post_id`, `seq` (the hub's publication sequence number), `received_at`, `published_at`, `envelope` (as received), `signer_key_id`, `record` (the publication record envelope), `media_key_id` (the hub media key that signed the record), `request`, `places`. For an organisation `published_by`, the member who published it, in place of `request` |
 | `deleted_post` | `post_id`, `seq`, `received_at`, `published_at`, `request` without `body` |
 | `voice_post` | `post_id`, `organisation`, `published_at`: a post the account published in the name of an organisation, with nothing about what became of it |
 
 The export holds what the module holds, with one exception: a post kept for a case is a `deleted_post` like any other. To show it, or to say that something is left out, would tell the author that somebody reported them. The lawyer has to confirm that (`docs/legal-texts.md`).
+
+An organisation's export leaves out the requests, because a member's own device signed them. `published_by` is absent once that member deleted their account.
 
 A post's envelope names its manifest. The manifest itself is in the media module's section of the export.
 

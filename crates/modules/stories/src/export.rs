@@ -43,11 +43,11 @@ async fn write(
         let page = store::export_page(conn, account, after.clone())
             .await
             .map_err(export_error)?;
-        for (story_id, published_at, envelope, record) in &page {
+        for (story_id, published_at, envelope, record, published_by) in &page {
             let id = ContentId::from_bytes(story_id)
                 .map_err(|_| ExportError::Internal("a story id that does not parse"))?
                 .to_text();
-            let (kind, data) = match (envelope, record) {
+            let (kind, mut data) = match (envelope, record) {
                 (Some(envelope), Some(record)) => (
                     "story",
                     json!({
@@ -62,6 +62,9 @@ async fn write(
                     json!({"story_id": id, "published_at": published_at}),
                 ),
             };
+            if let (Some(member), Some(fields)) = (published_by, data.as_object_mut()) {
+                fields.insert("published_by".to_owned(), crate::routes::hex(member).into());
+            }
             sink.record(kind, &data).await?;
         }
         match page.last() {

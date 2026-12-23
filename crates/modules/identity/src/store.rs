@@ -2687,6 +2687,20 @@ pub(crate) async fn hidden_among(
     rows.iter().map(|b| account_id(b)).collect()
 }
 
+/// Whether `account` is an organisation's.
+pub(crate) async fn is_organisation(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<bool, Failure> {
+    let found: Option<bool> = sqlx::query_scalar(
+        "SELECT voice_key IS NOT NULL FROM identity.accounts WHERE account = $1",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_optional(conn)
+    .await?;
+    Ok(found.unwrap_or(false))
+}
+
 // Who may read what an account publishes, and the reading passes.
 
 /// Whether only signed-in people may read what `account` publishes, or

@@ -29,10 +29,11 @@ fn export_error(failure: Failure) -> ExportError {
 
 /// Writes the accounts the account follows, the accounts that follow it,
 /// and the accounts it blocks, each list newest first, without deleted
-/// accounts, then the posts it likes and the likes of its posts. The
-/// format is in the crate README. Leaves out the likes of a post in a project
-/// that is not public once the account left it: who is in it, they no longer
-/// read.
+/// accounts, then the posts it likes and the likes of its posts. Of an
+/// organisation's followers and likes it writes the numbers alone, as its
+/// owners read them. The format is in the crate README. Leaves out the likes
+/// of a post in a project that is not public once the account left it: who is
+/// in it, they no longer read.
 pub(crate) struct SocialExport(pub(crate) Arc<dyn PublishedPosts>);
 
 async fn write(
@@ -42,11 +43,18 @@ async fn write(
     account: &AccountId,
     sink: &mut ExportSink,
 ) -> Result<(), ExportError> {
+    let organisation = standing.is_organisation(conn, account).await?;
     for (list, kind) in [
         (List::Following, "following"),
         (List::Followers, "follower"),
         (List::Blocks, "block"),
     ] {
+        if organisation && matches!(list, List::Followers) {
+            let total = store::follower_count(conn, account).await;
+            let data = json!({ "total": total.map_err(export_error)? });
+            sink.record("followers", &data).await?;
+            continue;
+        }
         let mut before = None;
         loop {
             let (accounts, next) = store::export_page(conn, standing, account, list, before)
@@ -80,6 +88,9 @@ async fn write(
             None => break,
         }
     }
+    if organisation {
+        return write_like_totals(conn, posts, account, sink).await;
+    }
     let mut after = None;
     loop {
         let (likes, next) = store::export_likes_received(conn, standing, account, after)
@@ -98,6 +109,32 @@ async fn write(
         }
     }
     Ok(())
+}
+
+/// How many like each post of the organisation `account`.
+async fn write_like_totals(
+    conn: &mut PgConnection,
+    posts: &dyn PublishedPosts,
+    account: &AccountId,
+    sink: &mut ExportSink,
+) -> Result<(), ExportError> {
+    let mut after = None;
+    loop {
+        let (totals, next) = store::export_like_totals(conn, account, after)
+            .await
+            .map_err(export_error)?;
+        let ids: Vec<ContentId> = totals.iter().map(|(post, _)| *post).collect();
+        let closed = posts.closed_to(conn, account, &ids).await;
+        let closed = closed.map_err(|err| export_error(store::lookup_failure(err)))?;
+        for (post, total) in totals.iter().filter(|(post, _)| !closed.contains(post)) {
+            let data = json!({ "post_id": post.to_text(), "total": total });
+            sink.record("likes_received", &data).await?;
+        }
+        if next.is_none() {
+            return Ok(());
+        }
+        after = next;
+    }
 }
 
 impl AccountExport for SocialExport {

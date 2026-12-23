@@ -535,3 +535,25 @@ pub(crate) async fn export_page(
     hide_deleted_inviters(conn, standing, &mut shown).await?;
     Ok((shown, last))
 }
+
+/// The open invitations of `org`, for its export, by id. One page holds them
+/// all: an organisation has at most [`INVITATION_LIMIT`].
+pub(crate) async fn export_sent(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    org: &[u8; 16],
+) -> Result<Vec<Invitation>, Failure> {
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT i.id, i.organisation, o.name, i.account, i.role, i.invited_by, i.created_at
+         FROM organisations.invitations i
+         JOIN organisations.organisations o ON o.id = i.organisation
+         WHERE i.organisation = $1 ORDER BY i.id LIMIT $2",
+    )
+    .bind(&org[..])
+    .bind(INVITATION_LIMIT)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut sent: Vec<Invitation> = rows.into_iter().map(from_row).collect();
+    hide_deleted_inviters(conn, standing, &mut sent).await?;
+    Ok(sent)
+}

@@ -52,6 +52,9 @@ fn record(row: &ExportRow) -> serde_json::Result<(&'static str, serde_json::Valu
             data["request"]["body"] = json!(text::base64(body));
         }
     }
+    if let Some(member) = &row.published_by {
+        data["published_by"] = json!(text::hex(member));
+    }
     if let Some(places) = &row.places {
         data["places"] = serde_json::from_str(places)?;
     }

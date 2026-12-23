@@ -9,11 +9,60 @@ use ws_core::{
 };
 use ws_protocol::AccountId;
 
-use crate::{invitations, store};
+use crate::{invitations, members, store};
 
 /// Writes the account's memberships and the open invitations it received,
-/// those that its own list shows.
+/// those that its own list shows. For an organisation, first its page, its
+/// members and the open invitations it sent.
 pub(crate) struct OrganisationsExport;
+
+async fn write_organisation(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    org: &store::Organisation,
+    sink: &mut ExportSink,
+) -> Result<(), ExportError> {
+    let data = json!({
+        "name": org.name,
+        "description": org.description,
+        "created_at": org.created_at.unix_timestamp(),
+        "website": org.website,
+        "legal_notice": org.legal_notice,
+        "verified_at": org.verified_at.map(|at| at.unix_timestamp()),
+        "removed_by_cases": org.removed_by.iter().map(|case| hex(case)).collect::<Vec<_>>(),
+    });
+    sink.record("organisation", &data).await?;
+    let mut after = None;
+    loop {
+        let rows = members::export_page(conn, &org.id, after).await?;
+        let Some(last) = rows.last() else { break };
+        after = Some(last.0);
+        let accounts: Vec<_> = rows.iter().map(|m| AccountId::from_bytes(m.0)).collect();
+        let gone = standing.deleted(conn, &accounts).await?;
+        for (account, role, joined_at) in &rows {
+            if gone.contains(&AccountId::from_bytes(*account)) {
+                continue;
+            }
+            let data = json!({
+                "account": hex(account),
+                "role": store::role_name(*role),
+                "joined_at": joined_at.unix_timestamp(),
+            });
+            sink.record("member", &data).await?;
+        }
+    }
+    for inv in invitations::export_sent(conn, standing, &org.id).await? {
+        let data = json!({
+            "id": hex(&inv.id),
+            "account": hex(&inv.account),
+            "role": store::role_name(inv.role),
+            "invited_by": inv.invited_by.map(|by| hex(&by)),
+            "invited_at": inv.created_at.unix_timestamp(),
+        });
+        sink.record("sent_invitation", &data).await?;
+    }
+    Ok(())
+}
 
 async fn write(
     conn: &mut PgConnection,
@@ -23,6 +72,9 @@ async fn write(
     sink: &mut ExportSink,
 ) -> Result<(), ExportError> {
     let blocks = blocks.ok_or(ExportError::Internal("the app has no block check"))?;
+    if let Some(org) = store::load(conn, None, account.as_bytes()).await? {
+        write_organisation(conn, standing, &org, sink).await?;
+    }
     let mut after = None;
     loop {
         let rows = store::export_page(conn, account, after).await?;

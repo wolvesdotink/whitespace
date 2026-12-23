@@ -205,8 +205,10 @@ The module adds the section `social` to the account export of the identity modul
 | `block` (one per account the account blocks, newest block first) | `account`: 32 lowercase hex digits |
 | `post_like` (one per post the account likes, in the order of the post ids) | `post_id`: 66 lowercase hex digits |
 | `like_received` (one per like of a post of the account that is not in a private project the account left, by post id and in each post newest like first) | `post_id`, `account`: the account that likes the post |
+| `followers` (one, for an organisation in place of `follower`) | `total` |
+| `likes_received` (one per liked post, with the same exception, for an organisation in place of `like_received`) | `post_id`, `total` |
 
-Deleted accounts are left out, also before the deletion handler has run. The counts and totals are not exported: they are the numbers of the records. The export holds the blocks the account made and not who blocked it. A like of a post that its account deleted is in the export of the liker and of the author until the handler of `posts.post_deleted` has run: the export holds what the hub holds.
+Deleted accounts are left out, also before the deletion handler has run. For a person the counts and totals are not exported: they are the numbers of the records. An organisation's export has them in place of the names, as its members read them. The export holds the blocks the account made and not who blocked it. A like of a post that its account deleted is in the export of the liker and of the author until the handler of `posts.post_deleted` has run: the export holds what the hub holds.
 
 The likes an account's posts received are in its export. The author can read them through the API while the post exists, as it reads its followers, which are exported too, and the export is the way to keep what the hub shows an account about itself. The likes are also in each liker's export, as `post_like`.
 

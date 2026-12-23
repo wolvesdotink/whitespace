@@ -269,7 +269,7 @@ What later steps rely on:
 
 - A route that writes calls `acting_account` first on its transaction, one that also touches other accounts `acting_account_on`, and one that reads `reading_account`. All answer 404 `organisation_not_found` to everybody without the role.
 - A post whose account is the organisation's needs nothing more: its cases, statements, complaints and rows are the organisation's, and so is `post_commented`. `followed` is never stored for one.
-- Step 18 shows the organisation's list and its statements in the app, which reads neither yet. Step 20 exports them. A person's export says that a removal names them as an owner before step 18 opens the voice.
+- Step 18 shows the organisation's list and its statements in the app, which reads neither yet. Step 20 exports the list. The statements come with those of a person, whose export lacks them too. A person's export says that a removal names them as an owner before step 18 opens the voice.
 
 ### Export and deletion
 
@@ -277,7 +277,7 @@ What later steps rely on:
 - **A member's deletion** leaves the post up. It clears `published_by` and the stored request, whose header names the member. These request columns must become nullable. Owners then see "a former member".
 - **An organisation's closing** ends its account and publishes `identity.account_deleted` for its id. The modules then erase its data through the handlers they already have. The projects module passes on a project the organisation owned and takes it out of the others. Attached posts stay with their authors, and the posts module clears their attachment.
 - **Automatic closing** does the same. Every transaction locks accounts before organisations, as the organisations and the social module do today **[code]**. Closing locks the organisation's account and keys, then its row, then its members. The erasure of a person first locks the accounts of the organisations they belong to, because which of them closes shows only under the locks of the rows.
-- **An organisation's export** is for owners and comes in step 20.
+- **An organisation's export** is for owners. The hub's part is built: see "The account export" in the README of the identity module. The app does not ask for it yet.
 
 The hub closes an orphaned organisation without a root-signed statement, because no one is left to sign. Readers lose nothing by this: the hub can stop serving any account anyway.
 
@@ -386,7 +386,7 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 18 | App: posting as the organisation. **Opens the voice to users**, once the account export of a person names the removals whose decisions keep them as an owner, with a line in `docs/data-export-and-deletion.md` | 9, 12, 13b, 15, 16, 17 | 600 |
 | 18b | Projects: an organisation names other members of its own to act for it in one project, as the plan says. Until then its owners and admins do | 13b, 18 | 300 |
 | 19 | Root key change and replacement, with the reader's prompt | 18 | 600 |
-| 20 | An organisation's export | 18 | 400 |
+| 20 | An organisation's export. **Built in the hub**, the app's button is missing | 18 | 400 |
 
 If an app step grows past the limit, split it by screen.
 
@@ -408,7 +408,7 @@ Every module that asks for the standing of an account gets `Standing::Organisati
 | Likes and comments under a post of an organisation | Accepted, as under a person's. Its members act as the author, by role | |
 | Invitations to a chat, an organisation or a project | Refused, apart from a project since step 13b: it invites an organisation whose page is public | |
 | Support with money | Accepted, once or each month, when an owner set the organisation up and while its page is public, since step 22 of [decision 0006](0006-money.md) | |
-| Export and deletion by the operator without a signature | Answered as for an unknown account | 20 for the export |
+| Export and deletion by the operator without a signature | Answered as for an unknown account | |
 | Root key and key standing in the directory | Shown. A reader needs them to verify a post | |
 
 Since step 3 the hub has all it needs for these accounts, and one switch keeps them out: `VoicesOpen` of `ws-core`, which no hub puts into its state. Without it, the owner routes for the voice key refuse everybody with `voices_closed`, so no organisation gets an account. Following an organisation and the routes of step 4 ask for the same switch. The other routes that act for an organisation do not: they answer 404 because no organisation has an account. Step 18 sets it. The routes stay shut although a voice key alone can publish nothing, because an account is for good: until steps 15 and 19, its root key can neither be passed on nor replaced, and an organisation set up too early could only be closed.

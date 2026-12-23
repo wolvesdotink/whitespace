@@ -916,7 +916,10 @@ export interface paths {
          *     The format is described in the README of the identity crate. It is the
          *     snapshot of its successful export transaction.
          *
-         *     Signed by any device key of the account, for this account. The hub
+         *     Signed by any device key of the account, for this account. With the query
+         *     `organisation`, an owner of that organisation gets its export in place of
+         *     their own, sealed for the organisation's account: the README of each module
+         *     says what it leaves out about other people. It spends the owner's budget. The hub
          *     allows four export transactions across all processes and one per
          *     account. An export spends the account's rate limit budget only once it
          *     holds its slot, so a 409, 429 `export_busy` or 503 costs nothing of
@@ -12285,10 +12288,13 @@ export interface operations {
     };
     export: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The id of the organisation to export, 32 lowercase hex digits. */
+                organisation?: string;
+            };
             header?: never;
             path: {
-                /** @description The account id, 32 lowercase hex digits. */
+                /** @description The account id of the caller, 32 lowercase hex digits. */
                 account: string;
             };
             cookie?: never;
@@ -12319,6 +12325,12 @@ export interface operations {
             };
             /** @description `wrong_account`: the request is signed for another account. An account exports only itself. */
             403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller owns no organisation with this id that has an account. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

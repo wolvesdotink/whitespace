@@ -150,7 +150,7 @@ The module adds the section `stories` to the account export (bundle format in `c
 
 | Kind | Data |
 |---|---|
-| `story` | `story_id`, `published_at` (P), `envelope` (as received), `record` (the publication record envelope) |
+| `story` | `story_id`, `published_at` (P), `envelope` (as received), `record` (the publication record envelope), for an organisation `published_by`, the member who published it, until they delete their account |
 | `deleted_story` | `story_id`, `published_at` |
 | `voice_story` | `story_id`, `organisation`, `published_at`: a story the account published in the name of an organisation, until its end. It says nothing about what became of it, and leaves out one that was deleted or that only a case keeps |
 

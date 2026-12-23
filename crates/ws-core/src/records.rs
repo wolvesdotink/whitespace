@@ -307,6 +307,18 @@ pub trait AccountStanding: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, Vec<AccountId>> {
         self.deleted(conn, accounts)
     }
+
+    /// Whether `account` is an organisation's, without locking anything. Its
+    /// owners export it, and read less of other people than a person does of
+    /// their own account. An implementation that knows of no organisations
+    /// leaves the default.
+    fn is_organisation<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _account: &'a AccountId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
 }
 
 /// Suspends and closes accounts for moderation decisions, and lifts that. A

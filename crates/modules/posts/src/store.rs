@@ -302,7 +302,8 @@
 
 use std::collections::HashSet;
 
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, PgPool, Postgres, Row as _, Transaction};
 use ws_core::{
     AccountStanding, ActingRole, AppState, ContentCases, DeviceKeyRecord, FollowGraph,
     HeldManifest, HeldPost, HubDirectory, ImageHints, KeyDirectory, ManifestReceipt,
@@ -2206,7 +2207,11 @@ pub(crate) struct ExportRow {
     pub(crate) published_at: u64,
     /// `None` for a deleted post.
     pub(crate) published: Option<Published>,
-    /// `None` once the member who published it for an organisation is erased.
+    /// The member who published it for an organisation, for its owners. `None`
+    /// for a deleted post, and once that member is erased.
+    pub(crate) published_by: Option<Vec<u8>>,
+    /// `None` for what a member published for an organisation: the request is
+    /// theirs, by a key of their own.
     pub(crate) request: Option<StoredRequest>,
     /// Where it shows, as a JSON object, with the request that last said so
     /// after the publication, if a person sent one. `None` for a deleted post,
@@ -2214,37 +2219,22 @@ pub(crate) struct ExportRow {
     pub(crate) places: Option<String>,
 }
 
-type ExportDbRow = (
-    Vec<u8>,
-    i64,
-    i64,
-    i64,
-    Option<Vec<u8>>,
-    Option<Vec<u8>>,
-    Option<Vec<u8>>,
-    Option<Vec<u8>>,
-    Option<Vec<u8>>,
-    Option<Vec<u8>>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<Vec<u8>>,
-    Option<Vec<u8>>,
-    Option<String>,
-);
-
-/// The columns of an [`ExportDbRow`], as a literal for `concat!`.
+/// The columns that [`export_row`] reads, as a literal for `concat!`.
 macro_rules! select_export {
     () => {
         "SELECT post_id, seq, received_at, published_at,
-                CASE WHEN NOT kept THEN envelope END, CASE WHEN NOT kept THEN signer_key_id END,
-                CASE WHEN NOT kept THEN record END, CASE WHEN NOT kept THEN media_key_id END,
-                request_key_id, request_signature, request_method, request_path, request_query,
-                request_body_hash, CASE WHEN NOT kept THEN request_body END,
+                CASE WHEN NOT kept THEN envelope END AS envelope,
+                CASE WHEN NOT kept THEN signer_key_id END AS signer_key_id,
+                CASE WHEN NOT kept THEN record END AS record,
+                CASE WHEN NOT kept THEN media_key_id END AS media_key_id,
+                CASE WHEN NOT deleted AND NOT kept THEN published_by END AS published_by,
+                CASE WHEN published_by IS NULL THEN request_key_id END AS request_key_id,
+                request_signature, request_method, request_path, request_query,
+                request_body_hash, CASE WHEN NOT kept THEN request_body END AS request_body,
                 CASE WHEN NOT kept AND NOT deleted AND (placed_with IS NOT NULL
                     OR organisation IS NOT NULL OR project IS NOT NULL OR NOT on_timeline) THEN json_build_object(
                     'organisation', encode(organisation, 'hex'), 'project', encode(project, 'hex'),
-                    'on_timeline', on_timeline, 'request', placed_with::json)::text END
+                    'on_timeline', on_timeline, 'request', placed_with::json)::text END AS places
          FROM posts.posts"
     };
 }
@@ -2271,35 +2261,22 @@ pub(crate) async fn export_page(
             " WHERE account = $1 AND NOT deleted AND NOT kept AND seq > $2 ORDER BY seq LIMIT $3"
         )
     };
-    let rows: Vec<ExportDbRow> = sqlx::query_as(sql)
+    let rows = sqlx::query(sql)
         .bind(&account.as_bytes()[..])
         .bind(text::seq_to_db(after)?)
         .bind(EXPORT_PAGE)
         .fetch_all(&mut *conn)
         .await?;
-    rows.into_iter().map(export_row).collect()
+    rows.iter().map(export_row).collect()
 }
 
-fn export_row(db: ExportDbRow) -> Result<ExportRow, Failure> {
-    let (
-        post_id,
-        seq,
-        received_at,
-        published_at,
-        envelope,
-        signer,
-        record,
-        media_key,
-        key_id,
-        signature,
-        method,
-        path,
-        query,
-        body_hash,
-        body,
-        places,
-    ) = db;
-    let published = match (envelope, signer, record, media_key) {
+fn export_row(db: &PgRow) -> Result<ExportRow, Failure> {
+    let published = match (
+        db.try_get("envelope")?,
+        db.try_get("signer_key_id")?,
+        db.try_get("record")?,
+        db.try_get("media_key_id")?,
+    ) {
         (Some(envelope), Some(signer_key_id), Some(record), Some(media_key_id)) => {
             Some(Published {
                 envelope,
@@ -2312,25 +2289,27 @@ fn export_row(db: ExportDbRow) -> Result<ExportRow, Failure> {
         _ => return Err(Failure::Internal("a post with only part of its record")),
     };
     // The table holds the whole request or none of it.
-    let request = (|| {
-        Some(StoredRequest {
-            key_id: key_id?,
-            signature: signature?,
-            method: method?,
-            path: path?,
-            query: query?,
-            body_hash: body_hash?,
-            body,
-        })
-    })();
+    let request = match db.try_get("request_key_id")? {
+        Some(key_id) => Some(StoredRequest {
+            key_id,
+            signature: db.try_get("request_signature")?,
+            method: db.try_get("request_method")?,
+            path: db.try_get("request_path")?,
+            query: db.try_get("request_query")?,
+            body_hash: db.try_get("request_body_hash")?,
+            body: db.try_get("request_body")?,
+        }),
+        None => None,
+    };
     Ok(ExportRow {
-        post_id: text::post_id_from_db(&post_id)?,
-        seq: text::seq_from_db(seq)?,
-        received_at: text::time_from_db(received_at)?,
-        published_at: text::time_from_db(published_at)?,
+        post_id: text::post_id_from_db(db.try_get("post_id")?)?,
+        seq: text::seq_from_db(db.try_get("seq")?)?,
+        received_at: text::time_from_db(db.try_get("received_at")?)?,
+        published_at: text::time_from_db(db.try_get("published_at")?)?,
         published,
+        published_by: db.try_get("published_by")?,
         request,
-        places,
+        places: db.try_get("places")?,
     })
 }
 
