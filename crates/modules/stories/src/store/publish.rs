@@ -1,9 +1,9 @@
 //! Publishing a story, and answering a retry of it.
 
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgConnection;
 use ws_core::{
-    HubDirectory, HubRecordSigner, KeyDirectory, ManifestReceipt, ManifestRecords, ManifestUse,
-    ObjectHints, Recording, plays_as_signed,
+    ActingRole, AppState, Caller, HubDirectory, HubRecordSigner, KeyDirectory, ManifestReceipt,
+    ManifestRecords, ManifestUse, ObjectHints, Recording, SignedRequest, may_act, plays_as_signed,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::limits::STORY_LIFETIME_SECS;
@@ -42,12 +42,13 @@ pub(crate) struct Hub<'a> {
     pub(crate) videos: VideoStories,
 }
 
-/// Publishes a story for `account`, the account of the signed request,
-/// or returns the record of an earlier publication of the same story id
-/// while the story is live. Section 10 of the stories protocol: the
-/// checks with the hub clock as now and P, the receipt and publication
-/// time, the same reading; then the record, signed with the hub media
-/// key, stored with the story in the same transaction.
+/// Publishes a story for the account of the signed request `asked`, or for
+/// the organisation it names if [`voice_of`] lets the caller, or returns the
+/// record of an earlier publication of the same story id while the story is
+/// live. Section 10 of the stories protocol: the checks with the hub clock
+/// as now and P, the receipt and publication time, the same reading; then
+/// the record, signed with the hub media key, stored with the story in the
+/// same transaction.
 ///
 /// For an image or a video story the manifest must already be published
 /// through the media module's publish gate.
@@ -58,15 +59,15 @@ pub(crate) struct Hub<'a> {
 /// live one answered with its record, an ended one with `expired`. Every
 /// refusal commits the transaction so the hub clock reading is stored.
 pub(crate) async fn publish(
-    pool: &PgPool,
+    state: &AppState,
     hub: Hub<'_>,
-    account: AccountId,
+    asked: &SignedRequest,
     signed: &SignedStory,
 ) -> Result<Outcome, Failure> {
-    let mut tx = begin(pool).await?;
+    let mut tx = begin(state.pool()).await?;
     lock_story(&mut tx, &signed.content_id()).await?;
     hub.directory.check_configuration(&mut tx).await?;
-    let outcome = decide(&mut tx, hub, account, signed).await;
+    let outcome = decide(&mut tx, state, hub, asked, signed).await;
     // The new row is the last write, so a refusal has written the clock
     // reading and nothing else.
     if !matches!(outcome, Err(Failure::Database(_))) {
@@ -79,8 +80,9 @@ pub(crate) async fn publish(
 /// lock.
 async fn decide(
     conn: &mut PgConnection,
+    state: &AppState,
     hub: Hub<'_>,
-    account: AccountId,
+    asked: &SignedRequest,
     signed: &SignedStory,
 ) -> Result<Outcome, Failure> {
     let story_id = signed.content_id();
@@ -126,8 +128,12 @@ async fn decide(
         }
         _ => None,
     };
+    let voice = voice_of(conn, state, asked, signed, earlier.is_none()).await?;
+    let caller = asked.caller();
+    let account = voice.unwrap_or(caller.account());
     let signer = signed.signer_key_id();
-    let keys = lock_signers(conn, hub, &account, signer, receipt.as_ref()).await?;
+    let asking = voice.map(|_| caller);
+    let keys = lock_signers(conn, hub, &account, signer, receipt.as_ref(), asking).await?;
     let now = hub.keys.hub_clock(conn).await?;
     let published_at = match &earlier {
         Some((_, stored_at, _)) => time_from_db(*stored_at)?,
@@ -198,8 +204,9 @@ async fn decide(
     let record = sign(hub.media_key, story_id, account, named, now)?;
     sqlx::query(
         "INSERT INTO stories.stories
-             (story_id, account, published_at, envelope, signer_key_id, record, manifest_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+             (story_id, account, published_at, envelope, signer_key_id, record, manifest_id,
+              published_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(&story_id.to_bytes()[..])
     .bind(&account.as_bytes()[..])
@@ -208,31 +215,81 @@ async fn decide(
     .bind(&signer.as_bytes()[..])
     .bind(&record)
     .bind(manifest_id.map(|id| id.to_bytes().to_vec()))
+    .bind(asking.map(|member| member.account().as_bytes().to_vec()))
     .execute(&mut *conn)
     .await?;
     Ok(Outcome::Published(record))
 }
 
-/// Locks for `caller` the story's signing key `signer` and the one that signed the
-/// manifest of `receipt`, shared, in ascending key id order, as an account
-/// deletion takes them. Returns the keys that can count, each with its
-/// account and standing: a key the hub has no record of, or that a hub key
-/// certificate names, is left out.
+/// The organisation in whose voice `story` speaks, or `None` for a story that
+/// names the caller of `asked`. Refuses every other account with
+/// `wrong_account`, so that a stranger learns nothing.
+///
+/// The role holds until the transaction ends. The organisation pays for the
+/// request from its own budget. A `new` story needs a page that is public when
+/// this asks: it may stop being so before the commit.
+async fn voice_of(
+    conn: &mut PgConnection,
+    state: &AppState,
+    asked: &SignedRequest,
+    story: &SignedStory,
+    new: bool,
+) -> Result<Option<AccountId>, Failure> {
+    let caller = asked.caller().account();
+    let named = story.unverified_account().ok();
+    let Some(organisation) = named.filter(|named| *named != caller) else {
+        return Ok(None);
+    };
+    if state.acts_for().is_none()
+        || !may_act(state, conn, &caller, &organisation, ActingRole::Editor, &[]).await?
+    {
+        return Err(Failure::refuse(
+            Code::WrongAccount,
+            "The caller publishes for no account but their own and their organisations'.",
+        ));
+    }
+    asked
+        .admit_organisation(organisation)
+        .map_err(Failure::RateLimited)?;
+    let mut public = !new;
+    for pages in state.pages() {
+        public = public || pages.lock_public(conn, &organisation).await?;
+    }
+    if !public {
+        return Err(Failure::refuse(
+            Code::PageNotPublic,
+            "An organisation publishes while its page is public.",
+        ));
+    }
+    Ok(Some(organisation))
+}
+
+/// Locks for `account`, whose story it is, the story's signing key `signer`
+/// and the one that signed the manifest of `receipt`, and for an
+/// organisation the key of the member `asking`, whose suspension waits for
+/// it or refuses this publication, all shared, in ascending key id order, as
+/// an account deletion takes them. Returns the keys that can count, each
+/// with its account and standing: a key the hub has no record of, or that a
+/// hub key certificate names, is left out.
 async fn lock_signers(
     conn: &mut PgConnection,
     hub: Hub<'_>,
-    caller: &AccountId,
+    account: &AccountId,
     signer: KeyId,
     receipt: Option<&ManifestReceipt>,
+    asking: Option<Caller>,
 ) -> Result<Vec<(VerifyingKey, AccountId, KeyStatus)>, Failure> {
     let mut ids = vec![signer];
     ids.extend(receipt.map(|r| r.signer));
+    ids.extend(asking.map(|member| member.key_id()));
     ids.sort_unstable();
     ids.dedup();
     let hub_keys = hub.directory.certified_hub_keys(&ids);
     let mut keys = Vec::with_capacity(ids.len());
     for id in &ids {
-        let Some(record) = hub.keys.lock_publishing_key(conn, caller, id).await? else {
+        let member = asking.filter(|member| member.key_id() == *id);
+        let person = member.map_or(*account, |member| member.account());
+        let Some(record) = hub.keys.lock_publishing_key(conn, &person, id).await? else {
             continue;
         };
         if hub_keys.contains(id) {

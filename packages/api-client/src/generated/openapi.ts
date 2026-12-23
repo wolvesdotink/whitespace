@@ -1989,8 +1989,8 @@ export interface paths {
          *     organisation published.
          * @description With `organisation` an owner or an admin of an organisation that has a voice
          *     key reads the statements about its page and what it published in its own
-         *     name. Every other member reads there those about the posts they published
-         *     themselves, and complains about none: the posts are the organisation's.
+         *     name. Every other member reads there those about the posts and stories they published
+         *     themselves, and complains about none: they are the organisation's.
          *     Until it has a key, its owners read those about its page among their own.
          *
          *     Each decision of a moderator that restricts content the caller wrote,
@@ -3928,7 +3928,8 @@ export interface paths {
          *     seconds after the publication time in its record: from then on no
          *     answer holds it. No answer says how many stories an account has or who
          *     read them, and the same answer comes for an account without live
-         *     stories and for an id no account has.
+         *     stories, for an organisation while its page is not public, and for an id
+         *     no account has.
          */
         get: operations["account_stories"];
         put?: never;
@@ -3978,7 +3979,10 @@ export interface paths {
          * Publish a story.
          * @description The body carries the story envelope the creator's device key signed.
          *     The request must be signed by a device key of the story's account, and
-         *     binds the story id in its path. For a text story, the hub checks the
+         *     binds the story id in its path. A story can name an organisation as its
+         *     account, signed with its voice key: then the request is signed by a device
+         *     key of an editor, an admin or an owner of it, whom no public read names.
+         *     For a text story, the hub checks the
          *     publish rule of the text. For an image or a video story, the manifest
          *     must already be published (`PUT /media/manifests/{id}`), must have an
          *     expiry time, must be as fresh as the story, and must list no original the
@@ -4001,8 +4005,33 @@ export interface paths {
          *     path. Idempotent: 204 also when the story was deleted before. The hub
          *     never publishes the story id again. A story id the hub does not hold,
          *     and another account's story, get the same 404.
+         *
+         *     With `organisation` an editor, an admin or an owner deletes a story of the
+         *     organisation, whoever published it.
          */
         delete: operations["delete_story"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stories/{story_id}/publisher": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read who published a story of an organisation.
+         * @description Its owners and admins read which member published the story in its voice,
+         *     until the story goes. Nobody else does, the member included, and no other
+         *     answer names them.
+         */
+        get: operations["get_story_publisher"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -8218,6 +8247,14 @@ export interface components {
              *     digits.
              */
             story_id: string;
+        };
+        /** @description Who published a story of an organisation. */
+        StoryPublisher: {
+            /**
+             * @description The account id of the member, 32 lowercase hex digits, also once they
+             *     left the organisation. Null once they deleted their account.
+             */
+            published_by?: string | null;
         };
         /**
          * @description One live story as a viewer verifies it, exactly as the hub stores it.
@@ -19159,13 +19196,13 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `wrong_signer`: the hub has no record of the story's signing key, the key is not a device key of the request's account, its revocation is recorded at or before the receipt time, or a hub key certificate names it; for a story with media, the same for the manifest's signing key. `bad_signature`: the signature does not verify. `wrong_account`: the story names another account than the request, or the manifest names another account than the story. */
+            /** @description `wrong_signer`: the hub has no record of the story's signing key, the key is no device or voice key of the story's account, its revocation is recorded at or before the receipt time, or a hub key certificate names it; for a story with media, the same for the manifest's signing key. `bad_signature`: the signature does not verify. `wrong_account`: the story names another account than the request, which is no organisation the caller may publish for, or the manifest names another account than the story. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video. */
+            /** @description `manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -19199,7 +19236,10 @@ export interface operations {
     };
     delete_story: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The id of the organisation whose story to delete, 32 lowercase hex digits. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The story id, 66 lowercase hex digits. */
@@ -19213,7 +19253,7 @@ export interface operations {
             204: {
                 content?: never;
             };
-            /** @description `malformed`: the story id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
+            /** @description `malformed`: the story id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query than `organisation`, or a body. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -19225,7 +19265,13 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `story_not_found`: the hub holds no story of the caller with this id. */
+            /** @description `account_suspended`: a suspended person deletes nothing for an organisation. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `story_not_found`: the hub holds no story of the caller, or of the organisation, with this id. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -19244,6 +19290,59 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_story_publisher: {
+        parameters: {
+            query: {
+                /** @description The id of the organisation whose story it is, 32 lowercase hex digits. */
+                organisation: string;
+            };
+            header?: never;
+            path: {
+                /** @description The story id, 66 lowercase hex digits. */
+                story_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Who published the story. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["StoryPublisher"];
+                };
+            };
+            /** @description `malformed`: the story id is not 66 lowercase hex digits with a known hash algorithm, the query is not one `organisation`, or the request has a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `story_not_found`: the hub holds no story of the organisation with this id. `organisation_not_found`: the caller is no admin or owner of an organisation with this id that has a voice key. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

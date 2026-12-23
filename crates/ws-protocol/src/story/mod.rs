@@ -588,6 +588,17 @@ impl Signed<Story> {
         Ok(envelope::read_unverified(self)?.content)
     }
 
+    /// The account the story names, read without checking the signature or
+    /// the signer: a hub asks with it whether the caller may publish for that
+    /// account, then verifies against it. Nothing else may rest on it.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`unverified_content`](Self::unverified_content).
+    pub fn unverified_account(&self) -> Result<AccountId, Error> {
+        Ok(envelope::read_unverified(self)?.account)
+    }
+
     /// Step 1 of section 10 of the specification, for the hub before it
     /// publishes the story: steps 5 to 12 of section 9, with the
     /// publication request's `account` in place of the record's, the

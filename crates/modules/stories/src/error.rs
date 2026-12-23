@@ -3,7 +3,7 @@
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use tracing::error;
-use ws_core::{BUSY, HUB_KEY_UNUSABLE, LookupError, Problem};
+use ws_core::{BUSY, HUB_KEY_UNUSABLE, LookupError, Problem, RateLimited};
 use ws_protocol::post::PublishCode;
 
 /// A machine-readable error code, the `code` member of a problem: the
@@ -41,6 +41,7 @@ pub(crate) enum Code {
     DurationMismatch,
     StoryIdMismatch,
     StoryDeleted,
+    PageNotPublic,
     StoryNotFound,
     AccountDeleted,
 }
@@ -78,6 +79,7 @@ impl Code {
             Self::DurationMismatch => "duration_mismatch",
             Self::StoryIdMismatch => "story_id_mismatch",
             Self::StoryDeleted => "story_deleted",
+            Self::PageNotPublic => "page_not_public",
             Self::StoryNotFound => "story_not_found",
             Self::AccountDeleted => "account_deleted",
         }
@@ -114,9 +116,10 @@ impl Code {
             | Self::MediaRefused
             | Self::PosterMissing
             | Self::DurationMismatch => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::ManifestMismatch | Self::MediaNotScanned | Self::StoryDeleted => {
-                StatusCode::CONFLICT
-            }
+            Self::ManifestMismatch
+            | Self::MediaNotScanned
+            | Self::StoryDeleted
+            | Self::PageNotPublic => StatusCode::CONFLICT,
             Self::StoryNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
         }
@@ -168,6 +171,10 @@ impl Code {
 pub(crate) enum Failure {
     /// The request breaks a rule. The client gets the code and the detail.
     Refused { code: Code, detail: &'static str },
+    /// The refusal of [`ws_core::acting_account`], as it is.
+    Problem(Problem),
+    /// The organisation the story names has no budget left.
+    RateLimited(RateLimited),
     /// The account shows its content only to people who are signed in, and
     /// the request carries no reading pass.
     SignInRequired,
@@ -214,6 +221,12 @@ impl From<sqlx::Error> for Failure {
     }
 }
 
+impl From<Problem> for Failure {
+    fn from(problem: Problem) -> Self {
+        Self::Problem(problem)
+    }
+}
+
 impl From<LookupError> for Failure {
     fn from(error: LookupError) -> Self {
         match error {
@@ -234,9 +247,10 @@ impl From<Failure> for LookupError {
             Failure::HubKeyUnusable(why) => Self::HubKeyUnusable(why),
             Failure::Busy => Self::Busy,
             Failure::Internal(what) => Self::Internal(what),
-            Failure::Refused { .. } | Failure::SignInRequired => {
-                Self::Internal("a lookup of stories was refused")
-            }
+            Failure::Refused { .. }
+            | Failure::Problem(_)
+            | Failure::RateLimited(_)
+            | Failure::SignInRequired => Self::Internal("a lookup of stories was refused"),
         }
     }
 }
@@ -249,6 +263,7 @@ pub(crate) fn loggable(failure: &Failure) -> String {
         Failure::Refused { code, .. } => code.as_str().to_owned(),
         Failure::Database(err) => ws_core::loggable_database_error(err).to_string(),
         Failure::HubKeyUnusable(_) => "a hub key unusable".to_owned(),
+        Failure::Problem(_) | Failure::RateLimited(_) => "a refusal".to_owned(),
         Failure::SignInRequired => "sign in required".to_owned(),
         Failure::Busy => "busy".to_owned(),
         Failure::Internal(what) => (*what).to_owned(),
@@ -262,6 +277,8 @@ impl IntoResponse for Failure {
                 .with_code(code.as_str())
                 .with_detail(detail)
                 .into_response(),
+            Self::Problem(problem) => problem.into_response(),
+            Self::RateLimited(refused) => refused.into_response(),
             Self::SignInRequired => ws_core::sign_in_required(),
             Self::Database(err) => {
                 error!(error = %ws_core::loggable_database_error(&err), "stories: database error");

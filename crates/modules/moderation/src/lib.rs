@@ -306,7 +306,7 @@ pub enum Complaint {
     Possible,
     /// The platform does not take a complaint about this decision from the
     /// reader: an appeal's decision, which the appeal itself was the complaint
-    /// against the reviewer's verdict, or one about a post that they published
+    /// against the reviewer's verdict, or one about a post or a story that they published
     /// for an organisation, whose owners and admins complain.
     NotAvailable,
     /// The hub received the reader's complaint, and no moderator has

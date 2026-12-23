@@ -11,13 +11,14 @@ Every answer carries `Cache-Control: no-store`, so no cache serves a story past 
 | Route | Signed | Does | Answers |
 |---|---|---|---|
 | `PUT /stories/{story_id}` | yes | Publishes a story of the caller | 201 published, 200 published before, 400, 401, 403, 409, 413, 422, 503 |
-| `DELETE /stories/{story_id}` | yes | Deletes a story of the caller | 204, 400, 401, 404, 410, 413 |
+| `DELETE /stories/{story_id}` | yes | Deletes a story of the caller | 204, 400, 401, 403, 404, 410, 413 |
+| `GET /stories/{story_id}/publisher` | yes | Which member published a story of an organisation | 200, 400, 401, 404, 413 |
 | `GET /stories/by-account/{account}` | no | The account's live stories, newest first | 200, 400, 401, 500, 503 |
 | `GET /stories/following` | yes | The accounts the caller follows that have a live story, by their newest story | 200, 400, 401, 410, 413, 500, 503 |
 
 The read by account takes a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one it then answers 401 `sign_in_required`, whether the account has a live story or not.
 
-Rate limit classes of `ws-api`: `PUT` and `DELETE /stories/{story_id}` are `post_write`, the class of publishing and deleting posts: a story costs the hub what a post costs, a signature check and a signature with the hub media key, so one budget per account covers both. The read by account is `post_read`, a public read limited per client only, as a creator's posts are. `GET /stories/following` is `feed`, limited per client and per account: the app reads it as it reads the following feed, from the same follow set, and its refusals are the feed's for the same causes. See "Rate limits" in the [root README](../../../README.md#rate-limits).
+Rate limit classes of `ws-api`: `PUT` and `DELETE /stories/{story_id}` are `post_write`, the class of publishing and deleting posts: a story costs the hub what a post costs, a signature check and a signature with the hub media key, so one budget per account covers both. The read by account is `post_read`, a public read limited per client only, as a creator's posts are. `GET /stories/{story_id}/publisher` is `account_read`. `GET /stories/following` is `feed`, limited per client and per account: the app reads it as it reads the following feed, from the same follow set, and its refusals are the feed's for the same causes. See "Rate limits" in the [root README](../../../README.md#rate-limits).
 
 Bodies. Envelopes are base64url without padding, story ids 66 lowercase hex digits, account ids 32:
 
@@ -56,12 +57,13 @@ Every refusal is a problem detail with a `code`.
 | `malformed` | 400 | The path, the query or the body does not parse, or the envelope or the story breaks the format |
 | `story_id_mismatch` | 400 | The path names another story id than the content id of the envelope |
 | `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type` | 400 | The envelope or the story, as section 12 of the protocol says |
-| `wrong_signer` | 403 | The hub has no record of the story's key, the key acts for another account than the request, its revocation is recorded at or before the receipt time, or a hub key certificate names it. For a story with media, the same for the manifest's signing key |
+| `wrong_signer` | 403 | The hub has no record of the story's key, the key is no device or voice key of the story's account, its revocation is recorded at or before the receipt time, or a hub key certificate names it. For a story with media, the same for the manifest's signing key |
 | `bad_signature` | 403 | The story's signature does not verify |
-| `wrong_account` | 403 | The story names another account than the request, or the manifest names another account than the story |
+| `wrong_account` | 403 | The story names another account than the request, which is no organisation the caller may publish for, or the manifest names another account than the story |
 | `manifest_mismatch` | 409 | A story names a manifest the hub does not hold, whose account deleted it, or that moderators alone need |
 | `media_not_scanned` | 409 | The hub holds no pixel size for the image or the poster, which was delisted or not scanned yet, or has not finished with the video |
 | `story_deleted` | 409 | The story id was deleted and is never published again |
+| `page_not_public` | 409 | The story names an organisation the caller may publish for, whose website is not verified, whose page a moderator removed, or none of whose owners has an open account |
 | `unsupported_block` | 422 | The story's block is one this version cannot show, or a video while `WS_API_VIDEO_STORIES` is `off` |
 | `not_yet_valid` | 422 | The story's created at is more than 300 seconds after the hub clock |
 | `expired` | 422 | The story's created at is 300 seconds or more before the hub clock, the manifest is too old for the story, or a retry's story has ended |
@@ -74,7 +76,9 @@ Every refusal is a problem detail with a `code`.
 | `aspect_mismatch` | 422 | The image's pixel size does not match 9:16, the video is not shown at the size its block states, or the poster has another shape. A video block that is not 9:16 is `malformed` |
 | `unused_media` | 422 | The manifest lists an original the story does not show |
 | `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`, `too_long` | 422 | The text or alt text breaks the publish rule of posts section 9.1, or exceeds its limit (section 9.5, as section 14 of the stories protocol says until stories get their own limit) |
-| `story_not_found` | 404 | No story of the caller has this id, also a story of another account |
+| `story_not_found` | 404 | No story of the caller, or of the organisation, has this id, also a story of another account |
+| `organisation_not_found` | 404 | The query names an organisation for which the caller lacks the role |
+| `account_suspended` | 403 | A suspended person publishes nothing, and deletes nothing for an organisation |
 | `account_deleted` | 410 | The hub deleted the caller's account |
 | `hub_key_unusable` | 503 | The hub media key cannot sign now, a verifier cannot use the key that signed a retry's record, or the hub key configuration of this process is not the active one |
 | `busy` | 503 | The directory reached its work limit, or a story's eligibility changed during all three read attempts. With `Retry-After: 1` |
@@ -82,13 +86,23 @@ Every refusal is a problem detail with a `code`.
 ## Publishing
 
 1. The path, the body, the story id against the content id of the envelope, the envelope layout.
-2. Under the story id's lock, the configuration row, the earlier row: a retry checks the signer's standing at the stored P, the account and the signature, and answers from the row; no manifest read. For a new publication: a video is refused unless this hub takes them; for a story with media the manifest's lock shared, a missing or deleted manifest handed to verification as Missing, the shared locks on the story's signing key and the manifest's in ascending key id order, then one reading of the hub clock is now, the receipt time and the publication time P.
-3. Steps 5 to 12 of section 9 with the request's account, through `Signed<Story>::verify_for_publication` of ws-protocol, then `Manifest::check_publishable` at P (the manifest's freshness and expiry), then the publish rule through `Story::check_publishable`.
+2. Under the story id's lock, the configuration row, the earlier row, and for a story that names another account than the request, whether it is an organisation the caller may publish for, and its rate limit, see "The voice of an organisation". A retry checks the signer's standing at the stored P, the account and the signature, and answers from the row; no manifest read. For a new publication: a video is refused unless this hub takes them; for a story with media the manifest's lock shared, a missing or deleted manifest handed to verification as Missing; for a story of an organisation, whether its page is public; the shared locks on the story's signing key and the manifest's in ascending key id order, then one reading of the hub clock is now, the receipt time and the publication time P.
+3. Steps 5 to 12 of section 9 with the request's account, or the organisation it may publish for, through `Signed<Story>::verify_for_publication` of ws-protocol, then `Manifest::check_publishable` at P (the manifest's freshness and expiry), then the publish rule through `Story::check_publishable`.
 4. An image's pixel size matches 9:16 (posts section 10.5). A video has a poster of its shape, its scan is accepted, and it is as long and as large as its block states. The media module has refused one of more than 60 seconds before, with its manifest. The manifest lists no original the story does not show. A delisted original is refused with `media_not_scanned`.
 5. A deleted story id gets `story_deleted`. A published one gets 200 with its first record while it is live, and `expired` once it has ended.
 6. The hub checks that its media key may sign at P, signs the record with the receipt and publication time P and, for a story with media, the manifest receipt, and stores the story and the record in the same transaction. Every refusal commits the transaction so the hub clock reading is stored.
 
 The hub clock never goes back, so P never decreases. A revocation of the signing key waits for its shared lock and then reads the same clock, so it is either recorded at or before P, and the story is refused, or at or after P.
+
+## The voice of an organisation
+
+A story that names an organisation as its account is signed with its voice key, and a member's own device signs the request ([decision 0007](../../../docs/decisions/0007-organisation-voice.md#stories)). For the module it is then the organisation's story in every respect: the reads, media, cases and events name the organisation alone. The role, the page, the budget and what each refusal answers are those of a post ("The voice of an organisation" in the [posts README](../posts/README.md)), and so are the 300 seconds of the story's created at.
+
+While the page of an organisation is not public, neither read serves its stories, and a retry still gets its record. The hours do not wait: a page that opens again shows only what has not ended. A follower's row holds an organisation once, as it holds a person.
+
+`published_by` keeps the member until the story's bytes go, with its deletion or its end. `GET /stories/{story_id}/publisher` gives it to owners and admins, and `PublishedStories::published_by` lets the moderation module show members the statements about what they published themselves. No event, log line or other answer names them.
+
+The hub counts no view of any story, so nobody reads one for an organisation either.
 
 ## Expiry of the media
 
@@ -118,7 +132,7 @@ Before the worker removes ended stories it asks `ContentCases`, which the modera
 
 `GET /stories/following` answers each account the caller follows of which `GET /stories/by-account/{account}` would serve at least one story at the same reading of the hub clock, with the id of the first story that read would serve, which is its newest live story. Accounts come newest story first, and in one second by story id, highest first (section 15 of the protocol). The caller's own stories are in it only if the caller follows itself, which the social module refuses (`cannot_follow_self`). The answer holds at most 500 accounts (`MAX_FOLLOWED_WITH_STORIES`) and no story: the app reads an account's stories by account when the person opens them, and verifies each.
 
-Live is one rule in `src/store/read.rs`, shared by both reads: `unended` selects the stories that are not deleted and not ended at the reading, and `servable` keeps those whose signing key acts for the account, has no revocation recorded at or before P, and is named by no hub key certificate, and for an image story whose manifest is live at the reading by the same rule. An account deletion removes its keys, so its stories fail that check from the deletion's commit on. The row reads the follow set through `FollowGraph`, the hub clock and the key standings in one snapshot, then the newest unended story of each followed account; for an account whose newest story the key check withholds, it reads the account's 50 newest as the read by account does, and takes the first that passes. So the two reads agree at one reading of the clock.
+Live is one rule in `src/store/read.rs`, shared by both reads: `shown` leaves out an account that a moderator closed and an organisation while its page is not public, `unended` selects the stories that are not deleted and not ended at the reading, and `servable` keeps those whose signing key acts for the account, has no revocation recorded at or before P, and is named by no hub key certificate, and for an image story whose manifest is live at the reading by the same rule. An account deletion removes its keys, so its stories fail that check from the deletion's commit on. The row reads the follow set through `FollowGraph`, the hub clock and the key standings in one snapshot, then the newest unended story of each followed account; for an account whose newest story the key check withholds, it reads the account's 50 newest as the read by account does, and takes the first that passes. So the two reads agree at one reading of the clock.
 
 Where they can still differ, the row shows an account whose viewer finds no story, or the read answers an error, and the row is a hint the viewer checks anyway:
 
@@ -130,7 +144,7 @@ The hub writes nothing for this route. The request log records the method, the r
 
 ## Account deletion and export
 
-A read whose snapshot begins after the account deletion commits serves none of the account's stories, and its keys are gone, so no publication of it is accepted. The handler `stories.erase_account` of `identity.account_deleted` removes every row of the account in batches of 100, each its own transaction, so it is idempotent.
+A read whose snapshot begins after the account deletion commits serves none of the account's stories, and its keys are gone, so no publication of it is accepted. The handler `stories.erase_account` of `identity.account_deleted` removes every row of the account in batches of 100, each its own transaction, so it is idempotent. A story the account published for an organisation stays without `published_by`.
 
 The module adds the section `stories` to the account export (bundle format in `crates/modules/identity/README.md`): every row the module holds for the account, oldest first by P and by story id within one second:
 
@@ -138,6 +152,7 @@ The module adds the section `stories` to the account export (bundle format in `c
 |---|---|
 | `story` | `story_id`, `published_at` (P), `envelope` (as received), `record` (the publication record envelope) |
 | `deleted_story` | `story_id`, `published_at` |
+| `voice_story` | `story_id`, `organisation`, `published_at`: a story the account published in the name of an organisation, until its end. It says nothing about what became of it, and leaves out one that was deleted or that only a case keeps |
 
 ## Decisions
 
@@ -145,6 +160,7 @@ These are the choices of the first version. The project owner may change any of 
 
 | Decision | Chosen | Rejected, and why |
 |---|---|---|
+| Stories of an organisation whose page is not public | Served to nobody; for the owner to confirm | Serving them to its members: a read that a story of a day does not repay. Serving them to everybody: a moderator who removed the page would leave its stories up |
 | Image stories | Published when the manifest is already published through the media module, with an expiry time, as fresh as the story, and holding exactly one 9:16 original. The reads serve the manifest envelope, display hints and delisted objects with the story, as the posts module does for a post with images | Publishing the manifest and the story in one request: the app sends `PUT /media/manifests/{id}` first, then `PUT /stories/{story_id}`. One-request publishing is a later change |
 | Video stories | At most 60 seconds long; for the owner to confirm | The ten minutes of a post: a story is one full screen that nobody pages through, and a reader sees no length before it plays. Fifteen seconds: people would cut a clip into several stories |
 | Who takes video stories | `WS_API_VIDEO_STORIES`, `off` until the operator sets it, asked for a new story alone | Taking them as soon as the hub can: every app from before would count them as stories it cannot show. Asking for a retry too: a person whose first answer was lost would hear that a published story was refused |
@@ -180,4 +196,4 @@ These are the choices of the first version. The project owner may change any of 
 - The app's camera, photo picker, composer and viewer for image stories (`apps/mobile/README.md`). `publishImageStory` of `packages/crypto` uploads the image, registers its manifest and publishes the story.
 - The composer and the viewer for video stories: `packages/crypto` publishes and verifies one, but no app writes or plays one yet, so each app counts one as a story it cannot show. The admin app says of one in a case that it does not verify as the author's story, which is false: it needs a sentence of its own, or the video, before `WS_API_VIDEO_STORIES` goes on.
 - The seen state on the phone and the ring of the app's story row (`apps/mobile/README.md`); likes of a story, the view count, the archive, highlights and collaboration records with the paid-partnership check (section 10 step 5).
-- Stories of organisations and projects. The app writes, shows and deletes text stories (`apps/mobile/README.md`).
+- Stories of projects, and stories of an organisation in the app. The app writes, shows and deletes text stories (`apps/mobile/README.md`).

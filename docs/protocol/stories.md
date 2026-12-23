@@ -225,7 +225,7 @@ What the viewer may conclude: the creator's device signed this content for this 
 
 ## 10. Publishing
 
-The hub MUST require a signed request of identity section 10 from the story's account that binds the exact story id, as posts section 12.1 requires for a post. Before it publishes a story, the hub MUST, in this order:
+The hub MUST require a signed request of identity section 10 from the story's account that binds the exact story id, as posts section 12.1 requires for a post. A story that names an organisation as its account is signed with the organisation's voice key, and a member asks for its publication as posts section 12.1 says: at least an editor, `wrong_account` for everybody else, and `page_not_public` for a new story while the organisation's page is not public. The organisation's account then stands in place of the request's below. A viewer is never told who published it. Before it publishes a story, the hub MUST, in this order:
 
 1. Verify the story by steps 5 to 12 of section 9, with the request's account in place of the record's, the receipt times it records for the story and its manifest, each signer key's standing as it recorded it, and its own clock as now, with P the time it is about to publish at. So it refuses a story whose created at lies 300 seconds or more before its clock with `expired`.
 2. For an image or a video, have published the manifest through the publish gate of storage section 8, with its rules for a story's age, or publish it in the same step. In both cases the manifest's created at MUST lie after P minus 300 seconds, or the hub refuses the story with `expired`: an older manifest would end before the story does. The composer SHOULD send the manifest and the story together, so that the hub publishes them in one step.
@@ -299,7 +299,7 @@ WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test story_vectors
 1. Text and a mention over an image, which the plan allows. A mention needs the account id of posts section 9.3, and the hub's review of the text.
 2. A limit for the text of a text card. Until one is set, the hub applies the limits of posts section 9.5, which allow more text than a screen holds.
 3. How a brand approves a story. The creator signs a story when it runs (section 8.3), after the brand approved a draft, so the signed story differs from the draft. The brand can approve the block, and the hub compares it, as storage section 17.4 does for originals.
-4. Who signs the story of an organisation or a project, which the plan leaves to phase 4.
+4. Who signs the story of a project, which the plan leaves to phase 4.
 5. How the creator's archive and a collaboration record show an ended story. A viewer refuses it with `expired`; they need a retained reading, as storage section 8 has for a manifest.
 6. A cargo-fuzz target for the story parser.
 
@@ -307,7 +307,7 @@ WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test story_vectors
 
 The story row above the following feed shows the accounts a person follows that have a live story, newest story first (plan, "Stories"). The hub tells the person's app which accounts these are, for a signed request of identity section 10 from the person's account.
 
-1. A story is live for the hub, at one reading of its clock, when the hub would serve it in an account's stories: it is neither deleted nor withheld by a moderator's removal, its account is not deleted, the clock is before E (section 8.1) and, for a story with media, before its manifest's expiry time (section 10), its signing key acts for the story's account and has no revocation recorded at or before the story's receipt time, and no hub key certificate names that key (section 10). An account has a live story when the hub would serve at least one of its stories.
+1. A story is live for the hub, at one reading of its clock, when the hub would serve it in an account's stories: it is neither deleted nor withheld by a moderator's removal, its account is neither deleted nor closed by a moderator, nor an organisation whose page is not public, the clock is before E (section 8.1) and, for a story with media, before its manifest's expiry time (section 10), its signing key acts for the story's account and has no revocation recorded at or before the story's receipt time, and no hub key certificate names that key (section 10). An account has a live story when the hub would serve at least one of its stories.
 2. The answer lists each account the requester follows that has a live story, with the story id of its newest live story: the one with the latest P, and of those in one second the one with the highest story id. It holds nothing else: no story, no record, no count and no time.
 3. The accounts are sorted by that newest story, newest first by P, then by story id, highest first. The answer names this rule `newest_first`, the name of the order of one account's stories. Nothing else counts: not how often the person opened an account's stories, and not what anyone else did.
 4. The requester's own account is in the answer only if the requester follows it, which the reference hub does not allow.

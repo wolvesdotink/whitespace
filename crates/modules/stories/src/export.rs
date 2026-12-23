@@ -16,7 +16,8 @@ use crate::store;
 
 /// Writes every row the module holds for the account, oldest first: each
 /// story that is not deleted, live or ended but not yet removed, and each
-/// deleted story id. The format is in the crate README.
+/// deleted story id; then what it published for organisations. The format is
+/// in the crate README.
 pub(crate) struct StoriesExport;
 
 fn export_error(failure: Failure) -> ExportError {
@@ -25,6 +26,8 @@ fn export_error(failure: Failure) -> ExportError {
         Failure::Internal(what) => ExportError::Internal(what),
         Failure::SignInRequired
         | Failure::Refused { .. }
+        | Failure::Problem(_)
+        | Failure::RateLimited(_)
         | Failure::HubKeyUnusable(_)
         | Failure::Busy => ExportError::Internal("a read of the export failed otherwise"),
     }
@@ -63,6 +66,28 @@ async fn write(
         }
         match page.last() {
             Some((id, at, ..)) if i64::try_from(page.len()) == Ok(store::BATCH) => {
+                after = (*at, id.clone());
+            }
+            _ => break,
+        }
+    }
+    let mut after = (-1, Vec::new());
+    loop {
+        let page = store::voice_page(conn, account, after.clone())
+            .await
+            .map_err(export_error)?;
+        for (story_id, published_at, organisation) in &page {
+            let id = ContentId::from_bytes(story_id)
+                .map_err(|_| ExportError::Internal("a story id that does not parse"))?;
+            let data = json!({
+                "story_id": id.to_text(),
+                "organisation": crate::routes::hex(organisation),
+                "published_at": published_at,
+            });
+            sink.record("voice_story", &data).await?;
+        }
+        match page.last() {
+            Some((id, at, _)) if i64::try_from(page.len()) == Ok(store::BATCH) => {
                 after = (*at, id.clone());
             }
             _ => return Ok(()),

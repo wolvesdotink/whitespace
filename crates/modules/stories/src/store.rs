@@ -11,21 +11,26 @@
 //! A publication takes, in this order: the advisory lock of its story id,
 //! the directory module's configuration row shared
 //! ([`HubDirectory::check_configuration`]), for one with media the
-//! manifest's lock shared ([`ManifestRecords::lock_manifest`]), the
-//! shared locks on the story's signing key and the manifest's in
-//! ascending key id order ([`KeyDirectory::lock_device_key`]), then
+//! manifest's lock shared ([`ManifestRecords::lock_manifest`]), for one
+//! that names an organisation the accounts of the caller and of the
+//! organisation and then its row, all shared ([`ws_core::may_act`]), the
+//! shared locks on the story's signing key and the manifest's, and for an
+//! organisation on the key that asked, in ascending key id order
+//! ([`KeyDirectory::lock_device_key`]), then
 //! the hub clock row ([`KeyDirectory::hub_clock`]), and writes only
 //! its own new row after it. A deletion takes the story id lock, then the
-//! story's row, then the account's standing shared. A report, a decision or
+//! story's row, then for an organisation what [`ws_core::may_act`] locks,
+//! then the account's standing shared. A report, a decision or
 //! a reversal of the moderation module takes the story's row before any
 //! standing too, and peeks at the clock. The removal of ended
 //! stories takes the clock row, then the rows it reads, passing over a
-//! locked one, and the erasure of an account only the rows it deletes.
+//! locked one. The erasure of an account takes its own rows and those it
+//! published for an organisation, in the order of their ids.
 //! So the order is: story id locks, configuration row, manifest locks, a
-//! story's row that exists, account rows, device key rows, clock row, new
-//! rows. No transaction that holds one of this module's rows waits for the
-//! clock row, and the removal of ended stories waits for no row. So no two
-//! transactions wait for each other in a cycle.
+//! story's row that exists, account rows, the row of an organisation, device
+//! key rows, clock row, new rows. No transaction that holds one of this
+//! module's rows waits for the clock row, and the removal of ended stories
+//! waits for no row. So no two transactions wait for each other in a cycle.
 //!
 //! The receipt time and the publication time of a story are one reading
 //! of the hub clock, taken while the signing key's shared lock is held. A
@@ -56,8 +61,8 @@ mod read;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, ContentCases, KeyDirectory, LookupError, ManifestReleased, ManifestUse,
-    Standing,
+    AccountStanding, ActingRole, AppState, ContentCases, KeyDirectory, LookupError,
+    ManifestReleased, ManifestUse, SignedRequest, Standing, acting_account,
 };
 use ws_protocol::limits::STORY_LIFETIME_SECS;
 use ws_protocol::post::SignedPublication;
@@ -142,25 +147,27 @@ fn account_deleted() -> Failure {
     Failure::refuse(Code::AccountDeleted, "The hub deleted this account.")
 }
 
-/// Deletes the story `story_id` of `account` (section 5 of the stories
-/// protocol, as posts section 5.3) and publishes [`ManifestReleased`] if it
-/// named a manifest. Deleting a deleted story succeeds. One that a case of
-/// `cases` needs stays for moderators alone, `author_deleted`, until
-/// [`remove_ended`] finds that no case needs it.
+/// Deletes the story `story_id` of the account that `signed` acts for, the
+/// caller's or that of an organisation they are at least an editor of
+/// (section 5 of the stories protocol, as posts section 5.3) and publishes
+/// [`ManifestReleased`] if it named a manifest. Deleting a deleted story
+/// succeeds. One that a case of `cases` needs stays for moderators alone,
+/// `author_deleted`, until [`remove_ended`] finds that no case needs it.
 ///
 /// # Errors
 ///
+/// Those of [`acting_account`].
 /// `story_not_found` if the hub holds no story of the account with this
 /// id, which includes another account's story, and `account_deleted` if
 /// the hub deleted the account.
 pub(crate) async fn delete(
-    pool: &PgPool,
+    state: &AppState,
     standing: &dyn AccountStanding,
     cases: &dyn ContentCases,
-    account: AccountId,
+    signed: &SignedRequest,
     story_id: &ContentId,
 ) -> Result<(), Failure> {
-    let mut tx = begin(pool).await?;
+    let mut tx = begin(state.pool()).await?;
     lock_story(&mut tx, story_id).await?;
     let row: Option<(Vec<u8>, Option<Vec<u8>>)> = sqlx::query_as(concat!(
         "SELECT account, manifest_id FROM stories.stories WHERE story_id = $1 AND ",
@@ -170,6 +177,8 @@ pub(crate) async fn delete(
     .bind(&story_id.to_bytes()[..])
     .fetch_optional(&mut *tx)
     .await?;
+    // A report holds the story's row and waits for accounts, so these come after it.
+    let account = acting_account(state, &mut tx, signed, ActingRole::Editor).await?;
     let standings = standing.lock_standing(&mut tx, &[account]).await?;
     if standings.contains(&Standing::Deleted) {
         return Err(account_deleted());
@@ -204,7 +213,8 @@ async fn drop_bytes(conn: &mut PgConnection, stories: &[Vec<u8>]) -> Result<(), 
     sqlx::query(
         "UPDATE stories.stories
          SET deleted = true, envelope = NULL, signer_key_id = NULL, record = NULL,
-             manifest_id = NULL, withheld_by = NULL, author_deleted = false
+             manifest_id = NULL, withheld_by = NULL, author_deleted = false,
+             published_by = NULL
          WHERE story_id = ANY($1)",
     )
     .bind(stories)
@@ -360,25 +370,81 @@ pub(crate) async fn manifest_of(
     id.as_deref().map(content_id_from_db).transpose()
 }
 
-/// Removes every row of `account`, which the hub deleted, in transactions
-/// of at most [`BATCH`] rows. Idempotent.
+/// Removes every row of `account`, which the hub deleted, and its name from
+/// what it published for an organisation, in transactions of at most
+/// [`BATCH`] rows. Idempotent.
 pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
-    loop {
-        let mut tx = begin(pool).await?;
-        let count = sqlx::query(
-            "DELETE FROM stories.stories WHERE story_id IN (
-                 SELECT story_id FROM stories.stories WHERE account = $1 LIMIT $2)",
-        )
-        .bind(&account.as_bytes()[..])
-        .bind(BATCH)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        tx.commit().await?;
-        if count < BATCH.unsigned_abs() {
-            return Ok(());
+    for sql in [
+        "DELETE FROM stories.stories WHERE story_id IN (
+             SELECT story_id FROM stories.stories WHERE account = $1
+             ORDER BY story_id LIMIT $2 FOR UPDATE)",
+        "UPDATE stories.stories SET published_by = NULL WHERE story_id IN (
+             SELECT story_id FROM stories.stories WHERE published_by = $1
+             ORDER BY story_id LIMIT $2 FOR UPDATE)",
+    ] {
+        loop {
+            let mut tx = begin(pool).await?;
+            let count = sqlx::query(sql)
+                .bind(&account.as_bytes()[..])
+                .bind(BATCH)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+            tx.commit().await?;
+            if count < BATCH.unsigned_abs() {
+                break;
+            }
         }
     }
+    Ok(())
+}
+
+/// Who published the story `story_id` of `organisation`, `None` inside once
+/// they deleted their account. `None` if the organisation has no such story,
+/// deleted it, or learns of it only from a report.
+pub(crate) async fn publisher(
+    pool: &PgPool,
+    organisation: &AccountId,
+    story_id: &ContentId,
+) -> Result<Option<Option<AccountId>>, Failure> {
+    let found: Option<Option<Vec<u8>>> = sqlx::query_scalar(concat!(
+        "SELECT published_by FROM stories.stories
+         WHERE story_id = $1 AND account = $2 AND NOT deleted AND NOT author_deleted AND ",
+        author_sees!(),
+    ))
+    .bind(&story_id.to_bytes()[..])
+    .bind(&organisation.as_bytes()[..])
+    .fetch_optional(pool)
+    .await?;
+    found
+        .map(|person| person.map(|id| account_from_db(&id)).transpose())
+        .transpose()
+}
+
+/// A story a member published for an organisation, as their export holds it:
+/// its id, P and the organisation.
+pub(crate) type VoiceRow = (Vec<u8>, i64, Vec<u8>);
+
+/// Those `person` published for organisations after `after`, as
+/// [`export_page`]. None that ended and a case keeps, or that was deleted: one
+/// more or less would tell them of a report.
+pub(crate) async fn voice_page(
+    conn: &mut PgConnection,
+    person: &AccountId,
+    after: (i64, Vec<u8>),
+) -> Result<Vec<VoiceRow>, Failure> {
+    Ok(sqlx::query_as(
+        "SELECT story_id, published_at, account FROM stories.stories
+         WHERE published_by = $1 AND (published_at, story_id) > ($2, $3)
+               AND NOT kept AND NOT author_deleted
+         ORDER BY published_at, story_id LIMIT $4",
+    )
+    .bind(&person.as_bytes()[..])
+    .bind(after.0)
+    .bind(after.1)
+    .bind(BATCH)
+    .fetch_all(&mut *conn)
+    .await?)
 }
 
 /// One row of the account for the export: the story id, P, and for a

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
-use ws_core::{AccountStanding, PublishedPosts};
+use ws_core::{AccountStanding, PublishedPosts, PublishedStories};
 use ws_protocol::{AccountId, ContentId};
 
 use super::complaints::{ComplaintDecided, Lodged, complaint_decided};
@@ -42,8 +42,9 @@ pub(crate) type TimePosition = (i64, [u8; 16]);
 /// restricts nothing, and a removal of other content
 /// that was gone before it restricted nothing the author had not removed
 /// themselves.
-/// With `member`, who published some of the organisation `author`'s posts, only
-/// the decisions about those, none of which they can complain about.
+/// With `member`, who published some of the organisation `author`'s posts and
+/// stories, only the decisions about those, none of which they can complain
+/// about.
 /// Reads the decisions and the cases, never the reports, and writes
 /// nothing.
 pub(crate) async fn statements(
@@ -51,11 +52,13 @@ pub(crate) async fn statements(
     sources: PageSources<'_>,
     standing: &dyn AccountStanding,
     author: &AccountId,
-    member: Option<(&AccountId, &dyn PublishedPosts)>,
+    member: Option<(&AccountId, &dyn PublishedPosts, &dyn PublishedStories)>,
     after: Option<TimePosition>,
 ) -> Result<Vec<Statement>, Failure> {
     let theirs = match member {
-        Some((member, posts)) => Some(posts_by(pool, author, member, posts).await?),
+        Some((member, posts, stories)) => {
+            Some(published_by(pool, author, member, posts, stories).await?)
+        }
         None => None,
     };
     let pages = pages_of(&mut *begin(pool).await?, sources, standing, author).await?;
@@ -74,7 +77,7 @@ pub(crate) async fn statements(
            AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL
                 OR d.fields <> '{}' OR c.started_by = 'appeal')
            AND ($2::bigint IS NULL OR (d.decided_at, d.case_id) < ($2, $3))
-           AND ($6::bytea[] IS NULL OR (c.kind = 'post' AND c.content_id = ANY($6)))
+           AND ($6::bytea[] IS NULL OR c.content_id = ANY($6))
          ORDER BY d.decided_at DESC, d.case_id DESC
          LIMIT $4",
     ))
@@ -110,17 +113,19 @@ pub(crate) async fn statements(
         .collect()
 }
 
-/// The ids of the posts of `organisation` that a case names and `member`
-/// published.
-async fn posts_by(
+/// The ids of the posts and stories of `organisation` that a case names and
+/// `member` published.
+async fn published_by(
     pool: &PgPool,
     organisation: &AccountId,
     member: &AccountId,
     posts: &dyn PublishedPosts,
+    stories: &dyn PublishedStories,
 ) -> Result<Vec<Vec<u8>>, Failure> {
     let mut conn = pool.acquire().await?;
     let named: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT DISTINCT content_id FROM moderation.cases WHERE author = $1 AND kind = 'post'",
+        "SELECT DISTINCT content_id FROM moderation.cases
+         WHERE author = $1 AND kind IN ('post', 'story')",
     )
     .bind(&organisation.as_bytes()[..])
     .fetch_all(&mut *conn)
@@ -130,8 +135,9 @@ async fn posts_by(
             .map_err(|_| Failure::Internal("a stored content id does not parse"))
     });
     let named = named.collect::<Result<Vec<_>, _>>()?;
-    let theirs = posts.published_by(&mut conn, member, &named).await?;
-    Ok(theirs.iter().map(|post| post.to_bytes().to_vec()).collect())
+    let mut theirs = posts.published_by(&mut conn, member, &named).await?;
+    theirs.extend(stories.published_by(&mut conn, member, &named).await?);
+    Ok(theirs.iter().map(|id| id.to_bytes().to_vec()).collect())
 }
 
 /// The column `case_id` of each of `rows`.

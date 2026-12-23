@@ -194,6 +194,15 @@ Built in step 8:
 
 Step 18 names the organisation as the account of the post and shows owners and admins who published it.
 
+### Stories
+
+Built in step 9, as posts are, with these differences:
+
+- Nobody is served a story of an organisation whose page is not public. Rejected: showing it to the members, as section 3 says for posts, because the read would need a signature and the story ends within a day.
+- `GET /stories/{story_id}/publisher` answers until the story ends or is deleted, and the member's export names the story for as long. For a story that a moderator removed, owners and admins read who published it for as long as its case keeps the story, since they decide whether to complain. Nothing of who published stays after that.
+- The member who published has no read of a removed story as `GET /posts/withheld/{post_id}` is for a post, only the statement.
+- Nobody reads views. The hub counts none for a person's story either, and docs/PLAN.md promises a creator one number and no names. Question 9 asks who reads that number for an organisation.
+
 ### Reading and acting for an organisation
 
 Existing routes that answer "my" data, such as notifications, statements and usage, take a signed query parameter `organisation`. The module checks the role and then uses the organisation's account id.
@@ -352,7 +361,7 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 6 | Moderation and notifications: statements, complaints and rows for an organisation. **Built**: `acting_account` and `reading_account` in `ws-core` read the query parameter `organisation` for every later step | 3 | 500 |
 | 7 | Comments and likes: who acts as the post's author, who sees counts, and blocks for the organisation. **Built** | 3 | 350 |
 | 8 | Posts in the voice: role check, `published_by`, member's erasure and export. **Built**: see "Posts" in section 2 | 5, 6, 7 | 600 |
-| 9 | Stories in the voice | 8 | 450 |
+| 9 | Stories in the voice. **Built**: see "Stories" in section 2 | 8 | 450 |
 | 10 | Social: follow public pages only, the kind of page, follower count for members. **Built**: `Pages` in `ws-core`, which organisations implement, behind the switch until step 18, and which step 13 implements for projects | 3 | 350 |
 | 11 | Posts: the three columns, attach and detach, and every read of section 3 with its rule, the explore sample and the answer to comments and likes included | 8 | 600 |
 | 12 | Posts: the feed's new reads and the measurement | 10, 11 | 400 |
@@ -425,3 +434,4 @@ The plan also lets members draft posts together before verification. Drafts shar
 6. **Do members see who liked a post of the organisation and who follows it, or only the numbers?** Recommendation: only the numbers. Names would reach many people whom the follower did not choose.
 7. **Does the member who published get the reasons when moderators remove the post, and may they complain?** Recommendation: they get the reasons. Owners and admins complain, because the post is the organisation's. Ask the lawyer.
 8. **Whose name stands on a project's story, and who sees its views?** Recommendation: the member who posts it, or the organisation if it posts, beside the project's name. That author sees the views, as for a project's posts.
+9. **Who sees how many times a story of an organisation was viewed, once we count views?** Recommendation: its editors, admins and owners see the number. Nobody sees names, as for a person's story.

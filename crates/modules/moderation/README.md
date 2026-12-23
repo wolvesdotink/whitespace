@@ -178,7 +178,7 @@ A removal can name `close_account` instead of `suspend_until`: `after_suspension
 
 ### What an organisation published
 
-A case of something that an organisation published in its own name has the organisation's account as its author, and says so in `author_organisation`. The module does not know which member published. With the query `organisation`, owners and admins read the statements and complain for the organisation, through `ws_core::acting_account`, which checks the role on the transaction of the request. A member below admin reads the statements about the posts they published themselves, which the posts module names (`PublishedPosts::published_by`), and complains about none.
+A case of something that an organisation published in its own name has the organisation's account as its author, and says so in `author_organisation`. The module does not know which member published. With the query `organisation`, owners and admins read the statements and complain for the organisation, through `ws_core::acting_account`, which checks the role on the transaction of the request. A member below admin reads the statements about the posts and stories they published themselves, which those modules name (`published_by` of `PublishedPosts` and `PublishedStories`), and complains about none.
 
 The decision stores who owned the organisation then. `owner_removals` of an open case counts from it what the organisations of one person had removed. An account that is deleted is taken out, and the hourly task empties the list 184 days after the decision.
 
@@ -236,7 +236,7 @@ Every other decision is refused with 404 `decision_not_found`: an id that does n
 
 ### What the people read
 
-The statements and the reporter's reports say in `complaint` where the reader's own complaint stands: `possible`, `lodged`, `decided` with the moderator's reasons, as article 20(5) asks, or `not_available` for an appeal's decision and for the member who published the post of an organisation. The author's statement never shows a reporter's complaint, nor a reporter's entry another person's.
+The statements and the reporter's reports say in `complaint` where the reader's own complaint stands: `possible`, `lodged`, `decided` with the moderator's reasons, as article 20(5) asks, or `not_available` for an appeal's decision and for the member who published the post or the story of an organisation. The author's statement never shows a reporter's complaint, nor a reporter's entry another person's.
 
 Both reads carry `reversed_at`, when a complaint reversed the decision, or null while it stands. When the reversed decision was one of no action, every reporter of its case also reads `replaced_by`, the removal that holds in its place: the ground, when, and `reversed_at` when the author's complaint reversed it in turn. It never names the removal's case, its reasons or the complaint.
 

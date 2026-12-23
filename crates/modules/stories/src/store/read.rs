@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, DeviceKeyRecord, FollowGraph, HubDirectory, KeyDirectory, ManifestReceipt,
-    ManifestRecords, ObjectHints, Reader,
+    AccountStanding, AppState, DeviceKeyRecord, FollowGraph, HubDirectory, KeyDirectory,
+    ManifestReceipt, ManifestRecords, ObjectHints, Reader,
 };
 use ws_protocol::story::{SignedStory, StoryContent};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
@@ -190,13 +190,36 @@ async fn servable(
     Ok(kept.collect())
 }
 
+/// Those of `accounts` whose stories the hub serves at all: not an account that
+/// a moderator closed, nor an organisation while its page is not public.
+async fn shown(
+    conn: &mut PgConnection,
+    state: &AppState,
+    standing: &dyn AccountStanding,
+    mut accounts: Vec<AccountId>,
+) -> Result<Vec<AccountId>, Failure> {
+    let mut hidden: HashSet<AccountId> = HashSet::new();
+    hidden.extend(standing.hidden(conn, &accounts).await?);
+    for pages in state.pages() {
+        let known = pages.known(conn, &accounts).await?;
+        hidden.extend(
+            known
+                .iter()
+                .filter(|(_, public)| !public)
+                .map(|(page, _)| page),
+        );
+    }
+    accounts.retain(|account| !hidden.contains(account));
+    Ok(accounts)
+}
+
 /// The live stories of `account`, newest first, at most [`MAX_LIVE_STORIES`]:
 /// of the newest stories that are not deleted, not withheld and not ended by
 /// the hub clock, those [`servable`] keeps. One snapshot. Fails with `sign_in_required`
 /// for an account that keeps its stories from `reader`, whether it has any
-/// or not. None for an account a moderator closed.
+/// or not. None for an account [`shown`] leaves out.
 pub(crate) async fn live(
-    pool: &PgPool,
+    state: &AppState,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     manifest_records: &dyn ManifestRecords,
@@ -204,8 +227,11 @@ pub(crate) async fn live(
     reader: &Reader,
     account: AccountId,
 ) -> Result<Vec<Served>, Failure> {
-    let mut tx = begin_snapshot(pool).await?;
-    if !standing.hidden(&mut tx, &[account]).await?.is_empty() {
+    let mut tx = begin_snapshot(state.pool()).await?;
+    if shown(&mut tx, state, standing, vec![account])
+        .await?
+        .is_empty()
+    {
         return Ok(Vec::new());
     }
     if !reader.may_read(&mut tx, &account).await? {
@@ -284,7 +310,7 @@ pub const MAX_FOLLOWED_WITH_STORIES: usize = 500;
 ///
 /// `account_deleted` if the hub deleted `reader`.
 pub(crate) async fn following(
-    pool: &PgPool,
+    state: &AppState,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     manifest_records: &dyn ManifestRecords,
@@ -292,7 +318,7 @@ pub(crate) async fn following(
     standing: &dyn AccountStanding,
     reader: &AccountId,
 ) -> Result<Vec<Live>, Failure> {
-    let mut tx = begin_snapshot(pool).await?;
+    let mut tx = begin_snapshot(state.pool()).await?;
     // The snapshot starts with this read, so it sees a deletion that
     // committed after the request's signature was checked.
     if !standing
@@ -302,9 +328,8 @@ pub(crate) async fn following(
     {
         return Err(account_deleted());
     }
-    let mut follows = graph.following(&mut tx, reader).await?;
-    let hidden = standing.hidden(&mut tx, &follows).await?;
-    follows.retain(|account| !hidden.contains(account));
+    let follows = graph.following(&mut tx, reader).await?;
+    let follows = shown(&mut tx, state, standing, follows).await?;
     let now = directory.peek_hub_clock(&mut tx).await?;
     let newest = unended(&mut tx, &follows, now, 1).await?;
     let mut found: Vec<Live> = Vec::new();

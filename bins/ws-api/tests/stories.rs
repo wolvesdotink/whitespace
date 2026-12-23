@@ -263,14 +263,14 @@ async fn the_hub_refuses_what_section_10_refuses(pool: PgPool) {
         (
             "a story for another account",
             &quill,
-            other,
+            other.clone(),
             StatusCode::FORBIDDEN,
             "wrong_account",
         ),
         (
             "another account's key",
             &moss,
-            text(&quill, at, "Signed by quill."),
+            other,
             StatusCode::FORBIDDEN,
             "wrong_signer",
         ),

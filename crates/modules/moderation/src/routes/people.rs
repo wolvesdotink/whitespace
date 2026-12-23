@@ -18,7 +18,7 @@ use super::parse::{
     malformed, next_cursor, parse_complaint, parse_report, read_time_cursor, time_cursor,
 };
 use super::{
-    PROBLEM, answer, comments, content_ref, pages, posts, reporting, standing, words_view,
+    PROBLEM, answer, comments, content_ref, pages, posts, reporting, standing, stories, words_view,
 };
 use crate::error::Failure;
 use crate::store::{self, Named, OwnDecision, PageOf, Person, Verdict};
@@ -182,8 +182,8 @@ fn statement_view(statement: store::Statement) -> Statement {
 ///
 /// With `organisation` an owner or an admin of an organisation that has a voice
 /// key reads the statements about its page and what it published in its own
-/// name. Every other member reads there those about the posts they published
-/// themselves, and complains about none: the posts are the organisation's.
+/// name. Every other member reads there those about the posts and stories they published
+/// themselves, and complains about none: they are the organisation's.
 /// Until it has a key, its owners read those about its page among their own.
 ///
 /// Each decision of a moderator that restricts content the caller wrote,
@@ -223,7 +223,7 @@ pub(super) async fn list_statements(
     let after = read_time_cursor(&signed)?;
     let (account, member) = reading_member(&state, &signed, ActingRole::Admin).await?;
     let member = match &member {
-        Some(member) => Some((member, posts(&state)?)),
+        Some(member) => Some((member, posts(&state)?, stories(&state)?)),
         None => None,
     };
     let (pages, standing) = (pages(&state)?, standing(&state)?);
