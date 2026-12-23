@@ -1077,6 +1077,14 @@ export const operationTable = {
       }
     }
   },
+  "/payments/projects/{id}/received": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/payments/projects/{id}/split": {
     "get": {
       "signed": true,
@@ -1093,6 +1101,14 @@ export const operationTable = {
   },
   "/payments/projects/{id}/split/acceptance": {
     "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/payments/projects/{id}/terms": {
+    "get": {
       "signed": true,
       "success": {
         "200": "json"

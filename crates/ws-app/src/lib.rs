@@ -76,6 +76,8 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
 /// identity module's accounts of organisations,
 /// and for the money of an organisation and its owners' notifications the
 /// organisations module's answer who owns one and whether its page is public,
+/// for the open payments to a project the projects module's answer whether a
+/// moderator removed its page,
 /// and for the delisting of a removed post's media and the deletion of what
 /// a deleted post or story named the answers of the posts and the stories
 /// module which manifests they name, and for the removal of ended stories
@@ -106,6 +108,7 @@ pub fn handler_state(pool: PgPool) -> AppState {
         .with_published_organisations(ws_organisations::OrganisationRecords(Box::new(
             ws_identity::IdentityDirectory::new(),
         )))
+        .with_published_projects(ws_projects::PlaceRecords)
 }
 
 /// The posts module's published posts, which asks the pages of organisations

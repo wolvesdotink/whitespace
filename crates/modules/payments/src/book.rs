@@ -112,6 +112,10 @@ pub(crate) struct Intent {
     left: Option<i64>,
     #[serde(default, skip_serializing)]
     suspended: bool,
+    /// Whether the payee's account at the provider can receive money. `None`
+    /// without a payee.
+    #[serde(default, skip_serializing)]
+    enabled: Option<bool>,
     amount: i64,
     state: State,
     /// How often the hub began to call the provider for it.
@@ -215,9 +219,6 @@ pub(crate) struct Book {
     /// Why it last had to.
     pub(crate) back_reason: Option<BackReason>,
     pub(crate) no_refund: Option<NoRefund>,
-    /// Whether the payee's account at the provider can receive money.
-    #[serde(default)]
-    enabled: Option<bool>,
     /// Whether staff hold back every transfer to the payee, if there is one.
     pub(crate) suspended: Option<bool>,
     /// Why staff were told to look at the payment, until they close the case
@@ -551,7 +552,7 @@ impl Book {
             self.enter(entry);
             // Nobody owns the project, so nobody gets its fund.
             if self.project.is_some() && self.split.is_none() {
-                self.go_back(BackReason::AccountDeleted);
+                self.go_back(BackReason::NoOwner);
             }
         }
     }
@@ -873,6 +874,7 @@ impl Book {
                 fund: matches!(to, Fund(_)),
                 left: None,
                 suspended: false,
+                enabled: None,
                 amount: open,
                 state: waiting,
                 attempt: 0,
@@ -987,10 +989,33 @@ impl Book {
         }
     }
 
-    /// What a person reads about a payment to them whose charge is entered.
-    pub(crate) fn received_state(&self) -> ReceivedState {
+    /// What `payee` reads about a payment whose charge is entered: how much
+    /// they get of it for themselves, how much as the fund of a project if they
+    /// read that too, and where both are.
+    pub(crate) fn received(
+        &self,
+        payee: Option<Uuid>,
+        reads_fund: bool,
+    ) -> (i64, Option<i64>, ReceivedState) {
+        let mine = payee.map(Payable);
+        let is_fund = |i: &Intent| i.fund && i.payee.is_some() && i.payee == payee;
+        let reads_fund = reads_fund || self.intents.iter().any(is_fund);
+        let fund = self.project.map(Fund).filter(|_| reads_fund);
+        let share = mine.map_or(0, |mine| self.part(mine));
+        let to: Vec<Account> = mine.into_iter().chain(fund).collect();
+        let state = self.received_state(&to);
+        (share, fund.map(|fund| self.part(fund)), state)
+    }
+
+    fn received_state(&self, to: &[Account]) -> ReceivedState {
         let at = |stage| self.claims.values().any(|s| *s == stage);
-        let is_refused = self.transfer_state() == Some(State::Failed);
+        // The newest intent of each that lacks something.
+        let waits = to.iter().filter(|to| self.unpaid(**to) > 0);
+        let waits = waits.filter_map(|to| {
+            let mut intents = self.intents.iter().rev();
+            intents.find(|i| self.owed_to(i) == *to)
+        });
+        let waits: Vec<&Intent> = waits.collect();
         if self.given_back_by().is_some() {
             ReceivedState::GivenBack
         } else if at(Stage::Inquiry) || at(Stage::Open) {
@@ -999,11 +1024,16 @@ impl Book {
             ReceivedState::GoingBack
         } else if self.is_undecided() {
             ReceivedState::Held
-        } else if self.unpaid(self.main()) <= 0 {
+        } else if self.project.is_some() && to.iter().all(|to| self.part(*to) == 0) {
+            ReceivedState::NoPart
+        } else if waits.is_empty() {
             ReceivedState::Transferred
-        } else if self.suspended == Some(true) || is_refused {
+        } else if waits
+            .iter()
+            .any(|i| i.suspended || i.state == State::Failed)
+        {
             ReceivedState::Held
-        } else if self.enabled != Some(true) {
+        } else if waits.iter().any(|i| i.enabled == Some(false)) {
             ReceivedState::CannotReceive
         } else {
             ReceivedState::Arriving
@@ -1025,6 +1055,19 @@ impl Book {
         let is_pending = self.claims.values().any(|s| *s == Stage::Pending);
         self.back_reason
             .filter(|_| self.give_back || is_pending || is_refunded)
+    }
+
+    /// The payees who get a part of it, but not for a project's fund.
+    pub(crate) fn payees(&self) -> Vec<Uuid> {
+        let members = self.split.iter().flat_map(|split| split.accepted.keys());
+        let members = members.filter(|member| self.part(Payable(**member)) > 0);
+        members.copied().chain(self.payee).collect()
+    }
+
+    /// Whether the fund of a project gets a part of it.
+    pub(crate) fn has_fund(&self) -> bool {
+        self.project
+            .is_some_and(|project| self.part(Fund(project)) > 0)
     }
 
     /// What was taken from the charge as `kind`, the fee or the commission.
@@ -1369,6 +1412,7 @@ mod tests {
             fund: false,
             left: None,
             suspended: false,
+            enabled: None,
             amount: 900,
             state,
             attempt: 1,
@@ -1410,7 +1454,6 @@ mod tests {
                 stopped_at: None,
                 give_back: false,
                 back_reason: None,
-                enabled: Some(true),
                 no_refund: None,
                 suspended: Some(false),
                 case: None,

@@ -161,6 +161,11 @@ impl Module for Payments {
             ),
             Migration::new(14, "goals", include_str!("../migrations/0014_goals.sql")),
             Migration::new(15, "organisations", organisations),
+            Migration::new(
+                16,
+                "projects",
+                include_str!("../migrations/0016_projects.sql"),
+            ),
         ]
     }
 
@@ -173,6 +178,7 @@ impl Module for Payments {
             payees::erase_on_deletion(),
             closing::end_on::<AccountSuspended>("end_support_of_closed"),
             closing::end_on::<OrganisationRemoved>("end_support_of_removed"),
+            closing::end_of_projects(),
             recipients::tell_of_login(),
         ]
     }

@@ -14,8 +14,9 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 use ws_core::{
-    AppState, LimitClass, LookupError, PathId, Problem, ProjectMember, SignedRequest, Standing,
-    begin_read_as, begin_write_as, hex, limited, no_query, parse_hex, path_id,
+    AccountStanding, AppState, LimitClass, LookupError, PathId, Problem, ProjectMember,
+    SignedRequest, Standing, begin_read_as, begin_write_as, hex, limited, no_query, parse_hex,
+    path_id,
 };
 use ws_protocol::AccountId;
 
@@ -28,6 +29,9 @@ use crate::store::Error;
 
 /// The largest share, so that whole percents and finer ones fit.
 const LARGEST: i64 = 10_000;
+
+/// What the hub says of a path that names no project.
+pub(crate) const NOT_A_PROJECT: &str = "A project id is 32 lowercase hex digits.";
 
 /// The first key of the advisory lock of a project's split, "splt" in ASCII.
 const LOCK_CLASS: i32 = 0x7370_6c74;
@@ -48,6 +52,8 @@ struct SplitInput {
     fund: i64,
     /// The shares of members, each once.
     shares: Vec<ShareInput>,
+    /// Whether supporters do not see the split.
+    hidden: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -76,6 +82,8 @@ struct SplitView {
     /// The sum of all shares, with the fund's.
     of: i64,
     shares: Vec<ShareView>,
+    /// Whether supporters do not see it.
+    hidden: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -87,10 +95,34 @@ struct ShareView {
     accepted: bool,
 }
 
-/// What each of the three routes can refuse.
+/// How a project's money is divided now, as a supporter reads it.
+#[derive(Serialize, ToSchema)]
+pub(crate) struct SupportSplit {
+    /// The sum of all shares. It is 0 while the owner declared none, and then
+    /// all of the money goes to the fund.
+    of: i64,
+    /// What the project's fund gets, which its owner is paid: its own share
+    /// and `not_accepted`.
+    fund: i64,
+    /// The shares of members who did not accept them yet. Until they do, the
+    /// fund gets them.
+    not_accepted: i64,
+    /// The shares of members who accepted them.
+    shares: Vec<SupportShare>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct SupportShare {
+    /// The member's account, 32 lowercase hex digits, or `null` for one whom
+    /// the project's page does not show either.
+    member: Option<String>,
+    share: i64,
+}
+
+/// What each route for a project's members can refuse.
 #[derive(IntoResponses)]
 #[expect(dead_code, reason = "it only describes the answers")]
-enum NoSplit {
+pub(crate) enum NoSplit {
     /// `project_not_found`: the caller is in no such project.
     #[response(status = 404, content_type = "application/problem+json")]
     Unknown(Problem),
@@ -104,6 +136,7 @@ enum NoSplit {
 struct Declared {
     fund: i64,
     shares: BTreeMap<Uuid, Share>,
+    hidden: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -113,7 +146,7 @@ struct Share {
 }
 
 /// A member of a project, and the payee they are if they are one.
-type Member = (ProjectMember, Option<Uuid>);
+pub(crate) type Member = (ProjectMember, Option<Uuid>);
 
 impl Declared {
     fn of(&self) -> i64 {
@@ -152,6 +185,7 @@ impl Declared {
             fund: self.fund,
             of: self.of(),
             shares,
+            hidden: self.hidden,
         }
     }
 }
@@ -188,6 +222,40 @@ pub(crate) async fn in_force(
     Ok(has_owner.then(|| book::Split {
         declared: split.of(),
         accepted: split.accepted(&members),
+    }))
+}
+
+/// The split of `project` for somebody who can support it, or `None` if its
+/// owner hides it.
+pub(crate) async fn for_supporters(
+    conn: &mut PgConnection,
+    service: &PaymentService,
+    standing: &dyn AccountStanding,
+    project: Uuid,
+) -> Result<Option<SupportSplit>, Failure> {
+    let split = load(conn, project, None).await?;
+    if split.hidden {
+        return Ok(None);
+    }
+    let members = members(conn, service, project).await?;
+    let accounts: Vec<AccountId> = members.iter().map(|(m, _)| m.account).collect();
+    let hidden = standing.hidden(conn, &accounts).await?;
+    let accepted = split.accepted(&members);
+    let shares = members.iter().filter_map(|(member, payee)| {
+        let share = *accepted.get(payee.as_ref()?)?;
+        let is_shown = !hidden.contains(&member.account);
+        let member = is_shown.then(|| hex(member.account.as_bytes()));
+        Some(SupportShare { member, share })
+    });
+    let of = split.of();
+    let fund = accepted
+        .values()
+        .fold(of, |rest, s| rest.saturating_sub(*s));
+    Ok(Some(SupportSplit {
+        of,
+        fund,
+        not_accepted: fund.saturating_sub(split.fund),
+        shares: shares.collect(),
     }))
 }
 
@@ -260,7 +328,7 @@ async fn set_split(
     let service = service(&state)?;
     let (caller, project) = (signed.caller().account(), project_id(path, &signed)?);
     let input = serde_json::from_slice::<SplitInput>(signed.body()).ok();
-    let Some((fund, shares)) = input.and_then(checked) else {
+    let Some((fund, shares, hidden)) = input.and_then(checked) else {
         return Err(Failure::refuse(Code::Malformed, "The body is no split."));
     };
     let standing = standing(&state)?;
@@ -292,7 +360,11 @@ async fn set_split(
         Some((*payee, Share { share, accepted_at }))
     });
     let shares = shares.collect();
-    let split = Declared { fund, shares };
+    let split = Declared {
+        fund,
+        shares,
+        hidden,
+    };
     store(&mut tx, project, &split).await?;
     let team = members(&mut tx, service, project).await?;
     tx.commit().await?;
@@ -355,12 +427,12 @@ async fn accept_share(
 
 fn project_id(path: PathId, signed: &SignedRequest) -> Result<Uuid, Failure> {
     no_query::<Code>(signed)?;
-    let id = path_id(path, "A project id is 32 lowercase hex digits.")?;
+    let id = path_id(path, NOT_A_PROJECT)?;
     Ok(Uuid::from_bytes(id))
 }
 
 /// What the owner declared, if each number and each member fits.
-fn checked(input: SplitInput) -> Option<(i64, BTreeMap<AccountId, i64>)> {
+fn checked(input: SplitInput) -> Option<(i64, BTreeMap<AccountId, i64>, bool)> {
     let mut shares = BTreeMap::new();
     for ShareInput { member, share } in input.shares {
         let member = AccountId::from_bytes(parse_hex(member.as_bytes())?);
@@ -370,11 +442,11 @@ fn checked(input: SplitInput) -> Option<(i64, BTreeMap<AccountId, i64>)> {
     }
     let least = i64::from(shares.is_empty());
     let fits = (least..=LARGEST).contains(&input.fund);
-    fits.then_some((input.fund, shares))
+    fits.then_some((input.fund, shares, input.hidden))
 }
 
 /// The caller as a member of the project, and all of its members.
-async fn member(
+pub(crate) async fn member(
     conn: &mut PgConnection,
     service: &PaymentService,
     project: Uuid,
@@ -386,8 +458,12 @@ async fn member(
     Ok((*me.ok_or(unknown)?, members))
 }
 
-/// Lets one change of a project's split happen at a time.
-async fn lock(tx: &mut Transaction<'_, Postgres>, project: Uuid) -> Result<(), sqlx::Error> {
+/// Lets one change of a project's split happen at a time, and one payment to
+/// it begin. It comes before the lock of a payee.
+pub(crate) async fn lock(
+    tx: &mut Transaction<'_, Postgres>,
+    project: Uuid,
+) -> Result<(), sqlx::Error> {
     let lock = "SELECT pg_advisory_xact_lock($1, hashtext($2::text))";
     let lock = sqlx::query(lock).bind(LOCK_CLASS).bind(project);
     lock.execute(&mut **tx).await.map(|_| ())
@@ -400,14 +476,15 @@ async fn store(
     split: &Declared,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO payments.splits (project, version, since, fund, shares) \
+        "INSERT INTO payments.splits (project, version, since, fund, shares, hidden) \
          SELECT $1, coalesce(max(version), 0) + 1, \
-             extract(epoch FROM clock_timestamp())::bigint, $2, $3 \
+             extract(epoch FROM clock_timestamp())::bigint, $2, $3, $4 \
          FROM payments.splits WHERE project = $1",
     )
     .bind(project)
     .bind(split.fund)
     .bind(Jsonb(&split.shares))
+    .bind(split.hidden)
     .execute(conn)
     .await
     .map(|_| ())

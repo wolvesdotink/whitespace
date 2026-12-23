@@ -146,4 +146,4 @@ The `projects` section of the account export lists the account's memberships: th
 
 ## Not here yet
 
-Bringing an archived project back; naming other members of an organisation to act for it in a project; a notification of a removal; a picture and links; stories in a project; taking a public project's page off as a moderator; support and a project's money; the phone app.
+Bringing an archived project back; naming other members of an organisation to act for it in a project; a notification of a removal; a picture and links; stories in a project; the phone app. Support to a project and how its money is divided are in the [payments module](../payments/README.md).

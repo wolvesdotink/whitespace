@@ -6,21 +6,23 @@ use axum::Json;
 use axum::extract::State;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
-use utoipa::ToSchema;
+use sqlx::{PgPool, Postgres, Transaction};
+use utoipa::{IntoResponses, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
+use uuid::Uuid;
 use ws_core::{
     AppState, LimitClass, PathId, Problem, SignedRequest, begin_read_as, hex, limited, no_query,
     path_id,
 };
 use ws_protocol::AccountId;
 
-use crate::PaymentService;
 use crate::error::{Code, Failure};
 use crate::onboarding::{Refusals, service, standing};
-use crate::recipients::takes_from;
+use crate::recipients::takes;
+use crate::split::{NOT_A_PROJECT, SupportSplit, for_supporters};
 use crate::support::MINIMUM;
+use crate::{PaymentService, Recipient};
 
 /// The operator's texts for people who give money, by their version, which is
 /// the SHA-256 of the text. The binary puts them into the [`AppState`]. A hub
@@ -62,7 +64,12 @@ pub(crate) fn giving(state: &AppState) -> Result<(&PaymentService, &SupportTerms
 }
 
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::default().routes(limited(LimitClass::AccountRead, routes!(read_recipient)))
+    OpenApiRouter::default()
+        .routes(limited(LimitClass::AccountRead, routes!(read_recipient)))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(read_project_terms),
+        ))
 }
 
 /// Whether the caller can support an account now, and on which terms.
@@ -78,6 +85,26 @@ struct RecipientView {
     commission_basis_points: u16,
 }
 
+/// The same for a project, and who gets the money.
+#[derive(Serialize, ToSchema)]
+struct ProjectTermsView {
+    #[serde(flatten)]
+    terms: RecipientView,
+    /// How the money is divided now. `null` while the caller cannot support the
+    /// project, and if its owner hides the split from supporters.
+    split: Option<SupportSplit>,
+}
+
+/// What both routes answer without a provider.
+#[derive(IntoResponses)]
+#[expect(dead_code, reason = "it only describes the answers")]
+enum NoTerms {
+    /// `payments_off`: the hub has no payment provider, or no terms for
+    /// supporters.
+    #[response(status = 503, content_type = "application/problem+json")]
+    Off(Problem),
+}
+
 /// Read whether an account can be supported.
 ///
 /// `can_receive` is one answer for an unknown, deleted or closed account, the
@@ -90,9 +117,7 @@ struct RecipientView {
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The answer and the terms.", body = RecipientView),
-        (status = 503, description = "`payments_off`: the hub has no payment provider, or no \
-            terms for supporters.",
-            body = Problem, content_type = "application/problem+json"),
+        NoTerms,
         Refusals,
     ),
 )]
@@ -101,29 +126,60 @@ async fn read_recipient(
     path: PathId,
     signed: SignedRequest,
 ) -> Result<Json<RecipientView>, Failure> {
-    let (service, _) = giving(&state)?;
-    no_query::<Code>(&signed)?;
     let recipient = path_id(path, "An account id is 32 lowercase hex digits.")?;
-    let recipient = AccountId::from_bytes(recipient);
+    let recipient = Recipient::Account(AccountId::from_bytes(recipient));
+    let (_, terms) = terms(&state, &signed, recipient).await?;
+    Ok(Json(terms))
+}
+
+/// Read whether a project can be supported, and how its money is divided.
+///
+/// `can_receive` is one answer for a project that is unknown, not public,
+/// removed by a moderator or archived, whose owner cannot receive money or has
+/// a closed account, that the caller belongs to, and with one of whose members
+/// there is a block in either direction. Nobody can support one each month yet.
+#[utoipa::path(
+    get, path = "/projects/{id}/terms", tag = "payments",
+    params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The answer, the terms and the split.", body = ProjectTermsView),
+        NoTerms,
+        Refusals,
+    ),
+)]
+async fn read_project_terms(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<Json<ProjectTermsView>, Failure> {
+    let project = path_id(path, NOT_A_PROJECT)?;
+    let (mut tx, terms) = terms(&state, &signed, Recipient::Project(project)).await?;
+    let split = if terms.can_receive {
+        let project = Uuid::from_bytes(project);
+        for_supporters(&mut tx, service(&state)?, standing(&state)?, project).await?
+    } else {
+        None
+    };
+    Ok(Json(ProjectTermsView { terms, split }))
+}
+
+/// The terms for the caller, and the transaction that read them.
+async fn terms(
+    state: &AppState,
+    signed: &SignedRequest,
+    recipient: Recipient,
+) -> Result<(Transaction<'static, Postgres>, RecipientView), Failure> {
+    let (service, _) = giving(state)?;
+    no_query::<Code>(signed)?;
     let caller = signed.caller().account();
-    let missing = Failure::Internal("the app has no block check");
-    let blocks = state.block_check().ok_or(missing)?;
-    let standing = standing(&state)?;
-    let mut tx = begin_read_as::<Code>(state.pool(), standing, &caller).await?;
-    let enabled: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT FROM payments.payees \
-             WHERE account = $1 AND state = 'enabled' AND NOT suspended)",
-    )
-    .bind(&recipient.as_bytes()[..])
-    .fetch_one(&mut *tx)
-    .await?;
-    let can_receive = enabled
-        && takes_from(&state, &mut tx, &caller, &recipient).await?
-        && !blocks.blocked_between(&mut tx, &caller, &recipient).await?;
-    Ok(Json(RecipientView {
+    let mut tx = begin_read_as::<Code>(state.pool(), standing(state)?, &caller).await?;
+    let (_, can_receive) = takes(state, service, &mut tx, &caller, recipient).await?;
+    let terms = RecipientView {
         can_receive,
         minimum: MINIMUM,
         maximum: service.giver_cap,
         commission_basis_points: service.rates.rate(&mut tx).await?.value(),
-    }))
+    };
+    Ok((tx, terms))
 }

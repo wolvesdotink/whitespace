@@ -1,18 +1,18 @@
 # ws-payments
 
-The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the reconciliation of step 13, the lists and terms of step 14, the payouts to recipients of step 16a, the export and deletion of step 15, the monthly support of step 19, the goals of step 20, the split and the fund of step 21, the request of step 9 with which a person supports another, and of step 22 what an organisation needs to receive support. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
+The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the reconciliation of step 13, the lists and terms of step 14, the payouts to recipients of step 16a, the export and deletion of step 15, the monthly support of step 19, the goals of step 20, the split and the fund of step 21, the request of step 9 with which a person supports another, and of step 22 what an organisation and a project need to receive one-off support. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
 
-No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the members of projects, which is `MemberRecords` of the projects module, the words of goals, which are `ProfileRecords` of the profiles module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app, `support_page` is `/from-provider/support`), the two caps on support, `payout_from`, from which sum on a recipient is paid out within the month (2500 cents, by the owner's answer to question 14), and the reserve that stays of the platform's share. It also puts in `SupportTerms`, the operator's texts for supporters, which `ws-api` does when the folder of the legal texts holds them. Without them `POST /payments/support` and `GET /payments/recipients/{account}` answer `payments_off`. The worker needs the same texts: without them it asks for no month of a monthly support and logs an error, so each one ends as `not_renewed` at its next charge.
+No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the members of projects, which is `MemberRecords` of the projects module, the words of goals, which are `ProfileRecords` of the profiles module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app, `support_page` is `/from-provider/support`), the two caps on support, `payout_from`, from which sum on a recipient is paid out within the month (2500 cents, by the owner's answer to question 14), and the reserve that stays of the platform's share. It also puts in `SupportTerms`, the operator's texts for supporters, which `ws-api` does when the folder of the legal texts holds them. Without them `POST /payments/support`, `GET /payments/recipients/{account}` and `GET /payments/projects/{id}/terms` answer `payments_off`. The worker needs the same texts: without them it asks for no month of a monthly support and logs an error, so each one ends as `not_renewed` at its next charge.
 
 | Route | Does | Answers |
 |---|---|---|
 | `POST /payments/onboarding` | Stores the statement, creates the connected account and answers a link to the provider's pages | 200, 400, 401, 403, 404, 409, 410, 413, 422, 429, 503 |
 | `POST /payments/onboarding/link` | Answers a new link. It takes no statement, so none is stored for a person who only goes on | 200, 400, 401, 403, 404, 409, 410, 413, 429, 503 |
 | `GET /payments/onboarding` | Whether the caller can receive money, and the countries in which somebody can | 200, 400, 401, 404, 410, 413, 429, 503 |
-| `POST /payments/support` | Stores a payment to a person or an organisation and answers the provider's page to pay it on | 200, 400, 401, 409, 410, 413, 422, 429, 503 |
+| `POST /payments/support` | Stores a payment to a person, an organisation or a project and answers the provider's page to pay it on | 200, 400, 401, 409, 410, 413, 422, 429, 503 |
 | `GET /payments/support/{id}` | What became of a payment the caller gave | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `GET /payments/support` | The payments the caller gave, newest first, in pages | 200, 400, 401, 410, 413, 429, 503 |
-| `GET /payments/received` | The payments the caller got, newest first, in pages | 200, 400, 401, 404, 410, 413, 429, 503 |
+| `GET /payments/received` | The payments the caller got or has a part of, newest first, in pages | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `GET /payments/payouts` | The payouts to the caller's bank, and when the next one leaves or why none does | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `GET /payments/recipients/{account}` | Whether the caller can support an account, and on which terms | 200, 400, 401, 410, 413, 429, 503 |
 | `GET /payments/monthly` | What the caller gives each month, in pages of up to 100, the newest first | 200, 400, 401, 410, 413, 429, 503 |
@@ -25,6 +25,8 @@ No live provider exists yet, so no hub takes payments. A hub that has one puts a
 | `GET /payments/projects/{id}/split` | The split of a project's money, for its members | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `PUT /payments/projects/{id}/split` | Declares it, for the owner | 200, 400, 401, 403, 404, 409, 410, 413, 429, 503 |
 | `POST /payments/projects/{id}/split/acceptance` | Accepts the caller's share | 200, 400, 401, 404, 409, 410, 413, 429, 503 |
+| `GET /payments/projects/{id}/terms` | Whether the caller can support a project, on which terms, and how its money is divided | 200, 400, 401, 410, 413, 429, 503 |
+| `GET /payments/projects/{id}/received` | The payments a project got, for its members, newest first, in pages | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `GET /payments/cases` | The payments staff must look at | 200, 401, 403, 429 |
 | `GET /payments/cases/{id}` | Any payment, for staff | 200, 400, 401, 403, 404, 429 |
 | `POST /payments/cases/{id}/actions` | Does what a staff member decided about a payment | 200, 400, 401, 403, 404, 409, 413, 429 |
@@ -81,9 +83,9 @@ An organisation with an account of its own is a payee like a person: `payees.acc
 
 **Nobody supports an organisation they own**, because that reads like support to oneself. Nor can anybody support one each month yet: the checks before a charge know only people.
 
-## Supporting a person or an organisation
+## Supporting a person, an organisation or a project
 
-`POST /payments/support` is signed and never cached. It takes an `id` the client made, the `recipient`, the `amount` in euro cents, the `visibility`, `adult`, the version of the `words`, the version of the `terms` and, to give towards a goal, the id of the recipient's open `goal`. It answers the `url` of the provider's page and until when it is open, 35 minutes.
+`POST /payments/support` is signed and never cached. It takes an `id` the client made, the account of the `recipient` or a `project`, the `amount` in euro cents, the `visibility`, `adult`, the version of the `words`, the version of the `terms` and, to give towards a goal, the id of the recipient's open `goal`. It answers the `url` of the provider's page and until when it is open, 35 minutes.
 
 **The statement** is `adult`, of which the hub takes only `true`. The hub keeps the version with the payment, and `opened_at` is its time. It says, in version 1:
 
@@ -99,19 +101,19 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 
 | Choice | Who learns that this person gave |
 |---|---|
-| `recipient` | The recipient, with the amount |
+| `recipient` | The recipient, with the amount. Of a project, everybody who is or becomes a member |
 | `unnamed` | Nobody. The recipient sees the amount and the time |
 | `public` | Everybody, without the amount. The recipient sees that too |
 
-**One payment is paid once.** The hub stores the payment, then asks for a session, then stores that session as the payment's only one. A session whose answer got lost, or that came second, stays open at the provider, but its address reached nobody. A repeat of the request answers the stored session, whatever else changed meanwhile unless the recipient's account was closed, and `support_closed` once nobody can pay in it. The same id with another recipient, amount, visibility or giver is `payment_id_taken`. After a new id, the hub cannot know that a person meant the same payment, so a client keeps the id until it has an answer.
+**One payment is paid once.** The hub stores the payment, then asks for a session, then stores that session as the payment's only one. A session whose answer got lost, or that came second, stays open at the provider, but its address reached nobody. A repeat of the request answers the stored session, or `support_closed` once nobody can pay in it. It is refused with `cannot_receive` if the recipient takes no new money at all by then: the account was closed, the organisation or the project is no longer public or has no owner whose account is open, the project was archived, or the giver became an owner of the organisation or a member of the project. Whatever else changed meanwhile does not count. The same id with another recipient, amount, visibility or giver is `payment_id_taken`. After a new id, the hub cannot know that a person meant the same payment, so a client keeps the id until it has an answer.
 
-**`cannot_receive` never says why.** It is one answer for an unknown, deleted or closed account, the caller's own, an organisation that gets no new money or that the caller owns, one that is not `enabled`, one with a block in either direction, and one that reached its cap. A reason would tell of a block, or how much somebody got today. The giver's own refusals, `payment_id_taken` and `support_limit_reached`, come before those reasons, but after the question whether the account exists and is not closed: anyone can look at the hub and find a deleted or closed account gone.
+**`cannot_receive` never says why.** It is one answer for an unknown, deleted or closed account, the caller's own, an organisation that gets no new money or that the caller owns, one that is not `enabled`, one with a block in either direction, and one that reached its cap. "A project" says what else refuses a payment to one. A reason would tell of a block, or how much somebody got today. The giver's own refusals, `payment_id_taken` and `support_limit_reached`, come before those reasons, but after the question whether the account exists and is not closed: anyone can look at the hub and find a deleted or closed account gone.
 
 **Whether somebody can be supported** is `can_receive`, which is `false` for each of those reasons but the cap, and never says which. A cap that is reached stays unsaid here, because it would tell everybody how much somebody got today. The answer holds the terms of a payment made now: the smallest amount, the giver's cap and the commission. Rejected: the state in the public profile, which would show it to people without an account and to those somebody blocked.
 
-**The caps** hold for 24 hours after the end of a session. They count what was paid, also when it went back later, and each session until the provider says that it ended unpaid. The binary that builds the `PaymentService` sets both. The one for a recipient has to be well above the one for a giver, or one person could keep others from giving with sessions they do not pay.
+**The caps** hold for 24 hours after the end of a session. A project has one of its own, as an account has. They count what was paid, also when it went back later, and each session until the provider says that it ended unpaid. The binary that builds the `PaymentService` sets both. The one for a recipient has to be well above the one for a giver, or one person could keep others from giving with sessions they do not pay.
 
-**What became of a payment** only its giver reads, one at a time or in the list of what they gave: the recipient, `null` once that account is deleted, the visibility, the amount, the commission, `terms`, `monthly`, which is the id of the monthly support it is a month of, `goal`, which is `open`, `ended` or `null`, `opened_at`, `expires_at`, `paid_at`, the state and `gone_back`. A receipt needs nothing else. Everybody else, the recipient included, gets the 404 of an unknown id.
+**What became of a payment** only its giver reads, one at a time or in the list of what they gave: the recipient, `null` once that account is deleted, the `project` instead if it was for one, the visibility, the amount, the commission, `terms`, `monthly`, which is the id of the monthly support it is a month of, `goal`, which is `open`, `ended` or `null`, `opened_at`, `expires_at`, `paid_at`, the state and `gone_back`. A receipt needs nothing else. Everybody else, the recipient included, gets the 404 of an unknown id.
 
 | State | Meaning |
 |---|---|
@@ -130,9 +132,10 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 | `cannot_receive` | It waits, because the provider lets the recipient receive nothing now |
 | `disputed` | The giver's bank asks about the payment or disputes it. What is not transferred waits |
 | `held` | It waits for staff, or staff hold back the recipient's transfers |
+| `no_part` | It is a project's, and the reader gets nothing of it: they had accepted no share when it came, their part went to the fund because they could not receive it, or it is too small for a cent. An owner reads it if they have no part and the fund gets nothing either |
 | `going_back`, `given_back` | A refund is under way, or the money went back |
 
-**Why money went back** both sides read in `gone_back`, in general words: `account_deleted`, `not_received` after 60 days, `operator` for a refund by staff or at the provider, or a month charged after its support ended, `bank` after a lost dispute. What staff wrote stays with staff. For an `unnamed` giver the recipient reads `null`, whatever the reason: `account_deleted` would tell of the giver's account, and a gap for that one alone would tell the same.
+**Why money went back** both sides read in `gone_back`, in general words: `account_deleted`, `no_owner` if nobody owned the project when the charge came, `not_received` after 60 days, `operator` for a refund by staff or at the provider, or a month charged after its support ended, `bank` after a lost dispute. What staff wrote stays with staff. For an `unnamed` giver the recipient reads `null`, whatever the reason: `account_deleted` would tell of the giver's account, and a gap for that one alone would tell the same.
 
 **What the provider learns** is the amount, the payment's id and one page for everybody. The log names no payment when a call for a session fails.
 
@@ -167,7 +170,7 @@ A block made in the last five minutes before a charge comes too late for that mo
 
 **The words** belong to the profiles module, as a field of the profile that only this route writes. So a report of the profile covers them, a moderator removes them like a bio, and they go with the profile. A goal without words that others may read is not shown at all.
 
-**What counts.** Only what goes to the person counts. An organisation has no goal, and a gift to one that names a goal of its owner is refused with `goal_ended`. A payment counts from its transfer to the recipient, seven days after its charge, with the amount the supporter paid, before the fee and the commission. What a refund or a dispute took goes off again, and comes back with a win. So the bar can fall. Money that never reached the recipient never counts, and neither does a share of a project's money. Every payment goes to the recipient, whether or not the goal is reached.
+**What counts.** Only what goes to the person counts. An organisation and a project have no goal, and a gift to one that names a goal of its owner is refused with `goal_ended`. A payment counts from its transfer to the recipient, seven days after its charge, with the amount the supporter paid, before the fee and the commission. What a refund or a dispute took goes off again, and comes back with a win. So the bar can fall. Money that never reached the recipient never counts, and neither does a share of a project's money. Every payment goes to the recipient, whether or not the goal is reached.
 
 **What others read** is the state at the last midnight in UTC: the bar in steps of 10 percent, where 100 also stands for more, and that the total is at least 10, 20, 50, 100 euros and so on. Nothing says how many people gave. The owner reads the exact sums at once. The total is `null` for others until the owner has said once whether it is public, so nobody finds theirs shown before they read of it.
 
@@ -179,7 +182,7 @@ A block made in the last five minutes before a charge comes too late for that mo
 
 ## The split of a project's money
 
-Section 4 of the decision says who gets which part. `open_payment` takes a project as the recipient, but no request opens such a payment yet: that is step 22.
+Section 4 of the decision says who gets which part.
 
 The owner declares a share for each member and one for the fund, each up to 10 000, and a member's part is their share out of the sum of all. A member accepts by naming the share and the sum they read, so a change in between answers `split_changed` and is not accepted unread. They need a connected account the provider enabled.
 
@@ -192,12 +195,28 @@ The worker makes the project's owner the payee of the fund each time it is about
 Not built:
 
 - What the owner says the fund is for, and the list of what it was spent on, which the plan proposes and the owner has not confirmed.
-- A payment to a project in the lists and the export. Its giver finds it in neither, since a list names an account as the recipient, and a member finds no part of one. Nobody can pay a project before step 22, which has to add both, and the words for a refund because nobody owns the project: until then its reason is `account_deleted`.
-- Whether supporters see the split. Only members read it.
-- The splits a person has a share in, and what they got by them, in their export.
 - A part for which the charge has too little left once somebody kept a large part they had to give back. The provider lets no transfer of this charge pay it, so it waits, and staff see it as `waits_for_payee` after 60 days. Paying it needs a transfer from the platform's balance that names no charge.
-- Staff can hold back nothing of a payment to a project, neither all of it nor the transfers of one recipient: `suspend_transfers` holds back a person, whom it finds by the payment. Step 22 has to add it before anybody can pay a project.
+- Staff can hold back nothing of a payment to a project, neither all of it nor the transfers of one recipient: `suspend_transfers` holds back a person, whom it finds by the payment. So a member whose account a moderator closed still gets their part. Step 22 adds it. Only the missing provider keeps support to projects closed: no switch does.
+- Support to a project each month, and a screen for any of this. The app shows a payment to a project as one to a deleted account.
 - A project without an owner whose charge also lost a dispute over a part of it: the provider refunds nothing then, and the rest stays with staff as `refund_refused`.
+
+## A project
+
+**Who can be given money.** A project takes new money while it is public, no moderator removed its page, it is not archived and its owner can receive: their account is open and enabled, and staff do not hold back their transfers. The owner gets the fund and with it each part that nobody else gets, so without them the money would wait and go back. Rejected: a project in which any member can receive, whose fund would wait for 60 days.
+
+**Nobody supports a project they belong to,** and nobody one with a member whom they blocked or who blocked them, because all members read who gave. Rejected: a block with the owner alone, which shows the giver's name and amount to a person they blocked. A giver reads `can_receive: false` for each of these, and not which.
+
+**What a supporter sees of the split.** `GET /payments/projects/{id}/terms` answers `split` beside the terms: the share of each member who accepted, `not_accepted`, which is the sum of the shares that nobody accepted yet, `fund`, which holds the fund's own share and `not_accepted`, and the sum `of` all shares. `member` is `null` for a member whom the project's page does not show either, because their account is closed. The owner says with `hidden` in `PUT /payments/projects/{id}/split`, which has to name it each time, whether supporters do not see the split; `split` is then `null`, and members read it on. A screen that shows the split has to say:
+
+> A share that a member has not accepted goes to the project's fund. The fund is paid to the project's owner.
+>
+> Ein Anteil, den ein Mitglied nicht angenommen hat, geht an die Projektkasse. Die Kasse wird an den Owner des Projekts ausgezahlt.
+
+**What a member reads.** `GET /payments/projects/{id}/received` answers every payment to the project, also from before they joined: who gave, unless they chose to stay unnamed, the amount, what was taken from it, and in `share` the reader's own part. The owner also reads `fund`. No member is told where the part of another is, or whether that one can receive. The owner can work it out: they know the shares, and `fund` grows when a part goes there. To everybody else the project is the 404 `project_not_found`. Rejected: only payments since the member joined, since the project's work is theirs too and the screen on which somebody gives has to say that members read it.
+
+In their own list, `GET /payments/received`, a person finds each payment of which they have a part, also after they left the project, and those whose fund they are to get as the owner or were paid. `payments.support_received` goes to each member with a part, and to the owner if the fund gets something.
+
+**When it stops being open.** A moderator's removal of the page ends the sessions that are open. After an archiving, or while the owner cannot receive, a session can still be paid for its 35 minutes. What is paid is divided and sent as always. Rejected: giving it back, which takes from members who did nothing. The event of a removal names the owner and not the project, so the handler looks at every project with an open session.
 
 ## The transfer worker
 
@@ -375,11 +394,11 @@ The hub stores who gives to a person, but nothing opens a payment to the platfor
 
 `payments.payees` maps an account to a random id and to its connected account, if it has one. It has a row for everybody who gave, set up to receive or has a share of a project's money. The row of an organisation also names the owner who made its statement. No other row names an account: `payments.support` names a giver by that id.
 
-**The export** has the section `payments` with one record of kind `recipient` for a person who made the statement: `stated_at`, `words`, `country`, `connected_account`, `state`, `total_public` and `goals`, each with its `id`, `amount`, `set_at` and `ended_at`. The words of the open goal are in the profile's record, and those of an ended one are not kept. It leaves out the random id and the hub's bookkeeping of its calls. One of kind `organisation_statement` follows for each organisation for which the person made the statement: `organisation`, `stated_at`, `words` and `country`. Then come the support payments, amounts in cents:
+**The export** has the section `payments` with one record of kind `recipient` for a person who made the statement: `stated_at`, `words`, `country`, `connected_account`, `state`, `total_public` and `goals`, each with its `id`, `amount`, `set_at` and `ended_at`. The words of the open goal are in the profile's record, and those of an ended one are not kept. It leaves out the random id and the hub's bookkeeping of its calls. One of kind `organisation_statement` follows for each organisation for which the person made the statement: `organisation`, `stated_at`, `words` and `country`. One of kind `project_share` follows for each project in whose newest split the person has a share: `project`, `share`, the sum `of` all shares, `accepted_at` and `since`. Then come the support payments, amounts in cents:
 
 - `support_given`, for each payment the person asked for: `payment`, as `GET /payments/support` answers it, `currency` and `words`.
 - `support_monthly`, for each support they give each month: what `GET /payments/monthly` answers.
-- `support_received`, for each payment to them that was paid: `payment`, as `GET /payments/received` answers it, and `currency`.
+- `support_received`, for each payment that was paid to them or of which they have a part or were paid the fund: `payment`, as `GET /payments/received` answers it, and `currency`. The fund of a project they own is left out until it is sent, since it is for whoever owns the project then.
 
 A record of kind `payout` for each payout comes before them, as `GET /payments/payouts` answers it.
 

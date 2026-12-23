@@ -14154,6 +14154,135 @@
         "x-whitespace-limit-class": "account_read"
       }
     },
+    "/payments/projects/{id}/received": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "The payments a project got, for its members.",
+        "description": "Each member reads who gave, unless they chose to stay unnamed, how much,\nand their own part. The owner also reads that of the fund, and so can tell\nwhen the part of a member went there. No other member learns where the part\nof another is.",
+        "operationId": "list_project_received",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many payments at most, 1 to 100. 50 without it.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the payments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportReceivedList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project_not_found`: the caller is in no such project.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/payments/projects/{id}/split": {
       "get": {
         "tags": [
@@ -14529,6 +14658,105 @@
         "x-whitespace-limit-class": "payment_setup"
       }
     },
+    "/payments/projects/{id}/terms": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Read whether a project can be supported, and how its money is divided.",
+        "description": "`can_receive` is one answer for a project that is unknown, not public,\nremoved by a moderator or archived, whose owner cannot receive money or has\na closed account, that the caller belongs to, and with one of whose members\nthere is a block in either direction. Nobody can support one each month yet.",
+        "operationId": "read_project_terms",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The answer, the terms and the split.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectTermsView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider, or no terms for\nsupporters.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/payments/received": {
       "get": {
         "tags": [
@@ -14739,7 +14967,7 @@
             }
           },
           "503": {
-            "description": "`payments_off`: the hub has no payment provider, or no terms for supporters.",
+            "description": "`payments_off`: the hub has no payment provider, or no terms for\nsupporters.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14869,7 +15097,7 @@
         "tags": [
           "payments"
         ],
-        "summary": "Support a person or an organisation.",
+        "summary": "Support a person, an organisation or a project.",
         "description": "Stores the payment and answers the provider's page to pay it on. A repeat\nwith the same id and content answers the same page, so nobody pays twice.",
         "operationId": "give",
         "requestBody": {
@@ -23226,6 +23454,7 @@
         "description": "Why money of a payment goes or went back to its giver, in words that both\nsides may read. The reason staff write stays with staff.",
         "enum": [
           "account_deleted",
+          "no_owner",
           "not_received",
           "operator",
           "bank"
@@ -29470,6 +29699,30 @@
           }
         }
       },
+      "ProjectTermsView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RecipientView"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "split": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SupportSplit",
+                    "description": "How the money is divided now. `null` while the caller cannot support the\nproject, and if its owner hides the split from supporters."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "description": "The same for a project, and who gets the money."
+      },
       "ProjectViewResponse": {
         "type": "object",
         "description": "One project as the caller sees it.",
@@ -30057,7 +30310,8 @@
           "disputed",
           "held",
           "going_back",
-          "given_back"
+          "given_back",
+          "no_part"
         ]
       },
       "ReceivingDevice": {
@@ -30786,13 +31040,18 @@
         "description": "What the owner declares.",
         "required": [
           "fund",
-          "shares"
+          "shares",
+          "hidden"
         ],
         "properties": {
           "fund": {
             "type": "integer",
             "format": "int64",
             "description": "The share of the project's own purpose, 0 to 10000. It goes to the\nowner, marked as the project's fund."
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "Whether supporters do not see the split."
           },
           "shares": {
             "type": "array",
@@ -30809,13 +31068,18 @@
         "required": [
           "fund",
           "of",
-          "shares"
+          "shares",
+          "hidden"
         ],
         "properties": {
           "fund": {
             "type": "integer",
             "format": "int64",
             "description": "The declared share of the project's fund. The fund also gets every\nshare that is not accepted, and the cents that rounding leaves."
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "Whether supporters do not see it."
           },
           "of": {
             "type": "integer",
@@ -31409,7 +31673,6 @@
         "description": "What a person gives.",
         "required": [
           "id",
-          "recipient",
           "amount",
           "visibility",
           "adult",
@@ -31440,11 +31703,21 @@
           },
           "monthly": {
             "type": "boolean",
-            "description": "Whether to give the same again each month until the giver stops, see\n`DELETE /payments/monthly/{id}`. `false` without it, and for an\norganisation, which cannot be supported each month yet."
+            "description": "Whether to give the same again each month until the giver stops, see\n`DELETE /payments/monthly/{id}`. `false` without it, and for an\norganisation or a project, which cannot be supported each month yet."
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The project whose members get the money by its split, 32 lowercase hex\ndigits."
           },
           "recipient": {
-            "type": "string",
-            "description": "The account of the person or the organisation who gets the money, 32\nlowercase hex digits."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account of the person or the organisation who gets the money, 32\nlowercase hex digits. It names either this or `project`."
           },
           "terms": {
             "type": "string",
@@ -31485,7 +31758,7 @@
       },
       "SupportReceivedView": {
         "type": "object",
-        "description": "A payment as its recipient reads it.",
+        "description": "A payment as its recipient reads it, or one of them for a project.",
         "required": [
           "id",
           "visibility",
@@ -31512,12 +31785,20 @@
               "null"
             ],
             "format": "int64",
-            "description": "When the transfer to the recipient's account at the provider is due,\nin Unix seconds."
+            "description": "When the transfer to the account at the provider is due, in Unix\nseconds."
           },
           "fee": {
             "type": "integer",
             "format": "int64",
             "description": "The provider's fee for it, in euro cents."
+          },
+          "fund": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What the project's fund gets of it, in euro cents, for the project's\nowner and for whoever was paid it. `null` for everybody else."
           },
           "giver": {
             "type": [
@@ -31549,16 +31830,77 @@
             "format": "int64",
             "description": "When the hub entered the payment, in Unix seconds."
           },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The project it is for, 32 lowercase hex digits."
+          },
           "share": {
             "type": "integer",
             "format": "int64",
-            "description": "What the recipient has of it or is to get, in euro cents: nothing once\nit went back, and less than the fees leave if the giver's bank took a\npart."
+            "description": "What the reader has of it or is to get, in euro cents: nothing once\nit went back, and less than the fees leave if the giver's bank took a\npart. Of a payment to a project it is their part as a member."
           },
           "state": {
-            "$ref": "#/components/schemas/ReceivedState"
+            "$ref": "#/components/schemas/ReceivedState",
+            "description": "Where `share` and `fund` are."
           },
           "visibility": {
             "$ref": "#/components/schemas/Visibility"
+          }
+        }
+      },
+      "SupportShare": {
+        "type": "object",
+        "required": [
+          "share"
+        ],
+        "properties": {
+          "member": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The member's account, 32 lowercase hex digits, or `null` for one whom\nthe project's page does not show either."
+          },
+          "share": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SupportSplit": {
+        "type": "object",
+        "description": "How a project's money is divided now, as a supporter reads it.",
+        "required": [
+          "of",
+          "fund",
+          "not_accepted",
+          "shares"
+        ],
+        "properties": {
+          "fund": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the project's fund gets, which its owner is paid: its own share\nand `not_accepted`."
+          },
+          "not_accepted": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The shares of members who did not accept them yet. Until they do, the\nfund gets them."
+          },
+          "of": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The sum of all shares. It is 0 while the owner declared none, and then\nall of the money goes to the fund."
+          },
+          "shares": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SupportShare"
+            },
+            "description": "The shares of members who accepted them."
           }
         }
       },
@@ -31651,12 +31993,19 @@
             "format": "int64",
             "description": "When the hub entered the payment, in Unix seconds. `null` until then,\nwhich can be a short time after the giver paid."
           },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The project it is for, 32 lowercase hex digits, also one that is gone."
+          },
           "recipient": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The account it is for, 32 lowercase hex digits, or `null` if it is deleted."
+            "description": "The account it is for, 32 lowercase hex digits, or `null` if it is\ndeleted or if the payment is for a project."
           },
           "state": {
             "$ref": "#/components/schemas/SupportState"

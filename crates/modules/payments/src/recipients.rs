@@ -1,5 +1,5 @@
-//! Whose money a request is about, and who can get new money: a person, or an
-//! organisation for which its owners act. docs/PLAN.md, "Organisations", gives
+//! Whose money a request is about, and who can get new money: a person, an
+//! organisation for which its owners act, or a project. docs/PLAN.md, "Organisations", gives
 //! its money to the owners, so no other member reads or starts anything here.
 
 use sqlx::{PgConnection, Postgres, Transaction};
@@ -12,7 +12,7 @@ use ws_protocol::AccountId;
 
 use crate::error::Failure;
 use crate::onboarding::standing;
-use crate::payees;
+use crate::{PaymentService, Recipient, payees};
 
 /// The account whose money the request reads: the caller's, or that of the
 /// organisation it names, if the caller owns it now.
@@ -92,9 +92,57 @@ pub(crate) async fn owners_if_open(
     Ok(is_public.then_some(owners))
 }
 
+/// Whether `recipient` takes new money from `giver`, and if so whether they can
+/// be given it now: the provider pays them, staff hold nothing of theirs back,
+/// and no block is in between.
+///
+/// Of a project its owner has to be able to, who gets the fund and with it
+/// whatever else nobody gets. A block counts with each member, since all of
+/// them read who gave.
+pub(crate) async fn takes(
+    state: &AppState,
+    service: &PaymentService,
+    conn: &mut PgConnection,
+    giver: &AccountId,
+    recipient: Recipient,
+) -> Result<(bool, bool), Failure> {
+    let (payee, sides) = match recipient {
+        Recipient::Account(account) => {
+            if !takes_from(state, conn, giver, &account).await? {
+                return Ok((false, false));
+            }
+            (account, vec![account])
+        }
+        Recipient::Project(project) => {
+            let team = service.projects.members(conn, &project).await?;
+            let owner = team.iter().find(|member| member.owner);
+            let team: Vec<AccountId> = team.iter().map(|member| member.account).collect();
+            let Some(owner) = owner.filter(|_| !team.contains(giver)) else {
+                return Ok((false, false));
+            };
+            let closed = standing(state)?.hidden(conn, &[owner.account]).await?;
+            if !closed.is_empty() || !service.projects.is_open(conn, &project).await? {
+                return Ok((false, false));
+            }
+            (owner.account, team)
+        }
+        Recipient::Platform => return Ok((false, false)),
+    };
+    let able = "SELECT EXISTS (SELECT FROM payments.payees \
+                    WHERE account = $1 AND state = 'enabled' AND NOT suspended)";
+    let able = sqlx::query_scalar(able).bind(&payee.as_bytes()[..]);
+    let mut able: bool = able.fetch_one(&mut *conn).await?;
+    let missing = Failure::Internal("the app has no block check");
+    let blocks = state.block_check().ok_or(missing)?;
+    for side in sides {
+        able = able && !blocks.blocked_between(conn, giver, &side).await?;
+    }
+    Ok((true, able))
+}
+
 /// Whether `giver` can give new money to `recipient`. Nobody can give to
 /// themself, and an owner's gift to their organisation would be one.
-pub(crate) async fn takes_from(
+async fn takes_from(
     state: &AppState,
     conn: &mut PgConnection,
     giver: &AccountId,

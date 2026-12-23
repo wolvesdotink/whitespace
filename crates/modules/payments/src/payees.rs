@@ -22,10 +22,19 @@ use crate::lists::ReceivedView;
 use crate::monthly;
 use crate::payouts;
 use crate::store::seconds;
-use crate::support::{self, Support, SupportView};
+use crate::support::{self, Side, Support, SupportView};
 
 /// How many payments the export reads at once.
 const EXPORT_PAGE: i64 = 100;
+
+/// The share an account has in the newest split of each project.
+const SHARES: &str = "SELECT jsonb_build_object('project', replace(project::text, '-', ''), \
+         'since', since, 'share', shares -> payee::text -> 'share', \
+         'accepted_at', shares -> payee::text -> 'accepted_at', 'of', fund + \
+             (SELECT sum((value ->> 'share')::bigint) FROM jsonb_each(shares))) \
+     FROM payments.payees JOIN (SELECT DISTINCT ON (project) * FROM payments.splits \
+         ORDER BY project, version DESC) s ON shares ? payee::text \
+     WHERE account = $1 ORDER BY project";
 
 /// The row of a person who made the statement, or of an organisation for which
 /// an owner did.
@@ -260,18 +269,25 @@ impl AccountExport for PaymentsExport {
             {
                 sink.record("payout", &json!(payout)).await?;
             }
-            for gave in [true, false] {
+            let shares: Vec<Json<Value>> = sqlx::query_scalar(SHARES)
+                .bind(&account.as_bytes()[..])
+                .fetch_all(&mut *conn)
+                .await?;
+            for Json(share) in shares {
+                sink.record("project_share", &share).await?;
+            }
+            for side in [Side::Gave, Side::Got(&[])] {
                 let mut after = None;
                 loop {
                     let from = (after, None);
-                    let page = support::list(conn, standing, (account, gave), from, EXPORT_PAGE);
+                    let page = support::list(conn, standing, (account, side), from, EXPORT_PAGE);
                     let page = page.await?;
                     let Some(last) = page.last() else {
                         break;
                     };
                     after = Some(last.position());
                     for support in page {
-                        export_support(conn, gave, support, sink).await?;
+                        export_support(conn, side, support, sink).await?;
                     }
                 }
             }
@@ -284,17 +300,17 @@ impl AccountExport for PaymentsExport {
 /// the giver also the version of the words they stated.
 async fn export_support(
     conn: &mut PgConnection,
-    gave: bool,
+    side: Side<'_>,
     support: Support,
     sink: &mut ExportSink,
 ) -> Result<(), ExportError> {
     let (currency, words) = (support.currency.clone(), support.words);
-    if gave {
+    if side == Side::Gave {
         let payment = SupportView::of(support, conn).await?;
         let data = json!({"currency": currency, "words": words, "payment": payment});
         sink.record("support_given", &data).await
     } else {
-        let payment = ReceivedView::of(support, conn).await?;
+        let payment = ReceivedView::of(support, &[], conn).await?;
         let data = json!({"currency": currency, "payment": payment});
         sink.record("support_received", &data).await
     }
