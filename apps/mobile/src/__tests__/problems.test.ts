@@ -63,6 +63,12 @@ describe("following", () => {
   });
 });
 
+it("reads a refusal of an invitation only from a 403", async () => {
+  const over = { kind: "invitation", why: "over" };
+  expect(await refusal(403, "invitation_over")).toEqual(over);
+  expect(await refusal(409, "invitation_over")).toEqual({ kind: "refused" });
+});
+
 it("says that an account shows what it publishes only to people who are signed in", async () => {
   const found = await refusal(401, "sign_in_required");
   expect(sentence(found)).toBe(MESSAGES.en["problem.signInRequired"]);

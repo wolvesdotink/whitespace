@@ -173,7 +173,27 @@ Type the `staff` of that line into the admin app. You are signed in as the owner
 ssh root@<hub> 'NOW=$(($(date +%s) + 25 * 86400)) /opt/whitespace/check.sh'
 ```
 
-This asks what will be overdue in 25 days: the three key certificates and the backup. The lines must arrive at your alert address. Do the same on the database server. To see the alert of a waiting case, make a second account in a private window, report a post of your first one there and wait five minutes. Decide the case in the admin app afterwards, and delete the account. A server that is switched off sends nothing, so look at the hub from outside now and then, or let an uptime service do it. Nothing outside notices when `check.sh` on the database server falls silent: run this drill there once a month.
+This asks what will be overdue in 25 days: the three key certificates and the backup. The lines must arrive at your alert address. Do the same on the database server. To see the alert of a waiting case, make two accounts, one of them in a private window, report a post of the first with the second and wait five minutes. Decide the case in the admin app afterwards, and delete the second account. This needs `invited`, see below. A server that is switched off sends nothing, so look at the hub from outside now and then, or let an uptime service do it. Nothing outside notices when `check.sh` on the database server falls silent: run this drill there once a month.
+
+## Open the hub step by step
+
+`WS_API_SIGN_UP` in the site file says who can create an account. Whoever has one signs in on a new device in every case. The example starts closed:
+
+1. **`nobody`**, while you set the servers up. The welcome screen says so and still offers the sign-in, the legal texts and the report without an account.
+2. **`invited`**, for your own accounts and the drill above, then for the people you know. Change the line, run `pack` and the commands after it as for a renewal, without `certify`, and make links on the hub:
+
+   ```sh
+   # build machine
+   # one link for a group of friends: 20 accounts within 14 days
+   ssh root@<hub> /opt/whitespace/current/deploy/invite.sh 20 14
+   # 200 links for a list of 200 people, one account each, within 30 days
+   ssh root@<hub> /opt/whitespace/current/deploy/invite.sh 1 30 200 > ~/invitations.txt
+   ```
+
+   Make the next links when the moderators keep up. No restart is needed. Nobody can print a link again: the hub keeps only a hash of its code. A link cannot be called back either: if one gets around, it lets in at most the accounts you made it for, so keep the number and the days small.
+3. **`everybody`**, once the moderators can take a crowd. Links that are still out lead to the same welcome screen, which then asks for no code.
+
+You can go back a step at any time, for example to `nobody` while spam comes in. Who began to create an account before the restart has ten minutes to finish.
 
 ## What runs by itself
 
@@ -303,5 +323,6 @@ So reboot both servers once after step 6, and read `systemctl --failed` and the 
 - **The database server says that a case waits.** It has the tables, the alert address and `curl`, and it speaks also while the hub or the worker is down. Rejected: the worker, which would need the address, a client for `https` and a table for what it has said. The cost: a script reads the moderation module's tables, and `deploy/prove/run.sh` is what notices when they change.
 - **One alert for all that waits, and the day counts from the last one.** Rejected: a clock for each case, which sends several lines a day about the same queue.
 - **An alert is one line to an address you name.** Rejected: mail from the servers, which providers block and nobody notices when it stops.
+- **Invitations come from a command on the hub's server.** Whoever runs the hub has that access already. Rejected: a page in the admin app, which needs a role, log entries and a route that makes accounts possible, for something one person does a few times. It is the next step once somebody without access to the server invites people.
 
 Not here: a pipeline that applies `infra/`, a standby, monitoring beyond the alerts above, how long the servers keep their journals, and the reviewer's model server. Comments wait until `WS_REVIEWER_URL` names one.

@@ -63,3 +63,24 @@ test("a stranger reads the licences, which load only with their page", async ({ 
   await expectAccessible(page, "free software");
   await shoot(page, "free software");
 });
+
+test("an invitation link fills in its code, also after a reload, and no request before the account names it @desktop", async ({
+  page,
+  shoot,
+}) => {
+  const code = "10AB-CDEF-GH23";
+  const urls: string[] = [];
+  page.on("request", (request) => urls.push(request.url()));
+  await page.route("**/identity/sign-up", (route) =>
+    route.fulfill({ json: { sign_up: "invited" } }),
+  );
+  await openApp(page, `/invitation#${code}`);
+  const field = page.getByLabel(text("welcome.invitation"));
+  await expect(field).toHaveValue(code);
+  await page.reload();
+  await expect(field).toHaveValue(code);
+  expect(urls.filter((url) => url.split("#")[0]?.includes(code))).toEqual([]);
+  await shoot(page, "invitation");
+  await walkScreen(page, "invitation");
+  await expectAccessible(page, "invitation");
+});

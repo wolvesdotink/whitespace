@@ -461,16 +461,20 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "deleteAccount.title" }) }}
         />
       </Stack.Protected>
-      {/* The platform's costs, its operator's legal texts, a report
-          without an account and the licences are public: open in every
-          state. A guard that closes falls back to the first open route in
-          the router's order (groups, then shorter names), so a public
+      {/* The platform's costs, its operator's legal texts, a report without
+          an account, the licences and an invitation link are public: open in
+          every state. A guard that closes falls back to the first open route
+          in the router's order (groups, then shorter names), so a public
           route needs a name longer than "welcome". */}
       <Stack.Screen
         name="platform-costs"
         options={{ title: intl.formatMessage({ id: "costs.title" }) }}
       />
       <Stack.Screen name="legal-texts/[document]" />
+      <Stack.Screen
+        name="invitation"
+        options={{ title: intl.formatMessage({ id: "welcome.invitation" }) }}
+      />
       <Stack.Screen
         name="report-content"
         options={{ title: intl.formatMessage({ id: "openReport.title" }) }}

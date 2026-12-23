@@ -17,6 +17,10 @@
 //! upgrades the schema under a running hub of an older version. The format
 //! is in `crates/modules/costs/README.md`.
 //!
+//! `ws-api --invite USES DAYS` makes an invitation for that many new
+//! accounts within that many days and prints its code. It
+//! needs only `DATABASE_URL`, and a running hub takes the code at once.
+//!
 //! `ws-api --adopt-storage` adopts existing unbound hosted storage: it
 //! checks the backend directory's files against the provider state and
 //! binds them only if they match (see [`ws_api::hosted::adopt`]), then
@@ -29,13 +33,15 @@
 )]
 
 use std::io::Write;
+use std::num::NonZeroU16;
 use std::process::ExitCode;
 
 use ws_api::config::Config;
 use ws_app::config::{CommonConfig, Vars};
 
-const USAGE: &str =
-    "usage: ws-api [--print-openapi | --print-grant-key | --adopt-storage | --enter-costs FILE]";
+const USAGE: &str = "usage: ws-api [--print-openapi | --print-grant-key | --adopt-storage | \
+                     --enter-costs FILE | --invite USES DAYS]\n\
+                     USES and DAYS are from 1 to 65535";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -50,13 +56,44 @@ fn main() -> ExitCode {
         ["--print-grant-key"] => print_grant_key(),
         ["--adopt-storage"] => adopt_storage(),
         ["--enter-costs", path] => enter_costs(path),
+        ["--invite", uses, days] => match (uses.parse(), days.parse()) {
+            (Ok(uses), Ok(days)) => invite(uses, days),
+            _ => usage(),
+        },
         ["--help" | "-h"] => {
             println!("{USAGE}");
             ExitCode::SUCCESS
         }
-        _ => {
-            eprintln!("{USAGE}");
-            ExitCode::from(2)
+        _ => usage(),
+    }
+}
+
+fn usage() -> ExitCode {
+    eprintln!("{USAGE}");
+    ExitCode::from(2)
+}
+
+fn invite(uses: NonZeroU16, days: NonZeroU16) -> ExitCode {
+    let run = || {
+        let config =
+            CommonConfig::from_vars(&Vars::from_process()).map_err(|err| err.to_string())?;
+        let runtime = tokio::runtime::Runtime::new().map_err(|err| err.to_string())?;
+        runtime.block_on(async {
+            let pool = ws_app::connect(&config, "ws-api-invite").await;
+            let pool = pool.map_err(|err| err.to_string())?;
+            let code = ws_identity::invite(&pool, uses, days).await;
+            pool.close().await;
+            code.map_err(|err| err.to_string())
+        })
+    };
+    match run() {
+        Ok(code) => {
+            println!("{code}");
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("ws-api: cannot make an invitation: {err}");
+            ExitCode::FAILURE
         }
     }
 }
