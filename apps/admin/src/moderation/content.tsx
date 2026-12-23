@@ -206,6 +206,12 @@ export function ReportedPost({
         {post?.kind === "verified" && state !== null && (
           <Text>{t("case.post_state", { state })}</Text>
         )}
+        {/* Said both ways: a missing label can be what the report is about. */}
+        {post?.kind === "verified" && (
+          <Text>
+            {t("case.advertising", { kind: "post", marked: `${post.post.paidPartnership}` })}
+          </Text>
+        )}
         {texts.length > 0 && (
           <View>
             <Text variant="caption" tone="muted">
@@ -445,6 +451,9 @@ export function ReportedStory({
               })}
             </Text>
             <Text>{t(...storySentence(shown))}</Text>
+            <Text>
+              {t("case.advertising", { kind: "story", marked: `${shown.story.paidPartnership}` })}
+            </Text>
             {shown.story.content.kind === "text" && (
               <Quoted label={t("case.story_text")} text={shown.story.content.text} />
             )}

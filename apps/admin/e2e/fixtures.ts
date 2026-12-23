@@ -83,7 +83,7 @@ export interface Admin {
     complain(explanation: string): Promise<string>;
   }>;
   /**
-   * A new account publishes a story of `picture`, and another reports it
+   * A new account publishes a story of `picture`, marked as advertising, and another reports it
    * against the guideline. Answers the case it opened, the author, and how
    * the author complains once the case is decided, which answers the
    * complaint's id.
@@ -378,6 +378,7 @@ export const test = base.extend<object, { admin: Admin }>({
                 aspectRatio: ratioCode(shape.width, shape.height),
               },
               bytes: async () => bytes,
+              paidPartnership: true,
             });
             if (published.kind !== "published") throw new Error(`publish: ${published.kind}`);
             const { storyId } = published;

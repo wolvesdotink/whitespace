@@ -1,6 +1,5 @@
 import type { MessageId } from "@whitespace/i18n";
-import { IconButton, Panel, PillButton, Text } from "@whitespace/ui";
-import { useRouter } from "expo-router";
+import { Panel, PillButton, Text } from "@whitespace/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
@@ -8,6 +7,7 @@ import { Choices } from "../components/Choices";
 import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { useLeave } from "../people/useLeave";
 import type { AccountApi, Readers } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
@@ -52,7 +52,7 @@ export function ReadersPanel({ disabled }: { disabled: boolean }) {
  */
 export function ReadersScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
-  const router = useRouter();
+  const leave = useLeave("/account");
   const [held, setHeld] = useState<Readers | null>(null);
   const [running, setRunning] = useState<"read" | "save" | null>("read");
   const [failed, setFailed] = useState<{ problem: Problem; wanted: Readers | null } | null>(null);
@@ -92,12 +92,7 @@ export function ReadersScreen({ api }: { api: AccountApi }) {
   }, [run]);
   const holds = CHOICES.find(({ readers }) => readers === held)?.holds;
   return (
-    <ActionScreen testID="who-can-see">
-      <IconButton
-        icon="back"
-        label={intl.formatMessage({ id: "common.back" })}
-        onPress={() => (router.canGoBack() ? router.back() : router.replace("/account"))}
-      />
+    <ActionScreen testID="who-can-see" back={leave}>
       <Text variant="title" level={1}>
         {intl.formatMessage({ id: "readers.title" })}
       </Text>

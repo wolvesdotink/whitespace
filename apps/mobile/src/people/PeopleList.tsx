@@ -1,6 +1,6 @@
 import { type LinkTarget, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
-import { useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useFocusEffect, useNavigation } from "expo-router";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
 import { BottomBar } from "../components/BottomBar";
@@ -15,6 +15,7 @@ import type { AccountApi, PeopleList as ListKind, Outcome } from "../session/con
 import type { Problem } from "../session/problems";
 import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { type Page, PagedList } from "../state/pagedList";
+import { FollowControl } from "./FollowControl";
 import { pageHref } from "./routes";
 import { useLeave } from "./useLeave";
 
@@ -56,6 +57,8 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
   const theme = useTheme();
   const linkTo = useLinkTo();
   const leave = useLeave();
+  const navigation = useNavigation();
+  const nameless = intl.formatMessage({ id: "people.noProfile" });
   const kind = source.list;
   const { followStore, blockStore, ownPosts, announcer } = storesFor(api);
   // How many accounts like the post, from the page that arrived last; only
@@ -86,10 +89,14 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
   useEffect(() => {
     if (kind !== "following") return;
     return followStore.onChange((account, on) => {
-      if (on) list.markStale();
-      else list.filter((person) => person.id !== account);
+      if (on) return list.markStale();
+      list.filter((person) => person.id !== account);
+      // Only a row without a page unfollows here, and its focused button left with it.
+      if (!navigation.isFocused()) return;
+      focus(start.current);
+      announcer.say("follow.youUnfollowed", { name: isolate(nameless) });
     });
-  }, [followStore, kind, list]);
+  }, [followStore, kind, list, navigation, announcer, nameless]);
   useEffect(
     () =>
       blockStore.onChange((account, on) => {
@@ -126,10 +133,15 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
                 return answer;
               },
             })}
-          />
+          >
+            {/* A closed account has no page, where the others are unfollowed. */}
+            {kind === "following" && person.byline.kind === "none" && (
+              <FollowControl store={followStore} account={person.id} name={nameless} />
+            )}
+          </PersonRow>
         ),
       })),
-    [snapshot.items, intl, linkTo, kind, api, list, announcer],
+    [snapshot.items, intl, linkTo, kind, api, list, announcer, followStore, nameless],
   );
 
   const title =
@@ -261,8 +273,10 @@ type RemoveState =
 function PersonRow({
   byline,
   remove,
+  children,
 }: {
   byline: TimelineByline;
+  children?: ReactNode;
   remove?: (name: string) => Promise<{ ok: true } | { ok: false; problem: Problem }>;
 }) {
   const intl = useIntl();
@@ -278,6 +292,7 @@ function PersonRow({
   return (
     <Panel gap="sm">
       <BylineView byline={byline} />
+      {children}
       {remove !== undefined &&
         (state.kind === "failed" ? (
           <ProblemNotice

@@ -23,7 +23,11 @@ import {
 } from "react";
 import { useIntl } from "react-intl";
 import { AccessibilityInfo, AppState, Platform, StyleSheet, View } from "react-native";
-import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  SafeAreaInsetsContext,
+  SafeAreaProvider,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 import { Announcements } from "../components/Announcements";
 import { UnloadGuard } from "../compose/UnloadGuard";
 import { COSTS_PATH } from "../costs/routes";
@@ -214,6 +218,9 @@ function Navigation() {
   const insets = useSafeAreaInsets();
   const { state } = useSession();
   const theme = useMemo(() => navigationTheme(colors), [colors]);
+  // A notice above the screens keeps clear of the top edge for them.
+  const [notice, setNotice] = useState(false);
+  const below = useMemo(() => (notice ? { ...insets, top: 0 } : insets), [notice, insets]);
   // Before any list needs them, so the signed read stands beside no
   // unsigned one (app README, "Decisions").
   const api = state.status === "signed_in" ? state.api : null;
@@ -250,7 +257,7 @@ function Navigation() {
   return (
     <NavigationThemeProvider value={theme}>
       <StatusBar style={STATUS_BAR_STYLE} />
-      {signedIn && <AccountNotices key={state.record} api={state.api} />}
+      {signedIn && <AccountNotices key={state.record} api={state.api} onShown={setNotice} />}
       <View
         ref={covered}
         style={{ flex: 1 }}
@@ -258,14 +265,17 @@ function Navigation() {
         importantForAccessibility={loading ? "no-hide-descendants" : "auto"}
       >
         <PageNeedsAccount value={needsAccount}>
-          <Routes
-            onboarding={onboarding}
-            signedIn={signedIn}
-            withAccount={state.status === "signed_in"}
-            withPhrase={state.status === "signed_in" && state.phraseDue}
-            empty={state.status === "none"}
-            visitor={isVisitor(state)}
-          />
+          <SafeAreaInsetsContext value={below}>
+            <Routes
+              onboarding={onboarding}
+              signedIn={signedIn}
+              withAccount={state.status === "signed_in"}
+              loading={status === "loading"}
+              withPhrase={state.status === "signed_in" && state.phraseDue}
+              empty={state.status === "none"}
+              visitor={isVisitor(state)}
+            />
+          </SafeAreaInsetsContext>
         </PageNeedsAccount>
       </View>
       {/* Lists scroll to the top edge, so their text would run through the clock. */}
@@ -313,6 +323,7 @@ function Routes({
   onboarding,
   signedIn,
   withAccount,
+  loading,
   withPhrase,
   empty,
   visitor,
@@ -320,6 +331,7 @@ function Routes({
   onboarding: boolean;
   signedIn: boolean;
   withAccount: boolean;
+  loading: boolean;
   /** This device still has the recovery phrase to show. */
   withPhrase: boolean;
   /** This device holds no account, so one can sign in. */
@@ -453,8 +465,9 @@ function Routes({
       </Stack.Protected>
       {/* Any signed-in device can sign out, also during onboarding: a hub
           that no longer accepts the device's key stops the profile step.
-          The export and the deletion open from the same screen. */}
-      <Stack.Protected guard={withAccount}>
+          The screens below the account screen open there too. They stay open
+          while the session loads, so a reload keeps its place. */}
+      <Stack.Protected guard={withAccount || loading} redirectTo="welcome">
         <Stack.Screen
           name="account"
           options={{ title: intl.formatMessage({ id: "account.title" }) }}
@@ -483,6 +496,9 @@ function Routes({
           name="footprint"
           options={{ title: intl.formatMessage({ id: "footprint.title" }) }}
         />
+      </Stack.Protected>
+      {/* Closed while the session loads, so no link lands somebody here. */}
+      <Stack.Protected guard={withAccount}>
         <Stack.Screen
           name="delete-account"
           options={{ title: intl.formatMessage({ id: "deleteAccount.title" }) }}

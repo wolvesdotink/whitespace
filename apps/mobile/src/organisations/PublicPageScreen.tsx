@@ -1,4 +1,4 @@
-import { IconButton, Panel, Text } from "@whitespace/ui";
+import { Panel, Text } from "@whitespace/ui";
 import { useCallback, useEffect, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -29,8 +29,7 @@ export function PublicPageScreen({ api, id }: { api: AccountApi; id: string }) {
   }, [api, id]);
   useEffect(() => void read(), [read]);
   return (
-    <ActionScreen testID="organisation-page">
-      <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
+    <ActionScreen testID="organisation-page" back={leave}>
       {answer === null ? (
         <Text tone="muted" aria-live="polite">
           {intl.formatMessage({ id: "organisation.loading" })}
