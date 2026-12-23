@@ -176,8 +176,14 @@ function comment(made: native.VerifiedComment): wasm.VerifiedComment {
   });
 }
 
-/** The native session of each one that this module made, for the messenger. */
+/** The native session of each one that this module made, for the calls that take one. */
 const nativeSessions = new WeakMap<object, native.Session>();
+
+function sessionOf(made: wasm.Session): native.Session {
+  const key = nativeSessions.get(made);
+  if (key === undefined) throw new TypeError("a session of another module");
+  return key;
+}
 
 /** Opens the conversations of a session, for `loadMessenger`. */
 export function openMessenger(
@@ -186,8 +192,7 @@ export function openMessenger(
   values: Uint8Array[],
   now: bigint,
 ): Messenger {
-  const key = nativeSessions.get(session);
-  if (key === undefined) throw new TypeError("a session of another module");
+  const key = sessionOf(session);
   return messenger(
     run(() => native.Messenger.open(key, names, values, now)),
     run,
@@ -235,6 +240,9 @@ function session(key: native.Session): wasm.Session {
       },
       signVideoStoryManifest: missing,
       signVideoStory: missing,
+      receivingKey: (at: number) => run(() => key.receivingKey(BigInt(at))),
+      openShare: (organisation: Uint8Array, expected: Uint8Array, share: Uint8Array) =>
+        organisationKey(run(() => key.openShare(organisation, expected, share))),
       signOut: (at: number) => owned(run(() => key.signOut(BigInt(at)))),
       messengerKeys: missing,
     },
@@ -242,6 +250,26 @@ function session(key: native.Session): wasm.Session {
   );
   nativeSessions.set(made, key);
   return made;
+}
+
+function organisationKey(key: native.OrganisationKey): wasm.OrganisationKey {
+  return owned(
+    {
+      verifyingKey: () => key.verifyingKey(),
+      keyId: () => key.keyId(),
+      rootKey: () => rootKey(run(() => key.rootKey())),
+      session: (device: wasm.Session) => session(run(() => key.session(sessionOf(device)))),
+      shareWithSelf: (device: wasm.Session) => run(() => key.shareWithSelf(sessionOf(device))),
+      shareWith: (...given: Given<Parameters<wasm.OrganisationKey["shareWith"]>>) => {
+        const [viewer, account, standing, receiving, at] = given;
+        if (!(viewer instanceof ViewerState)) throw new TypeError("a state of another module");
+        return viewer.use((state) =>
+          key.shareWith(state, account, standing, receiving, BigInt(at)),
+        );
+      },
+    },
+    key,
+  );
 }
 
 function post(made: native.VerifiedPost): wasm.VerifiedPost {
@@ -322,6 +350,10 @@ class ViewerState extends Owned implements wasm.ViewerState {
     // As the WebAssembly adapter: a floor past the last time does not load.
     unixSeconds(Number(state.clockFloor()));
     return new ViewerState(hub, state);
+  }
+
+  use<T>(call: (state: native.ViewerState) => T): T {
+    return run(() => call(this.#state));
   }
 
   exportForDeviceStorage(): Uint8Array {
@@ -485,6 +517,10 @@ export const nativeModule: Module = {
   Session: {
     generate: (account, hub) => session(run(() => native.Session.generate(account, hub))),
     restore: (hub, sealed) => session(run(() => native.openSession(sealed, hub))),
+  },
+  OrganisationKey: {
+    generateRoot: (id) => organisationKey(run(() => native.OrganisationKey.generateRoot(id))),
+    generateVoice: (id) => organisationKey(run(() => native.OrganisationKey.generateVoice(id))),
   },
   StaffKey: { generate: missing, restore: missing },
   ExportRequest: {

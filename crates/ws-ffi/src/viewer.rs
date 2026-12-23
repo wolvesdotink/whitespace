@@ -14,8 +14,8 @@ use ws_protocol::identity::{Audience, DeviceState, ROOT_KEY_ALGORITHM};
 use ws_protocol::post::{Block, KeyStatus};
 use ws_protocol::story::{PublishedStory, StoryContent};
 use ws_protocol::{
-    ContentId, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId, SignedDerivation,
-    TimeFloor, UnixTime, VerifiedManifest,
+    AccountId, ContentId, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId,
+    SignedDerivation, TimeFloor, UnixTime, VerifiedManifest,
 };
 
 use self::stored::{MAGIC, Stored, VERSION, put_len, write_list};
@@ -185,6 +185,31 @@ impl ViewerState {
             hub: KeyId::of(root),
             inner: Mutex::new(inner),
         }
+    }
+
+    /// The device key that `standing` shows acting for `account`, and the
+    /// time it was checked at. [`ErrorCode::WrongSigner`] for one that is
+    /// revoked, by this answer or an earlier one.
+    pub(crate) fn active_device_key(
+        &self,
+        account: &AccountId,
+        standing: &[u8],
+        system_time: u64,
+    ) -> Result<(VerifyingKey, UnixTime)> {
+        let mut inner = self.lock();
+        let now = inner.now(system_time);
+        let answer = inner.state.verify_standing(standing, now)?;
+        if answer.account() != *account {
+            return Err(ErrorCode::WrongAccount.into());
+        }
+        if answer.status() != KeyStatus::Active
+            || inner
+                .state
+                .knows_revocation(account, &answer.device_key_id())
+        {
+            return Err(ErrorCode::WrongSigner.into());
+        }
+        Ok((answer.device_key().clone(), now))
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {

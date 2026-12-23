@@ -30,6 +30,7 @@ interface FixtureJson {
   account_phrase: string;
   successor_phrase: string;
   successor_statement: string;
+  receiving_key: string;
   active: PublishedJson;
   revoked: PublishedJson;
   image: PublishedJson;
@@ -97,6 +98,8 @@ export interface Fixture {
   successorPhrase: string;
   /** The hub's statement once the root key after it has taken over. */
   successorStatement: Uint8Array;
+  /** The receiving key envelope of the device that signed `active`. */
+  receivingKey: Uint8Array;
   active: Published;
   revoked: Published;
   /** A post with text and one image, with its manifest. */
@@ -138,6 +141,7 @@ export function loadFixture(): Fixture {
     accountPhrase: json.account_phrase,
     successorPhrase: json.successor_phrase,
     successorStatement: fromHex(json.successor_statement),
+    receivingKey: fromHex(json.receiving_key),
     active: published(json.active),
     revoked: published(json.revoked),
     image: published(json.image),

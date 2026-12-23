@@ -18,10 +18,11 @@ use ws_protocol::directory::{
 };
 use ws_protocol::identity::{
     DeviceCertificate, DeviceRevocation, SignedDeviceCertificate, SignedDeviceRevocation,
+    SignedReceivingKey,
 };
 use ws_protocol::post::{
-    AspectRatio, AudioBlock, Block, ImageBlock, LanguageTag, Post, Publication, Receipts,
-    TextBlock, VideoBlock,
+    AspectRatio, AudioBlock, Block, ImageBlock, KeyStatus, LanguageTag, Post, Publication,
+    Receipts, TextBlock, VideoBlock,
 };
 use ws_protocol::story::{Story, StoryContent};
 use ws_protocol::{
@@ -41,6 +42,19 @@ fn key(algorithm: SignatureAlgorithm, byte: u8) -> SigningKey {
 /// The stored form of the root key made from the seed byte `byte`.
 pub fn stored_root_key(byte: u8) -> Vec<u8> {
     [b"wsks\x01\x01".as_slice(), &[byte; 32]].concat()
+}
+
+/// The seed bytes of the fixture's devices: the one in good standing and the
+/// one that the root key revoked.
+pub const DEVICE: u8 = 0xb2;
+pub const LOST_DEVICE: u8 = 0xb3;
+
+/// The session of the device with the seed byte `byte`.
+pub fn session(hub_root_key: &[u8], account: AccountId, byte: u8) -> ws_ffi::Session {
+    let hub = VerifyingKey::from_bytes(hub_root_key).unwrap();
+    let ids = [account.as_bytes().as_slice(), KeyId::of(&hub).as_bytes()].concat();
+    let stored = [b"wsks\x01\x02".as_slice(), &ids, &[byte; 32]].concat();
+    ws_ffi::Session::restore(&stored, hub_root_key).unwrap()
 }
 
 /// The recovery phrase of a stored root key: every build of the client core
@@ -121,6 +135,8 @@ pub struct Fixture {
     /// key changes, and the statement that names it.
     pub successor_root_key: Vec<u8>,
     pub successor_statement: Vec<u8>,
+    /// The receiving key envelope of the device in good standing.
+    pub receiving_key: Vec<u8>,
     /// A post by a device key in good standing.
     pub active: Published,
     /// A post by a device key that the root key revoked before the hub
@@ -159,8 +175,8 @@ impl Keys {
             directory: key(SignatureAlgorithm::MlDsa65, 0xa2),
             media: key(SignatureAlgorithm::MlDsa65, 0xa3),
             account_root: key(SignatureAlgorithm::MlDsa87, ACCOUNT_ROOT),
-            device: key(SignatureAlgorithm::MlDsa65, 0xb2),
-            lost_device: key(SignatureAlgorithm::MlDsa65, 0xb3),
+            device: key(SignatureAlgorithm::MlDsa65, DEVICE),
+            lost_device: key(SignatureAlgorithm::MlDsa65, LOST_DEVICE),
             account: AccountId::from_bytes([0xac; 16]),
         }
     }
@@ -611,14 +627,33 @@ impl Fixture {
         let image_story = k.publish_story(NOW, 86_400, standing.clone());
         let short_story = k.publish_story(NOW, 1_200, standing);
 
+        let hub_root_key = k.hub_root.verifying_key().as_bytes().to_vec();
+        let receiving_key = session(&hub_root_key, k.account, DEVICE)
+            .receiving_key(NOW)
+            .unwrap();
+        let receiving_key = SignedReceivingKey::from_bytes(&receiving_key)
+            .unwrap()
+            .verify(
+                k.device.verifying_key(),
+                &k.account,
+                KeyStatus::Active,
+                UnixTime::from_secs(NOW),
+            )
+            .unwrap();
+
         Self {
-            hub_root_key: k.hub_root.verifying_key().as_bytes().to_vec(),
+            hub_root_key,
             hub_key_certificates: k.hub_key_certificates(NOW),
             account: k.account,
             account_root_key: k.account_root.verifying_key().as_bytes().to_vec(),
             root_key_statement: k.root_key_statement(NOW),
             successor_root_key: stored_root_key(SUCCESSOR),
             successor_statement: k.statement_naming(successor.verifying_key(), NOW),
+            receiving_key: envelope(
+                StructureType::ReceivingKey,
+                &receiving_key.contents().to_payload_bytes().unwrap(),
+                &k.device,
+            ),
             active,
             revoked,
             image,
@@ -642,6 +677,7 @@ impl Fixture {
             "account_phrase": phrase(&stored_root_key(ACCOUNT_ROOT)),
             "successor_phrase": phrase(&self.successor_root_key),
             "successor_statement": hex(&self.successor_statement),
+            "receiving_key": hex(&self.receiving_key),
             "active": published(&self.active),
             "revoked": published(&self.revoked),
             "image": published(&self.image),

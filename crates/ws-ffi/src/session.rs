@@ -103,7 +103,7 @@ impl Session {
         ))
     }
 
-    fn new(account: AccountId, audience: Audience, key: SigningKey) -> Self {
+    pub(crate) fn new(account: AccountId, audience: Audience, key: SigningKey) -> Self {
         Self {
             account,
             audience,
@@ -121,6 +121,11 @@ impl Session {
             return Err(ErrorCode::SignedOut.into());
         }
         Ok(guard)
+    }
+
+    /// The hub the session signs for.
+    pub(crate) fn hub(&self) -> Audience {
+        self.audience
     }
 
     pub(crate) fn with_key<T>(&self, f: impl FnOnce(&SigningKey) -> Result<T>) -> Result<T> {

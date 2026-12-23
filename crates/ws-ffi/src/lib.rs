@@ -10,6 +10,8 @@
 //! - [`Session`]: one device key, fixed to one account and one hub. Signs
 //!   API requests, media manifests, posts, comments, stories and its own
 //!   sign-out.
+//! - [`OrganisationKey`]: the root key or the voice key of an
+//!   organisation, which goes to another device as a key share.
 //! - [`StaffKey`]: a staff member's key, bound to no account. Signs staff
 //!   requests and nothing else.
 //! - [`ViewerState`]: what a viewer keeps across restarts to verify what
@@ -43,9 +45,13 @@
 //! A private key never leaves its handle except through an
 //! `export_for_device_storage` method, which returns it in a stored form
 //! with a kind tag (see `stored.rs`), so a root key, a session and a staff
-//! key cannot be loaded as one another, and through [`RootKey::phrase`],
-//! the root key as the words a person writes down. Handles print only public data through `Debug`,
-//! and no error carries an argument. Dropping a signing key wipes its
+//! key cannot be loaded as one another, through [`RootKey::phrase`],
+//! the root key as the words a person writes down, and for an
+//! [`OrganisationKey`] as a share that one device opens. The [`RootKey`]
+//! and the [`Session`] that an [`OrganisationKey`] returns are ordinary
+//! handles with these same exports, which an app must neither store nor
+//! show. Handles print only public data through `Debug`, and no error
+//! carries an argument. Dropping a signing key wipes its
 //! owned seed and expanded key; temporary copies can remain. The package README of `packages/crypto` says what
 //! each platform can and cannot protect.
 //!
@@ -85,6 +91,7 @@ mod messenger;
     all(target_arch = "wasm32", target_os = "unknown")
 ))]
 mod messenger_keys;
+mod organisation;
 mod phrase;
 mod root;
 mod session;
@@ -108,6 +115,7 @@ pub use media::{
 };
 #[cfg(feature = "messenger")]
 pub use messenger::Messenger;
+pub use organisation::OrganisationKey;
 pub use phrase::PhraseFault;
 pub use root::RootKey;
 pub use session::Session;

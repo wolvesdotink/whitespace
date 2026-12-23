@@ -52,6 +52,10 @@ impl RootKey {
 // Outside the UniFFI interface: on a phone the stored form leaves Rust only
 // sealed (crates/ws-native).
 impl RootKey {
+    pub(crate) fn new(key: SigningKey) -> Self {
+        Self { key }
+    }
+
     /// Loads a root key from the bytes that
     /// [`export_for_device_storage`](Self::export_for_device_storage)
     /// returned.

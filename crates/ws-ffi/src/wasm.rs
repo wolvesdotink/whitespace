@@ -586,6 +586,71 @@ impl RootKey {
     }
 }
 
+/// The root key or the voice key of an organisation.
+#[wasm_bindgen]
+pub struct OrganisationKey(crate::OrganisationKey);
+
+#[wasm_bindgen]
+impl OrganisationKey {
+    /// A new root key for `organisation`.
+    #[wasm_bindgen(js_name = generateRoot)]
+    pub fn generate_root(organisation: &[u8]) -> JsResult<OrganisationKey> {
+        wrap(crate::OrganisationKey::generate_root(organisation)).map(Self)
+    }
+
+    /// A new voice key for `organisation`.
+    #[wasm_bindgen(js_name = generateVoice)]
+    pub fn generate_voice(organisation: &[u8]) -> JsResult<OrganisationKey> {
+        wrap(crate::OrganisationKey::generate_voice(organisation)).map(Self)
+    }
+
+    /// The encoded verifying key.
+    #[wasm_bindgen(js_name = verifyingKey)]
+    pub fn verifying_key(&self) -> Vec<u8> {
+        self.0.verifying_key()
+    }
+
+    /// The key id.
+    #[wasm_bindgen(js_name = keyId)]
+    pub fn key_id(&self) -> Vec<u8> {
+        self.0.key_id()
+    }
+
+    /// The root key.
+    #[wasm_bindgen(js_name = rootKey)]
+    pub fn root_key(&self) -> JsResult<RootKey> {
+        wrap(self.0.root_key()).map(RootKey)
+    }
+
+    /// A session of the organisation on the hub of `device`.
+    pub fn session(&self, device: &Session) -> JsResult<Session> {
+        wrap(self.0.session(&device.0)).map(Session)
+    }
+
+    /// The key as a share for the device itself.
+    #[wasm_bindgen(js_name = shareWithSelf)]
+    pub fn share_with_self(&self, device: &Session) -> JsResult<Vec<u8>> {
+        wrap(self.0.share_with_self(&device.0))
+    }
+
+    /// The key as a share for one device of `account`.
+    #[wasm_bindgen(js_name = shareWith)]
+    pub fn share_with(
+        &self,
+        viewer: &ViewerState,
+        account: &[u8],
+        standing: &[u8],
+        receiving_key: &[u8],
+        system_time: f64,
+    ) -> JsResult<Vec<u8>> {
+        let now = time(system_time)?;
+        wrap(
+            self.0
+                .share_with(&viewer.0, account, standing, receiving_key, now),
+        )
+    }
+}
+
 /// The key pair of one account export.
 #[wasm_bindgen]
 pub struct ExportRequest(crate::ExportRequest);
@@ -727,6 +792,23 @@ impl Session {
             self.0
                 .add_device_body(certificate, root_key, time(device_time)?),
         )
+    }
+
+    /// The receiving key envelope of the device.
+    #[wasm_bindgen(js_name = receivingKey)]
+    pub fn receiving_key(&self, issued_at: f64) -> JsResult<Vec<u8>> {
+        wrap(self.0.receiving_key(time(issued_at)?))
+    }
+
+    /// Opens a share of a key of `organisation`.
+    #[wasm_bindgen(js_name = openShare)]
+    pub fn open_share(
+        &self,
+        organisation: &[u8],
+        expected: &[u8],
+        share: &[u8],
+    ) -> JsResult<OrganisationKey> {
+        wrap(self.0.open_share(organisation, expected, share)).map(OrganisationKey)
     }
 
     /// Signs the media manifest of the draft's originals at `provider`.

@@ -4268,6 +4268,66 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
+ * Opens a share of a key of `organisation` that is sealed to this
+ * device. `expected` is the encoded key the device trusts already: the
+ * root key it pinned for the organisation, or a voice key that this root
+ * key certified (identity section 20.4).
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an account or a key that
+ * does not decode, [`SignedOut`](ErrorCode::SignedOut) after a sign-out,
+ * the parse errors of a share,
+ * [`WrongAccount`](ErrorCode::WrongAccount) for another organisation,
+ * [`WrongSigner`](ErrorCode::WrongSigner) for another key than
+ * `expected`, and [`BadSignature`](ErrorCode::BadSignature) for a share
+ * that is sealed to another device or was changed.
+ */
+    openShare(organisation: Uint8Array, expected: Uint8Array, share: Uint8Array): OrganisationKeyLike /*throws*/ {
+    return FfiConverterTypeOrganisationKey.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_open_share(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(organisation, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(expected, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(share, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+/**
+ * The receiving key of this device (identity section 20.3), signed by
+ * its device key: the envelope for `PUT /identity/receiving-key`. The
+ * key is the same on every call, because it comes from the device key,
+ * and its private half never leaves this crate.
+ *
+ * # Errors
+ *
+ * [`SignedOut`](ErrorCode::SignedOut) after a sign-out, and
+ * [`SigningFailed`](ErrorCode::SigningFailed).
+ */
+    receivingKey(issuedAt: bigint): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_receiving_key(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterUInt64.lower(issuedAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Builds and signs a comment on the post `post_id`, 33 bytes
  * (comments protocol, section 6), and returns the envelope, the
  * comment id and the JSON body of `PUT /comments/{comment_id}`.
@@ -5552,6 +5612,307 @@ const uniffiTypeViewerStateObjectFactory: UniffiObjectFactory<ViewerStateLike> =
 }})();
 const FfiConverterTypeViewerState = new FfiConverterObject(uniffiTypeViewerStateObjectFactory);
 
+export type OrganisationKeyLike = OrganisationKey;
+
+
+/**
+ * The root key or the voice key of an organisation (identity section
+ * 20.1).
+ *
+ * These are the only keys that can go to another device, and this handle
+ * itself gives them out only as a key share, sealed to one device. A
+ * [`RootKey`] or a [`Session`] has no such method, so a person's own keys
+ * cannot be shared by mistake. But [`root_key`](Self::root_key) and
+ * [`session`](Self::session) return ordinary handles, which export the
+ * organisation's key like any other. An app must neither store nor show
+ * what they export.
+ */
+export class OrganisationKey extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "OrganisationKey";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeOrganisationKeyObjectFactory.bless(pointer);
+}
+
+    
+/**
+ * A new root key for `organisation`.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+ * 16 bytes, and [`Randomness`](ErrorCode::Randomness).
+ */
+    static generateRoot(organisation: Uint8Array): OrganisationKeyLike /*throws*/ {
+    return FfiConverterTypeOrganisationKey.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_constructor_organisationkey_generate_root(
+        FfiConverterUint8Array.lower(organisation, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+/**
+ * A new voice key for `organisation`.
+ *
+ * # Errors
+ *
+ * As [`generate_root`](Self::generate_root).
+ */
+    static generateVoice(organisation: Uint8Array): OrganisationKeyLike /*throws*/ {
+    return FfiConverterTypeOrganisationKey.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_constructor_organisationkey_generate_voice(
+        FfiConverterUint8Array.lower(organisation, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    
+/**
+ * The key id, 32 bytes.
+ */
+    keyId(): Uint8Array {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_organisationkey_key_id(
+                uniffiTypeOrganisationKeyObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The root key, to certify and revoke voice keys. It is an ordinary
+ * handle: an app must neither store nor show its stored form or its
+ * phrase.
+ *
+ * # Errors
+ *
+ * [`WrongKeyKind`](ErrorCode::WrongKeyKind) for a voice key.
+ */
+    rootKey(): RootKeyLike /*throws*/ {
+    return FfiConverterTypeRootKey.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_organisationkey_root_key(
+                uniffiTypeOrganisationKeyObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+/**
+ * A session that acts for the organisation with its voice key, on the
+ * hub of `device`. It is an ordinary handle: an app must not store its
+ * stored form.
+ *
+ * # Errors
+ *
+ * [`WrongKeyKind`](ErrorCode::WrongKeyKind) for a root key.
+ */
+    session(device: SessionLike): SessionLike /*throws*/ {
+    return FfiConverterTypeSession.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_organisationkey_session(
+                uniffiTypeOrganisationKeyObjectFactory.clonePointer(this),
+        FfiConverterTypeSession.lower(device, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+/**
+ * The key as a share for one device of `account`: the device of
+ * `standing`, a fresh key standing answer of the directory, with its
+ * `receiving_key` envelope (identity section 20.4).
+ *
+ * This checks that the root key that `viewer` pinned for the account
+ * certified the device, that nothing revoked it, and that the device
+ * signed the receiving key. Whose account it is, a person must have
+ * confirmed before.
+ *
+ * # Errors
+ *
+ * The errors of a standing answer,
+ * [`WrongAccount`](ErrorCode::WrongAccount) for one about another
+ * account, those of a receiving key,
+ * [`WrongSigner`](ErrorCode::WrongSigner) for one that another device
+ * signed or for a device that is revoked, and
+ * [`SigningFailed`](ErrorCode::SigningFailed) if the random source
+ * fails.
+ */
+    shareWith(viewer: ViewerStateLike, account: Uint8Array, standing: Uint8Array, receivingKey: Uint8Array, systemTime: bigint): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_organisationkey_share_with(
+                uniffiTypeOrganisationKeyObjectFactory.clonePointer(this),
+        FfiConverterTypeViewerState.lower(viewer, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(standing, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(receivingKey, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The key as a share that only the device of `device` opens: the one form
+ * in which an app may store it. The hub takes the same bytes as the
+ * share of this device.
+ *
+ * # Errors
+ *
+ * [`SignedOut`](ErrorCode::SignedOut) after a sign-out, and
+ * [`SigningFailed`](ErrorCode::SigningFailed) if the random source
+ * fails.
+ */
+    shareWithSelf(device: SessionLike): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_organisationkey_share_with_self(
+                uniffiTypeOrganisationKeyObjectFactory.clonePointer(this),
+        FfiConverterTypeSession.lower(device, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The encoded verifying key, which [`Session::open_share`] asks for.
+ */
+    verifyingKey(): Uint8Array {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_organisationkey_verifying_key(
+                uniffiTypeOrganisationKeyObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeOrganisationKeyObjectFactory.pointer(this);
+            uniffiTypeOrganisationKeyObjectFactory.freePointer(pointer);
+            uniffiTypeOrganisationKeyObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is OrganisationKey {
+        return uniffiTypeOrganisationKeyObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeOrganisationKeyObjectFactory: UniffiObjectFactory<OrganisationKeyLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeOrganisationKeyObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): OrganisationKeyLike {
+        const instance = Object.create(OrganisationKey.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "OrganisationKey";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: OrganisationKeyLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: OrganisationKeyLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_organisationkey(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_organisationkey(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is OrganisationKeyLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "OrganisationKey";
+    },
+}})();
+const FfiConverterTypeOrganisationKey = new FfiConverterObject(uniffiTypeOrganisationKeyObjectFactory);
+
 // FfiConverter for Array<string>
 const FfiConverterSequenceString = new FfiConverterArray(FfiConverterString);
 
@@ -5718,6 +6079,30 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_objectcheck_update() !== 38570) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_objectcheck_update");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_constructor_organisationkey_generate_root() !== 63893) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_organisationkey_generate_root");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_constructor_organisationkey_generate_voice() !== 17230) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_organisationkey_generate_voice");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_organisationkey_key_id() !== 31441) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_organisationkey_key_id");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_organisationkey_root_key() !== 37919) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_organisationkey_root_key");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_organisationkey_session() !== 17269) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_organisationkey_session");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_organisationkey_share_with() !== 36017) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_organisationkey_share_with");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_organisationkey_share_with_self() !== 1233) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_organisationkey_share_with_self");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_organisationkey_verifying_key() !== 53949) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_organisationkey_verifying_key");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_constructor_rootkey_generate() !== 10541) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_rootkey_generate");
     }
@@ -5768,6 +6153,12 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_is_signed_out() !== 44309) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_is_signed_out");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_session_open_share() !== 11121) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_open_share");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_session_receiving_key() !== 23600) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_receiving_key");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_comment() !== 30838) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_comment");
@@ -5881,6 +6272,7 @@ export default Object.freeze({
     FfiConverterTypeExportRequest,
     FfiConverterTypeMessenger,
     FfiConverterTypeObjectCheck,
+    FfiConverterTypeOrganisationKey,
     FfiConverterTypePhraseFault,
     FfiConverterTypePostBlock,
     FfiConverterTypePostDraft,
