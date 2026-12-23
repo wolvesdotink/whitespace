@@ -35,7 +35,9 @@
 //! 5. the module's own rows and the rows of the event in the outbox,
 //!    which no transaction holds while it waits for a lock, except the
 //!    rows of the delist list that a moderation decision holds, see
-//!    below.
+//!    below, and the row of a preview, which a new preview holds while it
+//!    ends the hold of its upload at the hosted provider. The provider
+//!    never waits for a row of the hub.
 //!
 //! The transactions, and the locks each takes, in this order:
 //!
@@ -363,6 +365,15 @@
 
 mod derivation;
 pub(crate) mod nodes;
+/// The condition for a manifest `m` with the lease `l` whose objects the hub
+/// keeps: it renews the lease, moderators need it, or it is a story that the
+/// stories module did not release yet, at [`released_before`] as `$3`.
+macro_rules! still_needed {
+    () => {
+        "(l.renew OR l.kept OR m.envelope IS NOT NULL AND m.expires_at > $3)"
+    };
+}
+pub(crate) mod previews;
 mod video;
 
 use std::sync::Arc;
@@ -2126,6 +2137,10 @@ pub(crate) async fn delete(
         .bind(kept)
         .execute(&mut *tx)
         .await?;
+    sqlx::query(previews::END_WAITING)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     // A moderator plays what a case is about from its derivation.
     sqlx::query(
         "UPDATE media.manifest_objects SET derivation = NULL
@@ -2498,6 +2513,12 @@ pub(crate) async fn renew_due(
 /// later, and for the worker to handle it.
 const STORY_RELEASE_SECS: u64 = 2 * 86_400;
 
+/// The latest expiry time of a story that the stories module released by
+/// `clock`, for `still_needed!`.
+fn released_before(clock: UnixTime) -> i64 {
+    i64::try_from(clock.as_secs().saturating_sub(STORY_RELEASE_SECS)).unwrap_or(i64::MAX)
+}
+
 /// Those of `ids` that a manifest names whose lease at `provider` the hub
 /// renews or keeps for moderators, for the hosted provider, which deletes no
 /// such object, however late the renewal comes ([`ws_storage::PgStateStore::renewed_by`]). The
@@ -2505,8 +2526,8 @@ const STORY_RELEASE_SECS: u64 = 2 * 86_400;
 /// finds it no longer live end that. The objects of a story it names until
 /// the stories module released the manifest after the story's end, and at
 /// most [`STORY_RELEASE_SECS`], so that the bytes a case needs outlast the
-/// time between the two. A plain read on `conn`, the
-/// provider's own connection.
+/// time between the two. Also the previews the hub keeps
+/// ([`previews`]). A plain read on `conn`, the provider's own connection.
 pub fn renewed_objects<'c>(
     conn: &'c mut PgConnection,
     provider: ProviderId,
@@ -2515,15 +2536,16 @@ pub fn renewed_objects<'c>(
 ) -> ws_storage::RenewedFuture<'c> {
     Box::pin(async move {
         let keys: Vec<Vec<u8>> = ids.iter().map(|id| id.to_bytes().to_vec()).collect();
-        let renewed: Vec<Vec<u8>> = sqlx::query_scalar(
-            "SELECT DISTINCT o.content_id FROM media.manifest_objects o
+        let renewed: Vec<Vec<u8>> = sqlx::query_scalar(concat!(
+            "SELECT o.content_id FROM media.manifest_objects o
              JOIN media.leases l USING (manifest_id) JOIN media.manifests m USING (manifest_id)
-             WHERE (l.renew OR l.kept OR m.envelope IS NOT NULL AND m.expires_at > $3)
-               AND l.provider_id = $2 AND o.content_id = ANY($1)",
-        )
+             WHERE l.provider_id = $2 AND o.content_id = ANY($1) AND ",
+            still_needed!(),
+            " UNION SELECT content_id FROM media.previews WHERE content_id = ANY($1)"
+        ))
         .bind(&keys)
         .bind(&provider.as_bytes()[..])
-        .bind(i64::try_from(clock.as_secs().saturating_sub(STORY_RELEASE_SECS)).unwrap_or(i64::MAX))
+        .bind(released_before(clock))
         .fetch_all(conn)
         .await?;
         Ok(ids
@@ -2798,7 +2820,8 @@ async fn renew_one(
 /// at the hosted provider. See "Account deletion" in the module docs.
 ///
 /// 1. Each manifest of the account, in a transaction of its own under the
-///    manifest id's exclusive lock: its lease, its objects and its row.
+///    manifest id's exclusive lock: its lease, its objects and its row. The
+///    previews of its images go with the next [`previews::drop_unneeded`].
 ///    The lock orders it after a renewal under way, which then committed
 ///    its lease, and before any later one, which finds no lease.
 /// 2. The holds at the hosted provider, with
@@ -2838,6 +2861,7 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
             .await?;
             if ours.is_some() {
                 for sql in [
+                    previews::END_WAITING,
                     "DELETE FROM media.leases WHERE manifest_id = $1",
                     "DELETE FROM media.manifest_objects WHERE manifest_id = $1",
                     "DELETE FROM media.manifests WHERE manifest_id = $1",

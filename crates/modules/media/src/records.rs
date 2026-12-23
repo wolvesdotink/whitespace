@@ -1,23 +1,24 @@
 //! [`ManifestRecords`] for other modules: the receipts of the manifests
 //! the hub accepted, the display hints of their images and what the scan
-//! found of their videos and sound; and [`MediaDelisting`], the hub's delist
-//! list.
+//! found of their videos and sound; [`ConnectedNodes`], the addresses of the
+//! nodes people connected; and [`MediaDelisting`], the hub's delist list.
 
 use sqlx::PgConnection;
 use ws_core::{
-    AppState, DerivationView, LookupError, LookupFuture, ManifestReceipt, ManifestRecords,
-    ManifestUsers, MediaDelisting, ObjectHints, Recording,
+    AppState, ConnectedNodes, DerivationView, LookupError, LookupFuture, ManifestReceipt,
+    ManifestRecords, ManifestUsers, MediaDelisting, NodeAddress, ObjectHints, Recording,
 };
-use ws_protocol::ContentId;
+use ws_protocol::{ContentId, ProviderId};
 
 use crate::error::Failure;
 use crate::hosted::HostedMedia;
 use crate::routes::{derivation_views, directory};
-use crate::store;
+use crate::store::{self, nodes, previews};
 
-/// The media module's [`ManifestRecords`]. The binary puts it into the
-/// [`ws_core::AppState`] with
-/// [`with_manifest_records`](ws_core::AppState::with_manifest_records).
+/// The media module's [`ManifestRecords`] and [`ConnectedNodes`]. The
+/// binary puts it into the [`ws_core::AppState`] with
+/// [`with_manifest_records`](ws_core::AppState::with_manifest_records) and
+/// [`with_connected_nodes`](ws_core::AppState::with_connected_nodes).
 ///
 /// [`lock_manifest`](ManifestRecords::lock_manifest) takes the advisory
 /// lock of the manifest id shared: a registration, a deletion and a
@@ -69,6 +70,22 @@ impl ManifestRecords for MediaRecords {
         })
     }
 
+    fn preview_for_case<'a>(
+        &'a self,
+        state: &'a AppState,
+        manifest_id: ContentId,
+        original: ContentId,
+    ) -> LookupFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move {
+            let Some(hosted) = state.extension::<HostedMedia>() else {
+                return Ok(None);
+            };
+            previews::preview_for_case(state.pool(), hosted, &manifest_id, &original)
+                .await
+                .map_err(lookup)
+        })
+    }
+
     fn image_hints<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -108,6 +125,16 @@ impl ManifestRecords for MediaRecords {
         manifest_ids: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<(ContentId, ContentId)>> {
         Box::pin(async move { store::delisted(conn, manifest_ids).await.map_err(lookup) })
+    }
+}
+
+impl ConnectedNodes for MediaRecords {
+    fn node_address<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        provider: &'a ProviderId,
+    ) -> LookupFuture<'a, Option<NodeAddress>> {
+        Box::pin(async move { nodes::address(conn, provider).await.map_err(lookup) })
     }
 }
 

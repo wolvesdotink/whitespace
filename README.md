@@ -824,7 +824,7 @@ The directory module in `crates/modules/directory` serves the signed answers of 
 | `GET /directory/key-standings/{key_id}` | The key standing of a device key: its certificate and, if the hub recorded one, its revocation with R |
 | `GET /directory/accounts/{account}/key-standings` | The key standings of every device key of an account |
 | `GET /directory/accounts/{account}/root-key` | The root key statement of an account, which a verifier pins on first use |
-| `GET /directory/providers/{provider_id}` | The provider entry of a storage provider in the hub's settings |
+| `GET /directory/providers/{provider_id}` | The provider entry of a storage provider in the hub's settings or of a connected storage node |
 
 On demand, the hub refreshes answers whose stated facts changed or whose age reached 21,600 seconds. A lookup can commit usable answers in chunks and return 503 `busy` if it reaches its work limit. Committed answers remain available to subsequent requests while they are fresh. The oldest answer and the remaining signing window determine `max-age` at the final clock reading. The signing window can reduce the lifetime below 21,600 seconds. A lookup signs at most 256 answers, a process runs at most 4 directory route requests at once, and post reads have signing permits of their own. A `busy` answer carries `Retry-After: 1`. `crates/modules/directory/README.md` gives the locking, the decisions and why.
 

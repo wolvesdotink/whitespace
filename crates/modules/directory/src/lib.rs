@@ -9,7 +9,8 @@
 //!   the offline hub root key signed them;
 //! - key standing answers for device keys, signed by the hub directory key;
 //! - root key statements for accounts;
-//! - provider entries for the storage providers in its settings.
+//! - provider entries for the storage providers in its settings and for the
+//!   storage nodes people connected.
 //!
 //! The directory key also signs the headers of sealed account exports
 //! (section 10.9 of `docs/protocol/identity.md`).
@@ -30,7 +31,8 @@
 //!
 //! The module reads the identity module's records through
 //! [`ws_core::KeyRecords`] and the hub clock through
-//! [`ws_core::KeyDirectory`], inside its own transactions. It reads no
+//! [`ws_core::KeyDirectory`], and the addresses of connected nodes through
+//! [`ws_core::ConnectedNodes`], inside its own transactions. It reads no
 //! other module's tables and depends on no other module crate.
 //!
 //! # Routes

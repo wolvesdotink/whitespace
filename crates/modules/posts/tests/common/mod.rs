@@ -354,6 +354,15 @@ impl ManifestRecords for TestManifests {
         Box::pin(async { Ok(None) })
     }
 
+    fn preview_for_case<'a>(
+        &'a self,
+        _state: &'a AppState,
+        _manifest_id: ContentId,
+        _original: ContentId,
+    ) -> LookupFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async { Ok(None) })
+    }
+
     fn lock_manifest<'a>(
         &'a self,
         conn: &'a mut PgConnection,

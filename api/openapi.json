@@ -2033,7 +2033,7 @@
           "directory"
         ],
         "summary": "The provider entry of a storage provider.",
-        "description": "The hub directory key states the provider's identity key and its\naddresses, in order of preference (section 9 of\ndocs/protocol/directory.md). The hub answers for the providers in its\nsettings. Signed and cached as the key standing answers are.",
+        "description": "The hub directory key states the provider's identity key and its\naddresses, in order of preference (section 9 of\ndocs/protocol/directory.md). The hub answers for the providers in its\nsettings and for the storage nodes people connected, except a suspended\none. The entry of a node does not say whose it is. Signed and cached as\nthe key standing answers are.",
         "operationId": "provider",
         "parameters": [
           {
@@ -2068,7 +2068,7 @@
             }
           },
           "404": {
-            "description": "`unknown_provider`: the hub answers for no provider with this id.",
+            "description": "`unknown_provider`: the hub answers for no provider with this id. A suspended node gets the same answer.",
             "content": {
               "application/problem+json": {
                 "schema": {

@@ -316,6 +316,7 @@ impl Setup {
             .with_hub_directory(wrap(directory))
             .with_export_signer(export_signer)
             .with_manifest_records(ws_media::MediaRecords)
+            .with_connected_nodes(ws_media::MediaRecords)
             .with_manifest_users(ws_stories::ChainedManifestUsers::new(
                 ws_posts::PostsManifests,
                 ws_identity::IdentityDirectory::with_clock(clock.clone()),

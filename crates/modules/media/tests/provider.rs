@@ -19,10 +19,11 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::Notify;
 use ws_core::{ManifestRecords, ManifestUse, Recording};
+use ws_imaging::{ImageType, Preview};
 use ws_media::{
     Apply, Code, Delister, DerivationError, Fetched, GrantKey, HostedMedia, HostedStorage,
     LeaseAnswer, Limits, MediaRecords, ProviderStorage, ScanSize, StorageFailure, StorageFuture,
-    attach_derivation, scan_next_video, store_derived,
+    attach_derivation, scan_next_video, store_derived, store_preview,
 };
 use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, UPLOAD_HOLD_SECS};
 use ws_protocol::{
@@ -2683,4 +2684,139 @@ async fn a_story_gets_the_segments_that_were_gone(pool: PgPool) {
         .await
         .assert_status(StatusCode::OK);
     assert_eq!(world.derivation(&story).await["source"], id.to_text());
+}
+
+/// What the scan of the photo `bytes` would give as its preview.
+fn preview(seed: u8) -> Preview {
+    Preview {
+        image_type: ImageType::Webp,
+        width: 128,
+        height: 96,
+        bytes: object(200 + seed, 300),
+    }
+}
+
+fn preview_id(seed: u8) -> ContentId {
+    ContentId::of(&preview(seed).bytes)
+}
+
+impl World {
+    /// Publishes the photo of `seed` with its preview, as if the lease that
+    /// keeps the photo were at the creator's own node, which the hub does not
+    /// deliver to yet.
+    async fn publish_on_node(&self, creator: &Creator, seed: u8, ends: Option<u64>) -> ContentId {
+        let photo = object(seed, 2500);
+        store_preview(&self.site.state, &ContentId::of(&photo), preview(seed))
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let manifest = ContentId::of(&self.publish(creator, &photo, 0, ends).await);
+        sqlx::query("UPDATE media.leases SET provider_id = $1 WHERE manifest_id = $2")
+            .bind(&[7_u8; 32][..])
+            .bind(&manifest.to_bytes()[..])
+            .execute(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        manifest
+    }
+
+    /// What a moderator gets as the preview of the photo of `seed`.
+    async fn preview_for_case(&self, manifest: ContentId, seed: u8) -> Option<Vec<u8>> {
+        let original = ContentId::of(&object(seed, 2500));
+        ws_media::MediaRecords
+            .preview_for_case(&self.site.state, manifest, original)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    /// Whether the provider still has the bytes of the preview of `seed`.
+    async fn holds_preview(&self, seed: u8) -> bool {
+        let bytes = self.provider.read_unserved(preview_id(seed), 300).await;
+        bytes.unwrap_or_else(|err| panic!("{err}")).is_some()
+    }
+}
+
+/// The preview of a photo on a node stays past every hold while the photo is
+/// published or a case needs it. It is served to nobody, moderators alone read
+/// it, and the person does not pay for it.
+#[sqlx::test(migrations = false)]
+async fn moderators_alone_see_the_preview_of_a_photo_on_a_node(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let manifest = world.publish_on_node(&quill, 1, None).await;
+    assert!(!world.served(preview_id(1)).await);
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 2500);
+
+    let large = Preview {
+        bytes: vec![1; ws_imaging::PREVIEW_MAX_BYTES + 1],
+        ..preview(1)
+    };
+    let photo = ContentId::of(&object(1, 2500));
+    let refused = store_preview(&world.site.state, &photo, large).await;
+    assert_eq!(refused, Err(DerivationError::Refused(Code::OverLimit)));
+
+    for (at, need) in [
+        (HOLD_ENDS, ManifestUse::Served),
+        (HOLD_ENDS + 1, ManifestUse::Withheld),
+        (HOLD_ENDS + 2, ManifestUse::Kept),
+    ] {
+        world.site.need_manifest(&manifest, need).await;
+        world.site.release(quill.account, &manifest).await;
+        world.pass(at).await;
+        let seen = world.preview_for_case(manifest, 1).await;
+        assert_eq!(seen, Some(preview(1).bytes), "{need:?}");
+    }
+    world.site.name_manifest(&manifest, false).await;
+    world.site.release(quill.account, &manifest).await;
+    world.pass(HOLD_ENDS + 3).await;
+    assert_eq!(world.preview_for_case(manifest, 1).await, None);
+    assert!(!world.holds_preview(1).await);
+}
+
+/// What ends a photo ends its preview with the next pass: the deletion of its
+/// post or its account, a delisting, and the end of its story. A preview whose
+/// photo was never published, or has its lease at the hub's own provider, goes
+/// with the upload hold.
+#[sqlx::test(migrations = false)]
+async fn what_ends_a_photo_ends_its_preview(pool: PgPool) {
+    const ENDS: u64 = START + 30_000;
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let wren = world.site.creator(account(2), 2).await;
+    let held = async |at: u64| {
+        world.pass(at).await;
+        let mut held = Vec::new();
+        for seed in 1..=7 {
+            if world.holds_preview(seed).await {
+                held.push(seed);
+            }
+        }
+        held
+    };
+    world.publish_on_node(&quill, 1, None).await;
+    let deleted = world.publish_on_node(&quill, 2, None).await;
+    world.publish_on_node(&wren, 3, None).await;
+    let removed = world.publish_on_node(&quill, 4, None).await;
+    world.publish_on_node(&quill, 5, Some(ENDS)).await;
+    for seed in [6, 7] {
+        let photo = ContentId::of(&object(seed, 2500));
+        let stored = store_preview(&world.site.state, &photo, preview(seed)).await;
+        assert_eq!(stored, Ok(()));
+    }
+    world.publish(&quill, &object(7, 2500), 0, None).await;
+    assert_eq!(held(START + 1).await, [1, 2, 3, 4, 5, 6, 7]);
+
+    world.site.release(quill.account, &deleted).await;
+    world.site.delete_account(wren.account).await;
+    let post = world.site.post_naming(b"a post", &removed).await;
+    removal(&world, post, true).await;
+    world.site.run_outbox().await;
+    // The delisting refuses it before the pass.
+    assert_eq!(world.preview_for_case(removed, 4).await, None);
+    let photo = ContentId::of(&object(4, 2500));
+    let again = store_preview(&world.site.state, &photo, preview(4)).await;
+    assert_eq!(again, Err(DerivationError::Refused(Code::Delisted)));
+    assert_eq!(held(START + 2).await, [1, 5, 6, 7]);
+
+    assert_eq!(held(START + UPLOAD_HOLD_SECS).await, [1, 5]);
+    assert_eq!(held(ENDS + 2 * 86_400).await, [1]);
 }

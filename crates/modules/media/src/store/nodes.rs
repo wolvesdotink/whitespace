@@ -3,6 +3,7 @@
 //! its connect attempts. See "Who may connect" in
 //! `docs/decisions/0005-connect-a-node.md`.
 
+use ws_core::NodeAddress;
 use ws_fetch::{CheckedAddress, NODE_CHECK_TIME, check_address};
 use ws_protocol::limits::MAX_CONNECTION_AGE_SECS;
 use ws_protocol::{VerifiedConnectionStatement, decode_connect_code};
@@ -352,6 +353,24 @@ pub(crate) async fn connected(
         },
     )
     .transpose()
+}
+
+/// The address of the node `provider`, unless it is suspended. Locks
+/// nothing.
+pub(crate) async fn address(
+    conn: &mut PgConnection,
+    provider: &ProviderId,
+) -> Result<Option<NodeAddress>, Failure> {
+    let row: Option<(Vec<u8>, String)> = sqlx::query_as(
+        "SELECT identity_key, base_url FROM media.nodes WHERE provider_id = $1 AND NOT suspended",
+    )
+    .bind(&provider.as_bytes()[..])
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(row.map(|(identity_key, base_url)| NodeAddress {
+        identity_key,
+        base_url,
+    }))
 }
 
 /// The attempts of an account, for its export: when it last connected a
