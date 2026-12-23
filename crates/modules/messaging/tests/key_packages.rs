@@ -104,22 +104,23 @@ async fn a_revoked_device_is_neither_handed_out_nor_counted(pool: PgPool) {
 async fn every_kind_of_nothing_there_answers_alike(pool: PgPool) {
     let site = Site::start(pool).await;
     let friend = site.device(account(1));
-    for seed in 2..=4 {
+    for seed in [2, 3, 4, 7] {
         let target = site.device(account(seed));
         let reply = site.publish(&target, &[(&target.package(), true)]).await;
         assert_eq!(reply.status, StatusCode::OK, "{:#}", reply.body);
     }
     // 2 blocks the caller, the caller blocks 3, 4 is deleted, 5 has no
-    // packages, and 6 never existed.
+    // packages, 6 never existed, and 7 is closed.
     let blocks = [(account(2), account(1)), (account(1), account(3))];
     site.others.world().blocks.extend(blocks);
     site.others.world().deleted.insert(account(4));
+    site.others.world().closed.insert(account(7));
     site.device(account(5));
     let empty = site.fetch(&friend, account(6)).await;
     assert_eq!(empty.status, StatusCode::OK);
     assert_eq!(empty.body, json!({"key_packages": []}));
     assert_eq!(empty.headers["cache-control"], "no-store");
-    for seed in 2..=5 {
+    for seed in [2, 3, 4, 5, 7] {
         assert_eq!(site.fetch(&friend, account(seed)).await, empty, "{seed}");
     }
 }

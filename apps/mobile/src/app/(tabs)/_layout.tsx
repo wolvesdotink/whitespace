@@ -13,7 +13,7 @@ import { TabBarHeightContext } from "../../navigation/useTabBarSpace";
 const web = Platform.OS === "web";
 
 /**
- * The five tabs. The design system draws the bar. The native header stays
+ * The tabs. The design system draws the bar. The native header stays
  * off, and each screen's title names the browser tab on the web.
  *
  * On the web each screen sits in a tab panel that its tab controls. The

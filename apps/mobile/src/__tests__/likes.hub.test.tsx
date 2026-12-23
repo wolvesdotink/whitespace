@@ -105,7 +105,7 @@ it("likes another account's post, which the author sees with the total, and take
   await heading(en["feed.emptyTitle"]);
 
   const openPage = async () => {
-    await fireEvent.press(await button("Explore, tab, 2 of 5"));
+    await fireEvent.press(await button("Explore, tab, 2 of 4"));
     await fireEvent.changeText(screen.getByLabelText(en["search.label"]), "@liked.one");
     await fireEvent.press(screen.getByRole("button", { name: en["search.go"] }));
     expect(await screen.findByTestId("search-results")).toBeOnTheScreen();

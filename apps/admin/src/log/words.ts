@@ -26,12 +26,16 @@ const SENTENCES: Record<StaffAction, AdminMessageId> = {
   case_decide: "log.action.case_decide",
   media_delist: "log.action.media_delist",
   account_suspend: "log.action.account_suspend",
+  account_close: "log.action.account_close",
+  account_close_grave: "log.action.account_close_grave",
   handle_remove: "log.action.handle_remove",
   display_name_remove: "log.action.display_name_remove",
   bio_remove: "log.action.bio_remove",
   complaint_decide: "log.action.complaint_decide",
   server_reboot: "log.action.server_reboot",
   costs_enter: "log.action.costs_enter",
+  account_export: "log.action.account_export",
+  account_delete: "log.action.account_delete",
 };
 
 /**

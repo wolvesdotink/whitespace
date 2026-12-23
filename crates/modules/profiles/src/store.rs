@@ -273,6 +273,17 @@ async fn is_deleted(
     Ok(!deleted.is_empty())
 }
 
+/// Whether nobody is shown what `account` published: the hub deleted it, or
+/// a moderator's decision closed it. Locks nothing.
+async fn is_hidden(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+) -> Result<bool, Failure> {
+    let hidden = standing.hidden(conn, std::slice::from_ref(account)).await;
+    Ok(!hidden.map_err(lookup_failure)?.is_empty())
+}
+
 fn to_db(secs: u64) -> Result<i64, Failure> {
     i64::try_from(secs).map_err(|_| Failure::Internal("time beyond the range of the database"))
 }
@@ -471,8 +482,8 @@ fn withholds_handle(removed: &[(ProfileField, Vec<u8>)]) -> bool {
 
 /// The profile whose handle is `handle`, or `None`. A held handle belongs
 /// to no profile, so it finds nothing, exactly like a handle never used.
-/// Neither does the handle of a withheld profile, or of a deleted account,
-/// also before [`erase`] removed its profile.
+/// Neither does the handle of a withheld profile, of a closed account, or of a
+/// deleted account, also before [`erase`] removed its profile.
 pub(crate) async fn by_handle(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -487,14 +498,14 @@ pub(crate) async fn by_handle(
     let Some(profile) = row.map(profile_from_row).transpose()? else {
         return Ok(None);
     };
-    if is_deleted(&mut conn, standing, &profile.account).await? {
+    if is_hidden(&mut conn, standing, &profile.account).await? {
         return Ok(None);
     }
     open_to(&mut conn, reader, profile).await.map(Some)
 }
 
 /// The profile of `account`, or `None`, also for a withheld profile and a
-/// deleted account.
+/// closed or deleted account.
 pub(crate) async fn by_account(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -502,7 +513,7 @@ pub(crate) async fn by_account(
     account: &AccountId,
 ) -> Result<Option<Profile>, Failure> {
     let mut conn = pool.acquire().await?;
-    if is_deleted(&mut conn, standing, account).await? {
+    if is_hidden(&mut conn, standing, account).await? {
         return Ok(None);
     }
     match load_shown(&mut conn, account).await? {
@@ -535,6 +546,51 @@ async fn load_shown(
         .fetch_optional(&mut *conn)
         .await?;
     row.map(profile_from_row).transpose()
+}
+
+/// What identifies the holder of a profile to the operator on the hub's
+/// server, also while a decision withholds the profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Holder {
+    /// The account.
+    pub account: AccountId,
+    /// Its handle.
+    pub handle: String,
+    /// Its display name.
+    pub display_name: String,
+    /// Since when the account holds the handle, in seconds since the Unix
+    /// epoch. Another account may have held it before.
+    pub since: i64,
+}
+
+/// The holder of the profile with the handle or of the account `named`, or
+/// `None`. A held handle finds nothing.
+///
+/// # Errors
+///
+/// The database error.
+pub async fn holder(
+    pool: &PgPool,
+    named: Result<&AccountId, &Handle>,
+) -> Result<Option<Holder>, sqlx::Error> {
+    let row: Option<(Vec<u8>, String, String, i64)> = sqlx::query_as(
+        "SELECT account, handle, display_name,
+                greatest(profiles.created_at, accounts.handle_changed_at)
+         FROM profiles.profiles JOIN profiles.accounts USING (account)
+         WHERE account = $1 OR handle = $2",
+    )
+    .bind(named.ok().map(|account| &account.as_bytes()[..]))
+    .bind(named.err().map(Handle::as_str))
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.and_then(|(account, handle, display_name, since)| {
+        Some(Holder {
+            account: AccountId::from_bytes(account.try_into().ok()?),
+            handle,
+            display_name,
+            since,
+        })
+    }))
 }
 
 /// The profile of `account` with what only the account sees, or `None`.

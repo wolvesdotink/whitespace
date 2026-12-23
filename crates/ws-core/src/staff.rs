@@ -41,8 +41,8 @@ use serde::de::DeserializeOwned;
 use sqlx::{PgConnection, PgPool};
 use tracing::error;
 use utoipa::ToSchema;
-use ws_protocol::KeyId;
 use ws_protocol::identity::CanonicalQuery;
+use ws_protocol::{AccountId, KeyId};
 
 use crate::auth::{json_body, signature_rejection};
 use crate::{AppState, LookupFuture, Problem, SignableRequest, UnverifiedRequest};
@@ -222,6 +222,12 @@ pub enum StaffAction {
     /// A moderator's decision of a moderation case suspended the author of
     /// the removed content for a time.
     AccountSuspend,
+    /// A moderator's decision of a moderation case closed the account of
+    /// the removed content's author, after an earlier suspension.
+    AccountClose,
+    /// The same without an earlier suspension: the moderator said that the
+    /// content is so grave that no warning is due.
+    AccountCloseGrave,
     /// A moderator's decision of a moderation case withheld the reported
     /// handle, and with it the profile.
     HandleRemove,
@@ -242,6 +248,13 @@ pub enum StaffAction {
     /// the hub's route. The resource is one zero byte: the entry ids are
     /// in the ledger with the day they were entered.
     CostsEnter,
+    /// An owner exported an account with the command on the hub's server,
+    /// which checks no signature: the actor is who the command was told.
+    /// The entry commits before the file is written.
+    AccountExport,
+    /// An owner deleted an account with the command on the hub's server.
+    /// The actor is who the command was told, as for the export.
+    AccountDelete,
 }
 
 impl StaffAction {
@@ -257,12 +270,16 @@ impl StaffAction {
         StaffAction::CaseDecide,
         StaffAction::MediaDelist,
         StaffAction::AccountSuspend,
+        StaffAction::AccountClose,
+        StaffAction::AccountCloseGrave,
         StaffAction::HandleRemove,
         StaffAction::DisplayNameRemove,
         StaffAction::BioRemove,
         StaffAction::ComplaintDecide,
         StaffAction::ServerReboot,
         StaffAction::CostsEnter,
+        StaffAction::AccountExport,
+        StaffAction::AccountDelete,
     ];
 
     /// The stable name of the action, as the log stores and answers it.
@@ -278,12 +295,16 @@ impl StaffAction {
             StaffAction::CaseDecide => "case_decide",
             StaffAction::MediaDelist => "media_delist",
             StaffAction::AccountSuspend => "account_suspend",
+            StaffAction::AccountClose => "account_close",
+            StaffAction::AccountCloseGrave => "account_close_grave",
             StaffAction::HandleRemove => "handle_remove",
             StaffAction::DisplayNameRemove => "display_name_remove",
             StaffAction::BioRemove => "bio_remove",
             StaffAction::ComplaintDecide => "complaint_decide",
             StaffAction::ServerReboot => "server_reboot",
             StaffAction::CostsEnter => "costs_enter",
+            StaffAction::AccountExport => "account_export",
+            StaffAction::AccountDelete => "account_delete",
         }
     }
 }
@@ -303,10 +324,12 @@ pub enum StaffResource {
     /// The cost ledger: one zero byte. An entry's id is text chosen by a
     /// person, and the ledger with the day they were entered says which.
     Ledger,
+    /// An account.
+    Account(AccountId),
 }
 
 impl StaffResource {
-    /// The id's bytes: 16 for a staff id or a case id, 32 for a key id, 8
+    /// The id's bytes: 16 for a staff id, a case id or an account id, 32 for a key id, 8
     /// for a server, 1 (a zero byte) for the ledger.
     pub fn as_bytes(&self) -> &[u8] {
         match self {
@@ -315,6 +338,7 @@ impl StaffResource {
             StaffResource::Case(case) => case,
             StaffResource::Server(server) => server,
             StaffResource::Ledger => &[0],
+            StaffResource::Account(account) => account.as_bytes(),
         }
     }
 }
@@ -329,11 +353,15 @@ impl StaffAction {
             | StaffAction::AddKey
             | StaffAction::SetRoles
             | StaffAction::RevokeKey
-            | StaffAction::RevokeMember => Permission::ManageStaff,
+            | StaffAction::RevokeMember
+            | StaffAction::AccountExport
+            | StaffAction::AccountDelete => Permission::ManageStaff,
             StaffAction::CaseRead
             | StaffAction::CaseDecide
             | StaffAction::MediaDelist
             | StaffAction::AccountSuspend
+            | StaffAction::AccountClose
+            | StaffAction::AccountCloseGrave
             | StaffAction::HandleRemove
             | StaffAction::DisplayNameRemove
             | StaffAction::BioRemove

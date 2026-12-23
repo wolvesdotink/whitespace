@@ -4,6 +4,7 @@
 
 import type { MessageId } from "@whitespace/i18n";
 import type { IntlShape } from "react-intl";
+import { wayOut } from "../components/wayOut";
 import type { Post, PostPart } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import type { ListSnapshot, PagedList } from "../state/pagedList";
@@ -74,7 +75,9 @@ function failed(problem: Problem, intl: IntlShape, onPress: () => void, disabled
     kind: "error" as const,
     message: intl.formatMessage({ id }, values),
     ...(problem.kind !== "post_gone" &&
-      problem.kind !== "signed_in_only" && { retry: { label, onPress, disabled } }),
+      problem.kind !== "signed_in_only" && {
+        retry: wayOut(problem, { label, onPress, disabled }, intl),
+      }),
   };
 }
 

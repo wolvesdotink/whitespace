@@ -704,7 +704,7 @@ export interface AccountApi {
   /** What the hub can wake, and whether it wakes this device. */
   readPush(): Promise<Outcome<components["schemas"]["PushSettings"]>>;
   /** Registers a browser's `endpoint` for this device. `false`: the hub takes none of that service. */
-  registerPush(endpoint: string): Promise<Outcome<boolean>>;
+  registerPush(target: components["schemas"]["NewPushTarget"]): Promise<Outcome<boolean>>;
   removePush(): Promise<Outcome<null>>;
   /** What the person chose about pushes on this device (`push/push.ts`). */
   pushChoice(): AccountValue<string>;
@@ -931,7 +931,7 @@ export class SessionController {
     ) {
       this.#forget(before.account);
     }
-    // However the account left, no push to this browser has a reader any
+    // However the account left, no push to this device has a reader any
     // more. The hub ends its own part with the sign-out or the deletion.
     if (before.status !== state.status && ["none", "signed_out"].includes(state.status)) {
       this.#ready?.push?.end().catch(() => {});
@@ -1098,9 +1098,10 @@ export class SessionController {
   /**
    * Creates an account: the root key, the device key and the registration
    * with the hub. `terms` is the text the person accepted, and is missing
-   * only when the hub publishes none.
+   * only when the hub publishes none. `invitation` is the code they typed,
+   * where the hub asks for one.
    */
-  create(terms?: LegalText): Promise<void> {
+  create(terms?: LegalText, invitation?: string): Promise<void> {
     return this.#action("none", async (env, crypto) => {
       this.#set({ status: "none", busy: true, problem: null });
       let result: CreateAccountResult;
@@ -1108,6 +1109,7 @@ export class SessionController {
         result = await env.core.createAccount(crypto, {
           ...this.#options(env),
           ...(terms && { terms: { text: terms, minimumAge: MINIMUM_AGE } }),
+          ...(invitation !== undefined && { invitation }),
         });
       } catch (error: unknown) {
         // Another tab created a record first, or the store failed. The
@@ -1713,6 +1715,7 @@ export class SessionController {
     if (!result.ok) {
       // A failed reservation kept nothing: the person is back at the start.
       // A failed creation kept the record, which `#settle` reads as pending.
+      const creation = result.step === "account" && result.record.rootKey === "held";
       const problem =
         result.step === "deleted"
           ? problemOfSignIn(result)
@@ -1720,16 +1723,16 @@ export class SessionController {
             ? problemOfThrown(result.error)
             : problemOf(
                 result.error,
-                result.step === "reservation"
-                  ? undefined
-                  : result.record.rootKey === "held"
-                    ? "creation"
-                    : "sign_in",
+                result.step === "reservation" ? undefined : creation ? "creation" : "sign_in",
               );
       // The hub's refusal closed the reservation, so these keys can never
-      // have an account, and the person reads the terms again. If another tab
-      // got the account first, the app goes on with it.
-      if (problem.kind === "terms_changed" && result.step === "account") {
+      // have an account, and the person reads the terms again or needs another
+      // invitation. If another tab got the account first, the app goes on
+      // with it.
+      const closed =
+        problem.kind === "terms_changed" ||
+        (creation && problem.kind === "invitation" && problem.why === "over");
+      if (closed && result.step === "account") {
         if (result.record.state !== "pending") {
           await this.#settle({ resumePending: false });
           return;
@@ -2781,8 +2784,8 @@ export class SessionController {
           ? { ok: true, value: answer.data }
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
-      registerPush: async (endpoint) => {
-        const answer = await hub.put("/notifications/push", { body: { kind: "web", endpoint } });
+      registerPush: async (target) => {
+        const answer = await hub.put("/notifications/push", { body: target });
         if (answer.ok) return { ok: true, value: true };
         const error = answer.error;
         return error.kind === "problem" &&

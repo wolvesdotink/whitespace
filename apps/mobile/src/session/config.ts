@@ -95,4 +95,4 @@ export function buildHubSettings(): HubSettings {
 }
 
 /** The origin of the web app, for the addresses an installed app shares, if the build names it. */
-export const buildWebUrl = () => process.env.EXPO_PUBLIC_WEB_URL;
+export const buildWebUrl = () => process.env.EXPO_PUBLIC_WEB_APP_URL;
