@@ -477,11 +477,6 @@ const DEFINITIONS = {
       ret: FfiType.Int8,
       hasRustCallStatus: true,
     },
-    "uniffi_ws_ffi_fn_method_session_open_own_comment": {
-      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.UInt64],
-      ret: FfiType.RustBuffer,
-      hasRustCallStatus: true,
-    },
     "uniffi_ws_ffi_fn_method_session_sign_comment": {
       args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
       ret: FfiType.RustBuffer,
@@ -564,6 +559,11 @@ const DEFINITIONS = {
     },
     "uniffi_ws_ffi_fn_method_viewerstate_verify_comment": {
       args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_viewerstate_verify_own_comment": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64, FfiType.UInt64],
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
@@ -747,11 +747,6 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
-    "uniffi_ws_ffi_checksum_method_session_open_own_comment": {
-      args: [],
-      ret: FfiType.UInt16,
-      hasRustCallStatus: false,
-    },
     "uniffi_ws_ffi_checksum_method_session_sign_comment": {
       args: [],
       ret: FfiType.UInt16,
@@ -833,6 +828,11 @@ const DEFINITIONS = {
       hasRustCallStatus: false,
     },
     "uniffi_ws_ffi_checksum_method_viewerstate_verify_comment": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_viewerstate_verify_own_comment": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
@@ -979,7 +979,6 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_method_session_device_key(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_device_key_id(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_is_signed_out(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): number;
-    uniffi_ws_ffi_fn_method_session_open_own_comment(uniffiSelf: bigint, envelope: Uint8Array, deviceTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_sign_comment(uniffiSelf: bigint, postId: Uint8Array, text: Uint8Array, language: Uint8Array, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_sign_image_story(uniffiSelf: bigint, image: Uint8Array, manifest: Uint8Array, language: Uint8Array, paidPartnership: number, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_sign_manifest(uniffiSelf: bigint, draft: Uint8Array, provider: Uint8Array, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
@@ -997,6 +996,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_method_viewerstate_pin_root_key(uniffiSelf: bigint, account: Uint8Array, envelope: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_method_viewerstate_pinned_root_key(uniffiSelf: bigint, account: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_viewerstate_verify_comment(uniffiSelf: bigint, record: Uint8Array, comment: Uint8Array, standings: Uint8Array, requestedPost: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_viewerstate_verify_own_comment(uniffiSelf: bigint, comment: Uint8Array, standings: Uint8Array, account: Uint8Array, receivedAt: bigint, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_viewerstate_verify_post(uniffiSelf: bigint, record: Uint8Array, post: Uint8Array, manifest: Uint8Array, standings: Uint8Array, requestedPost: Uint8Array, requestedAccount: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_viewerstate_verify_provider_entry(uniffiSelf: bigint, provider: Uint8Array, envelope: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_viewerstate_verify_standing(uniffiSelf: bigint, envelope: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): void;
@@ -1033,7 +1033,6 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_method_session_device_key(): number;
     uniffi_ws_ffi_checksum_method_session_device_key_id(): number;
     uniffi_ws_ffi_checksum_method_session_is_signed_out(): number;
-    uniffi_ws_ffi_checksum_method_session_open_own_comment(): number;
     uniffi_ws_ffi_checksum_method_session_sign_comment(): number;
     uniffi_ws_ffi_checksum_method_session_sign_image_story(): number;
     uniffi_ws_ffi_checksum_method_session_sign_manifest(): number;
@@ -1051,6 +1050,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_method_viewerstate_pin_root_key(): number;
     uniffi_ws_ffi_checksum_method_viewerstate_pinned_root_key(): number;
     uniffi_ws_ffi_checksum_method_viewerstate_verify_comment(): number;
+    uniffi_ws_ffi_checksum_method_viewerstate_verify_own_comment(): number;
     uniffi_ws_ffi_checksum_method_viewerstate_verify_post(): number;
     uniffi_ws_ffi_checksum_method_viewerstate_verify_provider_entry(): number;
     uniffi_ws_ffi_checksum_method_viewerstate_verify_standing(): number;

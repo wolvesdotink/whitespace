@@ -99,7 +99,7 @@
 /// reads them, as a literal that `concat!` can join into a query.
 macro_rules! own_columns {
     () => {
-        "comment_id, post_id, state, reason, received_at, published_at, replaces, envelope, record, appeal"
+        "comment_id, post_id, state, reason, received_at, published_at, replaces, envelope, signer_key_id, record, appeal"
     };
 }
 
@@ -111,7 +111,7 @@ mod write;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{AccountStanding, KeyDirectory, ReviewReason, Standing};
-use ws_protocol::{AccountId, ContentId, UnixTime};
+use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use crate::error::{Code, Failure};
 use crate::text;
@@ -192,6 +192,7 @@ pub(crate) struct Own {
     pub(crate) published_at: Option<UnixTime>,
     pub(crate) replaces: Option<ContentId>,
     pub(crate) envelope: Vec<u8>,
+    pub(crate) signer_key_id: KeyId,
     /// The record, only once the comment is published.
     pub(crate) record: Option<Vec<u8>>,
     /// The appeal state: `open` or `rejected`, or `None` when no appeal
@@ -242,6 +243,7 @@ type OwnRow = (
     Option<Vec<u8>>,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
+    Option<Vec<u8>>,
     Option<String>,
 );
 
@@ -257,11 +259,12 @@ fn own(row: OwnRow) -> Result<Option<Own>, Failure> {
         published_at,
         replaces,
         envelope,
+        signer,
         record,
         appeal,
     ) = row;
     let state = State::from_db(&state)?;
-    let Some(envelope) = envelope else {
+    let (Some(envelope), Some(signer)) = (envelope, signer) else {
         return Ok(None);
     };
     let reason = reason
@@ -281,6 +284,7 @@ fn own(row: OwnRow) -> Result<Option<Own>, Failure> {
             .transpose()?,
         replaces: replaces.map(|id| text::id_from_db(&id)).transpose()?,
         envelope,
+        signer_key_id: text::key_id_from_db(&signer)?,
         record: record.filter(|_| state == State::Published),
         appeal,
     }))

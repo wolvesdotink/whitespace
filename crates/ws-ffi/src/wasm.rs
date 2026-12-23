@@ -771,12 +771,6 @@ impl Session {
         .map(SignedStory)
     }
 
-    /// Opens a comment this device signed.
-    #[wasm_bindgen(js_name = openOwnComment)]
-    pub fn open_own_comment(&self, envelope: &[u8], device_time: f64) -> JsResult<VerifiedComment> {
-        VerifiedComment::new(wrap(self.0.open_own_comment(envelope, time(device_time)?))?)
-    }
-
     /// Signs out and drops the device key.
     #[wasm_bindgen(js_name = signOut)]
     pub fn sign_out(&self, device_time: f64) -> JsResult<SignedStatement> {
@@ -977,6 +971,26 @@ impl ViewerState {
             comment,
             standings,
             requested_post,
+            time(system_time)?,
+        ))?)
+    }
+
+    /// Verifies a comment of the viewer's own account.
+    #[wasm_bindgen(js_name = verifyOwnComment)]
+    pub fn verify_own_comment(
+        &self,
+        comment: &[u8],
+        standings: Vec<Uint8Array>,
+        account: &[u8],
+        received_at: f64,
+        system_time: f64,
+    ) -> JsResult<VerifiedComment> {
+        let standings = standings.iter().map(Uint8Array::to_vec).collect();
+        VerifiedComment::new(wrap(self.0.verify_own_comment(
+            comment,
+            standings,
+            account,
+            time(received_at)?,
             time(system_time)?,
         ))?)
     }
