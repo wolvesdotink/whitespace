@@ -1,6 +1,8 @@
 import type { IntlShape } from "react-intl";
 import de from "../messages/de.json";
 import en from "../messages/en.json";
+import phoneDe from "../messages/phone/de.json";
+import phoneEn from "../messages/phone/en.json";
 import type { Locale } from "./locale";
 
 export {
@@ -13,12 +15,15 @@ export {
 } from "./locale";
 
 /** English is the source language. Its keys define every valid message id. */
-export type MessageId = keyof typeof en;
+export type MessageId = keyof typeof en | keyof typeof phoneEn;
 
 export type Messages = Record<MessageId, string>;
 
 /** Message catalogues by locale. A missing key in a translation is a type error here. */
-export const MESSAGES: Record<Locale, Messages> = { en, de };
+export const MESSAGES: Record<Locale, Messages> = {
+  en: { ...en, ...phoneEn },
+  de: { ...de, ...phoneDe },
+};
 
 /** An ISO 4217 currency code such as `EUR` or `USD`. */
 export type CurrencyCode = string;
