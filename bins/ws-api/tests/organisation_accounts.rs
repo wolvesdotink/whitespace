@@ -2402,6 +2402,7 @@ const NO_READ_OF_ANOTHERS_POST: &[&str] = &[
     "GET /moderation/complaints",
     "GET /moderation/orders",
     "POST /moderation/orders",
+    "POST /moderation/orders/{order_id}/answer",
 ];
 
 /// Whether `part` of the API description `doc` names a post, itself, as a

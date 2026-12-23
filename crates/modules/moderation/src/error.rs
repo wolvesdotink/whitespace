@@ -41,6 +41,8 @@ pub(crate) enum Code {
     ReportsSetAside,
     InvalidOrder,
     OrderEntered,
+    OrderNotFound,
+    OrderUndecided,
 }
 
 impl Code {
@@ -78,6 +80,8 @@ impl Code {
             Self::ReportsSetAside => "reports_set_aside",
             Self::InvalidOrder => "invalid_order",
             Self::OrderEntered => "order_entered",
+            Self::OrderNotFound => "order_not_found",
+            Self::OrderUndecided => "order_undecided",
         }
     }
 
@@ -106,6 +110,7 @@ impl Code {
             | Self::CaseNotFound
             | Self::DecisionNotFound
             | Self::ComplaintNotFound
+            | Self::OrderNotFound
             | Self::YearNotCounted => StatusCode::NOT_FOUND,
             Self::CaseClosed
             | Self::ComplaintDecided
@@ -116,6 +121,7 @@ impl Code {
             | Self::NoRepeatedBreaches
             | Self::NoPriorSuspension
             | Self::SuspensionNotRunning
+            | Self::OrderUndecided
             | Self::YearNotOver => StatusCode::CONFLICT,
             Self::AccountDeleted => StatusCode::GONE,
             Self::ReportsSetAside => StatusCode::FORBIDDEN,

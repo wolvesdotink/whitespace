@@ -4,6 +4,7 @@ use sqlx::{Postgres, Transaction};
 use ws_core::StaffCaller;
 
 use super::decisions::{Decision, Made, Restrictions, Withheld, field_names, record_decision};
+use super::orders::unanswered;
 use super::{Content, Named, id16, lock_author, open_case, random_id};
 use crate::StartedBy;
 use crate::error::{Code, Failure};
@@ -198,6 +199,10 @@ pub(super) async fn remove_on_reversal(
     };
     if !locked {
         return Ok(Removed::Changed);
+    }
+    // An order may have joined the open case.
+    if let Some((_, detail)) = unanswered(tx, case_id, caller, &removal.ruling).await? {
+        return Err(Failure::invalid_decision("/removal", detail));
     }
     // The removal tells the reporters of its case, and the reversal then lifts
     // what the contested decision said of the reports of the other: all of

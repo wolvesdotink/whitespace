@@ -384,6 +384,12 @@ async fn decide_complaint_once(
         // The suspension comes below, after the complaint's row.
         (ComplaintOutcome::Reversed, Party::Author, _, None) => {
             with.lift(&mut tx, &content, case_id).await?;
+            // An order that finds the removal standing starts the keeping under
+            // this row.
+            sqlx::query("SELECT 1 FROM moderation.cases WHERE case_id = $1 FOR UPDATE")
+                .bind(&case_id[..])
+                .execute(&mut *tx)
+                .await?;
             release(&mut tx, with.delisting, case_id).await?;
             None
         }

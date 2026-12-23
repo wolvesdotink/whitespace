@@ -38,7 +38,9 @@ pub use bodies::{
     ReportView, ReporterRecord, Statement, StatementList, StatementOrganisation, StatementProject,
     SuspensionEnd, Unfounded,
 };
-pub use orders::{NamedContent, NewOrder, Order, OrderList, OrderView, OrderedContent};
+pub use orders::{
+    NamedContent, NewOrder, Order, OrderAnswer, OrderList, OrderView, OrderedContent,
+};
 pub use parse::EXPLANATION_MAX_CHARS;
 pub use transparency::{TransparencyDraft, TransparencyYear, TransparencyYears};
 
@@ -107,6 +109,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             LimitClass::Staff,
             routes!(orders::list_orders, orders::enter_order),
         ))
+        .routes(limited(LimitClass::Staff, routes!(orders::answer_order)))
         .routes(limited(LimitClass::Staff, routes!(staff::list_complaints)))
         .routes(limited(LimitClass::Staff, routes!(staff::decide_complaint)))
         .routes(limited(

@@ -12,6 +12,7 @@ use ws_core::{
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::earlier::{Footing, earlier, names};
+use super::orders::unanswered;
 use super::preserved::preserve;
 use super::suspension::ended;
 use super::unfounded::{Marks, lift_of_removed, mark, marks_of};
@@ -471,9 +472,8 @@ impl Restrictions<'_> {
 /// earlier marks of the same content, see [`lift_of_removed`]. If
 /// the case is decided already, answers that decision when `caller` sent the
 /// same one, and refuses with `case_closed` otherwise, changing nothing. Refuses
-/// no action that does not say why an order of an authority is not followed
-/// while one names the content, so that nobody closes a case without having
-/// seen the order that joined it.
+/// a decision that leaves an order of an authority [`unanswered`], so that nobody
+/// closes a case without having seen the order that joined it.
 pub(crate) async fn decide(
     pool: &PgPool,
     with: &Restrictions<'_>,
@@ -532,8 +532,8 @@ pub(crate) async fn decide(
         return Ok(Written::Existing(earlier));
     }
     // An order that joins the case has its row first, or finds it closed.
-    if let Ruling::NoAction(reason) = decision.ruling {
-        refuse_unsaid(&mut tx, case_id, caller, reason).await?;
+    if let Some((pointer, detail)) = unanswered(&mut tx, case_id, caller, &decision.ruling).await? {
+        return Err(Failure::invalid_decision(pointer, detail));
     }
     mark(&mut tx, case_id, unfounded).await?;
     if let Ruling::Removed(..) = decision.ruling {
@@ -702,36 +702,6 @@ async fn sanction_author(
         .map_err(|_| Failure::Internal("publishing an event failed"))?;
     with.directory.hub_clock_at_least(tx, now).await?;
     Ok(counted)
-}
-
-/// Refuses no action that says why an order is not followed if none names the
-/// content of the case, that does not say it if one does, and that says
-/// `not_an_order` for an order the caller entered: it takes a real one out of
-/// what the hub tells of orders, so two people stand for it.
-async fn refuse_unsaid(
-    conn: &mut PgConnection,
-    case_id: [u8; 16],
-    caller: StaffCaller,
-    reason: Option<NotFollowed>,
-) -> Result<(), Failure> {
-    let by_caller: Option<bool> = sqlx::query_scalar(
-        "SELECT bool_or(o.staff = $2)
-         FROM moderation.ordered n JOIN moderation.orders o USING (order_id)
-         WHERE n.case_id = $1",
-    )
-    .bind(&case_id[..])
-    .bind(&caller.staff().as_bytes()[..])
-    .fetch_one(conn)
-    .await?;
-    let detail = match (by_caller, reason) {
-        (Some(true), Some(NotFollowed::NotAnOrder)) => {
-            "Somebody else than who entered the order says that no authority ordered this."
-        }
-        (Some(_), None) => "An order names the content: say why it is not followed.",
-        (None, Some(_)) => "No order names the content.",
-        (Some(_), Some(_)) | (None, None) => return Ok(()),
-    };
-    Err(Failure::invalid_decision("/not_followed", detail))
 }
 
 /// Locks the row of `case_id`. Answers its decision if `caller` made the

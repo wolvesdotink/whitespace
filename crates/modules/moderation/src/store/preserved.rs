@@ -179,6 +179,39 @@ pub(super) async fn release(
     Ok(delisting.release_media(conn, case_id).await?)
 }
 
+/// Ends what the case `case_id` keeps if only orders of authorities started it
+/// and none of them is one any more. A removal as terrorist content keeps its
+/// copy, and so does a case whose keeping an owner made longer.
+pub(super) async fn release_unordered(
+    conn: &mut PgConnection,
+    delisting: &dyn MediaDelisting,
+    case_id: [u8; 16],
+) -> Result<(), Failure> {
+    // An order that joins the case waits for its row, or committed before the
+    // next statement.
+    sqlx::query("SELECT 1 FROM moderation.cases WHERE case_id = $1 FOR NO KEY UPDATE")
+        .bind(&case_id[..])
+        .execute(&mut *conn)
+        .await?;
+    let unordered: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT FROM moderation.preserved p JOIN moderation.decisions d USING (case_id)
+             WHERE case_id = $1 AND NOT d.terrorist AND p.until = d.decided_at + $2
+               AND NOT EXISTS (SELECT FROM moderation.ordered n
+                               JOIN moderation.orders o USING (order_id)
+                               WHERE n.case_id = $1 AND o.kind = 'terrorist'
+                                 AND NOT o.not_an_order))",
+    )
+    .bind(&case_id[..])
+    .bind(COMPLAINT_SECS)
+    .fetch_one(&mut *conn)
+    .await?;
+    if unordered {
+        release(conn, delisting, case_id).await?;
+    }
+    Ok(())
+}
+
 /// Ends what every case kept whose time is over, each with its media in one
 /// transaction.
 pub(crate) async fn clear_preserved(

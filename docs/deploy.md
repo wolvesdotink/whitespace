@@ -418,7 +418,7 @@ runuser -u postgres -- psql whitespace -c "UPDATE identity.operator_reasons SET 
 
 ## When an authority asks for removed terrorist content
 
-What a moderator removed as terrorist content stays on the hub for 184 days, for complaints, court cases and the investigation of terrorist offences (article 6 of Regulation (EU) 2021/784). No page of the admin app shows it. Check the order as above: call the number you look up yourself. Give the authority only the case it names. The admin app shows the case id in the staff log.
+What a moderator removed as terrorist content, or what an authority ordered removed as such, stays on the hub for 184 days, for complaints, court cases and the investigation of terrorist offences (article 6 of Regulation (EU) 2021/784). No page of the admin app shows it. Check the order as above: call the number you look up yourself. Give the authority only the case it names. The admin app shows the case id in the staff log.
 
 ```sh
 # hub server, as root, over `ssh -t`

@@ -232,7 +232,8 @@ function happens(
  * that the removal an earlier complaint made was reversed. On a reversal
  * with a removal, the page's read cannot tell the two causes of
  * `reversal_not_built` apart, and `invalid_decision` at `/removal` says
- * that another complaint reversed the decision since. Then `readAgain`
+ * that another complaint reversed the decision since, or that an order of an
+ * authority names the content now. Then `readAgain`
  * reads the case once, giving what `reversed` does by that read or `null`
  * when it failed, and the sentence is the one true of the case as read
  * again, or that the case changed. `own_decision` reads it too, for the names
@@ -266,7 +267,9 @@ export async function complaintSentOf(
   if (reversal !== "remove" || !(notBuilt || removedSince)) return sent;
   const now = await readAgain();
   if (now === null) return refused("complaint.unread");
-  if (now === "remove") return notBuilt ? refused("complaint.not_built_standing") : sent;
+  // Another complaint is not why, so an order of an authority joined the content's open case.
+  if (now === "remove")
+    return refused(notBuilt ? "complaint.not_built_standing" : "complaint.ordered");
   if (now === "repeat" && notBuilt) return refused("complaint.not_built_reversed");
   return refused("complaint.changed");
 }

@@ -12,6 +12,9 @@ import { type OrderView, timeLeft, when, word } from "./words";
 /** How often the time left is counted again, in milliseconds. */
 const TICK = 20_000;
 
+/** How long after its receipt another country's order can be brought before our own authority, in seconds. */
+const EXAMINATION = 48 * 3600;
+
 /** The orders on a case. While it is `open`, each with a deadline says how much time is left. */
 export function CaseOrders({ orders, open }: { orders: readonly OrderView[]; open: boolean }) {
   const t = useText();
@@ -57,6 +60,11 @@ export function OrderPanel({ view, now }: { view: OrderView; now: number | null 
       </Text>
       <Quoted label={t("order.authority")} text={`${order.authority} (${order.country})`} />
       {order.cross_border && <Text>{t("order.cross_border")}</Text>}
+      {order.cross_border && order.kind === "terrorist" && (
+        <Text>
+          {t("order.examination", { until: when(intl, order.received_at + EXAMINATION) })}
+        </Text>
+      )}
       <Quoted label={t("order.reference")} text={order.reference} />
       <Quoted label={t("order.legal_basis")} text={order.legal_basis} />
       <Quoted label={t("order.territory")} text={order.territory} />

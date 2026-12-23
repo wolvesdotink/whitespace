@@ -787,6 +787,14 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/orders/{order_id}/answer": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/moderation/reports": {
     "get": {
       "signed": true,

@@ -2352,11 +2352,40 @@ export interface paths {
          * @description The hub cannot tell whether the order is real: the entry and who made it
          *     are in `GET /moderation/orders` and, as `order_enter`, in the staff log.
          *     Content that is shown to people opens a case, or the order joins the open
-         *     one, by the check of a report; nothing else about it is answered. An order
-         *     changes nothing by itself: a moderator decides each case. The same order
-         *     again gets the first.
+         *     one, by the check of a report. Content that a removal withholds has the case
+         *     of that removal, and an order against terrorist content starts the keeping
+         *     there. An order removes nothing by itself: a moderator decides each case. The
+         *     same order again gets the first, and a case for each piece that had none or
+         *     whose removal a complaint reversed, if it is public now. A piece whose case
+         *     was decided otherwise keeps it: a new order opens another.
          */
         post: operations["enter_order"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/orders/{order_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say that the authority has the answer to an order, or that no authority
+         *     ordered this. Requires `moderate`.
+         * @description The hub sends nothing: a moderator sends the answer by mail and then says
+         *     so. The staff log gets `order_answer`. Once it was said, by whomever, it
+         *     changes nothing. Somebody else than who entered the order can say
+         *     `not_an_order` instead, also after an answer. It ends the keeping of what a
+         *     decision without `terrorist` removed, unless another order asks for it or an
+         *     owner made it longer.
+         */
+        post: operations["answer_order"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7893,6 +7922,19 @@ export interface components {
              */
             territory: string;
         };
+        /** @description What closes an order whose cases are decided. */
+        OrderAnswer: {
+            /**
+             * @description False: the authority has the answer. True: no authority ordered this,
+             *     the mail was forged or the entry a mistake, so there is nobody to answer.
+             */
+            not_an_order: boolean;
+        };
+        /**
+         * @description What became of a piece of content that an order of an authority names.
+         * @enum {string}
+         */
+        OrderEffect: "no_case" | "undecided" | "removed" | "removed_before" | "gone" | "shown_again" | "not_followed";
         /**
          * @description What an order of an authority against content rests on.
          * @enum {string}
@@ -7910,6 +7952,15 @@ export interface components {
         };
         /** @description An order the hub holds. */
         OrderView: {
+            /**
+             * Format: int64
+             * @description When somebody said that they sent the authority the answer, or that
+             *     no authority ordered this, in seconds since the Unix epoch. Absent until
+             *     then, and again once the same order found more content.
+             */
+            answered_at?: number | null;
+            /** @description Who did: a staff id, 32 lowercase hex digits. */
+            answered_by?: string | null;
             /** @description The content it names. */
             content: components["schemas"]["OrderedContent"][];
             /**
@@ -7917,6 +7968,8 @@ export interface components {
              * @description When, in seconds since the Unix epoch.
              */
             entered_at: number;
+            /** @description Whether they said that no authority ordered this. Absent when not. */
+            not_an_order?: boolean;
             /** @description The order. */
             order: components["schemas"]["Order"];
             /** @description The order id, 32 lowercase hex digits. */
@@ -7932,13 +7985,28 @@ export interface components {
         /** @description Content an order names, and what the hub did with it. */
         OrderedContent: {
             /**
-             * @description The case the order opened or joined, 32 lowercase hex digits, or null
-             *     if nobody was shown the content when it was entered.
+             * @description The case the order opened or joined, or of the removal that withheld the
+             *     content before, 32 lowercase hex digits. Null if the content was not
+             *     public for another reason: members of a private project can still read it.
              */
             case_id?: string | null;
+            /**
+             * Format: int64
+             * @description When its case was decided, or removed on a complaint against that
+             *     decision, in seconds since the Unix epoch. Absent for content without a
+             *     case and of an open one.
+             */
+            decided_at?: number | null;
+            /** @description What became of it. */
+            effect: components["schemas"]["OrderEffect"];
             /** @description The content, as it was entered. */
             named: components["schemas"]["NamedContent"];
             not_followed?: components["schemas"]["NotFollowed"] | null;
+            /**
+             * @description Of a profile, the parts that the removal withheld: the rest is still
+             *     shown. Absent when there are none.
+             */
+            withheld_fields?: components["schemas"]["ProfileField"][];
         };
         /** @description One invitation from the organisation's side. */
         OrgInvitationEntry: {
@@ -9592,7 +9660,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "order_enter" | "transparency_publish";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "order_enter" | "order_answer" | "transparency_publish";
         /**
          * @description What started a case.
          * @enum {string}
@@ -9647,10 +9715,11 @@ export interface components {
             ground?: components["schemas"]["Ground"] | null;
             /**
              * Format: int64
-             * @description Until when the hub keeps a copy of what it removed as terrorist
-             *     content, or longer if an authority or a court asks for it, in seconds
-             *     since the Unix epoch. Never says whether one asked. Absent after that
-             *     time and when it keeps none, also once a complaint reversed the decision.
+             * @description Until when the hub keeps a copy of what it removed as terrorist content,
+             *     or what an authority ordered removed as such, or longer if an authority
+             *     or a court asks for that, in seconds since the Unix epoch. Never says
+             *     whether one asked for longer. Absent after that time and when it keeps
+             *     none, also once a complaint reversed the decision.
              */
             kept_until?: number | null;
             /**
@@ -15338,7 +15407,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -16194,7 +16263,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The same order was entered before: the first, unchanged. */
+            /** @description The same order was entered before: the first, with a case for content that is shown again since. */
             200: {
                 content: {
                     "application/json": components["schemas"]["OrderView"];
@@ -16231,6 +16300,72 @@ export interface operations {
                 };
             };
             /** @description `invalid_order`: a member breaks a rule; `pointer` names it. At `/silent_until`: this version cannot keep silent towards the person. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    answer_order: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The order id, 32 lowercase hex digits. */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderAnswer"];
+            };
+        };
+        responses: {
+            /** @description The order, with who said it first and when. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["OrderView"];
+                };
+            };
+            /** @description `malformed`: the order id does not parse, or the body is not JSON of this shape. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the log entry. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `order_not_found`: no order has this id. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `order_undecided`: a case of the order is open. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_order` at `/not_an_order`: the signer entered the order. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

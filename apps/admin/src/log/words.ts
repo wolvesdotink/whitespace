@@ -49,6 +49,7 @@ const SENTENCES: Record<StaffAction, AdminMessageId> = {
   transfers_resume: "log.action.transfers_resume",
   payment_close: "log.action.payment_close",
   order_enter: "log.action.order_enter",
+  order_answer: "log.action.order_answer",
   transparency_publish: "log.action.transparency_publish",
 };
 

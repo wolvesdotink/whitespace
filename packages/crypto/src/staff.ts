@@ -244,6 +244,23 @@ export class StaffClient {
   }
 
   /**
+   * `POST /moderation/orders/{order_id}/answer`: says that the authority has
+   * the answer, or with `notAnOrder` that no authority ordered this, which is
+   * for somebody else than who entered it. Said again, it changes nothing.
+   */
+  answerOrder(
+    orderId: string,
+    notAnOrder: boolean,
+    signal?: AbortSignal,
+  ): Answer<"post", "/moderation/orders/{order_id}/answer"> {
+    return this.#client.post("/moderation/orders/{order_id}/answer", {
+      path: { order_id: orderId },
+      body: { not_an_order: notAnOrder },
+      ...withSignal(signal),
+    });
+  }
+
+  /**
    * `GET /moderation/cases/{case_id}`: one case with its reports and its
    * decision. The hub writes each read to the staff log as `case_read`.
    */

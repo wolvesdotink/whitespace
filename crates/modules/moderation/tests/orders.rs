@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 
 use axum::http::StatusCode;
 use common::{
-    MODERATOR, SECOND, Site, account, guideline, hex, illegal, own_list, post, removal, statements,
+    MODERATOR, SECOND, Site, account, decide_complaint, delisting, guideline, hex, illegal,
+    own_list, post, removal, reversal_removing, send_complaint_decision, statements,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -45,6 +46,27 @@ async fn enter(site: &Site, signature: &str, body: &Value) -> (StatusCode, Value
         .await
 }
 
+/// Says that the authority has the answer to `order`.
+async fn answered(site: &Site, order: &Value, signature: &str) -> (StatusCode, Value) {
+    let id = order["order_id"].as_str().unwrap_or_default();
+    let path = format!("/moderation/orders/{id}/answer");
+    let body = json!({"not_an_order": false}).to_string().into_bytes();
+    site.send("POST", &path, signature, body).await
+}
+
+/// Whether `order` says of each post what became of it, and names no other.
+fn says<const N: usize>(order: &Value, expected: [(ContentId, &str); N]) -> bool {
+    let content = order["content"].as_array().into_iter().flatten();
+    let said = content.map(|piece| (&piece["named"]["post_id"], &piece["effect"]));
+    let said: Vec<_> = said
+        .map(|(id, effect)| (id.clone(), effect.clone()))
+        .collect();
+    said.len() == N
+        && expected
+            .iter()
+            .all(|(id, effect)| said.contains(&(json!(id.to_text()), json!(effect))))
+}
+
 #[sqlx::test(migrations = false)]
 async fn an_order_opens_what_a_report_could_and_everybody_sees_who_entered_it(pool: PgPool) {
     let site = Site::start(pool).await;
@@ -58,7 +80,8 @@ async fn an_order_opens_what_a_report_could_and_everybody_sees_who_entered_it(po
     site.report(account(10), &illegal(reported)).await;
     let joined = site.first_case().await;
 
-    let mut body = terrorist("AO-1", &[shown, reported, withheld, post("never"), shown]);
+    let named = [shown, reported, withheld, post("never"), shown];
+    let mut body = against("AO-1", &named, None);
     let nobody = json!({"account": hex(account(9).as_bytes())});
     if let Some(content) = body["content"].as_array_mut() {
         content.push(nobody.clone());
@@ -74,10 +97,10 @@ async fn an_order_opens_what_a_report_could_and_everybody_sees_who_entered_it(po
     let of_post = |id: ContentId| case_of(json!({"post_id": id.to_text()}));
     let opened = of_post(shown);
     assert_eq!(of_post(reported), json!(joined));
-    for hidden in [of_post(withheld), of_post(post("never")), case_of(nobody)] {
+    assert_eq!(of_post(withheld), json!(removed));
+    for hidden in [of_post(post("never")), case_of(nobody)] {
         assert_eq!(hidden, Value::Null);
     }
-    assert_eq!(order["order"]["deadline_at"], json!(RECEIVED + 3600));
 
     // Somebody else enters the same mail, then one that says other words.
     let (status, again) = enter(&site, "staff second", &body).await;
@@ -273,7 +296,7 @@ async fn a_report_of_ordered_content_is_not_unfounded_and_its_removal_lifts_what
         assert_eq!(status, StatusCode::CREATED, "{answer}");
     }
 
-    enter(&site, "staff moderate", &terrorist("AO-1", &ids[..1])).await;
+    enter(&site, "staff moderate", &against("AO-1", &ids[..1], None)).await;
     let (_, received) = site.report(account(11), &guideline(ids[0])).await;
     let case_id = site.first_case().await;
     let path = format!("/moderation/cases/{case_id}");
@@ -293,6 +316,169 @@ async fn a_report_of_ordered_content_is_not_unfounded_and_its_removal_lifts_what
         report.map(|report| report["decision"]["unfounded"]["lifted_at"].is_i64())
     });
     assert_eq!(lifted, [Some(true), Some(false)]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_order_sent_again_finds_what_is_shown_again(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (removed, later) = (post("removed"), post("later"));
+    site.publish(removed, account(1)).await;
+    let body = against("AO-1", &[removed, later], None);
+    let (_, order) = enter(&site, "staff moderate", &body).await;
+    let case_id = site.first_case().await;
+    let (status, answer) = site.decide(&case_id, "staff moderate", &removal()).await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+
+    site.publish(later, account(1)).await;
+    let complaint = json!({"case_id": case_id, "explanation": "It is about my brother."});
+    let (_, lodged) = site.complain(account(1), &complaint).await;
+    let complaint = lodged["complaint_id"].as_str().unwrap_or_default();
+    let reasons = "It reports an attack.";
+    let (status, answer) =
+        decide_complaint(&site, complaint, "staff second", "reversed", reasons).await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+
+    let sent = answered(&site, &order, "staff second").await;
+    let expected = [(removed, "shown_again"), (later, "no_case")];
+    assert!(says(&sent.1, expected), "{sent:?}");
+
+    let (status, again) = enter(&site, "staff second", &body).await;
+    let expected = [(removed, "undecided"), (later, "undecided")];
+    assert!(says(&again, expected), "{again}");
+    assert_eq!(again["answered_at"], Value::Null);
+    assert_eq!(
+        (status, &again["staff"]),
+        (StatusCode::OK, &json!(hex(&MODERATOR)))
+    );
+    let content = again["content"].as_array().into_iter().flatten();
+    let cases: BTreeSet<_> = content.filter_map(|c| c["case_id"].as_str()).collect();
+    let queue = site.queue().await;
+    let open: BTreeSet<_> = queue.iter().filter_map(|c| c["case_id"].as_str()).collect();
+    assert_eq!((cases.len(), &cases), (2, &open));
+    assert!(!cases.contains(&*case_id));
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_order_is_answered_once_after_its_cases_with_what_became_of_each_piece(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let ids = ["before", "removed", "kept", "gone"].map(post);
+    let [before, removed, kept, gone] = ids;
+    for id in ids {
+        site.publish(id, account(1)).await;
+    }
+    site.report(account(10), &illegal(before)).await;
+    let case_id = site.first_case().await;
+    site.decide(&case_id, "staff moderate", &removal()).await;
+    sqlx::query("UPDATE moderation.decisions SET decided_at = decided_at - 60")
+        .execute(&site.pool)
+        .await
+        .unwrap();
+    let (_, order) = enter(&site, "staff moderate", &against("AO-1", &ids, None)).await;
+    let (status, refused) = answered(&site, &order, "staff second").await;
+    assert_eq!(
+        (status, refused["code"].as_str()),
+        (StatusCode::CONFLICT, Some("order_undecided"))
+    );
+
+    sqlx::query("DELETE FROM test_posts.posts WHERE post_id = $1")
+        .bind(&gone.to_bytes()[..])
+        .execute(&site.pool)
+        .await
+        .unwrap();
+    let reasoned = json!({"outcome": "no_action", "explanation": "Which one?",
+                          "not_followed": "unclear"});
+    let case_of = |id: ContentId| {
+        let content = order["content"].as_array().into_iter().flatten();
+        let mut named = content.filter(|c| c["named"]["post_id"] == json!(id.to_text()));
+        let named = named.next().unwrap_or_else(|| panic!("{order}"));
+        named["case_id"].as_str().unwrap_or_default().to_owned()
+    };
+    for (id, body) in [(removed, removal()), (kept, reasoned), (gone, removal())] {
+        let (status, answer) = site.decide(&case_of(id), "staff moderate", &body).await;
+        assert_eq!(status, StatusCode::CREATED, "{answer}");
+    }
+    let (status, first) = answered(&site, &order, "staff second").await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let expected = [
+        (before, "removed_before"),
+        (removed, "removed"),
+        (kept, "not_followed"),
+        (gone, "gone"),
+    ];
+    assert!(says(&first, expected), "{first}");
+    assert_eq!(first["answered_by"], json!(hex(&SECOND)));
+    let again = answered(&site, &order, "staff moderate").await;
+    assert_eq!(again, (StatusCode::OK, first));
+    let entries = site.logged().await.into_iter();
+    let mut entries = entries.filter(|(_, action, _)| action == "order_answer");
+    let entry = entries
+        .next()
+        .map(|(staff, _, id)| (staff, json!(hex(&id))));
+    assert_eq!(entry, Some((SECOND.to_vec(), order["order_id"].clone())));
+    assert_eq!(entries.next(), None);
+
+    let unknown = json!({"order_id": "0".repeat(32)});
+    let (status, _) = answered(&site, &unknown, "staff second").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = answered(&site, &order, "staff none").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_order_says_that_a_complaint_removed_what_a_moderator_had_kept(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let kept = post("kept");
+    site.publish(kept, account(1)).await;
+    let (_, report) = site.report(account(10), &illegal(kept)).await;
+    let body = against("AO-1", &[kept], None);
+    let (_, order) = enter(&site, "staff moderate", &body).await;
+    let case_id = site.first_case().await;
+    let decision = json!({"outcome": "no_action", "explanation": "Satire.",
+                          "not_followed": "errors"});
+    site.decide(&case_id, "staff moderate", &decision).await;
+    let complaint = json!({"report_id": report["report_id"], "explanation": "It is not."});
+    let (_, lodged) = site.complain(account(10), &complaint).await;
+    let complaint = lodged["complaint_id"].as_str().unwrap_or_default();
+    let (status, made) =
+        send_complaint_decision(&site, complaint, "staff second", &reversal_removing()).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+
+    let (_, order) = answered(&site, &order, "staff second").await;
+    assert!(says(&order, [(kept, "removed")]), "{order}");
+    let piece = &order["content"][0];
+    assert_eq!(
+        (&piece["decided_at"], &piece["not_followed"]),
+        (&made["decided_at"], &Value::Null)
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_removal_that_an_order_asks_for_is_of_what_the_order_says(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (content, terror) = (post("content"), post("terror"));
+    for id in [content, terror] {
+        site.publish(id, account(1)).await;
+    }
+    enter(&site, "staff moderate", &terrorist("AO-1", &[terror])).await;
+    enter(&site, "staff moderate", &against("AO-2", &[content], None)).await;
+    let queue = site.queue().await;
+    let case = |at: usize| queue[at]["case_id"].as_str().unwrap_or_default();
+    let by_guideline = json!({"outcome": "removed", "ground": "guideline", "rule": "hate",
+                              "explanation": "It calls for violence."});
+    let mut delisted = delisting();
+    delisted["terrorist"] = json!(true);
+    for (case_id, body, pointer) in [
+        (case(0), &by_guideline, "/ground"),
+        (case(1), &by_guideline, "/ground"),
+        (case(0), &removal(), "/terrorist"),
+        (case(0), &delisted, "/delist_media"),
+    ] {
+        let (status, answer) = site.decide(case_id, "staff moderate", body).await;
+        let got = (status, answer["pointer"].as_str());
+        assert_eq!(got, (StatusCode::UNPROCESSABLE_ENTITY, Some(pointer)));
+    }
+    let (status, answer) = site.decide(case(1), "staff moderate", &delisting()).await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
 }
 
 #[sqlx::test(migrations = false)]
