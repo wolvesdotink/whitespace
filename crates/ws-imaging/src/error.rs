@@ -136,4 +136,8 @@ pub enum DeriveError {
     /// with an internal error and keep no verdict for the image.
     #[error("the preview could not be encoded: {0}")]
     Preview(String),
+    /// Scaling or encoding a smaller version met a state no photo reaches: a
+    /// defect of this crate, as above.
+    #[error("a smaller version could not be made: {0}")]
+    Rendition(String),
 }

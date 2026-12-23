@@ -1,10 +1,10 @@
 # 0003: Library for decoding images on the hub
 
-Status: proposed, 2026-12-16; JPEG decoding revised the same day (see "JPEG: our own decoder"). Applies to `crates/ws-imaging`.
+Status: proposed, 2026-12-16; JPEG decoding revised the same day (see "JPEG: our own decoder"), smaller versions added on 2026-12-23. Applies to `crates/ws-imaging`.
 
 ## Decision
 
-We decode images in pure Rust: JPEG with a baseline decoder of our own in `ws-imaging` that computes exactly what libjpeg-turbo 2.1.5 computes, PNG and APNG with `png` 0.18.1, and WebP with `image-webp` 0.2.5, which also encodes the previews. The crate and both decoders forbid unsafe code. `ws-imaging` puts them behind the `MediaProcessor` trait of the plan, so a swap touches one crate.
+We decode images in pure Rust: JPEG with a baseline decoder of our own in `ws-imaging` that computes exactly what libjpeg-turbo 2.1.5 computes, PNG and APNG with `png` 0.18.1, and WebP with `image-webp` 0.2.5, which also encodes the previews. `jpeg-encoder` 0.7.1 encodes the smaller versions of photos. The crate, both decoders and the encoders forbid unsafe code. `ws-imaging` puts them behind the `MediaProcessor` trait of the plan, so a swap touches one crate.
 
 The plan names libvips. We do not use it now: it is C code that parses bytes from strangers inside the hub, the CI image lacks it, and its output depends on the library versions each host installs.
 
@@ -36,10 +36,11 @@ The inspect times above predate the walk's passes before decoding and the JPEG d
 
 ## Dependencies this adds
 
-Ten crates, none with a network or filesystem feature. `zune-jpeg` and `zune-core`, which decoded JPEG at first, are gone:
+Eleven crates, none with a network or filesystem feature. `zune-jpeg` and `zune-core`, which decoded JPEG at first, are gone:
 
 - `png`, with `fdeflate`, `flate2`, `miniz_oxide`, `crc32fast`, `simd-adler32` and `adler2`: PNG decoding and the checksums. `flate2` 1.1.9 is pinned in the lock file because 1.1.11 pulls a second `miniz_oxide` and `zlib-rs`.
 - `image-webp`, with `byteorder-lite` and `quick-error`: WebP decoding and the lossy WebP encoder for previews.
+- `jpeg-encoder`, without its feature `simd`, which holds all its unsafe code. Its licence is "(MIT OR Apache-2.0) AND IJG": `deny.toml` allows IJG for it. The IJG asks that the documentation of a program names its work, as the README does, and nothing of the AGPL stands against that.
 
 `ws-imaging` also depends on `miniz_oxide` directly, the version png already brings, without default features. The walk uses it to inflate PNG image data and `iCCP` profiles, because it reports exactly how many input bytes a stream used. It adds no crate to the lock file.
 
@@ -96,4 +97,4 @@ libvips fails criteria 1 and 4 and meets 2 only by adding more C parsers. It als
 - An advisory hits png or image-webp that a patch release does not fix, or a defect is found in our JPEG decoder.
 - image-webp builds Huffman tables only for the groups an image uses, as libwebp does. Then the bound on lossless WebP can go.
 - libjpeg-turbo changes the arithmetic of its default path for an accepted sampling. Then the decoder follows, or the walk refuses that sampling.
-- Full-size renditions need encoders or speed that pure Rust cannot give, such as AVIF encoding at scale. Renditions are a separate task and may use a separate library behind the same trait.
+- A pure Rust encoder writes WebP or AVIF of a photo well and fast enough. `zenwebp`, AGPL-3.0 and in safe Rust, was the best candidate, but 11 months old and with about ten dependencies. Then the smaller versions are made anew.
