@@ -42,6 +42,7 @@ bins/
   ws-node         self-hostable storage provider
   ws-conformance  tests any storage provider against the protocol
   ws-ops          holds the hosting provider's token, serves the admin app's infrastructure views
+  ws-transcode    converts one video for the hub, without a network
 apps/
   mobile          Expo app for iOS, Android and web
   admin           web app for staff: moderation, infrastructure, costs, by role

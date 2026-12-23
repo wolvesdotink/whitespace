@@ -5262,6 +5262,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ws-transcode"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "rustix",
+ "thiserror",
+ "tokio",
+ "ws-transcode-http",
+ "ws-video",
+]
+
+[[package]]
 name = "ws-transcode-http"
 version = "0.1.0"
 dependencies = [
