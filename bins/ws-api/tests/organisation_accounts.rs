@@ -687,6 +687,60 @@ async fn a_share_ends_with_what_it_rests_on(pool: PgPool) {
     assert!(ended(&setup, &org).await);
 }
 
+#[sqlx::test(migrations = false)]
+async fn owners_and_admins_learn_that_a_new_device_got_a_key(pool: PgPool) {
+    let site = moderated(pool.clone()).await;
+    let org = with_account(&site).await;
+    let (setup, owner) = (&site.setup, &site.owner);
+    let (admin, editor) = (setup.device().await, setup.device().await);
+    let place = join(setup, owner, &admin, &path(&org), "admin").await;
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    let share = async |to: &Device| {
+        let key = receiver(setup, to).await;
+        stored(&share_with(setup, owner, to, &sealed(&org, &org.key, &key)).await);
+        key
+    };
+    // The ids of the notifications that `who` reads of it.
+    let told = async |who: &Device| {
+        site.run_outbox().await;
+        let list = site.own(who, NOTIFICATIONS).await;
+        let about = json!({"kind": "key_shared", "organisation": hex(org.account.as_bytes())});
+        let list = list["notifications"].as_array().unwrap().iter();
+        let list = list.filter(|entry| entry["about"] == about);
+        list.map(|entry| entry["id"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+
+    share(&editor).await;
+    let old = setup.second_device(&editor).await;
+    let age = "UPDATE identity.device_keys SET recorded_at = recorded_at - $1";
+    let age = sqlx::query(age).bind(i64::try_from(NEW_DEVICE_SECS).unwrap());
+    age.execute(&pool).await.unwrap();
+    share(&old).await;
+    assert_eq!(told(owner).await, [0; 0]);
+
+    let new = setup.second_device(&editor).await;
+    let key = share(&new).await;
+    let first = told(owner).await;
+    assert_eq!((first.len(), told(&admin).await.len()), (1, 1));
+    assert_eq!(told(&editor).await, [0; 0]);
+
+    // The outbox has whole seconds of the system, in which nothing may move.
+    let earlier = "UPDATE notifications.notifications SET made_at = 0";
+    sqlx::query(earlier).execute(&pool).await.unwrap();
+    let again = sealed(&org, &org.key, &key);
+    stored(&share_with(setup, &admin, &new, &again).await);
+    assert_eq!(told(owner).await, first);
+    share(&setup.second_device(&editor).await).await;
+    let second = told(owner).await;
+    assert!(second.len() == 1 && second[0] > first[0], "{second:?}");
+
+    let lower = json!({"role": "editor"});
+    let lowered = tell(setup, owner, "PUT", &place, &lower).await;
+    assert_eq!(lowered.status, StatusCode::OK, "{:?}", lowered.body);
+    assert_eq!(told(&admin).await, [0; 0]);
+}
+
 /// The clock stands still, so its row holds the current value already. A later
 /// reading of the same transaction could still move it, and would then wait for
 /// an enrolment that holds the row and waits for the shares.

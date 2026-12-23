@@ -95,6 +95,27 @@ impl Event for AccountInvited {
     }
 }
 
+/// `identity.key_shared`: a device that is new on the account of a member got a
+/// key of `organisation`, and `account` is an owner or admin of it, the one who
+/// shared the key included. The identity module publishes one for each of them
+/// in the transaction that stores the share, and none for a share that takes the
+/// place of one of the same key. It does not name the device or the member.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyShared {
+    /// The organisation's id, as 32 lowercase hex digits.
+    pub organisation: String,
+    /// The owner or admin, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl Event for KeyShared {
+    const TOPIC: &'static str = "identity.key_shared";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.account).into_iter().collect()
+    }
+}
+
 /// `projects.place_offered`: `project` invited `account`, or made it the
 /// owner, by a hand-over or because the owner's account was deleted. The
 /// projects module publishes it in the transaction that writes either, and

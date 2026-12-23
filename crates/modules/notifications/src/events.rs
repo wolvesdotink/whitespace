@@ -12,7 +12,7 @@ use ws_core::{
     AccountDeleted, AccountExport, AccountInvited, AccountKeysChanged, AccountStanding,
     AccountSuspended, AppState, BlockCheck, CommentDecided, CommentPublished, CommentRemoved,
     ComplaintDecided, Delivery, DeviceRevoked, Event, ExportError, ExportFuture, ExportSink,
-    Followed, HandlerError, MonthlyChange, MonthlySupportChanged, OrganisationRemoved,
+    Followed, HandlerError, KeyShared, MonthlyChange, MonthlySupportChanged, OrganisationRemoved,
     PayoutFailed, PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered,
     ProjectRemoved, ReportDecided, StoryRemoved, Subscription, SupportReceived, SuspensionEnded,
     parse_hex,
@@ -66,6 +66,13 @@ impl Notice for AccountInvited {
         let organisation = parse_hex(self.organisation.as_bytes())?;
         let subject = Subject::OrganisationInvited(organisation);
         Some((account(&self.account)?, subject))
+    }
+}
+
+impl Notice for KeyShared {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let organisation = parse_hex(self.organisation.as_bytes())?;
+        Some((account(&self.account)?, Subject::KeyShared(organisation)))
     }
 }
 
