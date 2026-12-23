@@ -11,6 +11,10 @@
 //! goes to a checked address, TLS verifies the name, no redirect is
 //! followed, and size, time and [`Slots`] are bounded.
 //!
+//! With [`Egress::Process`] the fetch runs in a process of its own, which
+//! the system keeps off the hub's private network: the hub asks it over a
+//! local socket, and the program `ws-fetch` answers with [`serve`].
+//!
 //! The organisations module checks a website with the fetcher.
 //! [`check_node`] runs the hub's check of a node through it at connect
 //! time, and [`confirm_provider`] the daily one after. The media module
@@ -45,6 +49,7 @@ mod address;
 mod http2;
 mod hub;
 mod node_check;
+mod process;
 mod ranges;
 mod request;
 mod slots;
@@ -54,6 +59,7 @@ pub use address::{AddressError, CheckedAddress, check_address};
 pub use http2::Http2Client;
 pub use hub::HubClient;
 pub use node_check::{NODE_CHECK_TIME, NodeCheckError, Step, check_node, confirm_provider};
+pub use process::{Egress, serve};
 pub use request::{Answer, FetchError, FetchRequest, Fetcher, deadline_for_size};
 pub use slots::Slots;
 pub use trial::{Trial, lease_result};

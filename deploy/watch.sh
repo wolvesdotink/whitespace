@@ -15,7 +15,7 @@ look() {
     systemctl list-units --failed --plain --no-legend | awk '{ sub(/\.service$/, "", $1); print $1 }'
     # systemd never calls a service failed that it starts again and again. One
     # that fails once in five minutes is one fault, not a new one at each look.
-    for unit in ws@api ws@worker caddy postgresql@19-main nftables whitespace-{files-backup,database-backup,cases,check}.timer; do
+    for unit in ws@api ws@worker caddy postgresql@19-main nftables ws-fetch.socket whitespace-{files-backup,database-backup,cases,check}.timer; do
       systemctl is-enabled -q "$unit" 2>/dev/null || continue
       since=$(date -d "$(systemctl show -P ActiveEnterTimestamp "$unit")" +%s) restarts=$(systemctl show -P NRestarts "$unit")
       systemctl is-active -q "$unit" && { [ "${restarts:-0}" = 0 ] || [ $(($(date +%s) - since)) -ge 300 ]; } || echo "$unit"

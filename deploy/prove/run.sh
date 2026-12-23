@@ -176,6 +176,38 @@ for closed in "$net.2/5432" "$HUB_IP/80"; do fails on box timeout 2 bash -c "</d
 fails on hub runuser -u ws-worker -- cat /etc/whitespace/api.env
 say "ML-KEM is preferred; the probes, the database, port 80 and the secrets are closed"
 
+# One listener on the box at two addresses: its own on the private network,
+# and one that stands for a server on the internet. No packet leaves for it.
+# The names end in a dot, as the hub asks for them.
+far=93.184.216.34
+on box sh -c "ip addr add $far/32 dev lo; systemd-run -q python3 -m http.server 443"
+on hub sh -c "ip route add $far via $net.4; printf '%s\\n' '$far far.example.net.' '$net.4 near.example.net.' >>/etc/hosts"
+until on hub curl -s -o /dev/null "http://$net.4:443"; do sleep 0.2; done
+opens() { on hub runuser -u "$1" -- timeout 5 bash -c "</dev/tcp/$2" 2>&1; }
+opens ws-fetch "$far/443"
+for inside in "$net.4/443" "$net.2/5432" 127.0.0.1/8080; do
+  opens ws-api "$inside"
+  # What the firewall's refusal reads like, and a closed port's does not.
+  [[ $(opens ws-fetch "$inside") = *'No route to host'* ]]
+done
+[[ $(opens ws-fetch 127.0.0.53/53) = *'Connection refused'* ]]
+# The whole way, asked as ws-api asks, until the far server speaks no TLS.
+fetched() {
+  on hub runuser -u ws-api -- python3 - "$1" <<'EOF'
+import json, socket, struct, sys
+ask = json.dumps({"name": sys.argv[1], "method": "GET", "target": "/", "headers": [], "max_body": 9, "time_ms": 9000}).encode()
+hub = socket.socket(socket.AF_UNIX)
+hub.connect("/run/ws-fetch.sock")
+hub.sendall(struct.pack(">I", len(ask)) + ask + bytes(4))
+answer = hub.makefile("rb")
+print(json.loads(answer.read(*struct.unpack(">I", answer.read(4))))["Err"])
+EOF
+}
+[ "$(fetched far.example.net)" = Tls ]
+[ "$(fetched near.example.net)" = AddressNotGlobal ]
+on hub systemctl show -P Environment ws@api | grep -q WS_FETCH_SOCKET=/run/ws-fetch.sock
+say "a fetch reaches a server outside; the system refuses it the private network, the database and the hub itself"
+
 on hub systemctl stop ws@api
 node client.mjs check anna ben & reader=$!
 while kill -0 "$reader" && ! on hub ss -tnH state established '( sport = :443 )' | grep -q .; do sleep 0.1; done

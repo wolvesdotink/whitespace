@@ -221,9 +221,10 @@ impl<'a> Node<'a> {
         self.fetcher.fetch(&request).await.map_err(|error| {
             match (step, &error) {
                 (_, E::NoSlot) => NodeCheckError::Busy,
-                (_, E::InvalidRequest | E::NoRoots | E::TlsSetup | E::HubAddress) => {
-                    NodeCheckError::Hub(error.code())
-                }
+                (
+                    _,
+                    E::InvalidRequest | E::NoRoots | E::TlsSetup | E::HubAddress | E::NoProcess,
+                ) => NodeCheckError::Hub(error.code()),
                 // The name can lead elsewhere from one step to the next.
                 (
                     _,

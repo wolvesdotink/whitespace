@@ -106,6 +106,7 @@ table inet host {
   }
 }
 EOF
+user() { id -u "$1" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "$1"; }
 systemctl enable -q nftables
 systemctl reload-or-restart nftables
 
@@ -171,9 +172,7 @@ if [ ${#services[@]} -gt 0 ]; then
   target=/opt/whitespace/releases/$(cat "$release/VERSION")
   [ "$release" = "$target" ] || { rm -rf "$target.new" && cp -r "$release" "$target.new" && rm -rf "$target" && mv -T "$target.new" "$target"; }
   install -m 644 "$here/files/ws@.service" /etc/systemd/system/
-  for service in "${services[@]}"; do
-    id -u "ws-$service" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "ws-$service"
-  done
+  for service in "${services[@]}"; do user "ws-$service"; done
 fi
 if has hub; then
   [ -z "$HUB_VOLUME" ] || "$here/volume.sh" "$HUB_VOLUME"
@@ -213,12 +212,17 @@ RESTIC_CACHE_DIR=/var/cache/restic
 EOF
   if [ -n "${RESTORE:-}" ]; then "$here/restore.sh" files; fi
   install -d -m 700 -o ws-api -g ws-api /srv/whitespace/files
+  user ws-fetch
+  install -m 644 "$here/files/ws-fetch.nft" /opt/whitespace/
+  install -m 644 "$here"/files/ws-fetch{.socket,@.service} /etc/systemd/system/
+  install -D -m 644 "$here/files/ws-fetch.conf" /etc/systemd/system/ws@api.service.d/fetch.conf # check-allow(email): the name of a unit
 fi
 systemctl daemon-reload
 if [ ${#services[@]} -gt 0 ]; then
   # The new hub migrates the database, so nothing older may run beside it.
   ! has worker || systemctl stop ws@worker
   ln -sfn "$target" /opt/whitespace/current
+  ! has hub || { systemctl enable -q ws-fetch.socket; systemctl restart ws-fetch.socket; }
   started=$(date +%s)
   for service in "${services[@]}"; do systemctl enable -q "ws@$service"; systemctl restart "ws@$service"; done
 fi

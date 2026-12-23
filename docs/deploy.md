@@ -6,7 +6,7 @@ This page takes one person from an empty Hetzner Cloud project to an owner signe
 
 | Server | Runs | Holds |
 | --- | --- | --- |
-| hub | Caddy on port 443, `ws-api` on 127.0.0.1, `ws-worker` | The photos, on a volume. The hub's working keys |
+| hub | Caddy on port 443, `ws-api` on 127.0.0.1, `ws-worker`, and `ws-fetch` for the moment of a fetch | The photos, on a volume. The hub's working keys |
 | database | Postgres 19 on its private address | Everything else, on a volume |
 | Storage Box, in another location | Nothing of ours | The backups, encrypted before they arrive |
 
@@ -390,12 +390,13 @@ So reboot both servers once after step 6, and read `systemctl --failed` and the 
 ## Decisions
 
 - **The hub server runs the worker too.** Each is a service with a user of its own, and the worker holds no secret but the database login, the push keys and the reviewer's token. Rejected for the start: a worker server, which costs a machine before any load asks for it. `setup.sh worker` sets one up once `worker.size` is 1 and its address is in `APP_IPS`; copy `worker.env` and `site.env` to it.
-- **systemd units, not containers.** Four programs on two servers need restart, limits, a user and a sandbox, which systemd gives, and Ubuntu updates the libraries under them. Rejected: containers, which add a registry, a daemon that runs as root and images to rebuild for each security update.
+- **systemd units, not containers.** Five programs on two servers need restart, limits, a user and a sandbox, which systemd gives, and Ubuntu updates the libraries under them. Rejected: containers, which add a registry, a daemon that runs as root and images to rebuild for each security update.
 - **Postgres 19 from the Postgres project's repository**, the version CI tests against. Rejected: Ubuntu's 18, which no test of ours runs on.
 - **Caddy from its own repository.** It renews certificates over port 443 alone, prefers ML-KEM and is one file to configure. The plan says rustls; Caddy uses Go's TLS, which has the same key exchange. Rejected: Ubuntu's Caddy, too old for ML-KEM; nginx, which needs a second program for certificates and port 80 open.
 - **Postgres traffic crosses the provider's private network without TLS.** The hub's database driver is built without it. The private network is separate from other customers', not encrypted. Rejected for now: TLS in the driver, which adds dependencies to every binary; WireGuard between the servers, which is one more key to keep.
 - **The log of the database goes to the backups all the time**, through pgBackRest. Rejected: a nightly dump with a list of the accounts deleted since. It loses a day, and it brings back deleted posts and revoked devices.
 - **The servers can read their own backups.** Both tools encrypt with a password the server holds. Rejected: encrypting to a public key, which stores every photo anew each time, and a server that is taken over already gives up what the backups hold.
+- **A fetch from an address that a stranger named runs as a user of its own.** `ws-api` asks `ws-fetch.socket`, systemd starts a process for that one fetch, and nftables refuses the user `ws-fetch` everything but the server's resolver and port 443 of public addresses. The socket loads that rule itself before it opens: if the rule does not load, the hub fetches nothing. Rejected: the rule in `/etc/nftables.conf`, which loads as a whole or not at all, so that a server without the user would start without its input filter. Rejected: `IPAddressDeny=` in the unit, which systemd leaves out with no more than a line in the journal where it cannot set it up. The server's resolver has to be on a loopback address, as Ubuntu's is.
 - **Secrets are files only root reads.** systemd passes each service its own. Rejected: a secret store, one more service to run and to unlock.
 - **`ws-ops` is in the archive but not set up.** Its token can delete every server, so it does not belong on the server the public reaches. Until it has one of its own, use the provider's console; the admin app says that infrastructure is not connected.
 - **Exporting or deleting an account without its keys is a command on the server.** Whoever has root there can read the database anyway. Rejected: a staff route, with which a stolen staff key could take every account.

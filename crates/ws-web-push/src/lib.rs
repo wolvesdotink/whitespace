@@ -46,7 +46,7 @@ use tokio::sync::OnceCell;
 use tokio::time::Instant;
 use tracing::error;
 use ws_core::{PushError, PushKind, PushProvider, Wake, WakeFuture};
-use ws_fetch::{Answer, CheckedAddress, FetchError, Fetcher, Slots, check_address};
+use ws_fetch::{Answer, CheckedAddress, Egress, FetchError, Fetcher, Slots, check_address};
 
 /// The push services of the browsers people use, by host: Google's for
 /// Chrome and the browsers built on it, Mozilla's for Firefox, Apple's for
@@ -178,7 +178,9 @@ impl WebPush {
             .fetcher
             .get_or_try_init(|| async {
                 // It reads the system's certificate roots from disk.
-                tokio::task::spawn_blocking(|| Fetcher::new(Slots::new(SLOTS, SLOTS)))
+                // No stranger names a host here: this crate lists them.
+                let new = || Fetcher::new(Slots::new(SLOTS, SLOTS), &Egress::Own);
+                tokio::task::spawn_blocking(new)
                     .await
                     .map_err(|_| failed("the fetcher"))?
                     .map_err(|err| {

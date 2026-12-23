@@ -48,11 +48,16 @@ fn get(address: &CheckedAddress) -> FetchRequest<'_> {
     }
 }
 
+fn fetcher(fake: &Arc<Fake>) -> Fetcher {
+    let direct = Direct::on(Box::new(Arc::clone(fake)), build_tls_connector().unwrap());
+    let one = std::num::NonZeroU32::MIN;
+    Fetcher::with_direct(direct, Slots::new(one, one))
+}
+
 /// How a fetch through `fake` fails, and how many addresses it tried.
 async fn fails(fake: Fake, req: &FetchRequest<'_>) -> (FetchError, u32) {
     let fake = Arc::new(fake);
-    let one = std::num::NonZeroU32::MIN;
-    let fetcher = Fetcher::on(Box::new(Arc::clone(&fake)), Slots::new(one, one)).unwrap();
+    let fetcher = fetcher(&fake);
     let error = fetcher.fetch(req).await.unwrap_err();
     (error, fake.tried.load(SeqCst))
 }
@@ -214,8 +219,7 @@ async fn a_push_is_a_post_without_a_body_to_a_global_address() {
         addrs: Some(vec!["10.0.0.1".parse().unwrap()]),
         ..Fake::default()
     });
-    let one = std::num::NonZeroU32::MIN;
-    let fetcher = Fetcher::on(Box::new(Arc::clone(&inside)), Slots::new(one, one)).unwrap();
+    let fetcher = fetcher(&inside);
     let refused = fetcher.push(&service, "/w", &[], 0, deadline).await;
     assert_eq!(refused.unwrap_err(), FetchError::AddressNotGlobal);
     assert_eq!(inside.tried.load(SeqCst), 0);

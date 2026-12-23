@@ -13,8 +13,8 @@ use tracing::{info, warn};
 use ws_core::AppState;
 use ws_crypto::VerifyingKey;
 use ws_fetch::{
-    CheckedAddress, FetchError, Fetcher, NodeCheckError, Slots, Trial, check_address, check_node,
-    confirm_provider,
+    CheckedAddress, Egress, FetchError, Fetcher, NodeCheckError, Slots, Trial, check_address,
+    check_node, confirm_provider,
 };
 use ws_protocol::{AccountId, KeyId, ProviderId};
 
@@ -62,15 +62,17 @@ pub struct Nodes {
 }
 
 impl Nodes {
-    /// Nodes of the hub with this root key, reached with a [`Fetcher`].
+    /// Nodes of the hub with this root key, reached with a [`Fetcher`] over
+    /// `egress`.
     ///
     /// # Errors
     ///
     /// The error of [`Fetcher::new`], such as a system without certificate
     /// roots.
-    pub fn new(hub_root: &VerifyingKey) -> Result<Self, FetchError> {
+    pub fn new(hub_root: &VerifyingKey, egress: &Egress) -> Result<Self, FetchError> {
         let slots = Slots::new(FETCH_SLOTS, FETCH_SLOTS_PER_NODE);
-        Ok(Self::with_access(hub_root, Arc::new(Fetcher::new(slots)?)))
+        let fetcher = Fetcher::new(slots, egress)?;
+        Ok(Self::with_access(hub_root, Arc::new(fetcher)))
     }
 
     /// The same, reached through `access`.
