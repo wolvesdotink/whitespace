@@ -445,8 +445,9 @@ const SUSPENSION_SECS: std::ops::RangeInclusive<u64> = 86_400..=184 * 86_400;
 /// illegal content and `no_repeated_breaches` for a breach of the guidelines,
 /// and stores and returns how many removals counted if it rests on them;
 /// closing [`Closing::AfterSuspension`] an earlier suspension, or refuses with
-/// `no_prior_suspension`; and [`Closing::Grave`] nothing. The author's open complaints stay locked from before that look, so
-/// a reversal of the earlier decision commits first and counts, or waits.
+/// `no_prior_suspension`; and [`Closing::Grave`] nothing. The author's open
+/// complaints stay locked from before that look, so a reversal of the earlier
+/// decision commits first and counts, or waits.
 async fn sanction_author(
     tx: &mut Transaction<'static, Postgres>,
     with: &Restrictions<'_>,
