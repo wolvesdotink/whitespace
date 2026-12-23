@@ -1315,7 +1315,12 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   const claimRecord = (caseId: string) =>
     page.route(`**/moderation/cases/${caseId}`, async (route) => {
       const response = await route.fetch();
-      const author_record = { removals: [], suspend_on: ["illegal"], suspended: true };
+      const author_record = {
+        removals: [],
+        suspend_on: ["illegal"],
+        illegal_stands: true,
+        suspended: true,
+      };
       await route.fulfill({ response, json: { ...(await response.json()), author_record } });
     });
   /** Opens the case and fills in a removal as illegal with `sanction` turned on, and nothing more of it. */
@@ -1391,6 +1396,7 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   await expectAnnounced(page, "announcement", en["decide.done"]);
   const suspended = intl.formatMessage({ id: "case.suspended" }, { kind: "post", until });
   await expect(page.getByText(suspended)).toBeVisible();
+  await expect(page.getByText(en["case.prior_warning"])).toBeVisible();
   await checkStep(page, "suspended author's case", shoot);
 
   // Closing the account takes a reason, which nothing chooses, and the hub's word on the first one.

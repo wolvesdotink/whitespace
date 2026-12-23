@@ -171,6 +171,14 @@ export function offeredSanctions(
   };
 }
 
+/** What a suspension with a removal on `ground` would rest on, or why the form offers none. */
+export function suspensionBasisOf(ground: Ground, record: AuthorRecord): AdminMessageId {
+  if (!record.suspend_on.includes(ground)) return `decide.no_suspension_${ground}`;
+  return ground === "illegal" && record.illegal_stands
+    ? "decide.suspends_after_illegal"
+    : "decide.suspends_after_repeated";
+}
+
 /**
  * What an outcome does, where its name does not say it: for an appeal's
  * outcomes, for the removal of a post that is gone, for that of a story,

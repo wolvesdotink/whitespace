@@ -194,8 +194,9 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
  * profile has no photos either. Its statement names each part that was
  * removed, or says that none was, and its owner can replace each at any time.
  * A suspension of the author has a sentence of its own, with its end, which
- * a reversal turns to the past. One for repeated breaches of the guidelines
- * says so while it stands, with how many earlier removals counted. So has closing the account, with what it
+ * a reversal turns to the past, and while it stands another for what it rests
+ * on: an earlier removal of illegal content, or repeated breaches of the
+ * guidelines, with how many earlier removals counted. So has closing the account, with what it
  * rests on.
  */
 export function statementText(statement: Statement): StatementText {
@@ -276,8 +277,12 @@ export function statementText(statement: Statement): StatementText {
       });
     }
     const count = statement.counted_removals ?? null;
-    if (count !== null && reversedAt === null) {
-      decision.push({ id: "statements.repeatedBreaches", values: { count } });
+    if (suspendedUntil !== null && reversedAt === null) {
+      decision.push(
+        count === null
+          ? { id: "statements.priorWarning" }
+          : { id: "statements.repeatedBreaches", values: { count } },
+      );
     }
     const closed: string | null = statement.account_closed ?? null;
     if (closed !== null) {

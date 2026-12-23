@@ -10,7 +10,7 @@ use ws_core::{
 };
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
-use super::earlier::earlier;
+use super::earlier::{Footing, earlier};
 use super::{Content, Named, Written, author, begin, case_content, id16, started_by};
 use crate::error::{Code, Failure};
 use crate::{CaseState, Category, Closing, Ground, Outcome, Reach, StartedBy, hex};
@@ -151,8 +151,7 @@ impl TryFrom<Option<UnixTime>> for Withheld {
 pub(crate) struct Decided {
     pub(crate) decision: Decision,
     pub(crate) withheld: Withheld,
-    /// How many earlier removals a suspension for a breach of the guidelines
-    /// rests on.
+    /// How many earlier removals a suspension for repeated breaches rests on.
     pub(crate) counted_removals: Option<i32>,
     pub(crate) started_by: StartedBy,
     pub(crate) automated: bool,
@@ -437,10 +436,9 @@ const SUSPENSION_SECS: std::ops::RangeInclusive<u64> = 86_400..=184 * 86_400;
 /// the decision locks but the staff log. Refuses an end outside [`SUSPENSION_SECS`] from the hub clock
 /// and an author whose account is gone. What the measure needs of the
 /// author's [`earlier`] decisions depends on what the removal rests on:
-/// suspending for illegal content needs one such removal before, or refuses with
-/// `no_prior_warning`; suspending for a breach of the guidelines several
-/// removals, or refuses with `no_repeated_breaches`, and stores and returns how
-/// many counted; closing [`Closing::AfterSuspension`] an earlier suspension, or
+/// suspending needs a [`Footing`], or refuses with `no_prior_warning` for
+/// illegal content and `no_repeated_breaches` for a breach of the guidelines,
+/// and stores and returns how many removals counted if it rests on them; closing [`Closing::AfterSuspension`] an earlier suspension, or
 /// refuses with `no_prior_suspension`; and [`Closing::Grave`] nothing. The
 /// author's open complaints stay locked from before that look, so
 /// a reversal of the earlier decision commits first and counts, or waits.
@@ -487,15 +485,20 @@ async fn sanction_author(
     let account = author(stored)?.ok_or_else(gone)?;
     let earlier = earlier(tx, case_id).await?;
     let mut counted = None;
-    match (sanction, basis) {
-        (Sanction::Suspend(_), Basis::Illegal { .. }) if !earlier.suspends_on(Ground::Illegal) => {
+    let ground = match basis {
+        Basis::Illegal { .. } => Ground::Illegal,
+        Basis::Guideline(_) => Ground::Guideline,
+    };
+    match (sanction, earlier.suspension(ground)) {
+        (Sanction::Suspend(_), None) if ground == Ground::Illegal => {
             return Err(Failure::refuse(
                 Code::NoPriorWarning,
                 "No earlier removal of illegal content that stands warned this author before the \
-                 case opened. Remove the content without a suspension: that is the warning.",
+                 case opened, nor do two earlier removals count. Remove the content without a \
+                 suspension: that is the warning.",
             ));
         }
-        (Sanction::Suspend(_), Basis::Guideline(_)) if !earlier.suspends_on(Ground::Guideline) => {
+        (Sanction::Suspend(_), None) => {
             return Err(Failure::refuse(
                 Code::NoRepeatedBreaches,
                 "A breach of the guidelines suspends only an author with two earlier removals of \
@@ -504,8 +507,8 @@ async fn sanction_author(
                  without a suspension.",
             ));
         }
-        (Sanction::Suspend(_), Basis::Guideline(_)) => {
-            let removals = i32::try_from(earlier.removals.len())
+        (Sanction::Suspend(_), Some(Footing::Repeated(count))) => {
+            let removals = i32::try_from(count)
                 .map_err(|_| Failure::Internal("too many removals to count"))?;
             counted = Some(removals);
         }
@@ -517,7 +520,7 @@ async fn sanction_author(
                  warning is due.",
             ));
         }
-        (Sanction::Suspend(_), Basis::Illegal { .. }) | (Sanction::Close(_), _) => {}
+        (Sanction::Suspend(_), Some(Footing::IllegalRemoval)) | (Sanction::Close(_), _) => {}
     }
     if counted.is_some() {
         sqlx::query("UPDATE moderation.decisions SET counted_removals = $2 WHERE case_id = $1")

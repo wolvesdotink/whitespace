@@ -41,6 +41,7 @@ import {
   FIELD_ERRORS,
   type Field,
   type Format,
+  type Ground,
   type NewDecision,
   offeredFields,
   offeredSanctions,
@@ -49,6 +50,7 @@ import {
   questionOf,
   type Sent,
   sentOf,
+  suspensionBasisOf,
   suspensionEnd,
   unseenOf,
 } from "../moderation/decision";
@@ -257,20 +259,57 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
   expect(bodyOf(given, content, NOW)).toEqual(expected);
 });
 
-const record = (suspend_on: AuthorRecord["suspend_on"], suspended: boolean): AuthorRecord => ({
+const record = (suspend_on: Ground[], illegal_stands: boolean, suspended: boolean) => ({
   removals: [],
   suspend_on,
+  illegal_stands,
   suspended,
 });
-test.each<[string, AuthorRecord | null, Draft["ground"], boolean, readonly Closing[]]>([
-  ["no ground yet", record(["illegal", "guideline"], true), null, false, []],
-  ["no author", null, "illegal", false, []],
-  ["illegal, no warning", record([], false), "illegal", false, ["grave"]],
-  ["illegal, all of it", record(["illegal"], true), "illegal", true, ["after_suspension", "grave"]],
-  ["guideline, too few warnings", record(["illegal"], false), "guideline", false, []],
-  ["guideline, all of it", record(["guideline"], true), "guideline", true, ["after_suspension"]],
-])("the form offers what the hub would take: %s", (_, given, ground, suspend, closings) => {
+const both: Ground[] = ["illegal", "guideline"];
+test.each<[string, AuthorRecord, Ground, boolean, readonly Closing[], string]>([
+  [
+    "illegal, no warning",
+    record([], false, false),
+    "illegal",
+    false,
+    ["grave"],
+    "no_suspension_illegal",
+  ],
+  [
+    "illegal, all of it",
+    record(both, true, true),
+    "illegal",
+    true,
+    ["after_suspension", "grave"],
+    "suspends_after_illegal",
+  ],
+  [
+    "illegal after two breaches",
+    record(both, false, false),
+    "illegal",
+    true,
+    ["grave"],
+    "suspends_after_repeated",
+  ],
+  [
+    "guideline, too few warnings",
+    record(["illegal"], true, false),
+    "guideline",
+    false,
+    [],
+    "no_suspension_guideline",
+  ],
+  [
+    "guideline, all of it",
+    record(both, true, true),
+    "guideline",
+    true,
+    ["after_suspension"],
+    "suspends_after_repeated",
+  ],
+])("the form offers what the hub would take: %s", (_, given, ground, suspend, closings, basis) => {
   expect(offeredSanctions(ground, given)).toEqual({ suspend, closings });
+  expect(suspensionBasisOf(ground, given)).toBe(`decide.${basis}`);
 });
 
 test.each<[string, number | null]>([

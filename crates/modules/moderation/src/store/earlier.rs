@@ -6,8 +6,8 @@ use super::cases::COMPLAINT_SECS;
 use crate::Ground;
 use crate::error::Failure;
 
-/// How many earlier removals a suspension for a breach of the guidelines
-/// takes. The README says why two.
+/// How many earlier removals a suspension for repeated breaches takes. The
+/// README says why two.
 const REPEATED: usize = 2;
 
 /// The earlier decisions about the author of a case that stand and were made
@@ -21,16 +21,28 @@ pub(crate) struct Earlier {
     /// Whether one of the decisions suspended the author.
     pub(crate) suspended: bool,
     /// Whether one withheld illegal content, however long ago.
-    illegal: bool,
+    pub(crate) illegal: bool,
+}
+
+/// What a suspension rests on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Footing {
+    /// An earlier removal of illegal content.
+    IllegalRemoval,
+    /// This many earlier removals that count.
+    Repeated(usize),
 }
 
 impl Earlier {
-    /// Whether a removal on `ground` can suspend the author.
-    pub(crate) fn suspends_on(&self, ground: Ground) -> bool {
-        match ground {
-            Ground::Illegal => self.illegal,
-            Ground::Guideline => self.removals.len() >= REPEATED,
+    /// What a suspension with a removal on `ground` rests on, if the author
+    /// can be suspended: for illegal content one earlier removal of illegal
+    /// content, and otherwise, as for the guidelines, repeated breaches.
+    pub(crate) fn suspension(&self, ground: Ground) -> Option<Footing> {
+        let count = self.removals.len();
+        if self.illegal && ground == Ground::Illegal {
+            return Some(Footing::IllegalRemoval);
         }
+        (count >= REPEATED).then_some(Footing::Repeated(count))
     }
 }
 
@@ -101,7 +113,7 @@ pub(super) async fn earlier(
 
 #[cfg(test)]
 mod tests {
-    use super::counted;
+    use super::{Earlier, Footing, counted};
     use crate::Ground::{Guideline, Illegal};
 
     #[test]
@@ -124,5 +136,16 @@ mod tests {
         ] {
             assert_eq!(counted(&removals).len(), count, "{label}");
         }
+    }
+
+    #[test]
+    fn a_suspension_for_illegal_content_rests_on_an_illegal_removal_first() {
+        let both = Earlier {
+            removals: vec![(Guideline, 1), (Illegal, 2)],
+            suspended: false,
+            illegal: true,
+        };
+        assert_eq!(both.suspension(Illegal), Some(Footing::IllegalRemoval));
+        assert_eq!(both.suspension(Guideline), Some(Footing::Repeated(2)));
     }
 }

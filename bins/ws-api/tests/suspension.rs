@@ -133,13 +133,22 @@ impl Site {
         self.reported("The second call for violence.").await
     }
 
-    /// Contests the decision of `case_id` as the author, and reverses it.
-    async fn reverse(&self, case_id: &str) {
+    /// Contests the decision of `case_id` as the author. Returns the complaint.
+    async fn contest(&self, case_id: &str) -> String {
         let body = json!({"case_id": case_id, "explanation": "I quoted a poem."});
         let path = "/moderation/complaints";
         let lodged = self.send(&self.author, "POST", path, &body).await;
         assert_eq!(lodged.status, StatusCode::CREATED, "{:?}", lodged.body);
-        let id = text_of(&lodged.json()["complaint_id"]);
+        text_of(&lodged.json()["complaint_id"])
+    }
+
+    /// Contests the decision of `case_id` as the author, and reverses it.
+    async fn reverse(&self, case_id: &str) {
+        self.grant(&self.contest(case_id).await).await;
+    }
+
+    /// Reverses the decision that the complaint `id` contests.
+    async fn grant(&self, id: &str) {
         let path = format!("/moderation/complaints/{id}/decision");
         let answer = json!({"outcome": "reversed", "reasons": "It is a poem."});
         let (status, answer) = self.staff("POST", &path, Some(answer)).await;
@@ -264,10 +273,7 @@ async fn breaches_after_two_warnings_suspend_an_author_and_then_close_the_accoun
     let (_, second) = site.reported("A call for violence.").await;
     refused(&second, "a reversed removal, and one of a deleted post").await;
     assert_eq!(site.remove(&second, None).await.0, StatusCode::CREATED);
-    let contest = json!({"case_id": second, "explanation": "I disagree."});
-    let path = "/moderation/complaints";
-    let contested = site.send(&site.author, "POST", path, &contest).await;
-    assert_eq!(contested.status, StatusCode::CREATED);
+    let complaint = site.contest(&second).await;
 
     let (_, third) = site.reported("Hateful once more.").await;
     let age = "UPDATE moderation.decisions SET decided_at = decided_at + $1";
@@ -279,7 +285,10 @@ async fn breaches_after_two_warnings_suspend_an_author_and_then_close_the_accoun
     let grounds = [&read["removals"][0], &read["removals"][1]].map(|one| &one["ground"]);
     assert_eq!(grounds, ["guideline", "illegal"], "{read}");
     assert_eq!(read["suspend_on"], json!(["illegal", "guideline"]));
-    assert_eq!(read["suspended"], json!(false));
+    assert_eq!(
+        (&read["illegal_stands"], &read["suspended"]),
+        (&json!(true), &json!(false))
+    );
     let closing = json!({"close_account": "after_suspension"});
     let (_, early) = site.breach(&third, closing.clone()).await;
     assert_eq!(early["code"], "no_prior_suspension");
@@ -287,6 +296,17 @@ async fn breaches_after_two_warnings_suspend_an_author_and_then_close_the_accoun
     assert_eq!(decided["counted_removals"], json!(2), "{decided}");
     assert_eq!(site.stated(&third, "counted_removals").await, json!(2));
     assert!(!site.follows().await);
+
+    // Two breaches of the guidelines warn before a first illegal post too.
+    site.clock.set(until);
+    site.grant(&complaint).await;
+    let (_, worse) = site.reported("A call for violence, again.").await;
+    let read = record(&worse).await;
+    assert_eq!(read["illegal_stands"], json!(false));
+    assert_eq!(read["suspend_on"], json!(["illegal", "guideline"]));
+    let until = until + 7 * DAY;
+    let (_, decided) = site.remove(&worse, Some(until)).await;
+    assert_eq!(decided["counted_removals"], json!(2), "{decided}");
 
     site.clock.set(until);
     let (_, last) = site.reported("Hateful after the suspension.").await;

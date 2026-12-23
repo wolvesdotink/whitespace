@@ -414,6 +414,10 @@ pub struct AuthorRecord {
     pub removals: Vec<CountedRemoval>,
     /// The grounds on which a removal in this case can suspend the author.
     pub suspend_on: Vec<Ground>,
+    /// Whether a removal of illegal content stands, however long ago. A
+    /// suspension on the ground `illegal` then rests on it, and otherwise on
+    /// `removals`, as one on `guideline` always does.
+    pub illegal_stands: bool,
     /// Whether an earlier suspension stands, also one that is over, so that
     /// `close_account` can rest on `after_suspension`.
     pub suspended: bool,
@@ -612,7 +616,7 @@ pub struct NewDecision {
     /// For `removed` only: also suspend the content's author until this
     /// time, in seconds since the Unix epoch, 1 to 184 days from now. On the
     /// ground `illegal` it takes an earlier removal of illegal content of the
-    /// author, and on `guideline` two earlier removals on either ground, see
+    /// author, and on either ground two earlier removals that count do, see
     /// `AuthorRecord`. `suspend_on` in the case says whether they are there.
     /// Absent or null means no suspension.
     #[serde(default)]
@@ -679,9 +683,10 @@ pub struct DecisionView {
     /// Once a complaint reversed the decision, the suspension is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspended_until: Option<i64>,
-    /// For a suspension for a breach of the guidelines: how many earlier
+    /// For a suspension that rests on repeated breaches: how many earlier
     /// removals of the author's content counted when it was decided. Absent
-    /// for every other decision.
+    /// for every other decision, also for a suspension that rests on an
+    /// earlier removal of illegal content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counted_removals: Option<i32>,
     /// What closing the account of the content's author rests on. Absent for a
@@ -727,9 +732,10 @@ pub struct Statement {
     /// Once a complaint reversed the decision, the suspension is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspended_until: Option<i64>,
-    /// For a suspension for a breach of the guidelines: how many earlier
+    /// For a suspension that rests on repeated breaches: how many earlier
     /// removals of the author's content counted when it was decided. Absent
-    /// for every other decision.
+    /// for every other decision, also for a suspension that rests on an
+    /// earlier removal of illegal content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counted_removals: Option<i32>,
     /// What closing the account of the content's author rests on. Absent for a

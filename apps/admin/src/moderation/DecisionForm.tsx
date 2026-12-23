@@ -26,6 +26,7 @@ import {
   RULES,
   SUSPENSION_DAYS,
   sentOf,
+  suspensionBasisOf,
   suspensionEnd,
   unseenImagesOf,
   unseenOf,
@@ -190,8 +191,8 @@ const WITHOUT_SANCTION: ReadonlyMap<AdminMessageId, AdminMessageId> = new Map([
 
 /**
  * What counts against the author for a removal on `ground`: how many earlier
- * removals, the ground and the day of each, and why the form offers no
- * suspension or no closing after one. It stands beside the measures, after
+ * removals, the ground and the day of each, what a suspension would rest on
+ * or why the form offers none, and whether one stands. It stands beside the measures, after
  * the ground is chosen, so that it does not colour the judgement of the content.
  */
 function EarlierDecisions({
@@ -214,7 +215,7 @@ function EarlierDecisions({
           })}
         </Text>
       ))}
-      {!record.suspend_on.includes(ground) && <Text>{t(`decide.no_suspension_${ground}`)}</Text>}
+      <Text>{t(suspensionBasisOf(ground, record), { count: record.removals.length })}</Text>
       <Text>{t(record.suspended ? "decide.record_suspended" : "decide.record_unsuspended")}</Text>
     </View>
   );

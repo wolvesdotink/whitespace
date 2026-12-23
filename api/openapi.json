@@ -5817,7 +5817,7 @@
             }
           },
           "409": {
-            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, see `AuthorRecord`; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and was decided at or before the opening of this case; the case stays open.",
+            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case, and without two earlier removals that count, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and was decided at or before the opening of this case; the case stays open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15525,9 +15525,14 @@
         "required": [
           "removals",
           "suspend_on",
+          "illegal_stands",
           "suspended"
         ],
         "properties": {
+          "illegal_stands": {
+            "type": "boolean",
+            "description": "Whether a removal of illegal content stands, however long ago. A\nsuspension on the ground `illegal` then rests on it, and otherwise on\n`removals`, as one on `guideline` always does."
+          },
           "removals": {
             "type": "array",
             "items": {
@@ -16988,7 +16993,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "For a suspension for a breach of the guidelines: how many earlier\nremovals of the author's content counted when it was decided. Absent\nfor every other decision."
+            "description": "For a suspension that rests on repeated breaches: how many earlier\nremovals of the author's content counted when it was decided. Absent\nfor every other decision, also for a suspension that rests on an\nearlier removal of illegal content."
           },
           "decided_at": {
             "type": "integer",
@@ -18624,7 +18629,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "For `removed` only: also suspend the content's author until this\ntime, in seconds since the Unix epoch, 1 to 184 days from now. On the\nground `illegal` it takes an earlier removal of illegal content of the\nauthor, and on `guideline` two earlier removals on either ground, see\n`AuthorRecord`. `suspend_on` in the case says whether they are there.\nAbsent or null means no suspension."
+            "description": "For `removed` only: also suspend the content's author until this\ntime, in seconds since the Unix epoch, 1 to 184 days from now. On the\nground `illegal` it takes an earlier removal of illegal content of the\nauthor, and on either ground two earlier removals that count do, see\n`AuthorRecord`. `suspend_on` in the case says whether they are there.\nAbsent or null means no suspension."
           }
         },
         "additionalProperties": false
@@ -21235,7 +21240,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "For a suspension for a breach of the guidelines: how many earlier\nremovals of the author's content counted when it was decided. Absent\nfor every other decision."
+            "description": "For a suspension that rests on repeated breaches: how many earlier\nremovals of the author's content counted when it was decided. Absent\nfor every other decision, also for a suspension that rests on an\nearlier removal of illegal content."
           },
           "decided_at": {
             "type": "integer",

@@ -3560,6 +3560,12 @@ export interface components {
          */
         AuthorRecord: {
             /**
+             * @description Whether a removal of illegal content stands, however long ago. A
+             *     suspension on the ground `illegal` then rests on it, and otherwise on
+             *     `removals`, as one on `guideline` always does.
+             */
+            illegal_stands: boolean;
+            /**
              * @description The removals of the last 184 days that count as a warning, oldest
              *     first. Of several whose content was all published before the first of
              *     them was decided, only that first one counts.
@@ -4363,9 +4369,10 @@ export interface components {
             automated: boolean;
             /**
              * Format: int32
-             * @description For a suspension for a breach of the guidelines: how many earlier
+             * @description For a suspension that rests on repeated breaches: how many earlier
              *     removals of the author's content counted when it was decided. Absent
-             *     for every other decision.
+             *     for every other decision, also for a suspension that rests on an
+             *     earlier removal of illegal content.
              */
             counted_removals?: number | null;
             /**
@@ -5290,7 +5297,7 @@ export interface components {
              * @description For `removed` only: also suspend the content's author until this
              *     time, in seconds since the Unix epoch, 1 to 184 days from now. On the
              *     ground `illegal` it takes an earlier removal of illegal content of the
-             *     author, and on `guideline` two earlier removals on either ground, see
+             *     author, and on either ground two earlier removals that count do, see
              *     `AuthorRecord`. `suspend_on` in the case says whether they are there.
              *     Absent or null means no suspension.
              */
@@ -6759,9 +6766,10 @@ export interface components {
             content: components["schemas"]["ContentRef"];
             /**
              * Format: int32
-             * @description For a suspension for a breach of the guidelines: how many earlier
+             * @description For a suspension that rests on repeated breaches: how many earlier
              *     removals of the author's content counted when it was decided. Absent
-             *     for every other decision.
+             *     for every other decision, also for a suspension that rests on an
+             *     earlier removal of illegal content.
              */
             counted_removals?: number | null;
             /**
@@ -11643,7 +11651,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, see `AuthorRecord`; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and was decided at or before the opening of this case; the case stays open. */
+            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case, and without two earlier removals that count, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and was decided at or before the opening of this case; the case stays open. */
             409: {
                 headers: {
                     [name: string]: unknown;

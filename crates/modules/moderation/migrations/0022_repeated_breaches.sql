@@ -1,5 +1,5 @@
--- A suspension for a breach of the guidelines says how many earlier removals
--- it rests on. The number stays as decided when one of them is reversed later.
+-- A suspension for repeated breaches says how many earlier removals it rests
+-- on, on either ground. The number stays as decided when one of them is reversed later.
 -- A closing after an earlier suspension takes either ground, and `grave` stays
 -- for illegal content.
 ALTER TABLE decisions
@@ -13,5 +13,4 @@ ALTER TABLE decisions
     ADD CHECK (suspended_until IS NULL OR ground IS NOT NULL),
     ADD CHECK (closed IS NULL OR (ground IS NOT NULL AND suspended_until IS NULL)),
     ADD CHECK (closed IS DISTINCT FROM 'grave' OR ground = 'illegal'),
-    ADD CHECK (counted_removals IS NULL
-               OR (ground = 'guideline' AND suspended_until IS NOT NULL));
+    ADD CHECK (counted_removals IS NULL OR suspended_until IS NOT NULL);

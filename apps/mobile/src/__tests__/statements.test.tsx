@@ -183,7 +183,12 @@ describe("the sentences of a statement", () => {
 
   it.each<[string, Change, MessageId[], MessageId[]]>([
     ["an end date", { ends_at: DECIDED + 86_400 }, ["statements.endsAt"], ["statements.noEnd"]],
-    ["a suspension", { suspended_until: DECIDED }, ["statements.suspendedUntil"], []],
+    [
+      "a suspension",
+      { suspended_until: DECIDED },
+      ["statements.suspendedUntil", "statements.priorWarning"],
+      ["statements.repeatedBreaches"],
+    ],
     [
       "a suspension for repeated breaches, which names no law",
       { ...GUIDELINE, suspended_until: DECIDED, counted_removals: 2 },
@@ -194,7 +199,7 @@ describe("the sentences of a statement", () => {
       "a suspension that a reversal ended",
       { ...REVERSED, ...GUIDELINE, suspended_until: DECIDED, counted_removals: 2 },
       ["statements.suspendedWas"],
-      ["statements.suspendedUntil", "statements.repeatedBreaches"],
+      ["statements.suspendedUntil", "statements.repeatedBreaches", "statements.priorWarning"],
     ],
     ["a closed account", { account_closed: "grave" }, ["statements.accountClosed"], []],
     [
