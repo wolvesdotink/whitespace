@@ -308,8 +308,8 @@ pub(crate) async fn peek_hub_clock(
 
 /// Hands out a fresh account id for `root_key`, which came with this
 /// `invitation` if it needed one, and keeps it open until the returned
-/// expiry. Also deletes a batch of expired reservations. The ids stay
-/// issued, so they are never handed out again.
+/// expiry. Also deletes a batch of expired reservations, and the invitations
+/// that ended long ago. The ids stay issued, so they are never handed out again.
 pub(crate) async fn reserve(
     pool: &PgPool,
     root_key: &[u8],
@@ -335,6 +335,7 @@ pub(crate) async fn reserve(
         .bind(&expired)
         .execute(&mut *tx)
         .await?;
+    invitations::clean_up(&mut tx, clock).await?;
 
     let expires_at = clock.saturating_add(RESERVATION_LIFETIME_SECS);
     // 128 random bits do not collide in practice. The loop makes the
@@ -713,7 +714,7 @@ pub(crate) async fn create_account(
     if refusal.is_none()
         && accepted.is_ok()
         && let Some(hash) = invitation
-        && !invitations::spend(&mut tx, &hash).await?
+        && !invitations::spend(&mut tx, &hash, clock).await?
     {
         accepted = Err(invitations::over());
     }

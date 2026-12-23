@@ -190,8 +190,8 @@ impl Step<'_> {
     }
 }
 
-/// The transfer worker, as a task of the worker. The same task closes what a
-/// deletion left open.
+/// The transfer worker, as a task of the worker. The same task closes what the
+/// deletion or the closing of an account left open.
 pub(crate) fn task() -> Task {
     Task::new("transfers", run)
 }

@@ -142,14 +142,18 @@ pub(crate) fn erase_on_deletion() -> Subscription {
             .account_id()
             .ok_or("the event names nobody")?;
         // The event can arrive late, and what fell due meanwhile was not due
-        // when the person left.
+        // when the person left. The rows are locked in the same order as by a
+        // closing, so the two cannot deadlock.
         let erase = "WITH gone AS (UPDATE payments.payees \
-                         SET account = NULL, deleted_at = $2 WHERE account = $1 RETURNING payee) \
-                     UPDATE payments.support s SET next_try = 0 FROM payments.payments p \
-                     WHERE p.id = s.payment AND p.charge_id IS NULL AND NOT s.ended \
-                         AND s.payment IN ( \
+                         SET account = NULL, deleted_at = $2 WHERE account = $1 RETURNING payee), \
+                     open AS (SELECT payment FROM payments.support s \
+                         JOIN payments.payments p ON p.id = payment \
+                         WHERE charge_id IS NULL AND NOT ended AND payment IN ( \
                              SELECT payment FROM payments.support JOIN gone ON giver = payee \
-                             UNION ALL SELECT id FROM payments.payments JOIN gone USING (payee))";
+                             UNION ALL SELECT id FROM payments.payments JOIN gone USING (payee)) \
+                         ORDER BY payment FOR UPDATE OF s) \
+                     UPDATE payments.support s SET next_try = 0 FROM open \
+                     WHERE s.payment = open.payment";
         let erase = sqlx::query(erase).bind(&account.as_bytes()[..]);
         let erase = erase.bind(delivery.occurred_at.unix_timestamp());
         let erased = erase.execute(state.pool()).await.map(|_| ());

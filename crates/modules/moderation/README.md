@@ -11,7 +11,7 @@ It depends on no other module crate and reads no other module's tables. It reach
 | `moderation.story_removed` | A removal withheld a live story; it names no account once the author's was deleted | media, for a delisting; notifications, for the author |
 | `moderation.profile_removed` | A removal withheld a profile, while its account stands | notifications, for the owner |
 | `moderation.organisation_removed` | A removal withheld the page of an organisation, once for each of its owners | notifications, for the owner |
-| `moderation.account_suspended` | A decision suspended the content's author, or closed their account (`closed`) | notifications, for the author |
+| `moderation.account_suspended` | A decision suspended the content's author, or closed their account (`closed`) | notifications, for the author; payments, for the open support of a closed account |
 | `moderation.report_decided` | A report's case was decided, once per report that still names its reporter | notifications, for the reporter |
 | `moderation.complaint_decided` | A complaint was decided, whatever the outcome, while the complainant's account stands | notifications, for the complainant |
 

@@ -110,11 +110,11 @@ mod moderation;
 mod search;
 
 pub use moderation::ProfileRecords;
-#[cfg(test)]
-pub(crate) use search::HANDLE_ORDER_SQL;
 pub(crate) use search::{
     DEFAULT_SEARCH_PAGE, MAX_SEARCH_PAGE, SearchCursor, SearchSort, refused_query, search,
 };
+#[cfg(test)]
+pub(crate) use search::{HANDLE_ORDER_SQL, NEWEST_ORDER_SQL};
 
 /// How long a handle stays held for its account after the account gave it
 /// up: 30 days.

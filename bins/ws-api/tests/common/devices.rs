@@ -325,7 +325,9 @@ impl Setup {
                 ws_media::MediaRecords,
             ))
             .with_published_profiles(ws_profiles::ProfileRecords::new())
-            .with_published_organisations(ws_organisations::OrganisationRecords)
+            .with_published_organisations(ws_organisations::OrganisationRecords(Box::new(
+                ws_identity::IdentityDirectory::with_clock(clock.clone()),
+            )))
             .with_story_cases(ws_moderation::Cases)
             .with_staff_verifier(ws_staff::StaffVerifier::new(audience))
             .with_staff_log(ws_staff::Log)
