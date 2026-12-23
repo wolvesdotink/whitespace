@@ -164,8 +164,8 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 10. **The directory's read of connected nodes.** Done: `GET /directory/providers/{provider_id}` answers for a connected node too, by the record at that moment, and with the 404 of an unknown provider for a suspended one. It names no account, and nobody can ask it for the node of an account: a viewer learns the provider id from the manifest of a post they may read. For step 3 this gives the provider id and the address. The app asks before its first request to that address, and keys "Always" by the account and the provider id.
 11. **Grants, location check, fetch, leases and renewals at half the term for the node**, behind one switch so that publishing never half works. Done, with the switch off: `Nodes::with_uploads` in `crates/modules/media`, which `bins/ws-api` does not call. A video or a file of sound is refused for an account with a node (`node_photos_only`, question 10). Rejected: sending it to hosted storage, which stores what the person chose to keep at home. Before the switch goes on:
     - The staff app must show the preview of a reported picture on a node. The route of a case's image reads hosted storage alone (`image_for_case`), and nothing calls `preview_for_case` yet.
-    - One run must have published, renewed and deleted a post through a real `ws-node`.
-    - The app needs words for a node that is silent or full at the upload. Today it says that Whitespace cannot be reached, or asked it to wait.
+    - One run must have published, renewed and deleted a post through a real `ws-node`. Done: `pnpm --filter @whitespace/crypto test:node`, in CI.
+    - The app needs words for a node that is silent, full or slow at the upload. Done (`compose.wait.node*`). A node that is full and one with too many uploads give the same code, so the app says that it may be full.
     - The connect screen must say, in English and German, that videos and sound cannot be posted while a node is connected, and that photos cannot be posted while the node does not answer.
 12. **The app's connect screen.** Needs 9 and 16.
 13. **The node on the footprint screen.**

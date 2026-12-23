@@ -28,6 +28,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p tsconfig.worker.json",
     "test": "jest",
     "test:hub": "jest --config jest.hub.config.cjs",
+    "test:node": "test/storage-node.sh",
     "test:native": "cargo build --locked -p ws-native --example node_library && jest --config jest.native.config.cjs --testNamePattern '^(?!a moderator)'"
   },
   "dependencies": {

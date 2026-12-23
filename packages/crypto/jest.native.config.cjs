@@ -14,6 +14,7 @@ module.exports = {
     // Of the hub tests only the one about conversations: their messenger has
     // no other test over this binding.
     "/(?!messages)[^/]*\\.hub\\.test\\.ts$",
+    "\\.node\\.test\\.ts$",
     // load.test.ts is about WebAssembly, hub.test.ts about the test hub, and
     // keys.test.ts about the plain stored form, in whose place
     // native.test.ts checks the sealed one.

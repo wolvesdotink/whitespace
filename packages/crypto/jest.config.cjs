@@ -27,6 +27,6 @@ module.exports = {
   roots: ["<rootDir>/test"],
   // The hub tests need Rust and Postgres: `pnpm test:hub` runs them. The
   // native one needs Rust: `pnpm test:native`.
-  testPathIgnorePatterns: ["/node_modules/", "\\.hub\\.test\\.ts$", "/native\\.test\\.ts$"],
+  testPathIgnorePatterns: ["/node_modules/", "\\.(hub|node)\\.test\\.ts$", "/native\\.test\\.ts$"],
   transform,
 };

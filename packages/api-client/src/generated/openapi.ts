@@ -5380,6 +5380,8 @@ export interface components {
             grant: string;
             /** @description The grant id, 32 lowercase hex digits. */
             grant_id: string;
+            /** @description Whether that provider is the account's own storage node. */
+            own_node: boolean;
             /**
              * @description The provider the account uploads to now, its own storage node or the
              *     hosted one, and the only one that accepts the grant, 64 lowercase hex

@@ -270,6 +270,21 @@ it("stops trying by itself after a wait longer than it keeps, and offers to try 
   expect(memory.calls().runs).toBe(2);
 });
 
+it.each([
+  ["node_off", "cannot be reached"],
+  ["node_full", "may be full"],
+  ["node_slow", "is slow"],
+] as const)("says of the person's own computer when a post waits for %s", async (reason, words) => {
+  const memory = memoryApi();
+  memory.publishSteps({ kind: "retry", reason, after: 60 });
+  await renderCompose(memory.api);
+  await fireEvent.changeText(field(), "At home");
+  await fireEvent.press(post());
+  expect(
+    await screen.findByText(new RegExp(`^The computer you chose for your photos.*${words}`)),
+  ).toBeOnTheScreen();
+});
+
 it("lets the person stop while nothing is signed, and edit the text again", async () => {
   const memory = memoryApi();
   memory.publishSteps({ kind: "hang" });

@@ -1,0 +1,266 @@
+// A person's own storage node, with nothing stood in for: the hub, the real
+// ws-node with a database of its own, and HTTPS between them. Run it with
+// `pnpm test:node`, which makes the container it needs (storage-node.sh).
+
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync, readFileSync } from "node:fs";
+import { request } from "node:http";
+import { createServer, type Server } from "node:https";
+import { createInterface } from "node:readline";
+import {
+  createAccount,
+  directoryAddresses,
+  downloadImage,
+  fromBase64,
+  imagesOf,
+  loadCrypto,
+  loadRootKey,
+  MemorySecretStore,
+  type RootKey,
+  systemClock,
+  toHex,
+  type WhitespaceCrypto,
+} from "../src/index.ts";
+import { type Author, authorOf } from "./author.ts";
+import { startHub, stopAllHubs, type TestHub } from "./hub.ts";
+import { png } from "./png.ts";
+
+const ADDRESS = "https://node.example.org";
+const nodeDatabase = { DATABASE_URL: "postgres://postgres@database/node" };
+
+let crypto: WhitespaceCrypto;
+let hub: TestHub;
+let computer: Computer;
+
+beforeAll(async () => {
+  crypto = await loadCrypto();
+  hub = await startHub({
+    command: "/built/examples/test_hub",
+    args: ["--handlers"],
+    // Its database goes with the container.
+    dropDatabase: async () => undefined,
+    env: { WS_TEST_HUB_NODES: "yes" },
+  });
+  computer = new Computer();
+});
+
+afterAll(async () => {
+  await computer.stop();
+  await stopAllHubs();
+});
+
+/** The person's computer: ws-node, and what ends TLS in front of it. */
+class Computer {
+  /** The batch of every lease the node acknowledged. The hub sends one lease in each. */
+  readonly leases: Buffer[] = [];
+  #took = () => {};
+  #heard: (line: string) => void = () => {};
+  #node: ChildProcess | undefined;
+  #front: Server | undefined;
+
+  /** Turns it on. */
+  async start(): Promise<void> {
+    mkdirSync("/tmp/node", { recursive: true });
+    const node = spawn("/built/ws-node", {
+      env: { ...process.env, ...nodeDatabase, WS_NODE_DIR: "/tmp/node", WS_NODE_HUB_BASE: hub.url },
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    this.#node = node;
+    createInterface({ input: node.stdout }).on("line", (line) => this.#heard(line));
+    const listening = this.logged("ws-node listening");
+    const tls = { key: readFileSync("/work/node.key"), cert: readFileSync("/work/node.crt") };
+    this.#front = createServer(tls, (incoming, answer) => {
+      const { method, url: path, headers } = incoming;
+      const onward = request({ host: "127.0.0.1", port: 8070, method, path, headers }, (got) => {
+        answer.writeHead(got.statusCode ?? 502, got.headers);
+        got.pipe(answer);
+        if (path !== "/v1/leases" || got.statusCode !== 200) return;
+        const said: Buffer[] = [];
+        got.on("data", (part: Buffer) => said.push(part));
+        got.on("end", () => {
+          // Binding section 6.3: after the version and the count, the tag of
+          // the first result. A refusal, tag 2, comes with status 200 too.
+          if (Buffer.concat(said)[3] !== 1) return;
+          this.leases.push(Buffer.concat(body));
+          this.#took();
+        });
+      });
+      const body: Buffer[] = [];
+      incoming.on("data", (part: Buffer) => body.push(part));
+      onward.on("error", () => answer.destroy());
+      incoming.pipe(onward);
+    }).listen(443);
+    await listening;
+  }
+
+  /** Resolves once the node logs a line with `text`. */
+  logged(text: string): Promise<void> {
+    return new Promise((resolve) => {
+      this.#heard = (line) => line.includes(text) && resolve();
+    });
+  }
+
+  async stop(): Promise<void> {
+    if (this.#node === undefined || this.#front === undefined) return;
+    const ended = [once(this.#node, "exit"), once(this.#front, "close")];
+    this.#node.kill("SIGTERM");
+    this.#front.close();
+    this.#front.closeAllConnections();
+    await Promise.all(ended);
+  }
+
+  /** Resolves with the next lease that names `image`, and says whether one before it names `gone`. */
+  async renewed(image: Uint8Array, gone = image): Promise<boolean> {
+    const from = this.leases.length;
+    const names = (one: Uint8Array) =>
+      this.leases.slice(from).some((lease) => lease.includes(Buffer.from(crypto.contentId(one))));
+    while (!names(image)) {
+      await new Promise<void>((resolve) => {
+        this.#took = resolve;
+      });
+    }
+    return names(gone);
+  }
+
+  /** Resolves once the hub renews `other` and `image` no more: a round renews every lease. */
+  async forgotten(image: Uint8Array, other: Uint8Array): Promise<void> {
+    for (let without = 0; without < 3; without += 1) {
+      if (await this.renewed(other, image)) without = -1;
+    }
+  }
+}
+
+interface Person extends Author {
+  readonly rootKey: RootKey;
+}
+
+async function person(): Promise<Person> {
+  const store = new MemorySecretStore();
+  const created = await createAccount(crypto, {
+    baseUrl: hub.url,
+    hubRootKey: hub.rootKey,
+    store,
+    allowCleartextSigning: true,
+  });
+  if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
+  const rootKey = await loadRootKey(crypto, store);
+  if (rootKey === null) throw new Error("no root key");
+  return { rootKey, ...authorOf(crypto, hub.url, created.session) };
+}
+
+/** Connects the computer with the code its own command prints, once `ready` resolves. */
+async function connect({ session, client }: Person, ready: Promise<void>): Promise<void> {
+  const hubId = toHex(crypto.hubAudience(hub.rootKey));
+  const args = ["--connect", hubId, session.accountText, ADDRESS];
+  const env = { ...process.env, ...nodeDatabase };
+  for (;;) {
+    const code = execFileSync("/built/ws-node", args, { env, encoding: "utf8" });
+    await ready;
+    const connected = await client.post("/media/nodes", { body: { code } });
+    if (connected.ok) return;
+    const { error } = connected;
+    // The hub takes one code of a node in each second. A fresh one is newer.
+    if (error.kind === "problem" && error.is("expired")) continue;
+    throw new Error(`not connected: ${JSON.stringify(error)}`);
+  }
+}
+
+/** The post id, once the hub published `image`. */
+async function publish(by: Person, image: Uint8Array): Promise<string> {
+  const result = await by.publish("From home.", [{ bytes: image, width: 16, height: 16 }]);
+  if (result.kind !== "published") throw new Error(`not published: ${JSON.stringify(result)}`);
+  return result.postId;
+}
+
+/** What `reader` sees of the photo of a post: its bytes, `placeholder`, or `gone` with the post. */
+async function read(reader: Person, author: Person, postId: string) {
+  const answer = await reader.client.get("/posts/{post_id}", { path: { post_id: postId } });
+  if (!answer.ok) {
+    if (answer.error.kind === "problem" && answer.error.is("post_not_found")) return "gone";
+    throw new Error(answer.error.message);
+  }
+  const { directory, ...post } = answer.data;
+  const viewer = crypto.createViewerState(hub.rootKey, systemClock);
+  for (const certificate of directory.hub_key_certificates) {
+    viewer.addHubKeyCertificate(fromBase64(certificate));
+  }
+  const rootKey = await reader.client.get("/directory/accounts/{account}/root-key", {
+    path: { account: author.session.accountText },
+  });
+  if (!rootKey.ok) throw new Error(rootKey.error.message);
+  viewer.pinRootKey(author.session.account, fromBase64(rootKey.data.statement), []);
+  const verified = viewer.verifyPost({
+    record: fromBase64(post.publication),
+    post: fromBase64(post.post),
+    manifest: fromBase64(post.manifest ?? ""),
+    standings: directory.key_standings.map((standing) => fromBase64(standing)),
+  });
+  const [image] = imagesOf(verified, post.display_hints);
+  if (image === undefined) throw new Error("the post has no photo");
+  const got = await downloadImage({
+    crypto,
+    image,
+    addresses: directoryAddresses(reader.client, viewer),
+  });
+  return got.ok ? Buffer.from(got.bytes) : "placeholder";
+}
+
+/** Whether the computer serves the photo to whoever knows its content id. */
+async function held(image: Uint8Array): Promise<boolean> {
+  const url = `${ADDRESS}/v1/objects/${crypto.contentIdText(image)}`;
+  return (await fetch(url, { method: "HEAD" })).status === 200;
+}
+
+test("a person's photos live on their computer, from connecting it to deleting the account", async () => {
+  await computer.start();
+  const [author, reader] = await Promise.all([person(), person()]);
+  await connect(author, computer.logged("learned hub key certificates"));
+  // The reader's photo is there too: its renewals show when the hub ends the author's.
+  await connect(reader, Promise.resolve());
+  const [first, second, third, other] = [
+    png(16, 16, 1),
+    png(16, 16, 2),
+    png(16, 16, 3),
+    png(16, 16, 4),
+  ];
+  await publish(reader, other);
+
+  const postId = await publish(author, first);
+  expect(await held(first)).toBe(true);
+  expect(await read(reader, author, postId)).toEqual(Buffer.from(first));
+
+  await computer.stop();
+  expect(await read(reader, author, postId)).toBe("placeholder");
+  await expect(publish(author, second)).rejects.toThrow("node_off");
+
+  // Back on, it gets its leases again, and new photos.
+  await computer.start();
+  await computer.renewed(first);
+  expect(await read(reader, author, postId)).toEqual(Buffer.from(first));
+  const secondId = await publish(author, second);
+
+  // Disconnected, it keeps what it has, and new photos go to the hub.
+  const disconnected = await author.client.delete("/media/nodes");
+  if (!disconnected.ok) throw new Error(disconnected.error.message);
+  const thirdId = await publish(author, third);
+  expect(await held(third)).toBe(false);
+  expect(await read(reader, author, thirdId)).toEqual(Buffer.from(third));
+  await computer.renewed(first);
+  expect(await read(reader, author, postId)).toEqual(Buffer.from(first));
+
+  const deleted = await author.client.delete("/posts/{post_id}", { path: { post_id: postId } });
+  if (!deleted.ok) throw new Error(deleted.error.message);
+  await computer.forgotten(first, second);
+  expect(await read(reader, author, postId)).toBe("gone");
+  expect(await read(reader, author, secondId)).toEqual(Buffer.from(second));
+
+  const { account, accountText } = author.session;
+  const ended = await author.client.post("/identity/accounts/{account}/deletion", {
+    path: { account: accountText },
+    body: author.rootKey.deleteAccount(account, hub.rootKey, systemClock()).body,
+  });
+  if (!ended.ok) throw new Error(ended.error.message);
+  await computer.forgotten(second, other);
+  expect(await read(reader, author, secondId)).toBe("gone");
+});

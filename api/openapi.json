@@ -20475,6 +20475,7 @@
           "grant_id",
           "provider_id",
           "base_url",
+          "own_node",
           "expires_at"
         ],
         "properties": {
@@ -20495,6 +20496,10 @@
           "grant_id": {
             "type": "string",
             "description": "The grant id, 32 lowercase hex digits."
+          },
+          "own_node": {
+            "type": "boolean",
+            "description": "Whether that provider is the account's own storage node."
           },
           "provider_id": {
             "type": "string",

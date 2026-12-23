@@ -209,10 +209,11 @@ The grant names the node, the app uploads there, and the registration checks the
 
 | What happens | The author gets | A reader gets |
 |---|---|---|
-| The node is silent at the upload | the app waits as for a network that is down and says that Whitespace cannot be reached, since the hub does not ask the node before it signs a grant; it tries again by itself | nothing |
+| The node is silent at the upload | the app says that the computer the person chose cannot be reached, and tries again by itself. The hub does not ask the node before it signs a grant | nothing |
 | It is silent after the upload | `node_unreachable`, and sends the post again once it is up | nothing |
-| It is slow | `scan_pending`: the hub goes on, and the app asks again by itself | nothing until it is published |
-| It is full at the upload | `ws-node` answers 429 `rate_limited`: the app says that Whitespace asked it to wait, and tries again by itself | nothing |
+| It fails or breaks off the upload | the app says that the computer is busy or its connection is slow, and tries again by itself | nothing |
+| The check after the upload takes long, because the node is slow or the hub waits for room or a scan slot | `scan_pending`: the hub goes on, and the app says that everything is uploaded and Whitespace checks it, which names nobody, and asks again by itself | nothing until it is published |
+| It is full at the upload | `ws-node` answers 429 `rate_limited`: the app says that the computer takes no more and may be full, and tries again by itself. The same code says that it runs too many uploads at once | nothing |
 | It is full at the lease | `storage_full` | nothing |
 | It serves another size, other bytes or none | `size_mismatch`, `hash_mismatch` or `objects_missing`: the app uploads those once more, then says so | nothing |
 | The person disconnects it before the publication | `unsupported_location`: the app uploads all photos to hosted storage and signs a new manifest | nothing |
@@ -221,6 +222,7 @@ The grant names the node, the app uploads there, and the registration checks the
 | It is away for longer than the lease, three and a half to seven days | the node deleted the photos. The same bytes under a new grant would bring them back, but no app offers that yet | the placeholder |
 | It is disconnected after the publication | the post stays, and its lease is still renewed there | the photos, while the node serves them |
 
+- The grant says that the storage is the person's own (`own_node`), and `packages/crypto` turns each wait into the words for it. Rejected: the app comparing the provider with the node it read from `GET /media/nodes`, a second request whose answer can be old.
 - The work for a registration runs in a task that outlives the request, one for each account. Rejected: a table of pending registrations, since the app sends the manifest again anyway and a restart costs one more fetch.
 - A lease at a node is renewed whether or not uploads go to nodes. Rejected: one switch for both, with which turning it off would delete what is there.
 
