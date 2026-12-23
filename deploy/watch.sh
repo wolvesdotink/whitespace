@@ -62,6 +62,8 @@ while read -r fault; do
   tell "$fault" && echo "$fault" >>told
 done < <(grep -vxFf told now)
 while read -r fault; do
-  tell "over: $fault" && { grep -vxF "$fault" told >rest; mv rest told; }
+  # A step that failed and runs again is neither failed nor over.
+  [ "$(systemctl show -P ActiveState -- "${fault%% *}" 2>/dev/null)" != activating ] || continue
+  tell "over: $fault" && { grep -vxF -- "$fault" told >rest; mv rest told; }
 done < <(grep -vxFf now told)
 exit "${failed:-0}"

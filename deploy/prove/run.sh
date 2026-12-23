@@ -48,8 +48,9 @@ both() {
   for server in hub database; do on "$server" sh -c 'cat >/usr/local/share/ca-certificates/proof.crt && update-ca-certificates' <"$work/ca.crt" >/dev/null 2>&1; done
 }
 # One look by hand, without the second one that lets a restart pass. The timer
-# is stopped, so that nothing else tells meanwhile.
-watch() { on "$1" sh -c 'systemctl stop whitespace-watch.timer whitespace-watch.service; mkdir -p /var/lib/whitespace-watch; STATE_DIRECTORY=/var/lib/whitespace-watch AGAIN=0 /opt/whitespace/watch.sh'; }
+# is stopped, so that nothing else tells meanwhile. What its own look made of
+# a server without the proof's certificate or the box is no fault.
+watch() { on "$1" sh -c 'systemctl stop whitespace-watch.timer whitespace-watch.service; systemctl reset-failed whitespace-watch.service 2>/dev/null; mkdir -p /var/lib/whitespace-watch; STATE_DIRECTORY=/var/lib/whitespace-watch AGAIN=0 /opt/whitespace/watch.sh'; }
 # Whether another look at server $1 sends the line $2, $3 times.
 seen() {
   local before after
