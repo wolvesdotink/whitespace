@@ -161,6 +161,15 @@ async fn fill(setup: &Setup) -> Filled {
         .execute(setup.state.pool())
         .await
         .unwrap_or_else(|err| panic!("{err}"));
+    // The other account stands in for an organisation.
+    sqlx::query(
+        "INSERT INTO identity.key_shares VALUES ($1, $2, 1, convert_to(repeat('s', 1727), 'UTF8'))",
+    )
+    .bind(&KeyId::of(gone.key.verifying_key()).as_bytes()[..])
+    .bind(&other.account.as_bytes()[..])
+    .execute(setup.state.pool())
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
     setup.revoke(&second).await;
     let path = format!("/social/following/{}", hex(other.account.as_bytes()));
     assert_status(&setup.call(&gone, "PUT", &path).await, StatusCode::CREATED);
@@ -1067,6 +1076,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         ("identity", "account"),
         ("identity", "device"),
         ("identity", "receiving_key"),
+        ("identity", "key_share"),
         ("identity", "replay_record"),
         ("profiles", "account"),
         ("profiles", "profile"),
@@ -1143,14 +1153,15 @@ async fn the_export_bundles_every_module(pool: PgPool) {
     sorted.sort_by_key(|section| rank(section));
     assert_eq!(order, sorted);
     // Another account appears only as the other end of a follow, also in a
-    // notification, or of a like of the account's post, and beside the
-    // account in a group.
+    // notification, or of a like of the account's post, beside the account in
+    // a group, and as the organisation whose key it was given.
     let other = hex(filled.other.account.as_bytes());
     for record in records {
         if record["data"].to_string().contains(&other) {
             let section = record["section"].as_str().unwrap_or_default();
             let allowed = ["social", "notifications", "messaging"];
-            assert!(allowed.contains(&section), "{record}");
+            let given = record["kind"] == "key_share";
+            assert!(given || allowed.contains(&section), "{record}");
         }
     }
 

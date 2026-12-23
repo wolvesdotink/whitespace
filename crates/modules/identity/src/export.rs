@@ -7,13 +7,14 @@ use ws_crypto::VerifyingKey;
 use ws_protocol::{AccountId, KeyId};
 
 use crate::error::Failure;
+use crate::sharing::SharedKeyKind;
 use crate::store::{self, Device};
 use crate::text;
 
 /// Writes what the hub records about the account's keys: the account with
 /// its root key, its suspensions, its root key changes, the terms the person
 /// accepted, each device key with its certificate, its revocation, the one
-/// that waits and its receiving key, and the replay records of its keys. The
+/// that waits, its receiving key and what was shared with it, and the replay records of its keys. The
 /// format is in the crate README.
 pub(crate) struct IdentityExport;
 
@@ -122,6 +123,16 @@ async fn write(
                 let record = json!({"key_id": text::hex(id), "envelope": envelope});
                 sink.record("receiving_key", &record).await?;
             }
+        }
+        let ids: Vec<Vec<u8>> = page.iter().map(|d| d.key_id.as_bytes().to_vec()).collect();
+        let shares = store::sharing::shares_of(conn, &ids).await;
+        for (device, organisation, kind) in shares.map_err(export_error)? {
+            let record = json!({
+                "key_id": text::hex(&device),
+                "organisation": text::hex(&organisation),
+                "kind": SharedKeyKind::numbered(kind),
+            });
+            sink.record("key_share", &record).await?;
         }
         match page.last() {
             Some(last) if page.len() == usize::try_from(store::EXPORT_PAGE).unwrap_or(0) => {

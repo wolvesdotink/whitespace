@@ -30,7 +30,7 @@ use ws_fetch::{CheckedAddress, NodeObject, Trial};
 use ws_identity::{IdentityDirectory, ManualClock};
 use ws_media::{NodeAccess, NodeFuture, Nodes};
 use ws_protocol::http::LeaseResult;
-use ws_protocol::identity::{DeviceRevocation, ReceivingKey};
+use ws_protocol::identity::{DeviceRevocation, KeyShare, ReceivingKey};
 use ws_protocol::limits::NEW_DEVICE_SECS;
 use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post, TextBlock};
 use ws_protocol::story::{Story, StoryContent};
@@ -388,10 +388,14 @@ async fn a_closed_hub_passes_on_no_key_of_an_organisation_that_has_an_account(po
     let clock = setup.clock.clone().unwrap();
     let limits = ws_api::config::Limits::default();
     setup.app = ws_api::app(&manual_registry(&clock), setup.state.clone(), limits).unwrap();
-    for path in ["/identity/receiving-keys", "/identity/voice-key"] {
-        not_acting(&setup.call(&owner, "GET", &of_org(path, &org)).await);
+    for route in ["receiving-keys", "key-shares", "voice-key"] {
+        let route = of_org(&format!("/identity/{route}"), &org);
+        not_acting(&setup.call(&owner, "GET", &route).await);
     }
     not_acting(&name_key(&setup, &owner, &receiving_key(&setup, &owner)).await);
+    let to = DecapsulationKey::generate(KemAlgorithm::MlKem1024).unwrap();
+    let share = sealed(&org, &org.key, &to);
+    not_acting(&share_with(&setup, &owner, &owner, &share).await);
 }
 
 #[sqlx::test(migrations = false)]
@@ -481,6 +485,233 @@ async fn a_receiving_key_is_the_one_its_device_signed_last(pool: PgPool) {
     let list = of_org("/identity/receiving-keys", &org);
     let list = setup.call(&owner, "GET", &list).await.json();
     assert_eq!(list["devices"][0]["recorded_at"], json!(1_800_000_000));
+}
+
+/// `device` names a receiving key of its own. Returns the key.
+async fn receiver(setup: &Setup, device: &Device) -> DecapsulationKey {
+    let key = DecapsulationKey::generate(KemAlgorithm::MlKem1024).unwrap();
+    let named = name_key(setup, device, &naming(setup, device, &key)).await;
+    assert_eq!(named.status, StatusCode::NO_CONTENT, "{:?}", named.body);
+    key
+}
+
+fn naming(setup: &Setup, device: &Device, key: &DecapsulationKey) -> String {
+    let key = ReceivingKey::new(device.account, key.encapsulation_key(), setup.now()).unwrap();
+    b64(key.sign(&device.key).unwrap().as_bytes())
+}
+
+fn sealed(org: &Device, key: &SigningKey, to: &DecapsulationKey) -> KeyShare {
+    KeyShare::seal(org.account, key, to.encapsulation_key()).unwrap()
+}
+
+/// `by` passes on `share` to the device `to`.
+async fn share_with(setup: &Setup, by: &Device, to: &Device, share: &KeyShare) -> Reply {
+    let route = format!("/identity/key-shares/{}", hex(key_id(to).as_bytes()));
+    let body = json!({"share": b64(share.as_bytes())});
+    tell(setup, by, "PUT", &route, &body).await
+}
+
+#[track_caller]
+fn stored(reply: &Reply) {
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
+}
+
+/// The shares of the keys of `org` that `device` is handed.
+async fn handed(setup: &Setup, device: &Device, org: &Device) -> Vec<String> {
+    let reply = setup
+        .call(device, "GET", &of_org("/identity/key-shares", org))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    serde_json::from_value(reply.json()["shares"].clone()).unwrap()
+}
+
+/// The kinds of shares that `by` is told `device` has.
+async fn shared(setup: &Setup, by: &Device, org: &Device, device: &Device) -> Value {
+    let list = of_org("/identity/receiving-keys", org);
+    let list = setup.call(by, "GET", &list).await.json();
+    let device = hex(key_id(device).as_bytes());
+    let found = list["devices"].as_array().unwrap().iter();
+    let mut found = found.filter(|entry| entry["key_id"] == json!(device));
+    found.next().unwrap()["shares"].clone()
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_shared_key_reaches_the_device_it_was_sealed_to_and_no_other(pool: PgPool) {
+    let setup = with_voices(pool).await;
+    let (owner, admin) = (setup.device().await, setup.device().await);
+    let (heir, member) = (setup.device().await, setup.device().await);
+    let org = voiced(&setup, &owner).await;
+    for (who, role) in [(&admin, "admin"), (&heir, "owner"), (&member, "member")] {
+        join(&setup, &owner, who, &path(&org), role).await;
+    }
+    let tablet = setup.second_device(&heir).await;
+    let key = receiver(&setup, &heir).await;
+    receiver(&setup, &tablet).await;
+    let voice = sealed(&org, &org.key, &key);
+    let root = sealed(&org, &org.root, &key);
+    stored(&share_with(&setup, &admin, &heir, &voice).await);
+    stored(&share_with(&setup, &owner, &heir, &root).await);
+    let shares = [b64(voice.as_bytes()), b64(root.as_bytes())];
+    assert_eq!(handed(&setup, &heir, &org).await, shares);
+    assert_eq!(handed(&setup, &tablet, &org).await, [""; 0]);
+    let list = of_org("/identity/key-shares", &org);
+    not_acting(&setup.call(&member, "GET", &list).await);
+    let opened = voice.open(&org.account, org.key.verifying_key(), &key);
+    assert_eq!(opened.unwrap().verifying_key(), org.key.verifying_key());
+    let both = json!(["voice", "root"]);
+    assert_eq!(shared(&setup, &owner, &org, &heir).await, both);
+    assert_eq!(shared(&setup, &admin, &org, &heir).await, json!(["voice"]));
+    let (_, bundle) = setup.export(&heir).await;
+    let bundle = String::from_utf8(bundle.unwrap()).unwrap();
+    let kept = bundle.lines().filter(|line| line.contains("key_share"));
+    assert_eq!(kept.count(), 2);
+    assert!(!bundle.contains(&shares[0]) && !bundle.contains(&shares[1]));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_key_goes_only_from_whoever_may_share_it_to_whoever_may_hold_it(pool: PgPool) {
+    let setup = with_voices(pool).await;
+    let (owner, admin) = (setup.device().await, setup.device().await);
+    let (editor, member) = (setup.device().await, setup.device().await);
+    let org = voiced(&setup, &owner).await;
+    for (who, role) in [(&admin, "admin"), (&editor, "editor"), (&member, "member")] {
+        join(&setup, &owner, who, &path(&org), role).await;
+    }
+    let old = receiver(&setup, &editor).await;
+    let to_editor = receiver(&setup, &editor).await;
+    let to_admin = receiver(&setup, &admin).await;
+    let to_member = receiver(&setup, &member).await;
+    let next = replaced(&setup, &owner, &org).await;
+    let voice = |to| sealed(&org, &next.key, to);
+    let absent = Device {
+        account: editor.account,
+        key: SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap(),
+        root: Arc::clone(&editor.root),
+    };
+    let not_found = (404, "organisation_not_found");
+    let nobody = (409, "not_a_recipient");
+    let false_root = SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap();
+    for (by, to, share, (status, code)) in [
+        (&editor, &editor, voice(&to_editor), not_found),
+        (
+            &admin,
+            &admin,
+            sealed(&org, &org.root, &to_admin),
+            not_found,
+        ),
+        (&owner, &admin, sealed(&org, &org.root, &to_admin), nobody),
+        (&admin, &member, voice(&to_member), nobody),
+        (&admin, &absent, voice(&to_editor), nobody),
+        (&admin, &editor, voice(&old), nobody),
+        (
+            &admin,
+            &editor,
+            sealed(&org, &org.key, &to_editor),
+            (409, "voice_key_replaced"),
+        ),
+        (
+            &owner,
+            &owner,
+            sealed(&org, &false_root, &to_admin),
+            (403, "wrong_account"),
+        ),
+    ] {
+        refused(&share_with(&setup, by, to, &share).await, status, code);
+    }
+    stored(&share_with(&setup, &admin, &editor, &voice(&to_editor)).await);
+    suspend(&setup, &editor).await;
+    let late = share_with(&setup, &admin, &editor, &voice(&to_editor)).await;
+    refused(&late, 409, "not_a_recipient");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_share_ends_with_what_it_rests_on(pool: PgPool) {
+    let setup = with_voices(pool).await;
+    let (owner, heir) = (setup.device().await, setup.device().await);
+    let mut org = voiced(&setup, &owner).await;
+    let place = join(&setup, &owner, &heir, &path(&org), "owner").await;
+    let mut key = receiver(&setup, &heir).await;
+    let role = async |role: &str| {
+        let body = json!({"role": role});
+        let set = tell(&setup, &owner, "PUT", &place, &body).await;
+        assert_eq!(set.status, StatusCode::OK, "{:?}", set.body);
+    };
+    let share = async |org: &Device, key: &DecapsulationKey| {
+        for shared in [&org.key, &*org.root] {
+            stored(&share_with(&setup, &owner, &heir, &sealed(org, shared, key)).await);
+        }
+    };
+    let kinds = async |org: &Device| shared(&setup, &owner, org, &heir).await;
+
+    share(&org, &key).await;
+    // The same key again, as an app does that did not get the answer.
+    stored(&name_key(&setup, &heir, &naming(&setup, &heir, &key)).await);
+    assert_eq!(kinds(&org).await, json!(["voice", "root"]));
+    role("editor").await;
+    role("owner").await;
+    assert_eq!(kinds(&org).await, json!(["voice"]));
+    role("member").await;
+    role("owner").await;
+    assert_eq!(kinds(&org).await, json!([]));
+
+    share(&org, &key).await;
+    org = replaced(&setup, &owner, &org).await;
+    assert_eq!(kinds(&org).await, json!(["root"]));
+
+    share(&org, &key).await;
+    key = receiver(&setup, &heir).await;
+    assert_eq!(kinds(&org).await, json!([]));
+
+    share(&org, &key).await;
+    let left = setup.call(&owner, "DELETE", &place).await;
+    assert_eq!(left.status, StatusCode::NO_CONTENT, "{:?}", left.body);
+    join(&setup, &owner, &heir, &path(&org), "owner").await;
+    assert_eq!(kinds(&org).await, json!([]));
+
+    share(&org, &key).await;
+    let mut conn = setup.state.pool().acquire().await.unwrap();
+    let suspension = setup.state.account_suspension().unwrap();
+    let closed = suspension.suspend(&mut conn, &heir.account, [7; 16], None);
+    assert!(closed.await.unwrap());
+    suspension.lift(&mut conn, [7; 16]).await.unwrap();
+    assert_eq!(kinds(&org).await, json!([]));
+
+    // Nothing is left to ask for these: a share that stayed would fail them.
+    share(&org, &key).await;
+    setup.revoke(&heir).await;
+    receiver(&setup, &owner).await;
+    let to = receiver(&setup, &owner).await;
+    stored(&share_with(&setup, &owner, &owner, &sealed(&org, &org.key, &to)).await);
+    let closed = setup.call(&owner, "DELETE", &path(&org)).await;
+    assert_eq!(closed.status, StatusCode::NO_CONTENT, "{:?}", closed.body);
+    assert!(ended(&setup, &org).await);
+}
+
+/// The clock stands still, so its row holds the current value already. A later
+/// reading of the same transaction could still move it, and would then wait for
+/// an enrolment that holds the row and waits for the shares.
+#[sqlx::test(migrations = false)]
+async fn an_end_holds_the_clock_from_before_it_deletes_shares(pool: PgPool) {
+    let setup = with_voices(pool.clone()).await;
+    let owner = setup.device().await;
+    let org = voiced(&setup, &owner).await.account;
+    let taken = async || {
+        let probe = sqlx::query("SELECT 1 FROM identity.clock FOR UPDATE NOWAIT");
+        probe.execute(&pool).await.is_err()
+    };
+
+    let mut tx = begin_write(&pool).await.unwrap();
+    let suspension = setup.state.account_suspension().unwrap();
+    let closed = suspension.suspend(&mut tx, &owner.account, [7; 16], None);
+    assert!(closed.await.unwrap());
+    assert!(taken().await);
+    tx.rollback().await.unwrap();
+
+    let mut tx = begin_write(&pool).await.unwrap();
+    assert!(!taken().await);
+    let accounts = IdentityDirectory::new();
+    accounts.end(&mut tx, &org).await.unwrap();
+    assert!(taken().await);
 }
 
 #[sqlx::test(migrations = false)]

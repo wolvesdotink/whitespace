@@ -345,4 +345,17 @@ pub trait OrganisationAccounts: Any + Send + Sync + 'static {
         tx: &'a mut Transaction<'static, Postgres>,
         organisation: &'a AccountId,
     ) -> OrganisationFuture<'a, ()>;
+
+    /// Deletes the keys of `organisation` that were shared with the devices of
+    /// `person` and that somebody with `role` may not hold: with `Member`, also
+    /// for whoever leaves, all of them. Call it in the transaction that lowers
+    /// or ends the role, after it changed the organisation's row under its
+    /// lock, so that nobody shares one with them meanwhile.
+    fn end_shares<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a AccountId,
+        person: &'a AccountId,
+        role: ActingRole,
+    ) -> OrganisationFuture<'a, ()>;
 }

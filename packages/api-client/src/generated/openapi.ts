@@ -861,6 +861,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/identity/key-shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the keys of an organisation that were shared with this device.
+         * @description Only the device that signs the request gets its shares. It opens each with
+         *     its receiving key, and checks the key inside against the organisation's
+         *     root key.
+         */
+        get: operations["key_shares"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/key-shares/{device}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Give a device a key of an organisation.
+         * @description The share names the organisation and the key. An owner or admin shares the
+         *     current voice key with a device of an owner, admin or editor, and an owner
+         *     the root key with a device of an owner. It takes the place of an earlier
+         *     one. The hub keeps it until the device, its receiving key, the role or the
+         *     account ends, and a share of the voice key also until that key is replaced.
+         */
+        put: operations["put_key_share"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/identity/readers": {
         parameters: {
             query?: never;
@@ -921,7 +967,8 @@ export interface paths {
         get?: never;
         /**
          * Name the key to which others encrypt for this device.
-         * @description It takes the place of the one before.
+         * @description It takes the place of the one before. If it is another key, the hub deletes
+         *     what was sealed to the old one, and somebody shares the keys again.
          */
         put: operations["put_receiving_key"];
         post?: never;
@@ -6006,6 +6053,14 @@ export interface components {
             /** @description The key id of the key, 64 lowercase hex digits. */
             key_id: string;
         };
+        /** @description The keys of an organisation that were sealed to the caller's device. */
+        KeyShares: {
+            /**
+             * @description The key shares in base64url without padding, the one of the current
+             *     voice key first. Empty until somebody shares a key.
+             */
+            shares: string[];
+        };
         /** @description The key standing answer of one device key. */
         KeyStandingView: {
             /**
@@ -6633,6 +6688,14 @@ export interface components {
         NewKey: {
             /** @description The staff key, encoded as in an enrolment. */
             key: string;
+        };
+        /** @description A key of an organisation, sealed to one device. */
+        NewKeyShare: {
+            /**
+             * @description The key share (section 20.4 of the identity protocol), in base64url
+             *     without padding.
+             */
+            share: string;
         };
         /** @description A manifest to register. */
         NewManifest: {
@@ -8198,6 +8261,11 @@ export interface components {
              * @description When the hub recorded the device key, in seconds since the Unix epoch.
              */
             recorded_at: number;
+            /**
+             * @description The keys the hub keeps a share of for this device. Only an owner reads
+             *     here whether it has one of the root key.
+             */
+            shares: components["schemas"]["SharedKeyKind"][];
         };
         /** @description One page of the devices to which a key of the organisation can be sealed. */
         ReceivingDevices: {
@@ -8468,6 +8536,11 @@ export interface components {
             /** Format: int64 */
             share: number;
         };
+        /**
+         * @description Which key of an organisation a share carries.
+         * @enum {string}
+         */
+        SharedKeyKind: "voice" | "root";
         /**
          * @description Who can create an account at this hub, as an extension of its
          *     [`AppState`]. A hub without the extension opens to everybody. It never
@@ -11117,6 +11190,120 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `device_keys`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    key_shares: {
+        parameters: {
+            query: {
+                /** @description The organisation, 32 hex digits. */
+                organisation: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The shares for this device. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["KeyShares"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_suspended`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `organisation_not_found`: the caller does not have the role, the organisation has no
+             *     account of its own or does not exist, or organisations have no voice on this hub yet.
+             */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_key_share: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The key id of the device, 64 hex digits. */
+                device: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewKeyShare"];
+            };
+        };
+        responses: {
+            /** @description The hub stored the share. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`, `unknown_version`, `unsupported_algorithm`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_suspended`. `wrong_account`: the share names a root key that is not the organisation's. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `organisation_not_found`: the caller does not have the role, the organisation has no
+             *     account of its own or does not exist, or organisations have no voice on this hub yet.
+             */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `voice_key_replaced`: the share does not name the current voice key. `not_a_recipient`: the device may not receive this key now, or has another receiving key. Read the devices again. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

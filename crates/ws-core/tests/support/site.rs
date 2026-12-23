@@ -14,8 +14,9 @@ use serde_json::Value;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tower::ServiceExt;
 use ws_core::{
-    AppState, BlockCheck, Caller, LookupFuture, Module, ModuleRegistry, OrganisationAccounts,
-    OrganisationFuture, Problem, RequestVerifier, UnverifiedRequest, VerifyFuture,
+    ActingRole, AppState, BlockCheck, Caller, LookupFuture, Module, ModuleRegistry,
+    OrganisationAccounts, OrganisationFuture, Problem, RequestVerifier, UnverifiedRequest,
+    VerifyFuture,
 };
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
@@ -302,6 +303,16 @@ impl OrganisationAccounts for TestAccounts {
             end.execute(&mut **tx).await.unwrap();
             Ok(())
         })
+    }
+
+    fn end_shares<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _organisation: &'a AccountId,
+        _person: &'a AccountId,
+        _role: ActingRole,
+    ) -> OrganisationFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
     }
 }
 

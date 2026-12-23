@@ -10,15 +10,16 @@ use ws_core::{
     ActingRole, ActsFor, Caller, LookupError, OrganisationAccounts, OrganisationFuture, Standing,
 };
 use ws_crypto::VerifyingKey;
-use ws_protocol::identity::{SignedDeviceRevocation, VerifiedRequest};
+use ws_protocol::identity::{SharedKey, SignedDeviceRevocation, VerifiedRequest};
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
+use super::sharing;
 use super::{
     Device, KeyState, NewDevice, RESERVATION_LIFETIME_SECS, RevocationKind, account_deleted,
     account_id, add_device, begin, check_dated, check_fresh, conflict_refusal, deleted_at,
     end_keys, erase, from_db, hub_clock, insert_account, insert_device, key_state, load_device,
-    lock_keys, lock_standing, peek_hub_clock, record_nonce, refuse_new_signer, stamp_device, to_db,
-    unknown_account, unstage_account, unstage_device,
+    lock_hub_clock, lock_keys, lock_standing, peek_hub_clock, record_nonce, refuse_new_signer,
+    stamp_device, to_db, unknown_account, unstage_account, unstage_device,
 };
 use crate::IdentityDirectory;
 use crate::env::Env;
@@ -238,7 +239,7 @@ async fn end(tx: &mut Tx, organisation: &AccountId, env: &Env) -> Result<(), Fai
         return Ok(());
     }
     let keys = lock_keys(tx, organisation).await?;
-    let clock = hub_clock(tx, env).await?;
+    let clock = lock_hub_clock(tx, env).await?;
     issue_id(tx, organisation, clock).await?;
     erase(tx, organisation, &keys, clock).await
 }
@@ -379,8 +380,9 @@ pub(crate) async fn enrol(
     Ok((recorded, true))
 }
 
-/// Makes the staged `key` the current voice key and uses up its approval. Of
-/// an account staged beside it, also records when the hub created it.
+/// Makes the staged `key` the current voice key, uses up its approval and
+/// deletes the shares of the key before it. Of an account staged beside it, also
+/// records when the hub created it.
 async fn make_current(
     tx: &mut Tx,
     organisation: &AccountId,
@@ -402,7 +404,7 @@ async fn make_current(
         .bind(&organisation.as_bytes()[..])
         .execute(&mut **tx)
         .await?;
-    Ok(())
+    sharing::delete_shares(tx, Some(organisation), None, &[SharedKey::Voice]).await
 }
 
 pub(crate) fn lookup_failure(error: LookupError) -> Failure {
@@ -473,5 +475,17 @@ impl OrganisationAccounts for IdentityDirectory {
         organisation: &'a AccountId,
     ) -> OrganisationFuture<'a, ()> {
         Box::pin(async move { Ok(end(tx, organisation, self.env()).await?) })
+    }
+
+    fn end_shares<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a AccountId,
+        person: &'a AccountId,
+        role: ActingRole,
+    ) -> OrganisationFuture<'a, ()> {
+        Box::pin(
+            async move { Ok(sharing::end_shares(conn, Some(organisation), person, role).await?) },
+        )
     }
 }

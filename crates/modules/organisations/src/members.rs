@@ -4,7 +4,8 @@
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, Caller, OrganisationAccounts, Page, Position, begin_read_as, begin_write_as,
+    AccountStanding, ActingRole, Caller, OrganisationAccounts, Page, Position, begin_read_as,
+    begin_write_as,
 };
 use ws_protocol::AccountId;
 
@@ -12,6 +13,7 @@ use crate::error::{Code, Failure};
 use crate::store::{
     ROLE_ADMIN, ROLE_OWNER, id, lock_for_member, membership, not_a_member, require_member,
 };
+use crate::voice::acting_role;
 
 /// The cursor prefix of an organisation's members.
 pub(crate) const CURSOR: char = 'm';
@@ -146,6 +148,10 @@ pub(crate) async fn set_role(
     .bind(role)
     .execute(&mut *tx)
     .await?;
+    let org = AccountId::from_bytes(*org);
+    accounts
+        .end_shares(&mut tx, &org, target, acting_role(role))
+        .await?;
     tx.commit().await?;
     Ok(joined_at)
 }
@@ -188,7 +194,7 @@ pub(crate) async fn remove(
     if caller == target && role == ROLE_OWNER {
         require_other_owner(&mut tx, standing, org, caller).await?;
     }
-    delete(&mut tx, org, target).await?;
+    delete(&mut tx, accounts, org, target).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -213,20 +219,27 @@ pub(crate) async fn leave(
         accounts.refuse_new_device(&mut tx, device).await?;
         require_other_owner(&mut tx, standing, org, caller).await?;
     }
-    delete(&mut tx, org, caller).await?;
+    delete(&mut tx, accounts, org, caller).await?;
     tx.commit().await?;
     Ok(())
 }
 
+/// Ends the membership, and with it the shares of the organisation's keys that
+/// the hub keeps for the devices of `account`.
 async fn delete(
     conn: &mut PgConnection,
+    accounts: &dyn OrganisationAccounts,
     org: &[u8; 16],
     account: &AccountId,
 ) -> Result<(), Failure> {
     sqlx::query("DELETE FROM organisations.members WHERE organisation = $1 AND account = $2")
         .bind(&org[..])
         .bind(id(account))
-        .execute(conn)
+        .execute(&mut *conn)
+        .await?;
+    let org = AccountId::from_bytes(*org);
+    accounts
+        .end_shares(conn, &org, account, ActingRole::Member)
         .await?;
     Ok(())
 }
