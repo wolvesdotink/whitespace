@@ -888,7 +888,7 @@
   "statements.byPerson": "A person decided. No automated means were used, neither to find the {content, select, comment {comment} story {story} profile {profile} organisation {organisation's page} other {post}} nor to decide.",
   "statements.automated": "Automated means were used, to find the {content, select, comment {comment} story {story} profile {profile} organisation {organisation's page} other {post}} or to decide.",
   "statements.mediaDelisted": "If it had photos, they were taken off Whitespace too. Whitespace no longer serves them anywhere, also not in other posts or stories, and the same photos cannot be uploaded again.",
-  "statements.mediaKept": "{content, select, story {If it had a photo, this decision did not ban the photo itself from Whitespace.} other {If it had photos, only moderators can see them while the post is removed.}}",
+  "statements.mediaKept": "{content, select, story {If it had a photo, this decision did not ban the photo itself from Whitespace.} other {If it had photos, only moderators can see them while the post is removed, unless another post or story still shows the same photo.}}",
   "statements.reversedMediaStaysOff": "Reversing the removal did not bring them back.",
   "statements.postTitle": "The removed post",
   "statements.commentTitle": "The removed comment",

@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderName, StatusCode, header};
 use axum::response::Response;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -338,7 +338,7 @@ pub(super) async fn get_case_post_image(
     State(state): State<AppState>,
     path: Result<Path<(String, String)>, PathRejection>,
     staff: StaffRequest<require::Moderate>,
-) -> Result<Vec<u8>, Failure> {
+) -> Result<([(HeaderName, &'static str); 1], Vec<u8>), Failure> {
     let malformed = || {
         Failure::refuse(
             Code::Malformed,
@@ -361,12 +361,13 @@ pub(super) async fn get_case_post_image(
         Some(manifest) => manifests.image_for_case(&state, manifest.id, image).await?,
         None => None,
     };
-    bytes.ok_or_else(|| {
+    let bytes = bytes.ok_or_else(|| {
         Failure::refuse(
             Code::PostNotFound,
             "The hub holds no such image of the post.",
         )
-    })
+    })?;
+    Ok(([(header::X_CONTENT_TYPE_OPTIONS, "nosniff")], bytes))
 }
 
 /// The comment a case names. Requires `moderate`.

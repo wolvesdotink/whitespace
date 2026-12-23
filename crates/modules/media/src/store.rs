@@ -50,7 +50,8 @@
 //!   again, then 4, 5. DELETE checks ownership before acquiring the manifest's
 //!   advisory lock. A foreign or unknown manifest ID returns
 //!   `manifest_not_found` without acquiring that lock.
-//! - A renewal takes the exclusive manifest lock, delivers the lease if
+//! - A renewal takes the exclusive manifest lock, the lock of the account's
+//!   holds, see below, delivers the lease if
 //!   due, then takes the hub clock lock before updating media rows. That
 //!   is 1, the lease at the hosted provider, 4, 5, on every branch,
 //!   including one that stops renewal, one that defers it and one that
@@ -73,7 +74,7 @@
 //!   a transaction of its own, 1 (exclusive) and then 5. It then ends the
 //!   account at the hosted provider, see below, and removes its grant rows
 //!   (5) without a lock before them.
-//! - A registration and a derivation take, between 2 and the lease, the
+//! - A registration, a derivation and a renewal take, before the lease, the
 //!   advisory lock of the account's holds ([`HOLD_LOCK_CLASS`]), shared.
 //!   [`end_holds`] takes it exclusive, once for each object of a deleted
 //!   manifest, then the locks of the provider's state, and nothing else.
@@ -446,7 +447,7 @@ const GRANT_LOCK_CLASS: i32 = 0x6d64_6772;
 /// The first key of the advisory lock that orders the ending of an
 /// account's holds against the leases of its new manifests, "mdho" in
 /// ASCII.
-const HOLD_LOCK_CLASS: i32 = 0x6d64_686f;
+pub(crate) const HOLD_LOCK_CLASS: i32 = 0x6d64_686f;
 
 /// Begins a writing transaction at `READ COMMITTED` with
 /// `synchronous_commit` on, see the module docs.
@@ -479,7 +480,7 @@ pub(crate) fn manifest_lock_key(manifest_id: &ContentId) -> i32 {
 
 /// The second key of the grant issuance and the hold lock of `account`: the
 /// 16 bytes folded into 4. Two accounts that share a key only wait for each other.
-fn account_lock_key(account: &AccountId) -> i32 {
+pub(crate) fn account_lock_key(account: &AccountId) -> i32 {
     let mut folded = [0u8; 4];
     for (i, byte) in account.as_bytes().iter().enumerate() {
         folded[i % 4] ^= byte;
@@ -2570,6 +2571,7 @@ async fn renew_one(
     let found = row(&mut tx, manifest_id)
         .await?
         .ok_or(Failure::Internal("a lease without a manifest"))?;
+    lock_holds_shared(&mut tx, &found.account).await?;
     let standing = standing(&mut tx, directory, found.signer).await?;
     let now = directory.peek_hub_clock(&mut tx).await?;
     let live = standing.is_some_and(|record| found.receipt().is_live(record.revoked_at, now));

@@ -166,7 +166,10 @@ async fn the_photo_of_a_withheld_or_kept_post_is_shown_to_moderators_alone(pool:
         let path = format!("/moderation/cases/{case}/post/images/{id}");
         let by = (&site.moderator, site.moderator_id.as_str());
         let reply = staff_reply(&site.setup, by, "GET", &path, None).await;
-        (reply.status == StatusCode::OK).then(|| reply.body.to_vec())
+        (reply.status == StatusCode::OK).then(|| {
+            assert_eq!(reply.header("x-content-type-options"), "nosniff");
+            reply.body.to_vec()
+        })
     };
 
     site.decide(&cases[0], removed()).await;

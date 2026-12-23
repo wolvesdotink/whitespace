@@ -576,10 +576,19 @@ pub(crate) async fn publish(
     // with this receipt. A payload that does not parse names none here,
     // and verification refuses it.
     let manifest_id = signed.unverified_manifest().ok().flatten();
-    let receipt = match &manifest_id {
+    let mut receipt = match &manifest_id {
         Some(id) => records.lock_manifest(&mut tx, id).await?,
         None => None,
     };
+    // The manifest of a withheld post is for moderators alone. To a new post
+    // it is a deleted one, so that the photos come back only through a
+    // registration of their own, which scans them.
+    if let Some(id) = &manifest_id
+        && earlier.is_none()
+        && [ManifestUse::Withheld, ManifestUse::Kept].contains(&manifest_use(&mut tx, id).await?)
+    {
+        receipt = None;
+    }
     hook!(env, ManifestLocked);
     // Each signing key's shared lock, in ascending order of key id, as an
     // account deletion of the identity module takes them exclusively.

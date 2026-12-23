@@ -362,6 +362,31 @@ async fn a_renewal_that_waits_for_a_deletion_signs_no_lease(pool: PgPool) {
     assert_eq!(site.storage.leases_for(ContentId::of(&envelope)).len(), 1);
 }
 
+/// The ending of the account's holds, after a removal, holds their lock. The
+/// renewal after a reversal waits for it, so the ending cannot take back what
+/// the renewal gave.
+#[sqlx::test(migrations = false)]
+async fn a_renewal_waits_for_the_ending_of_its_account_s_holds(pool: PgPool) {
+    let (site, gates) = gated_site(pool).await;
+    let (quill, envelope, _) = one_manifest(&site).await;
+    site.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.set_clock(START + TERM / 2).await;
+
+    let mut ending = site.pool.begin().await.unwrap_or_else(|e| panic!("{e}"));
+    sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+        .bind(store::HOLD_LOCK_CLASS)
+        .bind(store::account_lock_key(&quill.account))
+        .execute(&mut *ending)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let renew = spawn_renew(&site, site_env(&gates));
+    site.wait_for_lock_waiters(1).await;
+    ending.commit().await.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(join(renew).await.renewed, 1);
+}
+
 fn site_env(gates: &std::sync::Arc<super::Gates>) -> Env {
     Env::default().with_hooks(gates.clone())
 }
