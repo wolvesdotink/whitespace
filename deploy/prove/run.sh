@@ -84,6 +84,7 @@ DISK_WARN_PERCENT=100
 WS_WEB_PUSH_CONTACT=mailto:push@example.org
 WS_REVIEWER_URL=http://$net.4:8000
 WS_REVIEWER_MODEL=stand-in
+WS_REPORTER_CONTACT_DAYS=200
 EOF
 on box ssh-keyscan -p 23 "$net.4" >"$keys/backup.known_hosts" 2>/dev/null
 cp -r ../../apps/mobile/e2e/support/legal-texts "$keys/"
@@ -91,6 +92,7 @@ cp -r ../../apps/mobile/e2e/support/legal-texts "$keys/"
 rm -f "$keys/secrets/web-push.key"
 ../keys.sh pack "$keys" "$work/site.env"
 fails grep WS_REVIEWER "$keys/hub/api.env"
+grep -qx WS_REPORTER_CONTACT_DAYS=200 "$keys/hub/worker.env"
 (cat "$work/site.env" && echo ' export WS_HUB_FRANKING_KEY=x') >"$work/leak.env"
 fails ../keys.sh pack "$keys" "$work/leak.env"
 

@@ -135,7 +135,7 @@ EOF
     "$(basenc --base64url -w0 "$dir/provider.public" | tr -d =)" "$HUB_HOST" >"$dir/hub/providers.json"
   cat >"$dir/hub/worker.env" <<EOF
 $database_url
-$(settings '^WS_(APPLE_PUSH|DATABASE|LOG)_')
+$(settings '^WS_(APPLE_PUSH|DATABASE|LOG|REPORTER)_')
 $reviewer
 $push
 EOF
