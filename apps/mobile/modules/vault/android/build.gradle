@@ -1,0 +1,15 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'ink.wolves.whitespace'
+version = '0.0.0'
+
+android {
+  namespace "ink.wolves.whitespace.vault"
+}
+
+if (!file("src/main/jniLibs").exists()) {
+  throw new GradleException("jniLibs is missing: run apps/mobile/scripts/build-native.sh android")
+}

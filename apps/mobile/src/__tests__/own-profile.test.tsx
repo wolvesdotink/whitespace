@@ -3,6 +3,7 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { palettes, ThemeProvider } from "@whitespace/ui";
+import { router } from "expo-router";
 import { act, fireEvent, renderRouter, screen, within } from "expo-router/testing-library";
 import type { ReactNode } from "react";
 import { IntlProvider } from "react-intl";
@@ -41,6 +42,7 @@ function profile(overrides: Partial<OwnProfile> = {}): OwnProfile {
     bio: null,
     created_at: 1_800_000_000,
     updated_at: 1_800_000_000,
+    removed_fields: [],
     held_handles: [],
     next_handle_change_at: null,
     ...overrides,
@@ -109,6 +111,7 @@ async function renderProfile(
       followers: () => <Text>followers screen</Text>,
       following: () => <Text>following screen</Text>,
       create: () => <Text>create screen</Text>,
+      "export-data": () => <Text>export screen</Text>,
     },
     {
       initialUrl: "/",
@@ -163,16 +166,18 @@ describe("the header", () => {
     expect(screen.getByTestId("profile-header")).not.toHaveTextContent(/null|undefined/);
   });
 
-  it.each([
-    ["1d".repeat(16), true],
-    [null, false],
-  ])("says whether a decision removed the profile, for the case %s", async (removed, said) => {
-    const { api } = fakeApi({
-      profile: [{ ok: true, value: profile({ removed_by_case: removed }) }],
-    });
+  it("names each part a decision removed and leads to changing it", async () => {
+    const case_id = "1d".repeat(16);
+    const removed_fields: OwnProfile["removed_fields"] = [
+      { field: "display_name", case_id },
+      { field: "bio", case_id },
+    ];
+    const { api } = fakeApi({ profile: [{ ok: true, value: profile({ removed_fields }) }] });
     await renderProfile(api);
-    await screen.findByRole("heading", { name: "Quill" });
-    expect(screen.queryAllByText(en["ownProfile.removed"])).toHaveLength(said ? 1 : 0);
+    expect(await screen.findByText(/^Whitespace removed your name/)).toBeOnTheScreen();
+    expect(screen.getByText(/^Whitespace removed your bio/)).toBeOnTheScreen();
+    expect(screen.queryByText(/^Whitespace removed your handle/)).toBeNull();
+    expect(screen.getByRole("link", { name: en["ownProfile.removedAction"] })).toBeOnTheScreen();
   });
 
   it("shows the owner's numbers with a note that only the owner sees them", async () => {
@@ -278,6 +283,28 @@ describe("the timeline", () => {
     await renderProfile(api);
     expect(await screen.findByText(en["timeline.emptyTitle"])).toBeOnTheScreen();
     expect(screen.getByText(en["timeline.rule.newestFirst"])).toBeOnTheScreen();
+  });
+
+  it("says of a closed account that nobody else sees its posts, leads to the export, and shows them once it is open again", async () => {
+    const back = { posts: [text("p1", "Back again")], nextCursor: null };
+    const { api } = fakeApi({
+      numbers: [
+        { ok: false, problem: { kind: "account_closed" } },
+        { ok: true, value: NUMBERS },
+      ],
+      posts: [
+        { ok: true, value: { posts: [], nextCursor: null } },
+        { ok: true, value: back },
+      ],
+    });
+    await renderProfile(api);
+    expect(await screen.findByText(en["ownProfile.closedPosts"])).toBeOnTheScreen();
+    expect(screen.queryByText(en["timeline.emptyTitle"])).toBeNull();
+    expect(screen.queryByRole("button", { name: en["timeline.emptyAction"] })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: en["account.export"] }));
+    expect(await screen.findByText("export screen")).toBeOnTheScreen();
+    await act(() => router.back());
+    expect(await screen.findByText("Back again")).toBeOnTheScreen();
   });
 
   it("shows posts in the order the hub gave, with notices for posts it cannot show", async () => {

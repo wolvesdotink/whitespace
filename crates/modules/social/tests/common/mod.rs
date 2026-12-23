@@ -1081,4 +1081,13 @@ impl ws_core::PublishedPosts for TestPosts {
             ))
         })
     }
+
+    fn held_post<'a>(
+        &'a self,
+        _: &'a mut sqlx::PgConnection,
+        _: &'a ContentId,
+        _: &'a dyn ws_core::ManifestRecords,
+    ) -> ws_core::LookupFuture<'a, Option<ws_core::HeldPost>> {
+        Box::pin(async { Ok(None) })
+    }
 }

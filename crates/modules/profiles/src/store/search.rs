@@ -2,10 +2,12 @@
 //! matches and what each branch of the query reads.
 
 use sqlx::{PgConnection, PgPool};
-use ws_core::AccountStanding;
+use ws_core::{AccountStanding, Reader};
 use ws_protocol::AccountId;
 
-use super::{Profile, ProfileRow, lookup_failure, profile_from_row, shown, to_db};
+use super::{
+    Profile, ProfileRow, lookup_failure, profile_from_row, removed, shown, shown_columns, to_db,
+};
 use crate::error::{Code, Failure};
 use crate::fields::Handle;
 use crate::text;
@@ -28,6 +30,9 @@ const MAX_LEXEMES: i64 = 8;
 
 /// The most rows one batch of [`search`] reads.
 const MAX_SEARCH_BATCH: i64 = 1024;
+
+/// After how many matches a search ends for a reader without a pass.
+const MAX_STRANGER_MATCHES: i64 = 1000;
 
 /// The sort orders a search caller may choose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,15 +131,19 @@ fn can_be_handle_prefix(query: &str) -> bool {
 /// name contains every word of `query` as a word prefix, without regard
 /// to case. Returns a page and the cursor of the next one.
 ///
-/// Leaves out deleted accounts before it chooses the page: it reads the
+/// Leaves out deleted and closed accounts, and those that keep their profile from
+/// `reader`, before it chooses the page: it reads the
 /// matches in batches, each twice the one before, until it holds
 /// `limit + 1` live profiles or the matches end. So a page is short only
 /// at the end of the matches, and its cursor names a profile the page
-/// shows, never a deleted account. The profile of a deleted account stays
-/// only until [`erase`](super::erase) has run, which bounds the batches.
+/// shows, never one it left out. The profile of a deleted account stays only
+/// until [`erase`](super::erase) has run. For a reader without a pass the
+/// matches end after [`MAX_STRANGER_MATCHES`], so accounts that keep their
+/// profile cannot make one request read them all.
 pub(crate) async fn search(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    reader: &Reader,
     query: &str,
     sort: SearchSort,
     mut after: Option<SearchCursor>,
@@ -149,23 +158,26 @@ pub(crate) async fn search(
 
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut batch = i64::from(limit) + 1;
+    let mut read = 0;
     let mut live: Vec<Profile> = Vec::with_capacity(take + 1);
     loop {
         let found = matches(&mut conn, &prefix, &words, sort, after.as_ref(), batch).await?;
-        let ended = i64::try_from(found.len()).unwrap_or(i64::MAX) < batch;
+        read += batch;
+        let ended = i64::try_from(found.len()).unwrap_or(i64::MAX) < batch
+            || (read >= MAX_STRANGER_MATCHES && !reader.is_signed_in());
         if let Some(last) = found.last() {
             after = Some(SearchCursor::of(last, sort)?);
         }
         let accounts: Vec<AccountId> = found.iter().map(|profile| profile.account).collect();
-        let deleted = standing
-            .deleted(&mut conn, &accounts)
+        let hidden = standing
+            .hidden(&mut conn, &accounts)
             .await
             .map_err(lookup_failure)?;
-        live.extend(
-            found
-                .into_iter()
-                .filter(|profile| !deleted.contains(&profile.account)),
-        );
+        let closed = reader.closed_to(&mut conn, &accounts).await;
+        let closed = closed.map_err(lookup_failure)?;
+        live.extend(found.into_iter().filter(|profile| {
+            !hidden.contains(&profile.account) && !closed.contains(&profile.account)
+        }));
         if live.len() > take || ended {
             break;
         }
@@ -182,14 +194,16 @@ pub(crate) async fn search(
     Ok((live, next))
 }
 
-/// The query of one batch, without withheld profiles: the profiles whose
-/// handle starts with `$1` and those whose name matches the tsquery `$2`,
+/// The query of one batch, of profiles as others see them: those whose
+/// handle starts with `$1` and those whose shown name matches the tsquery `$2`,
 /// where an empty one matches none, after the place `$after`, in the order
 /// `$order`, at most `$3`.
 macro_rules! search_sql {
     ($after:literal, $order:literal) => {
         concat!(
-            "SELECT account, handle, display_name, bio, created_at, updated_at FROM (
+            "SELECT ",
+            shown_columns!(),
+            " FROM (
                  (SELECT * FROM profiles.profiles
                   WHERE $1 <> '' AND handle ^@ $1 AND ",
             shown!(),
@@ -200,14 +214,16 @@ macro_rules! search_sql {
             " LIMIT $3)
                  UNION
                  (SELECT * FROM profiles.profiles
-                  WHERE $2 <> '' AND to_tsvector('simple', display_name) @@ $2::tsquery AND ",
+                  WHERE $2 <> '' AND to_tsvector('simple', display_name) @@ $2::tsquery AND NOT ",
+            removed!("display_name"),
+            " AND ",
             shown!(),
             " AND ",
             $after,
             " ORDER BY ",
             $order,
             " LIMIT $3)
-             ) AS found ORDER BY ",
+             ) AS profiles ORDER BY ",
             $order,
             " LIMIT $3"
         )

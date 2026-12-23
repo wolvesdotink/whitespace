@@ -172,7 +172,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
     AppState, CancellationToken, KeyDirectory, LimitClass, ModuleRegistry, Problem,
-    SIGNATURE_SECURITY_SCHEME, limited,
+    READING_PASS_SECURITY_SCHEME, SIGNATURE_SECURITY_SCHEME, limited,
 };
 use ws_crypto::VerifyingKey;
 use ws_directory::{
@@ -207,14 +207,14 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
                        allows credentials. A CORS preflight, `OPTIONS` with \
                        `Access-Control-Request-Method`, for a method of a path gets 204 with the \
                        path's methods, `Access-Control-Allow-Headers: whitespace-signature, \
-                       content-type, x-request-id` and `Access-Control-Max-Age: 7200`; for another \
+                       content-type, whitespace-reading-pass, x-request-id` and `Access-Control-Max-Age: 7200`; for another \
                        method it gets 405, and for an unknown path 404. A preflight for a route's \
                        path counts in the rate limit class `preflight`, one for an unknown path \
                        in `other`.",
         license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only"),
     ),
     components(schemas(Problem, legal::LegalDocument)),
-    modifiers(&SignatureScheme),
+    modifiers(&SecuritySchemes),
     tags(
         (name = "health", description = "Liveness and readiness probes."),
         (
@@ -282,10 +282,11 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
 )]
 struct ApiDoc;
 
-/// Adds the security scheme that routes taking a signed request name.
-struct SignatureScheme;
+/// Adds the security schemes that routes taking a signed request or a
+/// reading pass name.
+struct SecuritySchemes;
 
-impl Modify for SignatureScheme {
+impl Modify for SecuritySchemes {
     fn modify(&self, openapi: &mut OpenApiDocument) {
         let components = openapi.components.get_or_insert_with(Default::default);
         components.add_security_scheme(
@@ -302,17 +303,32 @@ impl Modify for SignatureScheme {
                  its end in `until`.",
             ))),
         );
+        components.add_security_scheme(
+            READING_PASS_SECURITY_SCHEME,
+            SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::with_description(
+                "Whitespace-Reading-Pass",
+                "The pass that a signed `GET /identity/reading-pass` answers, on a public read. \
+                 With it the read returns what accounts keep for people who are signed in. It is \
+                 the same for everybody in the same hour and names no account.",
+            ))),
+        );
     }
 }
 
 /// The path of the OpenAPI document.
 const OPENAPI_PATH: &str = "/openapi.json";
 
+/// The path of what the hub asks of crawlers.
+const ROBOTS_PATH: &str = "/robots.txt";
+
+/// The app's file, so the hub and the app ask for the same.
+const ROBOTS: &str = include_str!("../../../apps/mobile/public/robots.txt");
+
 /// The first path segments of the built-in routes. Modules mount under
 /// `/{name}`, so a module with one of these names would collide with a
-/// built-in route. Keep this list in step with [`documented_routes`] and
-/// [`OPENAPI_PATH`]. A unit test checks that it is.
-const RESERVED_NAMES: [&str; 4] = ["healthz", "readyz", "legal", "openapi.json"];
+/// built-in route. Keep this list in step with [`documented_routes`],
+/// [`OPENAPI_PATH`] and [`ROBOTS_PATH`]. A unit test checks that it is.
+const RESERVED_NAMES: [&str; 5] = ["healthz", "readyz", "legal", "openapi.json", "robots.txt"];
 
 /// A module whose name is the first path segment of a built-in route.
 #[derive(Debug, thiserror::Error)]
@@ -396,6 +412,7 @@ pub fn state(
         .with_key_directory(IdentityDirectory::new())
         .with_key_records(IdentityDirectory::new())
         .with_account_standing(IdentityDirectory::new())
+        .with_reading_access(IdentityDirectory::new())
         .with_account_suspension(IdentityDirectory::new())
         .with_follow_graph(SocialGraph::new())
         .with_block_check(SocialBlockCheck::new())
@@ -696,7 +713,7 @@ pub async fn serve(
 /// [`ws_core::limited`], see [`rate_limit`]. The client budget is checked
 /// before the body limit, the timeout and the handler, the account budget
 /// once a signature verified. A refusal is 429 with `Retry-After` and the
-/// problem code `rate_limited`. The OpenAPI document, unmatched paths and
+/// problem code `rate_limited`. The OpenAPI document, `robots.txt`, unmatched paths and
 /// routes without a description count as [`LimitClass::Other`], and CORS
 /// preflights as [`LimitClass::Preflight`].
 ///
@@ -726,7 +743,10 @@ pub fn app_with_clock(
     let classes = rate_limit::route_classes(&openapi)?;
     let readiness = Arc::new(health::Readiness::new(Arc::clone(&clock)));
     let limiter = Arc::new(RateLimiter::new(limits.rate, classes, clock));
-    let paths = Arc::new(cors::PathMethods::new(&openapi, &[OPENAPI_PATH]));
+    let paths = Arc::new(cors::PathMethods::new(
+        &openapi,
+        &[OPENAPI_PATH, ROBOTS_PATH],
+    ));
     let openapi = Arc::new(openapi);
 
     // Outermost first. The CORS headers and the cache default come first,
@@ -739,6 +759,7 @@ pub fn app_with_clock(
     let middleware = ServiceBuilder::new()
         .layer(axum::middleware::from_fn(cors::headers))
         .layer(axum::middleware::from_fn(middleware::default_cache_control))
+        .layer(axum::middleware::from_fn(middleware::reserve_mining))
         .layer(axum::middleware::from_fn(middleware::request_id))
         .layer(
             TraceLayer::new_for_http()
@@ -783,6 +804,7 @@ pub fn app_with_clock(
                 async move { axum::Json(&*openapi).into_response() }
             }),
         )
+        .route(ROBOTS_PATH, get(async || ROBOTS))
         .layer(axum::Extension(readiness))
         .with_state(state)
         .layer(middleware))
@@ -1043,9 +1065,10 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     state = with_nodes(state, &config.root_key);
     state = config.push.install(state);
     match config.legal_texts {
-        Some(texts) => state = state.with_extension(texts),
+        Some(texts) => state = texts.publish(state),
         None => warn!(
-            "this hub publishes no legal texts: set {} before it opens to people",
+            "this hub publishes no legal texts and records no acceptance: set {} before it opens \
+             to people",
             legal::LEGAL_TEXTS_DIR
         ),
     }
@@ -1213,7 +1236,7 @@ mod tests {
             .paths
             .keys()
             .filter_map(|path| path.split('/').nth(1).map(str::to_owned))
-            .chain([OPENAPI_PATH.trim_start_matches('/').to_owned()])
+            .chain([OPENAPI_PATH, ROBOTS_PATH].map(|path| path.trim_start_matches('/').to_owned()))
             .collect();
         segments.sort_unstable();
         let mut reserved = RESERVED_NAMES.map(str::to_owned).to_vec();

@@ -7,6 +7,7 @@ export {
   type OpsClient,
 } from "./client.ts";
 export {
+  ACCOUNT_CLOSED,
   ACCOUNT_SUSPENDED,
   type ApiError,
   ApiNetworkError,
@@ -52,6 +53,7 @@ export {
   staffProblemCodes,
   storyProblemCodes,
 } from "./errors.ts";
+export { ReadingPasses } from "./passes.ts";
 export {
   type SealedExport,
   SealedExportFramer,

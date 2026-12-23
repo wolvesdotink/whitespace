@@ -12,7 +12,8 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AppState, LimitClass, Problem, SignableRequest, SignedRequest, limited, signature_rejection,
+    AppState, LimitClass, Problem, SignableRequest, SignedRequest, limited, open_to_closed,
+    signature_rejection,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::identity::{
@@ -23,10 +24,12 @@ use ws_protocol::{AccountId, KeyId, StructureType};
 
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
+use crate::readers;
 use crate::store::{
     self, AccountKeys, Creation, Deletion, Device, NewDevice, NewRevocationRecord, Revocation,
     RevocationKind,
 };
+use crate::terms::{self, TermsAcceptance};
 use crate::text;
 use crate::verifier::{IdentityVerifier, parse_signature};
 
@@ -41,6 +44,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         // Rate limit classes, see the README.
         .routes(limited(LimitClass::AccountCreation, routes!(reserve)))
+        .routes(limited(LimitClass::KeyDirectory, routes!(find_account)))
         .routes(limited(
             LimitClass::AccountCreation,
             routes!(create_account),
@@ -53,10 +57,19 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
             LimitClass::AccountDeletion,
             routes!(delete_account, deletion_status),
         ))
-        .routes(limited(
+        .routes(open_to_closed(limited(
             LimitClass::AccountExport,
             routes!(crate::export_route::export),
+        )))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(readers::get_readers),
         ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(readers::reading_pass),
+        ))
+        .routes(limited(LimitClass::Block, routes!(readers::put_readers)))
         .layer(Extension(Shared { env }))
 }
 
@@ -82,6 +95,23 @@ pub struct Reservation {
     pub expires_at: u64,
 }
 
+/// The root key to find the account of.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AccountLookup {
+    /// The root key's encoded ML-DSA-87 verifying key, tag byte `0x41`
+    /// included, in base64url without padding.
+    pub root_key: String,
+}
+
+/// The account of a root key.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct FoundAccount {
+    /// The account id, 32 lowercase hex digits. The hub's word alone: a
+    /// device checks it with the account's root key statement, from
+    /// `GET /directory/accounts/{account}/root-key`.
+    pub account: String,
+}
+
 /// A reserved account id and the first device certificate for it.
 ///
 /// The request is signed by the device key the certificate certifies, with
@@ -93,6 +123,10 @@ pub struct NewAccount {
     /// The device certificate envelope, signed by the root key given in
     /// the reservation, in base64url without padding.
     pub certificate: String,
+    /// What the person agreed to. Required by a hub that publishes terms,
+    /// and left out for one that publishes none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms: Option<TermsAcceptance>,
 }
 
 /// A device certificate for an existing account.
@@ -327,6 +361,22 @@ fn envelope(text: &str, what: &str) -> Result<Vec<u8>, Failure> {
         .ok_or_else(|| malformed(format!("The {what} is not base64url without padding.")))
 }
 
+/// The bytes of an encoded root key.
+fn root_key_bytes(text: &str) -> Result<Vec<u8>, Failure> {
+    let bytes = text::parse_base64(text)
+        .ok_or_else(|| malformed("The root key is not base64url without padding."))?;
+    let root_key = VerifyingKey::from_bytes(&bytes)
+        .map_err(|_| malformed("The root key is not an encoded verifying key."))?;
+    if root_key.algorithm() != ROOT_KEY_ALGORITHM {
+        return Err(Failure::refuse(
+            Code::UnsupportedAlgorithm,
+            Place::Content,
+            "A root key is ML-DSA-87.",
+        ));
+    }
+    Ok(bytes)
+}
+
 fn unknown_account() -> Failure {
     Failure::refuse(
         Code::UnknownAccount,
@@ -461,18 +511,7 @@ async fn reserve(
     body: Bytes,
 ) -> Result<impl IntoResponse, Problem> {
     let request: ReservationRequest = json(&body)?;
-    let bytes = text::parse_base64(&request.root_key)
-        .ok_or_else(|| malformed("The root key is not base64url without padding."))?;
-    let root_key = VerifyingKey::from_bytes(&bytes)
-        .map_err(|_| malformed("The root key is not an encoded verifying key."))?;
-    if root_key.algorithm() != ROOT_KEY_ALGORITHM {
-        return Err(Failure::refuse(
-            Code::UnsupportedAlgorithm,
-            Place::Content,
-            "A root key is ML-DSA-87.",
-        )
-        .into());
-    }
+    let bytes = root_key_bytes(&request.root_key)?;
     let (account, expires_at) = store::reserve(state.pool(), &bytes, &shared.env).await?;
     Ok((
         StatusCode::CREATED,
@@ -483,6 +522,57 @@ async fn reserve(
     ))
 }
 
+/// Find the account of a root key.
+///
+/// For a device that signs in with the recovery phrase, which gives the
+/// root key and nothing else (section 6.3 of the identity protocol). A
+/// root key has at most one account.
+///
+/// Not signed: the device has no key yet, and a root key is public. A root
+/// key that no account has and that of a deleted account get the same
+/// answer.
+#[utoipa::path(
+    post,
+    path = "/account-lookups",
+    tag = "identity",
+    request_body = AccountLookup,
+    responses(
+        (status = 200, description = "The account of the root key.", body = FoundAccount),
+        (
+            status = 400,
+            description = "`malformed`: the body or key does not parse. \
+                           `unsupported_algorithm`: the key is not ML-DSA-87.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`unknown_account`: no account has this root key.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn find_account(
+    State(state): State<AppState>,
+    body: Bytes,
+) -> Result<Json<FoundAccount>, Problem> {
+    let request: AccountLookup = json(&body)?;
+    let root_key = root_key_bytes(&request.root_key)?;
+    let account = store::account_of_root_key(state.pool(), &root_key)
+        .await?
+        .ok_or_else(|| {
+            Failure::refuse(
+                Code::UnknownAccount,
+                Place::Content,
+                "No account has this root key.",
+            )
+        })?;
+    Ok(Json(FoundAccount {
+        account: text::hex(account.as_bytes()),
+    }))
+}
+
 /// Create an account with its first device certificate.
 ///
 /// The second step after `POST /identity/reservations`. The hub verifies
@@ -490,6 +580,11 @@ async fn reserve(
 /// protocol says, and refuses it if the device key is certified for another
 /// account or revoked. Then it records the account, its root key and the
 /// certificate in one transaction, and closes the reservation.
+///
+/// A hub that publishes terms creates an account only for a person who
+/// accepted a text of them that it serves now, and records that text, the
+/// age and this signed request with the account. Its refusal is final: it
+/// closes the reservation, so no copy of the request creates the account.
 ///
 /// Signed by the device key that the certificate certifies, with the
 /// reserved account id in the signature, as section 10.8 of the identity
@@ -499,9 +594,9 @@ async fn reserve(
 ///
 /// A retry signs again with a new nonce and sends the same certificate. If
 /// the account was created with exactly that certificate, the hub accepts
-/// the request like any other request of the device key and answers 200.
-/// Both answers acknowledge the creation and name nothing the request did
-/// not carry. The account's keys come from
+/// the request like any other request of the device key and answers 200,
+/// also when the terms changed since. Both answers acknowledge the creation
+/// and name nothing the request did not carry. The account's keys come from
 /// `GET /identity/accounts/{account}/keys`.
 #[utoipa::path(
     post,
@@ -552,7 +647,9 @@ async fn reserve(
             status = 409,
             description = "`key_in_use`: the device key is certified for another account. \
                            `revoked`: the device key was revoked. `account_exists`: the account \
-                           was created with another certificate.",
+                           was created with another certificate, or the root key has another \
+                           account. `terms_not_current`: the request accepts no text of the \
+                           terms that the hub serves now, and the reservation is closed.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -579,6 +676,7 @@ async fn create(
 ) -> Result<(StatusCode, Json<AccountCreated>), Failure> {
     let verifier = IdentityVerifier::of(state)?;
     let signature = parse_signature(&signable.unverified())?;
+    terms::check_keepable(signable)?;
     let request: NewAccount = json(signable.body())?;
     let account = account_id(&request.account)?;
     let certificate = envelope(&request.certificate, "certificate")?;
@@ -613,6 +711,7 @@ async fn create(
             &account,
             &root_bytes,
             &device,
+            terms::check(state, request.terms.as_ref(), signable),
             &enrolment,
             verifier.env(),
         )

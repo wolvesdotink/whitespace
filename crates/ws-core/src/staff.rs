@@ -45,7 +45,7 @@ use ws_protocol::KeyId;
 use ws_protocol::identity::CanonicalQuery;
 
 use crate::auth::{json_body, signature_rejection};
-use crate::{AppState, Problem, SignableRequest, UnverifiedRequest};
+use crate::{AppState, LookupFuture, Problem, SignableRequest, UnverifiedRequest};
 
 macro_rules! permissions {
     ($($(#[$doc:meta])* $variant:ident = $name:literal,)*) => {
@@ -222,6 +222,21 @@ pub enum StaffAction {
     /// A moderator's decision of a moderation case suspended the author of
     /// the removed content for a time.
     AccountSuspend,
+    /// A moderator's decision of a moderation case closed the account of
+    /// the removed content's author, after an earlier suspension.
+    AccountClose,
+    /// The same without an earlier suspension: the moderator said that the
+    /// content is so grave that no warning is due.
+    AccountCloseGrave,
+    /// A moderator's decision of a moderation case withheld the reported
+    /// handle, and with it the profile.
+    HandleRemove,
+    /// A moderator's decision of a moderation case withheld the reported
+    /// display name.
+    DisplayNameRemove,
+    /// A moderator's decision of a moderation case withheld the reported
+    /// bio.
+    BioRemove,
     /// A moderator decided a complaint against the decision of a
     /// moderation case: it stands, or it is reversed.
     ComplaintDecide,
@@ -248,6 +263,11 @@ impl StaffAction {
         StaffAction::CaseDecide,
         StaffAction::MediaDelist,
         StaffAction::AccountSuspend,
+        StaffAction::AccountClose,
+        StaffAction::AccountCloseGrave,
+        StaffAction::HandleRemove,
+        StaffAction::DisplayNameRemove,
+        StaffAction::BioRemove,
         StaffAction::ComplaintDecide,
         StaffAction::ServerReboot,
         StaffAction::CostsEnter,
@@ -266,6 +286,11 @@ impl StaffAction {
             StaffAction::CaseDecide => "case_decide",
             StaffAction::MediaDelist => "media_delist",
             StaffAction::AccountSuspend => "account_suspend",
+            StaffAction::AccountClose => "account_close",
+            StaffAction::AccountCloseGrave => "account_close_grave",
+            StaffAction::HandleRemove => "handle_remove",
+            StaffAction::DisplayNameRemove => "display_name_remove",
+            StaffAction::BioRemove => "bio_remove",
             StaffAction::ComplaintDecide => "complaint_decide",
             StaffAction::ServerReboot => "server_reboot",
             StaffAction::CostsEnter => "costs_enter",
@@ -319,6 +344,11 @@ impl StaffAction {
             | StaffAction::CaseDecide
             | StaffAction::MediaDelist
             | StaffAction::AccountSuspend
+            | StaffAction::AccountClose
+            | StaffAction::AccountCloseGrave
+            | StaffAction::HandleRemove
+            | StaffAction::DisplayNameRemove
+            | StaffAction::BioRemove
             | StaffAction::ComplaintDecide => Permission::Moderate,
             StaffAction::ServerReboot => Permission::OperateInfrastructure,
             StaffAction::CostsEnter => Permission::EnterCosts,
@@ -354,8 +384,8 @@ pub trait StaffLog: Send + Sync + 'static {
     /// It takes the log's lock and the staff clock's row, and holds both
     /// until that transaction ends, so every append, every change of staff
     /// and the acceptance of staff requests wait for it: staff actions run
-    /// one at a time, and a module appends as the last statement before
-    /// its commit. Under the lock it checks again that the caller's key and
+    /// one at a time, and a module appends as the last write before its
+    /// commit. Under the lock it checks again that the caller's key and
     /// the caller are current and that the caller holds the action's
     /// [`StaffAction::permission`], so a member revoked or stripped of a
     /// role since their request was accepted neither acts nor logs.
@@ -370,6 +400,21 @@ pub trait StaffLog: Send + Sync + 'static {
         caller: StaffCaller,
         entry: StaffLogEntry,
     ) -> StaffLogFuture<'a>;
+
+    /// The member other than `reader` who wrote `entry` last and is not
+    /// revoked, and when by the staff clock, or `None` if nobody did in the
+    /// last `within_secs` seconds and after the newest entry `since` on the
+    /// same resource. Asked after [`append`](Self::append) in the
+    /// same transaction, it misses no entry: of two members who append at
+    /// the same moment, the later one finds the earlier.
+    fn last_by_other<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        reader: StaffId,
+        entry: StaffLogEntry,
+        since: StaffAction,
+        within_secs: i64,
+    ) -> LookupFuture<'a, Option<(StaffId, i64)>>;
 }
 
 /// The extractor for routes that require a staff request whose signer

@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use common::*;
 use serde_json::Value;
 use sqlx::PgPool;
-use ws_core::{PostRemoved, PublishedPosts};
+use ws_core::{PostRemoved, PostStanding, PublishedPosts};
 use ws_posts::{Code, PostsRecords};
 use ws_protocol::ContentId;
 use ws_protocol::post::AspectRatio;
@@ -304,6 +304,20 @@ async fn a_removed_post_is_withheld_everywhere_and_kept(pool: PgPool) {
         unknown,
         "revoked"
     );
+    // The moderator of its case still reads it, with its manifest.
+    let mut conn = site
+        .pool
+        .acquire()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let held = PostsRecords
+        .held_post(&mut conn, &post, &TestManifests)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+        .unwrap_or_else(|| panic!("the post is held"));
+    assert_eq!(held.standing, PostStanding::WithheldDeleted);
+    assert_eq!(held.envelope, envelope);
+    assert_eq!(held.manifest.map(|m| m.envelope), Some(manifest));
 }
 
 /// Withholds `post` for `case` through `PublishedPosts`, as a decision
@@ -552,7 +566,7 @@ async fn every_route_is_described_with_its_codes(pool: PgPool) {
             let operation = &paths[path][method];
             assert!(operation.is_object(), "{method} {path} is not described");
             assert_eq!(operation["tags"][0], "posts", "{method} {path}");
-            let signed = operation["security"].is_array();
+            let signed = !operation["security"][0]["whitespace_signature"].is_null();
             assert_eq!(
                 signed,
                 matches!((*method, path), ("put" | "delete", _) | (_, "/posts/feed")),

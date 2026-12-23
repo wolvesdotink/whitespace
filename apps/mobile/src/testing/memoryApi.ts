@@ -6,6 +6,7 @@
 // `abandonPost`. Posts here are already "verified": the flow test against
 // the real hub covers signing and verification.
 
+import type { ApiError } from "@whitespace/api-client";
 import {
   type ImageStoryResumable,
   MemoryPendingStore,
@@ -17,8 +18,10 @@ import {
   type SignedStory,
   unixSecondsFromMillis,
 } from "@whitespace/crypto";
+import { type Device, storedDismissed } from "../devices/devices";
 import type { ImageRead, PostImage } from "../images/read";
 import { storedSeen } from "../notifications/seen";
+import { NO_PUSH, storedPushChoice } from "../push/push";
 import { subjectOf } from "../reports/reports";
 import { type ExportSummary, exportFileName } from "../session/accountExport";
 import {
@@ -40,6 +43,7 @@ import {
   type Post,
   type PostComment,
   type PublicProfile,
+  type Readers,
   type ReportsPage,
   type SearchPage,
   type Statement,
@@ -134,7 +138,8 @@ export type ImageStoryStep = { readonly signed: boolean; readonly stored?: boole
  */
 export type AbandonStep =
   | { readonly kind: "in_flight"; readonly after: number }
-  | { readonly kind: "retry" }
+  /** `error` is what the hub answered; without it no answer came. */
+  | { readonly kind: "retry"; readonly error?: ApiError }
   | { readonly kind: "device_not_accepted" };
 
 export type World = {
@@ -185,6 +190,8 @@ export type World = {
   reports: OwnReport[];
   /** The own account's notifications, newest first. */
   notifications: Notification[];
+  /** The devices of the own account, as the app orders them. */
+  devices: Device[];
   /** Every organisation on the hub, by id; the own account sees those it is a member of. */
   organisations: Map<string, StoredOrganisation>;
   /** Every project, in the same way. */
@@ -278,6 +285,8 @@ export function memoryApi(
   const pageSize = options.pageSize ?? 20;
   const opened = storedOpened(options.storage ?? memoryStorage());
   const seen = storedSeen(options.storage ?? memoryStorage());
+  const dismissed = storedDismissed(options.storage ?? memoryStorage());
+  const pushChoice = storedPushChoice(options.storage ?? memoryStorage());
   const state: World = {
     profiles: world.profiles ?? new Map(),
     posts: world.posts ?? new Map(),
@@ -298,6 +307,7 @@ export function memoryApi(
     withheldComments: world.withheldComments ?? new Map(),
     reports: world.reports ?? [],
     notifications: world.notifications ?? [],
+    devices: world.devices ?? [],
     organisations: world.organisations ?? new Map(),
     projects: world.projects ?? new Map(),
   };
@@ -331,9 +341,10 @@ export function memoryApi(
   /** Every post the client core took, as it took it. */
   const prepared_: { blocks: PendingPost["blocks"]; language: string | null }[] = [];
   /** The bytes of every upload, retries included, in order. */
-  const uploaded: { contentId: string; bytes: Uint8Array | Blob }[] = [];
+  const uploaded: { contentId: string; bytes: Uint8Array | Pick<Blob, "arrayBuffer"> }[] = [];
   /** The originals whose manifests an abandon deleted. */
   const released_: string[] = [];
+  let readers: Readers = "everybody";
   let signed = 0;
   let runs = 0;
   let abandons = 0;
@@ -1069,7 +1080,7 @@ export function memoryApi(
         case "in_flight":
           return { kind: "in_flight", pending: value, after: step.after };
         case "retry":
-          return { kind: "retry", pending: value, error: null };
+          return { kind: "retry", pending: value, error: step.error ?? null };
         case "device_not_accepted":
           return { kind: "device_not_accepted", pending: value };
         case undefined:
@@ -1087,6 +1098,17 @@ export function memoryApi(
     pendingStore: () => new MemoryPendingStore(),
     openedStorage: () => opened.of(OWN),
     seenStorage: () => seen.of(OWN),
+    readDevices: async () => {
+      requests.push("GET /identity/accounts/{account}/keys");
+      return { ok: true, value: [...state.devices] };
+    },
+    dismissedStorage: () => dismissed.of(OWN),
+    // A hub that sends no push. The push tests bring their own.
+    readPush: async () => ({ ok: true, value: { kinds: [] } }),
+    registerPush: async () => ({ ok: true, value: false }),
+    removePush: async () => ({ ok: true, value: null }),
+    pushChoice: () => pushChoice.of(OWN),
+    push: NO_PUSH,
     ...(options.photos !== undefined && { photos: options.photos }),
     deletePost: async (postId) => {
       requests.push(`DELETE /posts/${postId}`);
@@ -1108,6 +1130,17 @@ export function memoryApi(
         ok: true,
         value: { name: exportFileName(OWN, exportedAt), records: 7, exportedAt },
       };
+    },
+    readReaders: async () => {
+      requests.push("GET /identity/readers");
+      return (await queued<Readers>("readReaders")) ?? { ok: true, value: readers };
+    },
+    setReaders: async (wanted) => {
+      requests.push(`PUT /identity/readers ${wanted}`);
+      const answer = queued<Readers>("setReaders");
+      if (answer !== undefined) return answer;
+      readers = wanted;
+      return { ok: true, value: readers };
     },
     readUsage: async (before) => {
       requests.push(`GET /costs/usage${before === null ? "" : `?before=${before}`}`);

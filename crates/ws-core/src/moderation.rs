@@ -143,12 +143,12 @@ impl Event for StoryRemoved {
 }
 
 /// `moderation.profile_removed`: a moderator decided in the case `case_id`
-/// that the profile of `account` is no longer shown.
+/// that the profile of `account`, or a part of it, is no longer shown.
 ///
 /// The moderation module publishes it in the transaction that records the
-/// decision and withholds the profile through
+/// decision and withholds the fields through
 /// [`PublishedProfiles::withhold`](crate::PublishedProfiles::withhold), so
-/// the event exists if and only if a decision withheld a profile. It holds
+/// the event exists if and only if a decision withheld a field. It holds
 /// none of the profile's words: the owner reads the statement with this
 /// case id at `GET /moderation/statements`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,17 +211,21 @@ impl Event for OrganisationRemoved {
 }
 
 /// `moderation.account_suspended`: a moderator decided in the case
-/// `case_id` to suspend `account` for a time.
+/// `case_id` to suspend `account` for a time, or to close it.
 ///
 /// The moderation module publishes it in the decision's transaction. The
-/// account reads until when, and why, in the statement with this case id at
+/// account reads which, until when, and why, in the statement with this case id at
 /// `GET /moderation/statements`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountSuspended {
     /// The case id, as 32 lowercase hex digits.
     pub case_id: String,
-    /// The suspended account, as 32 lowercase hex digits.
+    /// The suspended or closed account, as 32 lowercase hex digits.
     pub account: String,
+    /// Whether the decision closed the account. An event of an earlier
+    /// version does not say so and is of a suspension.
+    #[serde(default)]
+    pub closed: bool,
 }
 
 impl AccountSuspended {

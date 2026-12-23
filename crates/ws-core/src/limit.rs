@@ -37,6 +37,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::Extension;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use utoipa::openapi::path::{Operation, PathItem};
@@ -120,7 +121,8 @@ classes! {
     PushTarget = "push_target",
     /// Following, unfollowing and removing followers.
     Follow = "follow",
-    /// Blocking an account and taking the block back.
+    /// Blocking an account and taking the block back, and setting who may
+    /// read what the account publishes.
     Block = "block",
     /// Liking a post and taking a like back.
     Like = "like",
@@ -130,8 +132,8 @@ classes! {
     PostRead = "post_read",
     /// The following feed.
     Feed = "feed",
-    /// Key directory reads, and a storage provider's reads of its delist
-    /// list.
+    /// Key directory reads, the lookup of an account by its root key, and a
+    /// storage provider's reads of its delist list.
     KeyDirectory = "key_directory",
     /// Upload grants of hosted storage.
     MediaGrant = "media_grant",
@@ -318,6 +320,24 @@ impl LimitClass {
 /// request is closed to a suspended account.
 #[derive(Debug, Clone, Copy)]
 pub struct OpenToSuspended;
+
+/// [`open_to_closed`] puts it into the extensions of a request that a
+/// closed account may send. Without it the request is closed to one.
+#[derive(Debug, Clone, Copy)]
+pub struct OpenToClosed;
+
+/// Opens the routes of `routes` to an account that a moderator's decision
+/// closed. Every other signed route refuses it with 403 `account_closed`,
+/// whatever its class, so a new route is open to one only where its module
+/// says so. It is for what the account needs to sign in, to read and contest
+/// decisions, and to export its data.
+pub fn open_to_closed<S>(routes: UtoipaMethodRouter<S>) -> UtoipaMethodRouter<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let (schemas, paths, router) = routes;
+    (schemas, paths, router.layer(Extension(OpenToClosed)))
+}
 
 impl fmt::Display for LimitClass {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

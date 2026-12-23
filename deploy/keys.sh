@@ -1,0 +1,174 @@
+#!/bin/bash
+# Makes and keeps every secret of a hub, on the operator's offline machine.
+# The folder it writes is the only copy outside the servers: keep it on an
+# encrypted disk and a second one elsewhere.
+#
+#   keys.sh new <folder>              the root key, the seeds, the passwords
+#   keys.sh web-push <folder>         the key of web push alone, for a folder
+#                                     that an earlier `new` made without it
+#   keys.sh certify <folder>          30-day certificates of the hub's keys
+#   keys.sh pack <folder> <site.env>  hub/ and database/, each server's /etc/whitespace;
+#                                     needs <folder>/backup.known_hosts and
+#                                     the texts in <folder>/legal-texts, and
+#                                     takes apple.p8, google.json,
+#                                     reviewer.token and franking.retired
+#                                     from <folder>/secrets
+#
+# Running `certify` and `pack` again is the renewal. WS_ROOTKEY names the
+# tool; by default it is the release's.
+set -euo pipefail
+umask 077
+command=${1:-} dir=${2:?folder}
+rootkey=${WS_ROOTKEY:-$(realpath "$(dirname "$0")")/../bin/ws-rootkey}
+secret() { cat "$dir/secrets/$1"; }
+has() { [ -s "$dir/secrets/$1" ]; }
+stop() { echo "keys.sh: $*" >&2; exit 1; }
+
+case $command in
+new)
+  mkdir "$dir" "$dir/secrets" "$dir/certificates"
+  "$rootkey" generate "$dir/root"
+  for name in media.seed directory.seed grant.seed provider.seed franking.key database.password files.password wal.password web-push.key; do
+    openssl rand -hex 32 >"$dir/secrets/$name"
+  done
+  for role in media directory grant provider; do
+    "$rootkey" public-key "$dir/secrets/$role.seed" "$dir/$role.public" | tee "$dir/$role.txt"
+  done
+  for server in hub database; do
+    ssh-keygen -q -t ed25519 -N '' -C "whitespace-$server-backup" -f "$dir/secrets/$server.ssh"
+  done
+  ;;
+web-push)
+  # Another key would end the push of every browser.
+  ! has web-push.key || stop "there is one already"
+  openssl rand -hex 32 >"$dir/secrets/web-push.key"
+  ;;
+certify)
+  now=$(date +%s)
+  mkdir "$dir/certificates/$now"
+  for role in media directory grant; do
+    "$rootkey" certify "$dir/root/root.secret" "$dir/$role.public" "$dir/certificates/$now/$role.cert" \
+      --role "$role" --issued-at "$now" --valid-until $((now + 30 * 86400))
+  done
+  ;;
+pack)
+  site=$(realpath "${3:?site.env}")
+  # Only what the file sets, however it writes it.
+  unset DATABASE_URL "${!WS_@}"
+  # shellcheck source=site.example.env
+  . "$site"
+  for name in ${DATABASE_URL+DATABASE_URL} "${!WS_@}"; do
+    case $name in
+    # Both servers get the site file, and Caddy too.
+    DATABASE_URL | WS_HUB_*_SEED | WS_HUB_*FRANKING_KEY* | WS_WEB_PUSH_KEY | WS_APPLE_PUSH_KEY | WS_GOOGLE_PUSH_SERVICE_ACCOUNT | WS_REVIEWER_TOKEN)
+      stop "$name is a secret and does not belong in the site file: see docs/deploy.md" ;;
+    esac
+  done
+  # The settings that match $1, without the empty ones, which count as unset.
+  settings() {
+    local name
+    for name in "${!WS_@}"; do [[ ! $name =~ $1 || -z ${!name} ]] || echo "$name=${!name}"; done
+  }
+  # What is not there is off, and the operator reads so at every renewal. A
+  # part of a setting would keep the hub from starting, so it stops here.
+  push=
+  if ! has web-push.key; then
+    echo "off: web push. This makes its key: keys.sh web-push $dir"
+  elif [ -z "${WS_WEB_PUSH_CONTACT:-}" ]; then
+    echo "off: web push. The site file has no WS_WEB_PUSH_CONTACT"
+  else
+    push="WS_WEB_PUSH_KEY=$(secret web-push.key)"$'\n'"WS_WEB_PUSH_CONTACT=$WS_WEB_PUSH_CONTACT"
+  fi
+  if has apple.p8; then
+    : "${WS_APPLE_PUSH_KEY_ID:?is not in the site file}" "${WS_APPLE_PUSH_TEAM_ID:?is not in the site file}" \
+      "${WS_APPLE_PUSH_TOPIC:?is not in the site file}"
+    push+=$'\n'"WS_APPLE_PUSH_KEY=$(base64 -w0 "$dir/secrets/apple.p8")"
+  elif [ -n "$(settings ^WS_APPLE_PUSH_)" ]; then
+    stop "the site file has WS_APPLE_PUSH settings, and $dir/secrets/apple.p8 is missing or empty"
+  else
+    echo "off: pushes to iPhones. $dir/secrets/apple.p8 is missing or empty"
+  fi
+  if has google.json; then
+    push+=$'\n'"WS_GOOGLE_PUSH_SERVICE_ACCOUNT=$(base64 -w0 "$dir/secrets/google.json")"
+  else
+    echo "off: pushes to Android phones. $dir/secrets/google.json is missing or empty"
+  fi
+  reviewer=
+  if [ -n "${WS_REVIEWER_URL:-}" ]; then
+    : "${WS_REVIEWER_MODEL:?is not in the site file}"
+    reviewer="$(settings ^WS_REVIEWER_)"$'\n'"WS_REVIEWER_TOKEN=$(! has reviewer.token || secret reviewer.token)"
+  else
+    echo "off: the comment reviewer. Comments wait until the site file has WS_REVIEWER_URL"
+  fi
+  newest=$(find "$dir/certificates" -mindepth 1 -maxdepth 1 | sort -V | tail -1)
+  rm -rf "$dir/hub" "$dir/database"
+  mkdir "$dir/hub" "$dir/database"
+  for server in hub database; do
+    cp "$site" "$dir/$server/site.env"
+    cp "$dir/secrets/$server.ssh" "$dir/$server/backup.key"
+    cp "$dir/secrets/$server.ssh.pub" "$dir/$server/backup.key.pub"
+    cp "$dir/backup.known_hosts" "$dir/$server/"
+  done
+  cp -r "$newest" "$dir/hub/certificates"
+  cp -r "$dir/legal-texts" "$dir/hub/"
+  database_url="DATABASE_URL=postgres://whitespace:$(secret database.password)@$DATABASE_IP/whitespace"
+  provider_id=$(sed -n 's/^working key //p' "$dir/provider.txt")
+  cat >"$dir/hub/api.env" <<EOF
+$database_url
+WS_HUB_ROOT_KEY_FILE=/opt/whitespace/current/root.public
+WS_HUB_KEY_CERTIFICATES=/etc/whitespace/certificates
+WS_DIRECTORY_PROVIDERS_FILE=/etc/whitespace/providers.json
+WS_HUB_MEDIA_KEY_SEED=$(secret media.seed)
+WS_HUB_DIRECTORY_KEY_SEED=$(secret directory.seed)
+WS_HUB_GRANT_KEY_SEED=$(secret grant.seed)
+WS_HUB_FRANKING_KEY=$(secret franking.key)
+WS_API_TRUSTED_PROXY_HOPS=1
+WS_API_LEGAL_TEXTS_DIR=/etc/whitespace/legal-texts
+WS_STORAGE_DIR=/srv/whitespace/files
+WS_STORAGE_PROVIDER_ID=$provider_id
+WS_STORAGE_BASE_URL=https://$HUB_HOST/hosted-storage
+WS_HUB_RETIRED_FRANKING_KEYS=$(! has franking.retired || secret franking.retired)
+$(settings ^WS_ | grep -vE '^WS_(REVIEWER|WEB_PUSH)_' || true)
+$push
+EOF
+  printf '{"providers": [{"identity_key": "%s", "addresses": ["https://%s/hosted-storage"]}]}\n' \
+    "$(basenc --base64url -w0 "$dir/provider.public" | tr -d =)" "$HUB_HOST" >"$dir/hub/providers.json"
+  cat >"$dir/hub/worker.env" <<EOF
+$database_url
+$(settings '^WS_(APPLE_PUSH|DATABASE|LOG)_')
+$reviewer
+$push
+EOF
+  secret files.password >"$dir/hub/restic.password"
+  secret database.password >"$dir/database/database.password"
+  cat >"$dir/database/pgbackrest.conf" <<EOF
+[global]
+repo1-type=sftp
+repo1-path=$BACKUP_PATH/database
+repo1-sftp-host=$BACKUP_HOST
+repo1-sftp-host-port=$BACKUP_PORT
+repo1-sftp-host-user=$BACKUP_USER
+repo1-sftp-host-key-hash-type=sha256
+repo1-sftp-host-key-check-type=strict
+repo1-sftp-known-host=/etc/pgbackrest/backup.known_hosts
+repo1-sftp-private-key-file=/etc/pgbackrest/backup.key
+repo1-sftp-public-key-file=/etc/pgbackrest/backup.key.pub
+repo1-cipher-type=aes-256-cbc
+repo1-cipher-pass=$(secret wal.password)
+# One full backup a day: 14 of them, and the log from the oldest on.
+repo1-retention-full=14
+repo1-bundle=y
+compress-type=zst
+start-fast=y
+log-level-console=warn
+log-level-file=off
+
+[whitespace]
+pg1-path=/srv/whitespace/postgres
+EOF
+  ;;
+*)
+  echo "usage: keys.sh new|web-push|certify <folder> | keys.sh pack <folder> <site.env>" >&2
+  exit 2
+  ;;
+esac

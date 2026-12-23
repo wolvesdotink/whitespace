@@ -9,8 +9,8 @@ import { NAMED_LABELS } from "../i18n/namedLabels";
 import type { AccountApi, ComplaintAbout } from "../session/controller";
 import { mayHaveArrived, messageOf, type Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
-import { type ComplaintState, type LodgedComplaint, lodgeComplaint } from "./complaint";
 import { say, UNKNOWN_LANGUAGE } from "./DecisionsPage";
+import { type ComplaintState, type LodgedComplaint, lodgeComplaint } from "./lodgeComplaint";
 import type { ComplaintText } from "./sentences";
 
 /** Where the form stands. The decision's complaint state is its list's, not the form's. */
@@ -96,8 +96,6 @@ export function Complaint({
       move("gone", { kind: "gone" });
       return;
     }
-    const { id, values } = messageOf(problem);
-    announcer.say(id, values);
     move(problem.kind === "complaint_text" ? "field" : "send", { kind: "open", problem });
   };
 

@@ -23,15 +23,17 @@ import {
 } from "react";
 import { useIntl } from "react-intl";
 import { AccessibilityInfo, AppState, Platform, StyleSheet, View } from "react-native";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Announcements } from "../components/Announcements";
 import { UnloadGuard } from "../compose/UnloadGuard";
 import { COSTS_PATH } from "../costs/routes";
+import { AccountNotices } from "../devices/AccountNotices";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { LEGAL_PATH } from "../legal/routes";
 import { DocumentTitle } from "../navigation/DocumentTitle";
 import { OPEN_REPORT_PATH } from "../report/openReport";
 import { needsOnboarding, SessionProvider, useSession } from "../session/SessionProvider";
+import { storesFor } from "../state/accountStores";
 import { navigationTheme, STATUS_BAR_STYLE } from "../theme/navigation";
 
 // If the native module refuses, the splash hides on its own and startup
@@ -203,8 +205,15 @@ function ThemedApp() {
  */
 function Navigation() {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const { state } = useSession();
   const theme = useMemo(() => navigationTheme(colors), [colors]);
+  // Before any list needs them, so the signed read stands beside no
+  // unsigned one (app README, "Decisions").
+  const api = state.status === "signed_in" ? state.api : null;
+  useEffect(() => {
+    if (api !== null) void storesFor(api).blockStore.readAll();
+  }, [api]);
   // Onboarding replaces the tabs while this device can hold an account and
   // holds none that is signed in and set up. Where no account can exist, the
   // tabs show. While the session loads, which reads only this device, a
@@ -229,6 +238,7 @@ function Navigation() {
   return (
     <NavigationThemeProvider value={theme}>
       <StatusBar style={STATUS_BAR_STYLE} />
+      {signedIn && <AccountNotices key={state.record} api={state.api} />}
       <View
         ref={covered}
         style={{ flex: 1 }}
@@ -243,6 +253,17 @@ function Navigation() {
           empty={state.status === "none"}
         />
       </View>
+      {/* Lists scroll to the top edge, so their text would run through the clock. */}
+      <View
+        style={{
+          position: "absolute",
+          top: 0,
+          width: "100%",
+          height: insets.top,
+          backgroundColor: colors.frame,
+          pointerEvents: "none",
+        }}
+      />
       {loading && <LoadingCover />}
       {state.status === "signed_in" && <Announcements api={state.api} />}
       {state.status === "signed_in" && <UnloadGuard api={state.api} />}
@@ -313,6 +334,10 @@ function Routes({
         <Stack.Screen
           name="blocked-accounts"
           options={{ title: intl.formatMessage({ id: "block.listTitle" }) }}
+        />
+        <Stack.Screen
+          name="signed-in-devices"
+          options={{ title: intl.formatMessage({ id: "devices.title" }) }}
         />
         <Stack.Screen
           name="likes/[post]"
@@ -410,6 +435,10 @@ function Routes({
         <Stack.Screen
           name="export-data"
           options={{ title: intl.formatMessage({ id: "exportData.title" }) }}
+        />
+        <Stack.Screen
+          name="who-can-see"
+          options={{ title: intl.formatMessage({ id: "readers.title" }) }}
         />
         <Stack.Screen
           name="decisions"

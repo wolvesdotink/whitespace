@@ -51,11 +51,26 @@ describe("following", () => {
     expect(await refusal(410, "account_deleted", "signed")).toEqual({ kind: "account_deleted" });
   });
 
+  it("says that the account cannot like a post", async () => {
+    const found = await refusal(409, "like_not_allowed", "signed");
+    expect(sentence(found)).toBe(MESSAGES.en["like.notAllowed"]);
+  });
+
   it("says that the block limit is reached", async () => {
     const found = await refusal(409, "block_limit_reached", "signed");
     expect(found).toEqual({ kind: "block_limit" });
     expect(sentence(found)).toBe(MESSAGES.en["problem.blockLimit"]);
   });
+});
+
+it("says that an account shows what it publishes only to people who are signed in", async () => {
+  const found = await refusal(401, "sign_in_required");
+  expect(sentence(found)).toBe(MESSAGES.en["problem.signInRequired"]);
+});
+
+it("says that the account is closed", async () => {
+  const found = await refusal(403, "account_closed", "signed");
+  expect(sentence(found)).toBe(MESSAGES.en["problem.accountClosed"]);
 });
 
 it("says until when the account is suspended, on a screen that knows nothing of it", async () => {
@@ -112,6 +127,7 @@ describe("commenting", () => {
     [409, "not_replaceable", { kind: "not_replaceable" }],
     [404, "comment_not_found", { kind: "not_replaceable" }],
     [409, "comment_deleted", { kind: "comment_deleted" }],
+    [409, "comment_not_allowed", { kind: "comment_not_allowed" }],
     [401, "wrong_signer", { kind: "device_not_accepted" }],
     [403, "wrong_signer", { kind: "device_not_accepted" }],
   ])("reads the hub's %i %s to a comment", async (status, code, expected) => {

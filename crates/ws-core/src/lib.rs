@@ -36,13 +36,15 @@
 //!   a handler. [`DeviceRevoked`] tells the messaging and notifications
 //!   modules that a device key was revoked, [`AccountKeysChanged`] the
 //!   notifications module that the other devices of an account should look.
+//!   [`AccountBlocked`] tells the comments module that an account blocked
+//!   another.
 //!   [`PostDeleted`] tells the modules that keep records about
 //!   a post that its account deleted it, [`PostRemoved`] tells the
 //!   media module that a moderator withheld a post, [`CommentRemoved`],
 //!   [`ProfileRemoved`] and [`OrganisationRemoved`] tell the notifications
 //!   module that a moderator withheld a comment, a profile or an
 //!   organisation's page, [`AccountSuspended`] that one
-//!   suspended an account,
+//!   suspended or closed an account,
 //!   [`ReportDecided`] that a report's case was decided, and
 //!   [`ComplaintDecided`] that a complaint was decided.
 //! - [`AccountExport`] and [`write_bundle`]: the account export, to which
@@ -68,6 +70,8 @@
 //!   pages by keyset. [`begin_read_as`], [`begin_write_as`] and
 //!   [`begin_write_on`]: the transactions of a caller whose account the hub
 //!   may have deleted.
+//! - [`Reader`] and [`ReadingAccess`]: who may read what an account
+//!   published, from the identity module.
 //! - [`text`]: validation and normalisation of names and descriptions,
 //!   shared by the modules that accept user-written text.
 //! - [`Event`], [`publish`] and [`Dispatcher`]: a transactional outbox.
@@ -161,6 +165,7 @@ pub mod payment_double;
 mod posts;
 mod problem;
 mod push;
+mod reading;
 mod record_signer;
 mod records;
 mod request;
@@ -189,8 +194,8 @@ pub use export::{
 pub use failure::{Failure, RefusalCode};
 pub use hex::{hex, parse_hex};
 pub use limit::{
-    AccountLimit, LIMIT_CLASS_EXTENSION, LimitClass, OpenToSuspended, RATE_LIMITED, RateLimited,
-    UnknownLimitClass, classify, limited, operation_class, operations,
+    AccountLimit, LIMIT_CLASS_EXTENSION, LimitClass, OpenToClosed, OpenToSuspended, RATE_LIMITED,
+    RateLimited, UnknownLimitClass, classify, limited, open_to_closed, operation_class, operations,
 };
 pub use message_tagger::MessageTagger;
 pub use migrate::{Migration, migrate, migrate_core_through};
@@ -204,19 +209,27 @@ pub use page::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, pag
 pub use posts::PostDeleted;
 pub use problem::{PROBLEM_JSON, Problem};
 pub use push::{PushError, PushKind, PushProvider, Wake, WakeFuture};
+pub use reading::{
+    READING_PASS_HEADER, READING_PASS_REFUSED, READING_PASS_SECURITY_SCHEME, Reader, ReadingAccess,
+    ReadingPass, SIGN_IN_REQUIRED, sign_in_required,
+};
 pub use record_signer::{DerivationSigner, HubRecordSigner};
 pub use records::{
-    AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY, BlockCheck,
-    CommentOf, CommentStanding, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HeldComment,
-    HeldManifest, HeldOrganisation, HeldProfile, HeldStory, HubDirectory, ImageHints, KeyDirectory,
-    KeyRecords, LegalNotice, LookupError, LookupFuture, ManifestReceipt, ManifestRecords,
-    ManifestUsers, MediaDelisting, ObjectHints, OrganisationStanding, OrganisationWords,
-    ProfileWords, PublishedComments, PublishedOrganisations, PublishedPosts, PublishedProfiles,
-    PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing,
-    StoryCases, StoryStanding, without_blocked,
+    AccountBlocked, AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY,
+    BlockCheck, CommentOf, CommentStanding, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE,
+    HeldComment, HeldContent, HeldManifest, HeldOrganisation, HeldPost, HeldProfile, HeldStory,
+    HubDirectory, ImageHints, KeyDirectory, KeyRecords, LegalNotice, LookupError, LookupFuture,
+    ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting, ObjectHints,
+    OrganisationStanding, OrganisationWords, PostStanding, ProfileField, ProfileWords,
+    PublishedComments, PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories,
+    RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing, StoryCases,
+    StoryStanding, without_blocked,
 };
 pub use request::{PathId, PathIds, created, no_query, path_id, path_ids};
-pub use review::{CommentReviewer, ReviewError, ReviewFuture, ReviewInput, ReviewReason, Verdict};
+pub use review::{
+    CommentReviewer, MAX_REVIEWS_AT_ONCE, ReviewError, ReviewFuture, ReviewInput, ReviewReason,
+    Verdict,
+};
 pub use revocation::{AccountKeysChanged, DeviceRevoked};
 pub use staff::{
     Permission, Requirement, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
@@ -243,6 +256,8 @@ pub use payment::{
     PaymentProvider, Payout, PayoutStatus, ProviderFuture, Refund, RefundStatus, SettledCharge,
     Transfer, TransferReversal, VerifiedWebhook, WebhookEvent,
 };
+#[cfg(any(test, feature = "testing"))]
+pub use reading::ReadableByAll;
 
 /// Re-exported so modules can name the cancellation type that
 /// [`Dispatcher::run`] takes without adding the dependency themselves.

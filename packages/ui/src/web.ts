@@ -2,12 +2,17 @@
 // renders a host component as a DOM element and hands that element out as its
 // ref, and it passes some ARIA attributes on that React Native does not list.
 
+import { Platform } from "react-native";
+
 /**
  * The DOM element behind a host component's ref on the web, or `null` on
  * native, where there is no DOM, and for anything that is not an element.
+ * React Native has a global `HTMLElement` too, whose elements lack most of
+ * the DOM's methods, so the platform decides and not the class.
  */
 export function webElement(handle: unknown): HTMLElement | null {
-  return typeof HTMLElement !== "undefined" && handle instanceof HTMLElement ? handle : null;
+  if (Platform.OS !== "web" || typeof HTMLElement === "undefined") return null;
+  return handle instanceof HTMLElement ? handle : null;
 }
 
 declare module "react-native" {

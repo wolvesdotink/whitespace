@@ -3,7 +3,7 @@
 
 use sqlx::postgres::PgRow;
 use sqlx::{FromRow, PgConnection, PgPool, Row as _};
-use ws_core::{AccountStanding, HubDirectory, KeyDirectory, ManifestRecords};
+use ws_core::{AccountStanding, HubDirectory, KeyDirectory, ManifestRecords, Reader};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::{
@@ -107,7 +107,9 @@ pub(crate) async fn draw_explore(
         seed,
     });
 
-    // The first posts of the order whose account the hub did not delete.
+    // The first posts of the order whose account the hub did not delete. A
+    // closed one is left out of each page instead, so that its posts are back
+    // at once if a complaint opens it.
     // Asked for a sample's worth of posts at a time, so that a draw does
     // not look up every account that posted in the window.
     let most = usize::try_from(EXPLORE_MAX_SAMPLE).unwrap_or(usize::MAX);
@@ -170,6 +172,7 @@ const PAGE_SQL: &str = "SELECT p.post_id, p.account, p.received_at, p.published_
 /// goes on after it.
 ///
 /// It leaves out what the hub may not serve, as every public read does,
+/// and the posts that accounts keep from `reader`,
 /// and reads on in batches as [`page`](super::page) does. So a page is
 /// short only at the end of the sample.
 #[expect(
@@ -182,6 +185,7 @@ pub(crate) async fn explore_page(
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
     standing: &dyn AccountStanding,
+    reader: &Reader,
     period: u64,
     from: u32,
     limit: u32,
@@ -209,11 +213,11 @@ pub(crate) async fn explore_page(
             from = i64::from(position) + 1;
             read.push(post);
         }
-        let mut kept = servable(&mut tx, directory, hub, records, read).await?;
-        let accounts: Vec<AccountId> = kept.iter().map(|post| post.account).collect();
-        let gone = standing.deleted(&mut tx, &accounts).await?;
-        kept.retain(|post| !gone.contains(&post.account));
-        rows.extend(kept);
+        let accounts: Vec<AccountId> = read.iter().map(|post| post.account).collect();
+        let gone = standing.hidden(&mut tx, &accounts).await?;
+        let closed = reader.closed_to(&mut tx, &accounts).await?;
+        read.retain(|post| !gone.contains(&post.account) && !closed.contains(&post.account));
+        rows.extend(servable(&mut tx, directory, hub, records, read).await?);
         if rows.len() > take || ended {
             break;
         }

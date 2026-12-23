@@ -14,7 +14,7 @@ import type {
 } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
 import { type ComposeProblem, type NamedPhoto, placeOf } from "../compose/refusals";
-import type { PhotoPrep, PhotoRefusal, PickedPhoto } from "../photos/prepare";
+import type { FileBytes, PhotoPrep, PhotoRefusal, PickedPhoto } from "../photos/prepare";
 import type { AccountApi, ComposedPhoto } from "../session/controller";
 import { type Problem, problemOf } from "../session/problems";
 
@@ -219,9 +219,9 @@ export class DraftStore {
   readonly #clock: DraftClock;
   readonly #pending: PendingStore;
   /** The picked file of each photo, for a copy in another frame. Never uploaded. */
-  readonly #sources = new Map<string, Blob>();
+  readonly #sources = new Map<string, FileBytes>();
   /** The copy of each photo by key: the bytes `publishPost` asks for, and the address to free. */
-  readonly #copies = new Map<string, { readonly blob: Blob; readonly release: () => void }>();
+  readonly #copies = new Map<string, { readonly blob: FileBytes; readonly release: () => void }>();
   /** The copy each photo waits for: a newer request for the same photo wins. */
   readonly #making = new Map<string, number>();
   #copyQueue: Promise<void> = Promise.resolve();
@@ -311,9 +311,13 @@ export class DraftStore {
    * publishes.
    */
   addPhotos(picked: readonly PickedPhoto[]): Promise<void> {
-    if (!this.#open() || this.#api.photos === undefined) return Promise.resolve();
+    if (!this.#open() || this.#api.photos === undefined) {
+      for (const { blob } of picked) blob.release?.();
+      return Promise.resolve();
+    }
     const room = Math.max(0, MAX_PHOTOS - this.#draft.photos.length);
     const taken = picked.slice(0, room);
+    for (const { blob } of picked.slice(room)) blob.release?.();
     const added = taken.map((file): DraftPhoto => {
       this.#keys += 1;
       const key = `photo-${this.#keys}`;
@@ -361,7 +365,7 @@ export class DraftStore {
   removePhoto(key: string): void {
     if (!this.#open()) return;
     this.#release(key);
-    this.#sources.delete(key);
+    this.#forget(key);
     this.#making.delete(key);
     this.#edit({ photos: this.#draft.photos.filter((p) => p.key !== key) });
   }
@@ -404,7 +408,7 @@ export class DraftStore {
       );
     if (!prep.ok || duplicate) {
       if (prep.ok) prep.photo.release();
-      this.#sources.delete(key);
+      this.#forget(key);
       const refusal: PickRefusal["refusal"] = prep.ok ? { kind: "duplicate" } : prep.refusal;
       // Not an edit: a refusal the platform found does not clear the last
       // problem, nor the published state, which only the person's changes do.
@@ -439,13 +443,19 @@ export class DraftStore {
     });
   }
 
+  /** Lets go of a picked file, which the platform may keep on the disk until then. */
+  #forget(key: string): void {
+    this.#sources.get(key)?.release?.();
+    this.#sources.delete(key);
+  }
+
   #release(key: string): void {
     this.#copies.get(key)?.release();
     this.#copies.delete(key);
   }
 
   /** The bytes `publishPost` asks for: the copy with this content id, never a picked file. */
-  #bytesOf = async (contentId: string): Promise<Blob> => {
+  #bytesOf = async (contentId: string): Promise<FileBytes> => {
     for (const photo of this.#draft.photos) {
       if (photo.copy.kind === "ready" && photo.copy.contentId === contentId) {
         const copy = this.#copies.get(photo.key);
@@ -650,7 +660,7 @@ export class DraftStore {
   #clear(): void {
     this.#pending.clear();
     for (const key of this.#copies.keys()) this.#release(key);
-    this.#sources.clear();
+    for (const key of this.#sources.keys()) this.#forget(key);
     this.#making.clear();
     this.#set({ ...EMPTY, language: this.#draft.language });
   }
@@ -734,8 +744,8 @@ export class DraftStore {
    * deletions and a registered manifest would stay at the hub. Answers
    * whether the sign-out may go on: it may when nothing is pending, when
    * the abandon ended, when the hub has the post, and when the hub no
-   * longer accepts this device, which then can give up nothing anyway. A
-   * copy that may still arrive, or an abandon that failed, stops the
+   * longer accepts this device or closed the account, which then can give up
+   * nothing anyway. A copy that may still arrive, or an abandon that failed, stops the
    * sign-out with the reason, and the composer keeps the post.
    *
    * Without `withdraw`, as after "Sign out anyway", it only stops the run
@@ -776,10 +786,11 @@ export class DraftStore {
           return go();
         case "in_flight":
           return stay(this.#settling(answer.after));
-        case "retry":
-          return stay(
-            answer.error === null ? { kind: "unreachable" } : problemOf(answer.error, "signed"),
-          );
+        case "retry": {
+          const problem: Problem =
+            answer.error === null ? { kind: "unreachable" } : problemOf(answer.error, "signed");
+          return problem.kind === "account_closed" ? go() : stay(problem);
+        }
         case "superseded":
           break;
       }
@@ -803,7 +814,7 @@ export class DraftStore {
     this.#stopTimer();
     this.#abort?.abort();
     for (const key of this.#copies.keys()) this.#release(key);
-    this.#sources.clear();
+    for (const key of this.#sources.keys()) this.#forget(key);
     this.#making.clear();
   }
 }

@@ -28,7 +28,8 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
     AccountStanding, AnsweredStanding, AppState, FollowGraph, HubDirectory, ImageHints,
-    KeyDirectory, LimitClass, ManifestRecords, Problem, SignedRequest, limited,
+    KeyDirectory, LimitClass, ManifestRecords, Problem, Reader, SignedRequest, limited,
+    open_to_closed,
 };
 use ws_protocol::identity::CanonicalQuery;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
@@ -75,7 +76,10 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::PostRead, routes!(list_account_posts)))
         .routes(limited(LimitClass::PostRead, routes!(get_explore)))
         .routes(limited(LimitClass::Feed, routes!(get_feed)))
-        .routes(limited(LimitClass::AccountRead, routes!(get_withheld_post)))
+        .routes(open_to_closed(limited(
+            LimitClass::AccountRead,
+            routes!(get_withheld_post),
+        )))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
         .layer(Extension(Shared { env }))
@@ -817,6 +821,7 @@ async fn put_post(
     path = "/{post_id}",
     tag = "posts",
     params(("post_id" = String, Path, description = "The post id, 66 lowercase hex digits.")),
+    security((), ("whitespace_reading_pass" = [])),
     responses(
         (status = 200, description = "The post, its record and the directory answers that verify them.", body = PostAnswer),
         (
@@ -826,6 +831,7 @@ async fn put_post(
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (status = 401, description = ws_core::SIGN_IN_REQUIRED, body = Problem, content_type = "application/problem+json"),
         (
             status = 404,
             description = "`post_not_found`: the hub serves no post with this id.",
@@ -860,6 +866,7 @@ async fn put_post(
 )]
 async fn get_post(
     State(state): State<AppState>,
+    reader: Reader,
     post_id: PathParam,
     query: RawQuery,
 ) -> Result<Json<PostAnswer>, Failure> {
@@ -873,6 +880,7 @@ async fn get_post(
             hub(&state)?,
             records(&state)?,
             standing(&state)?,
+            &reader,
             &post_id,
         )
         .await?
@@ -1103,6 +1111,7 @@ async fn delete_post(
         ("cursor" = Option<String>, Query, description = "A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page."),
         ("limit" = Option<u32>, Query, description = "How many posts a page holds at most: 1 to 50, by default 20.", minimum = 1, maximum = 50),
     ),
+    security((), ("whitespace_reading_pass" = [])),
     responses(
         (status = 200, description = "One page of the account's posts, newest first.", body = PostPage),
         (
@@ -1114,6 +1123,7 @@ async fn delete_post(
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (status = 401, description = ws_core::SIGN_IN_REQUIRED, body = Problem, content_type = "application/problem+json"),
         (
             status = 500,
             description = "Internal error. The hub also answers 500 when a recorded device \
@@ -1142,6 +1152,7 @@ async fn delete_post(
 )]
 async fn list_account_posts(
     State(state): State<AppState>,
+    reader: Reader,
     account: PathParam,
     query: RawQuery,
 ) -> Result<Json<PostPage>, Failure> {
@@ -1158,6 +1169,7 @@ async fn list_account_posts(
             hub(&state)?,
             records(&state)?,
             standing(&state)?,
+            &reader,
             &account,
             before,
             limit,
@@ -1199,6 +1211,7 @@ async fn list_account_posts(
         ("cursor" = Option<String>, Query, description = "A place in the sample, as the `next_cursor` of the page before gives it. Without it, the first page. A cursor from an earlier period starts the new period from the beginning."),
         ("limit" = Option<u32>, Query, description = "How many posts a page holds at most: 1 to 50, by default 20.", minimum = 1, maximum = 50),
     ),
+    security((), ("whitespace_reading_pass" = [])),
     responses(
         (status = 200, description = "One page of the explore sample.", body = PostPage),
         (
@@ -1209,6 +1222,7 @@ async fn list_account_posts(
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (status = 401, description = ws_core::READING_PASS_REFUSED, body = Problem, content_type = "application/problem+json"),
         (
             status = 500,
             description = "Internal error.",
@@ -1226,6 +1240,7 @@ async fn list_account_posts(
 )]
 async fn get_explore(
     State(state): State<AppState>,
+    reader: Reader,
     Extension(shared): Extension<Shared>,
     query: RawQuery,
 ) -> Result<Json<PostPage>, Failure> {
@@ -1253,6 +1268,7 @@ async fn get_explore(
             hub(&state)?,
             records(&state)?,
             standing(&state)?,
+            &reader,
             period,
             from,
             limit,

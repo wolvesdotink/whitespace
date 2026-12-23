@@ -444,6 +444,7 @@ describe("profiles", () => {
     bio: null,
     created_at: SIGNED_AT,
     updated_at: SIGNED_AT,
+    removed_fields: [],
     held_handles: [],
     next_handle_change_at: null,
   });
@@ -456,6 +457,13 @@ describe("profiles", () => {
       ok: true,
       value: { account: B, handle: "bea" },
     });
+  });
+
+  it("show also from an account that only signed-in people may read", async () => {
+    const { hub, api } = await signedIn();
+    hub.profiles.set(B, profile(B, "bea"));
+    hub.closed.add(B);
+    expect(await api.readProfileOf(B)).toMatchObject({ ok: true, value: { account: B } });
   });
 
   it("are refused when the hub answers for another account or handle", async () => {
@@ -496,6 +504,7 @@ describe("searchProfiles", () => {
       bio: null,
       created_at: SIGNED_AT,
       updated_at: SIGNED_AT,
+      removed_fields: [],
       held_handles: [],
       next_handle_change_at: null,
     });

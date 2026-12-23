@@ -87,24 +87,26 @@ impl Site {
 
     pub async fn decide(&self, case_id: &str, decision: Value) -> Value {
         let path = format!("/moderation/cases/{case_id}/decision");
-        self.staff("POST", &path, Some(decision)).await["withheld"].clone()
+        self.staff("POST", &path, Some(decision)).await
     }
 
-    /// Contests the decision `of` names as `device`, and lets the moderator
-    /// reverse it with `removal`.
-    pub async fn reverse(&self, device: &Device, mut of: Value, removal: Option<Value>) -> Value {
+    /// Contests the decision `of` names as `device`. Returns the path that
+    /// decides the complaint.
+    pub async fn contest(&self, device: &Device, mut of: Value) -> String {
         of["explanation"] = json!("It is about my brother.");
         let lodged = self
             .send(device, "POST", "/moderation/complaints", &of)
             .await;
         assert_eq!(lodged.status, StatusCode::CREATED, "{:?}", lodged.body);
         let complaint = text(&lodged.json()["complaint_id"]);
-        let path = format!("/moderation/complaints/{complaint}/decision");
-        let mut answer = json!({"outcome": "reversed", "reasons": "The complaint is right."});
-        if let Some(removal) = removal {
-            answer["removal"] = removal;
-        }
-        self.staff("POST", &path, Some(answer)).await
+        format!("/moderation/complaints/{complaint}/decision")
+    }
+
+    /// Contests the decision `of` names as `device`, and lets the moderator
+    /// reverse it with `removal`.
+    pub async fn reverse(&self, device: &Device, of: Value, removal: Option<Value>) -> Value {
+        let path = self.contest(device, of).await;
+        self.staff("POST", &path, Some(reversed(removal))).await
     }
 
     pub async fn own(&self, device: &Device, path: &str) -> Value {
@@ -147,6 +149,15 @@ pub fn text(value: &Value) -> String {
 
 pub fn removal() -> Value {
     json!({"ground": "guideline", "rule": "harassment", "explanation": "It mocks a person."})
+}
+
+/// The answer to a complaint that reverses the decision, with `removal`.
+pub fn reversed(removal: Option<Value>) -> Value {
+    let mut answer = json!({"outcome": "reversed", "reasons": "The complaint is right."});
+    if let Some(removal) = removal {
+        answer["removal"] = removal;
+    }
+    answer
 }
 
 pub fn removed() -> Value {

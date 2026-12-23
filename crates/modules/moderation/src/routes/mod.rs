@@ -17,7 +17,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
     AccountStanding, AppState, LimitClass, ProfileWords, PublishedComments, PublishedOrganisations,
-    PublishedPosts, PublishedProfiles, PublishedStories, StaffLog, limited,
+    PublishedPosts, PublishedProfiles, PublishedStories, StaffLog, limited, open_to_closed,
 };
 
 use crate::error::Failure;
@@ -26,13 +26,13 @@ use crate::store::{self, Named, Written};
 
 pub use bodies::{
     AppealReceived, CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseOrganisation,
-    CaseOrganisationState, CaseProfile, CaseProfileState, CaseProfileWords, CaseStory,
-    CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
-    ComplaintSummary, ComplaintView, Contact, ContentRef, DecisionView, NewAppeal, NewComplaint,
-    NewComplaintDecision, NewDecision, NewRemoval, NewReport, OwnOrganisationReport,
-    OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport,
-    ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement, StatementList,
-    StatementOrganisation,
+    CaseOrganisationState, CasePost, CasePostState, CaseProfile, CaseProfileState,
+    CaseProfileWords, CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView,
+    ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView, Contact, ContentRef,
+    DecisionView, NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewRemoval,
+    NewReport, OtherRead, OwnOrganisationReport, OwnProfileReport, OwnReport, OwnReportDecision,
+    OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView,
+    Statement, StatementList, StatementOrganisation,
 };
 pub use parse::EXPLANATION_MAX_CHARS;
 
@@ -66,6 +66,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::Report, routes!(people::post_appeal)))
         .routes(limited(LimitClass::Staff, routes!(staff::list_cases)))
         .routes(limited(LimitClass::Staff, routes!(staff::get_case)))
+        .routes(limited(LimitClass::Staff, routes!(staff::get_case_post)))
         .routes(limited(LimitClass::Staff, routes!(staff::get_case_comment)))
         .routes(limited(LimitClass::Staff, routes!(staff::get_case_story)))
         .routes(limited(LimitClass::Staff, routes!(staff::get_case_profile)))
@@ -74,15 +75,18 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             routes!(staff::get_case_organisation),
         ))
         .routes(limited(LimitClass::Staff, routes!(staff::decide_case)))
-        .routes(limited(
+        .routes(open_to_closed(limited(
             LimitClass::AccountRead,
             routes!(people::list_statements),
-        ))
+        )))
         .routes(limited(
             LimitClass::AccountRead,
             routes!(people::list_own_reports),
         ))
-        .routes(limited(LimitClass::Report, routes!(people::post_complaint)))
+        .routes(open_to_closed(limited(
+            LimitClass::Report,
+            routes!(people::post_complaint),
+        )))
         .routes(limited(LimitClass::Staff, routes!(staff::list_complaints)))
         .routes(limited(LimitClass::Staff, routes!(staff::decide_complaint)))
 }
@@ -151,6 +155,7 @@ fn restrictions(state: &AppState) -> Result<store::Restrictions<'_>, Failure> {
         organisations: organisations(state)?,
         delisting: wired(state.media_delisting(), "the app has no delist list")?,
         standing: standing(state)?,
+        blocks: wired(state.block_check(), "the app has no block check")?,
         suspension: wired(
             state.account_suspension(),
             "the app has no account suspension",
