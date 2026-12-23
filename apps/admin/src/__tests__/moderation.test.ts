@@ -214,8 +214,14 @@ test.each<[string, CommentShown | null, string | null]>([
   expect(id === undefined ? null : intl.formatMessage({ id }, values)).toBe(expected);
 });
 
-test("every block of a post is a text shown, an image counted or a part named as not shown", () => {
+test("every block of a post is a text shown, an image counted, a recording in its place or a part named as not shown", () => {
   const block = (kind: PostBlock["kind"], text: string | null) => ({ kind, text }) as PostBlock;
-  const blocks = [block("text", "One."), block("unsupported", null), block("image", null)];
-  expect(postParts(blocks)).toEqual({ texts: ["One."], images: 1, unsupported: 1 });
+  const video = block("video", null);
+  const blocks = [block("text", "One."), block("unsupported", null), video, block("image", null)];
+  expect(postParts(blocks)).toEqual({
+    texts: ["One."],
+    images: 1,
+    recordings: [{ block: video, place: 2 }],
+    unsupported: 1,
+  });
 });

@@ -44,10 +44,13 @@ export function canRetry(failure: ImageFailure): boolean {
   return failure === "unreachable";
 }
 
+/** An image, a video's poster or a recording's cover: what it takes to open it. */
+export type OpenedImage = Omit<VerifiedImage, "block" | "aspectRatio" | "altText" | "hub">;
+
 export type OpenDeps = {
   /** `downloadImage` of `@whitespace/crypto`, with the addresses it is to use. */
   readonly download: (
-    image: VerifiedImage,
+    image: OpenedImage,
     addresses: ProviderAddresses,
     signal: AbortSignal,
   ) => Promise<DownloadResult>;
@@ -69,7 +72,7 @@ export type OpenDeps = {
  */
 export async function openImage(
   deps: OpenDeps,
-  image: VerifiedImage,
+  image: OpenedImage,
   signal: AbortSignal,
 ): Promise<Frame | null> {
   const { mediaType } = image;
@@ -153,9 +156,9 @@ export function delistedOf(
   if (read?.kind !== "verified" && read?.kind !== "story") return new Set();
   if (decision?.delist_media !== true || !decision.withheld) return new Set(read.delisted);
   const shown = read.kind === "story" ? [read.story.content] : read.post.blocks;
-  return new Set(
-    shown.flatMap((part) =>
-      "imageOriginal" in part && part.imageOriginal !== null ? [part.imageOriginal] : [],
-    ),
-  );
+  const originals = shown.flatMap((part) => [
+    "imageOriginal" in part ? part.imageOriginal : null,
+    "recordingOriginal" in part ? part.recordingOriginal : null,
+  ]);
+  return new Set(originals.filter((original) => original !== null));
 }

@@ -164,7 +164,7 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
         .await;
     assert_eq!(deletion.status, StatusCode::NO_CONTENT);
     // The moderator reads the post with the photo's manifest, and that the
-    // photo is delisted.
+    // photo is delisted. The read of the photo shares its log entry.
     let read = format!("{path}/post");
     let (_, held) = staff_call(&setup, by_moderator, "GET", &read, None).await;
     assert!(held["manifest"].is_string(), "{held}");
@@ -272,10 +272,9 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
     };
     assert_eq!(status, StatusCode::OK, "{log}");
     assert_eq!(
-        [0, 1, 2, 3, 4, 5, 6].map(entry),
+        [0, 1, 2, 3, 4, 5].map(entry),
         [
             (json!(owner_id), json!("case_read"), json!(case_id)),
-            (json!(moderator_id), json!("case_read"), json!(case_id)),
             (json!(moderator_id), json!("case_read"), json!(case_id)),
             (json!(moderator_id), json!("media_delist"), json!(case_id)),
             (json!(moderator_id), json!("case_decide"), json!(case_id)),

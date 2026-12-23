@@ -328,8 +328,9 @@ pub(super) async fn get_case_post(
 ///
 /// Also of one that a removal withholds, that its author deleted or that
 /// ended, whose images storage serves to nobody else. The caller checks the bytes against
-/// the content id and the size in the manifest. Every read writes an entry
-/// `case_read` to the staff log before it answers.
+/// the content id and the size in the manifest or the derivation. The staff
+/// log holds an entry `case_read` of this opening of the case before it
+/// answers.
 #[utoipa::path(
     get,
     path = "/cases/{case_id}/images/{content_id}",

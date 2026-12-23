@@ -10,13 +10,13 @@ import { PHOTO_MAX_HEIGHT, Photo, PillButton, Text, useTheme } from "@whitespace
 import { useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { useText } from "../i18n";
-import { canRetry, type Frame, type ImageFailure } from "./images";
+import { canRetry, type Frame, type ImageFailure, type OpenedImage } from "./images";
 import { plain } from "./words";
 
 const COVERED: Frame = Object.freeze({ kind: "covered" });
 const LOADING: Frame = Object.freeze({ kind: "loading" });
 
-const FAILURES: Record<ImageFailure, AdminMessageId> = {
+export const FAILURES: Record<ImageFailure, AdminMessageId> = {
   unreachable: "case.image_unreachable",
   altered: "case.image_altered",
   too_large: "case.image_too_large",
@@ -28,7 +28,7 @@ const FAILURES: Record<ImageFailure, AdminMessageId> = {
 };
 
 /** Opens one image: the frame it ends in, or `null` once `signal` stopped it. */
-export type Open = (image: VerifiedImage, signal: AbortSignal) => Promise<Frame | null>;
+export type Open = (image: OpenedImage, signal: AbortSignal) => Promise<Frame | null>;
 
 export type ImageFrames = {
   readonly frameOf: (image: VerifiedImage) => Frame;
@@ -204,7 +204,7 @@ function altOf(text: string | null): string | null {
 }
 
 /** The author's alt text beside an image, or that they gave none. */
-function AltText({ text }: { text: string | null }) {
+export function AltText({ text }: { text: string | null }) {
   const t = useText();
   const alt = altOf(text);
   if (alt === null) return <Text>{t("case.image_no_alt")}</Text>;

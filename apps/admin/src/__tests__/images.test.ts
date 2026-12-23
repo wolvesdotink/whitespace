@@ -179,6 +179,7 @@ const post = (delisted: string[]): PostRead => ({
       { kind: "text", imageOriginal: null },
       { kind: "image", imageOriginal: "a" },
       { kind: "image", imageOriginal: "b" },
+      { kind: "video", imageOriginal: "poster", recordingOriginal: "video" },
     ],
   } as unknown as VerifiedPost,
   delisted,
@@ -195,7 +196,12 @@ const story = {
 test.each<[string, PostRead | StoryShown | null, Decision | null, string[]]>([
   ["a post the hub delisted nothing of", post([]), null, []],
   ["a post one of whose images the hub delisted", post(["b"]), null, ["b"]],
-  ["a post this case's decision delisted", post([]), decision(true, true), ["a", "b"]],
+  [
+    "a post this case's decision delisted",
+    post([]),
+    decision(true, true),
+    ["a", "b", "poster", "video"],
+  ],
   ["a post a decision withheld without delisting", post([]), decision(false, true), []],
   ["a post that was gone when the decision delisted", post([]), decision(true, false), []],
   ["a story this case's decision delisted", story, decision(true, true), ["a"]],

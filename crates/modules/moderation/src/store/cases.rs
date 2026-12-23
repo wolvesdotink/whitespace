@@ -411,9 +411,9 @@ pub(crate) async fn read_case_story(
 }
 
 /// The manifest of the post or the story the case `case_id` is about, `None`
-/// for one without, when it is gone and for a case of other content. It
-/// serves the read of one image, a look of its own, so it always writes the
-/// entry `case_read`.
+/// for one without, when it is gone and for a case of other content. Writes
+/// the entry `case_read` as [`read_case_comment`] does: a player reads a
+/// video in many pieces.
 pub(crate) async fn read_case_manifest(
     pool: &PgPool,
     log: &dyn StaffLog,
@@ -442,8 +442,7 @@ pub(crate) async fn read_case_manifest(
         }
         Named::Comment { .. } | Named::Profile(_) | Named::Organisation { .. } => None,
     };
-    log.append(&mut tx, caller, case_read(case_id)).await?;
-    tx.commit().await?;
+    commit_read(tx, log, caller, case_id).await?;
     Ok(manifest)
 }
 

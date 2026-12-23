@@ -11,6 +11,7 @@ import type { PostRecording } from "./read";
 
 const FAILURES: Record<PlayerFailure, MessageId> = {
   unreachable: "recording.failed.unreachable",
+  missing: "recording.failed.missing",
   altered: "recording.failed.altered",
   removed: "recording.failed.removed",
   signed_in_only: "recording.failed.signedInOnly",

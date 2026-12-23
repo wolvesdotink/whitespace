@@ -6208,7 +6208,7 @@
           "moderation"
         ],
         "summary": "The bytes of an image of the post or the story a case is about, or of an\nobject the hub derived from its video or sound. Requires `moderate`.",
-        "description": "Also of one that a removal withholds, that its author deleted or that\nended, whose images storage serves to nobody else. The caller checks the bytes against\nthe content id and the size in the manifest. Every read writes an entry\n`case_read` to the staff log before it answers.",
+        "description": "Also of one that a removal withholds, that its author deleted or that\nended, whose images storage serves to nobody else. The caller checks the bytes against\nthe content id and the size in the manifest or the derivation. The staff\nlog holds an entry `case_read` of this opening of the case before it\nanswers.",
         "operationId": "get_case_image",
         "parameters": [
           {

@@ -11,6 +11,8 @@ import type { Playback, PlaybackResult, PlaybackSegment } from "./playback.ts";
 export type RecordingFailure =
   /** The hub or every provider did not answer with it. */
   | "unreachable"
+  /** No provider holds a part of it any more. */
+  | "missing"
   /** What arrived is not what the hub signed for this post, or breaks its rules for playlists. */
   | "altered"
   /** The post, or its video or recording, was taken down. */
@@ -33,10 +35,13 @@ export type OpenRecording = ((signal: AbortSignal) => Promise<RecordingRead>) | 
 /** What a failed download of a playlist or a segment says to a person. */
 function downloadFailure(result: Extract<DownloadResult, { ok: false }>): RecordingFailure {
   if (result.reason === "unsupported_platform") return "platform";
-  const outcomes = result.attempts.map(({ outcome }) => outcome);
+  const outcomes = result.attempts.map(({ outcome, status }) =>
+    status === 404 ? "missing" : outcome,
+  );
   // A provider that could not be reached may answer later, so it wins.
   if (outcomes.some((one) => ["network", "timeout", "status"].includes(one))) return "unreachable";
-  return outcomes.some((one) => /_mismatch$/.test(one)) ? "altered" : "unreachable";
+  if (outcomes.some((one) => /_mismatch$/.test(one))) return "altered";
+  return outcomes.includes("missing") ? "missing" : "unreachable";
 }
 
 /** What `readPlayback` answered, with `load` for what it names. */
