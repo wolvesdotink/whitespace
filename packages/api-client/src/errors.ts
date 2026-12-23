@@ -772,6 +772,7 @@ export const organisationProblemCodes = [
   "words_changed",
   "website_missing",
   "website_changed",
+  "website_held",
   "website_unreachable",
   "website_redirects",
   "website_file_missing",

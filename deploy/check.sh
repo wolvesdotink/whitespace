@@ -1,8 +1,9 @@
 #!/bin/bash
-# Says what is overdue on this server and posts it to ALERT_URL: a service
-# or a background step that failed, a disk that fills up, a volume that is
-# not there, a backup older than a day, a certificate close to its end.
-# Exits with 1 then, so `systemctl --failed` shows it too.
+# Says once a day what is overdue on this server and posts it to ALERT_URL:
+# a background step that stopped for good, a disk that fills up, a volume that
+# is not there, a backup older than a day, a certificate close to its end.
+# Exits with 1 then, so `systemctl --failed` shows it too. watch.sh looks
+# every five minutes for what cannot wait that long.
 set -uo pipefail
 # shellcheck source=site.example.env
 . /etc/whitespace/site.env
@@ -11,19 +12,6 @@ now=${NOW:-$(date +%s)}
 late=()
 # Whether the time $1 lies before now plus $2 hours.
 before() { [ "${1:-0}" -lt $((now + $2 * 3600)) ]; }
-
-mapfile -t failed < <(systemctl list-units --failed --plain --no-legend | awk '$1 != "whitespace-check.service" { print $1 }')
-[ ${#failed[@]} -eq 0 ] || late+=("failed: ${failed[*]}")
-# systemd never calls a service failed that it starts again and again.
-for unit in ws@api ws@worker caddy postgresql@19-main nftables whitespace-{files-backup,database-backup,cases}.timer; do
-  systemctl is-enabled -q "$unit" 2>/dev/null || continue
-  since=$(date -d "$(systemctl show -P ActiveEnterTimestamp "$unit")" +%s) restarts=$(systemctl show -P NRestarts "$unit")
-  if ! systemctl is-active -q "$unit"; then
-    late+=("$unit is not running")
-  elif [ "${restarts:-0}" -gt 0 ] && [ $(($(date +%s) - since)) -lt 60 ]; then
-    late+=("$unit was started again within the last minute")
-  fi
-done
 
 # volume.sh writes that line where a volume is configured.
 ! grep -q ' /srv/whitespace ' /etc/fstab || mountpoint -q /srv/whitespace || late+=("the volume is not mounted")
