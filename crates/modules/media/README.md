@@ -140,6 +140,36 @@ Decisions:
 - Media type 17 (QuickTime) stays refused: the clean copy is an MP4. Rejected: taking the clean copy under the type of the recording it came from, which would tell a viewer the wrong container.
 - One `video_` code for each thing a person can do about a file. Rejected: a code for each refusal of `ws-video`, of which most end in the same advice.
 
+## Smaller versions of videos
+
+A service converts videos after they are out, see [decision 0008](../../../docs/decisions/0008-transcoding-service.md). `src/store/renditions.rs` keeps the queue; nothing runs a job yet.
+
+**There is no list of waiting videos.** `claim` asks the database: which video of a live manifest has a good scan and no finished row in `media.renditions`? So a post, its scan and its playback do not know of the queue, videos posted before there was a service are found too, and a hub without one asks nothing and writes no row. The question reads all videos, so ask it every ten seconds or so, not every second.
+
+**Whose turn it is.** First the accounts with the fewest videos converted in the last hour, then the newest video, and one at a time for each account. Counted are the videos that are still there, for everybody who posted them: whoever deletes each video after its conversion is not held back, and the limit on posts bounds that. Of several accounts with the same video, the one that registered it first has the job and pays for the objects.
+
+**Whether a post shows it** is for the modules that own posts and stories to say (`ManifestUsers::manifest_use`). A claim asks them, and so does each word of a running job (`settle`). A video whose post is not out yet is asked about again once its manifest is twice as old, after at least 10 seconds and at most a day.
+
+**Tries.** A process keeps its job by saying every 15 seconds that it still works, else the video is free after a minute. After a failed try it waits 1 minute, then 10; the third ends it. When no server took the job, or the hub could not read or store, that is no try: the video waits 30 seconds, and twice as long each further time, up to ten minutes.
+
+**Who removes a row,** in the transaction that takes the video away or right after it:
+
+| The video | Its row goes with |
+|---|---|
+| lost its last post, or its manifest was deleted | the deletion of the manifest (`delete`), once no other live manifest of the account names it |
+| is withheld by a moderator | the same handler. If the removal is reversed, the video starts anew |
+| was delisted | the handler of the removal, and each pass of `renew_leases` (`tell_provider`) |
+| goes with its account | the erasure |
+| is finished | the last manifest of anybody that names it |
+
+Before that, `settle` already answers `false` to the running job and removes the row itself. A claim and a deletion at the same moment meet at the manifest's row: the later one sees what the earlier one did.
+
+Decisions:
+
+- Turns by the last hour. Rejected: newest first alone, where one person who posts a video a minute keeps the only server; turns by the day, where a person's second video of the day would wait for the old videos of everybody else; and turns kept apart from the videos, a record of what a person did with videos they deleted.
+- The pause of a job that was no try doubles. Rejected: always 30 seconds, with which a video that no server ever takes would come back as the first again and again.
+- A finished row goes with the last manifest. Rejected: keeping it as the verdict of a scan is kept, a list of objects that the provider has deleted, and a trace of a video its owner took away.
+
 ## Storage nodes
 
 A person connects one storage node of their own, by [decision 0005](../../../docs/decisions/0005-connect-a-node.md). New uploads go there only once the binary calls `Nodes::with_uploads`, which it does not do yet: step 11 of the decision says what must come first.
@@ -208,7 +238,7 @@ It stays while the photo would stay on hosted storage: while the hub renews the 
 
 ## Account deletion
 
-The module handles `identity.account_deleted`. Its handler removes every row that names the account: the account's manifests in `media.manifests`, each with its `media.manifest_objects` and `media.leases` rows, its scans without a verdict in `media.video_scans`, its grants in `media.grants`, and its row of `media.node_accounts`. The previews of its images name no account and go with the next pass of `renew_leases`, unless another account's manifest needs them. The record of a node it was connected to names no account and goes by the rule of "Storage nodes"; the node's delist list stays. The verdicts there, `media.scanned_objects`, `media.derived_objects` and `media.provider_objects` name no account and stay, because other manifests may name the same bytes; "The list of each provider" says more about the last. The events the module published name the account, and the outbox removes them when the erasure finishes.
+The module handles `identity.account_deleted`. Its handler removes every row that names the account: the account's manifests in `media.manifests`, each with its `media.manifest_objects` and `media.leases` rows, its scans without a verdict in `media.video_scans`, the jobs for its videos in `media.renditions`, its grants in `media.grants`, and its row of `media.node_accounts`. The previews of its images name no account and go with the next pass of `renew_leases`, unless another account's manifest needs them. The record of a node it was connected to names no account and goes by the rule of "Storage nodes"; the node's delist list stays. The verdicts there, `media.scanned_objects`, `media.derived_objects` and `media.provider_objects` name no account and stay, because other manifests may name the same bytes; "The list of each provider" says more about the last. The events the module published name the account, and the outbox removes them when the erasure finishes.
 
 Before it removes the grant rows, the handler ends the account at the hosted provider (`ws_storage::end_account`, rule 6 in the docs of `ws_storage::state::postgres`):
 
@@ -275,7 +305,7 @@ The module adds the section `media` to the account export of the identity module
 | `manifest` | `manifest_id`, `signer_key_id`, `received_at`, `expires_at` (null for a manifest that does not expire), `envelope` (as received, base64url) |
 | `deleted_manifest` | `manifest_id`, `signer_key_id`, `received_at`, `expires_at`, `deleted_at` |
 
-The envelope lists every object with its content id, size, media type and role, so the export names the objects but does not carry their bytes: the app fetches them from the provider by content id while the provider serves them. Grants, leases, scan verdicts, display hints and derivations are not in it: a derivation lists copies the hub made of an original the manifest names, under the hub's signature, not the person's; grants and leases are the hub's short-lived instructions to the provider, and verdicts and hints are about bytes, not about the account.
+The envelope lists every object with its content id, size, media type and role, so the export names the objects but does not carry their bytes: the app fetches them from the provider by content id while the provider serves them. Grants, leases, scan verdicts, jobs for smaller versions of videos, display hints and derivations are not in it: a derivation lists copies the hub made of an original the manifest names, under the hub's signature, not the person's; grants and leases are the hub's short-lived instructions to the provider, and verdicts and hints are about bytes, not about the account.
 
 ## Settings
 

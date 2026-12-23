@@ -7,6 +7,7 @@ mod common;
 
 mod concurrency;
 mod durability;
+mod renditions;
 mod renewal;
 mod scan;
 

@@ -50,6 +50,8 @@ mod points {
         /// A deletion holds the lock of its manifest id and has read
         /// nothing yet.
         DeleteLocked,
+        /// A deletion changed all it changes and is about to commit.
+        DeleteRecorded,
         /// A renewal holds the exclusive lock of a manifest id and has
         /// read nothing yet.
         RenewLocked,
