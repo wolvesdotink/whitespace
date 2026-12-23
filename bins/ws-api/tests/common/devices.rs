@@ -81,6 +81,7 @@ pub fn manual_registry(clock: &Arc<ManualClock>) -> ModuleRegistry {
         .and_then(|r| r.register(ws_stories::Stories::new()))
         .and_then(|r| r.register(ws_moderation::Moderation::new()))
         .and_then(|r| r.register(ws_organisations::Organisations::new()))
+        .and_then(|r| r.register(ws_profiles::Profiles::new()))
         .unwrap_or_else(|err| panic!("{err}"));
     registry
 }

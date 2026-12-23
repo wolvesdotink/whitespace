@@ -163,6 +163,7 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
   "reach",
   "ends_at",
   "suspended_until",
+  "counted_removals",
   "account_closed",
   "decided_at",
   "started_by",
@@ -193,7 +194,9 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
  * profile has no photos either. Its statement names each part that was
  * removed, or says that none was, and its owner can replace each at any time.
  * A suspension of the author has a sentence of its own, with its end, which
- * a reversal turns to the past. So has closing the account, with what it
+ * a reversal turns to the past, and while it stands another for what it rests
+ * on: an earlier removal of illegal content, or repeated breaches, with how
+ * many earlier removals counted. So has closing the account, with what it
  * rests on.
  */
 export function statementText(statement: Statement): StatementText {
@@ -272,6 +275,14 @@ export function statementText(statement: Statement): StatementText {
         id: reversedAt === null ? "statements.suspendedUntil" : "statements.suspendedWas",
         values: { date: dateOf(suspendedUntil) },
       });
+    }
+    const count = statement.counted_removals ?? null;
+    if (suspendedUntil !== null && reversedAt === null) {
+      decision.push(
+        count === null
+          ? { id: "statements.priorWarning" }
+          : { id: "statements.repeatedBreaches", values: { count } },
+      );
     }
     const closed: string | null = statement.account_closed ?? null;
     if (closed !== null) {
