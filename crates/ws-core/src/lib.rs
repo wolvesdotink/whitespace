@@ -179,7 +179,7 @@ pub mod text;
 mod transaction;
 mod usage;
 
-pub use activity::{AccountInvited, CommentPublished, Followed, OpenInvitations};
+pub use activity::{AccountInvited, CommentDecided, CommentPublished, Followed, OpenInvitations};
 pub use auth::{
     Caller, RequestVerifier, SIGNATURE_AUTH_SCHEME, SIGNATURE_SECURITY_SCHEME,
     SIGNED_REQUEST_HEADERS, SignableRequest, SignedParts, SignedRequest, Suspended,
@@ -222,11 +222,11 @@ pub use reading::{
 pub use record_signer::{DerivationSigner, HubRecordSigner};
 pub use records::{
     AccountBlocked, AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY,
-    BlockCheck, CommentOf, CommentStanding, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE,
-    HeldComment, HeldContent, HeldManifest, HeldOrganisation, HeldPost, HeldProfile, HeldStory,
-    HubDirectory, ImageHints, KeyDirectory, KeyRecords, LegalNotice, LookupError, LookupFuture,
-    ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting, ObjectHints,
-    OrganisationStanding, OrganisationWords, PostStanding, ProfileField, ProfileWords,
+    BlockCheck, CommentOf, CommentStanding, DecidedComment, DeviceKeyRecord, FollowGraph,
+    HUB_KEY_UNUSABLE, HeldComment, HeldContent, HeldManifest, HeldOrganisation, HeldPost,
+    HeldProfile, HeldStory, HubDirectory, ImageHints, KeyDirectory, KeyRecords, LegalNotice,
+    LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting,
+    ObjectHints, OrganisationStanding, OrganisationWords, PostStanding, ProfileField, ProfileWords,
     PublishedComments, PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories,
     RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing, StoryCases,
     StoryStanding, without_blocked,

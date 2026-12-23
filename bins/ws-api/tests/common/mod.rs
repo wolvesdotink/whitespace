@@ -6,6 +6,7 @@ pub mod comments;
 pub mod devices;
 pub mod hub;
 pub mod images;
+pub mod notifications;
 pub mod reports;
 pub mod scan;
 pub mod staff;

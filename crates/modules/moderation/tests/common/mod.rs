@@ -389,7 +389,7 @@ impl PublishedComments for Comments {
 
     fn set_appeal<'a>(
         &'a self,
-        _conn: &'a mut PgConnection,
+        _tx: &'a mut sqlx::Transaction<'static, sqlx::Postgres>,
         _comment_id: &'a ContentId,
         _appeal: &'a str,
     ) -> LookupFuture<'a, ()> {

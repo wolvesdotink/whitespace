@@ -6,6 +6,7 @@ mod common;
 use axum::http::StatusCode;
 use common::comments::{comment, comment_id, publish, review, send};
 use common::devices::{Device, Setup, hex};
+use common::notifications::{a_minute_later, told};
 use common::run_outbox;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -13,21 +14,7 @@ use ws_core::{AccountDeleted, AccountSuspension, Event, ProfileRemoved};
 use ws_identity::IdentityDirectory;
 
 /// How many followers the list keeps: `ACTIVITY_KEPT` of the module.
-const KEPT: usize = 15;
-
-/// The id and the subject of each notification of `device` newer than
-/// `newer_than`, after every event was handled.
-async fn told(setup: &Setup, device: &Device, newer_than: i64) -> Vec<(i64, Value)> {
-    run_outbox(setup.state.pool()).await;
-    let path = format!("/notifications/mine?newer_than={newer_than}");
-    let reply = setup.call(device, "GET", &path).await;
-    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
-    let list = reply.json()["notifications"].as_array().cloned();
-    list.unwrap_or_default()
-        .into_iter()
-        .map(|entry| (entry["id"].as_i64().unwrap_or(0), entry["about"].clone()))
-        .collect()
-}
+const KEPT: usize = 12;
 
 async fn ok(setup: &Setup, device: &Device, method: &str, path: &str) {
     let reply = setup.call(device, method, path).await;
@@ -63,14 +50,6 @@ async fn close(setup: &Setup, device: &Device, closed: bool) {
         identity.lift(conn, [7; 16]).await
     };
     done.unwrap_or_else(|err| panic!("{err}"));
-}
-
-/// Moves every notification into the past, instead of waiting.
-async fn a_minute_later(setup: &Setup) {
-    sqlx::query("UPDATE notifications.notifications SET made_at = made_at - 60")
-        .execute(setup.state.pool())
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
 }
 
 fn on(what: &str, other: &Device) -> String {
