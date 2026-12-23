@@ -17,10 +17,16 @@ const REPORT = "3".repeat(32);
 const POST = `01${"1".repeat(64)}`;
 const COMMENT = `01${"2".repeat(64)}`;
 const STORY = `01${"6".repeat(64)}`;
-type Named = { post_id: string; comment_id?: string } | { story_id: string } | { account: string };
+const ORGANISATION = "0f".repeat(16);
+type Named =
+  | { post_id: string; comment_id?: string }
+  | { story_id: string }
+  | { account: string }
+  | { organisation_id: string };
 const OF_COMMENT: Named = { post_id: POST, comment_id: COMMENT };
 const OF_STORY: Named = { story_id: STORY };
 const OF_PROFILE: Named = { account: "a".repeat(32) };
+const OF_ORGANISATION: Named = { organisation_id: ORGANISATION };
 const intl = createIntl({ locale: "en", messages: en });
 
 function report(
@@ -125,6 +131,20 @@ describe("the sentences of a report", () => {
         ...REDRESS,
       ],
       OF_STORY,
+    ],
+    [
+      "of an organisation, of no action, replaced by a removal",
+      replaced(),
+      [
+        REVERSED,
+        "In its place, Whitespace decided on January 18, 2027 to remove the organisation's page. If the organisation had closed by then, the page was already gone.",
+        "The removal says the organisation's page breaks the law.",
+        "On January 15, 2027, Whitespace decided to take no action on the organisation's page.",
+        en["reports.byPerson"],
+        en["statements.complaintPossible"],
+        ...REDRESS,
+      ],
+      OF_ORGANISATION,
     ],
     [
       "decided with no action",
@@ -299,17 +319,27 @@ describe("the page", () => {
   const heading = (seconds: number) =>
     intl.formatMessage({ id: "reports.heading" }, { date: new Date(seconds * 1000) });
 
-  it("shows each report under its own heading, of a comment, a story and a profile among those of posts by time, with the redress beside a decided one only", async () => {
+  it("shows each report under its own heading, of a comment, a story, a profile and an organisation among those of posts by time, with the redress beside a decided one only", async () => {
     const older = { ...report(null, "4".repeat(32)), received_at: DECIDED - 7200 };
     const ofComment = { ...report(null, "5".repeat(32), OF_COMMENT), received_at: DECIDED - 5400 };
     const ofStory = { ...report(null, "6".repeat(32), OF_STORY), received_at: DECIDED - 9000 };
     const ofProfile = { ...report(null, "7".repeat(32), OF_PROFILE), received_at: DECIDED - 9900 };
+    const ofPage = {
+      ...report(null, "8".repeat(32), OF_ORGANISATION),
+      received_at: DECIDED - 9950,
+    };
+    const decision = report(decided({ outcome: "suspended" }));
     const memory = memoryApi({
-      reports: [report(decided({ outcome: "suspended" })), ofComment, older, ofStory, ofProfile],
+      reports: [decision, ofComment, older, ofStory, ofProfile, ofPage],
     });
     await renderScreens(memory.api, { index: () => <ReportsScreen api={memory.api} /> });
-    const [first, middle, second, fourth, last] = await screen.findAllByTestId("report");
-    if (!first || !middle || !second || !fourth || !last) throw new Error("no five reports");
+    const [first, middle, second, fourth, last, sixth] = await screen.findAllByTestId("report");
+    if (!first || !middle || !second || !fourth || !last || !sixth)
+      throw new Error("no six reports");
+    expect(
+      within(sixth).getByRole("heading", { name: /^Your report of an organisation's page, / }),
+    ).toBeVisible();
+    expect(within(sixth).getByText(`Reported organisation: ${ORGANISATION}`)).toBeOnTheScreen();
     expect(
       within(last).getByRole("heading", { name: /^Your report of a profile, / }),
     ).toBeVisible();

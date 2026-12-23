@@ -1,7 +1,7 @@
 import { MemberScreen } from "../members/MemberScreen";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
-import type { Organisation, OrganisationEntry, Role } from "./api";
+import { isPublic, type Organisation, type OrganisationEntry, type Role } from "./api";
 import { PublicPart } from "./PublicPart";
 import { invites, offers, ROLE_WORDS } from "./roles";
 
@@ -24,7 +24,7 @@ export function OrganisationScreen({ api, id }: { api: AccountApi; id: string })
       roles={ROLE_WORDS}
       invites={invites}
       offers={offers}
-      note={({ verifiedAt }) => (verifiedAt !== null ? null : "organisation.private")}
+      note={(page) => (isPublic(page) ? null : "organisation.private")}
       part={(page, change, edit) => (
         <PublicPart api={api} page={page} change={change} edit={edit} />
       )}

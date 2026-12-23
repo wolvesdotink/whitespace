@@ -33,9 +33,15 @@ export type Organisation = OrganisationEntry & {
   readonly description: string;
   readonly legalNotice: LegalNotice | null;
   readonly website: string | null;
-  /** When its website was verified, in seconds since the Unix epoch. The page is public since then. */
+  /** When its website was verified, in seconds since the Unix epoch. The page is public since then, unless a moderator removed it. */
   readonly verifiedAt: number | null;
+  /** Whether a moderator's decision removed the public page, which then only members see. */
+  readonly pageRemoved: boolean;
 };
+/** Whether everyone who is signed in reads the page now. */
+export const isPublic = ({ verifiedAt, pageRemoved }: Organisation) =>
+  verifiedAt !== null && !pageRemoved;
+
 /** What everyone who is signed in sees of a verified organisation. */
 export type PublicPage = {
   readonly name: string;
@@ -60,6 +66,10 @@ const WEBSITE = /^https:\/\/([a-z0-9-]+\.)+[a-z][a-z0-9-]*$/;
 
 const failed = (problem: Problem) => ({ ok: false, problem }) as const;
 
+/** The hub tells members alone of a removal, by the cases that decided it. */
+const removed = ({ removed_by_cases }: Pick<SentPage, "removed_by_cases">) =>
+  (removed_by_cases ?? []).length > 0;
+
 const pageOf = (sent: SentPage & SentEntry, role: Role): Organisation => ({
   id: sent.id,
   name: sent.name,
@@ -68,6 +78,7 @@ const pageOf = (sent: SentPage & SentEntry, role: Role): Organisation => ({
   legalNotice: sent.legal_notice ?? null,
   website: sent.website ?? null,
   verifiedAt: sent.verified_at ?? null,
+  pageRemoved: removed(sent),
 });
 
 export function organisationsApi(hub: ApiClient): OrganisationsApi {
@@ -81,7 +92,7 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
       const answer = await hub.get("/organisations/{id}", { path: { id } });
       if (!answer.ok) return failed(problemOf(answer.error, "organisation"));
       const { name, description, website, verified_at, legal_notice } = answer.data;
-      if (typeof verified_at !== "number") return gone;
+      if (typeof verified_at !== "number" || removed(answer.data)) return gone;
       if (!legal_notice || !website || !WEBSITE.test(website))
         return failed({ kind: "unexpected" });
       const page = {

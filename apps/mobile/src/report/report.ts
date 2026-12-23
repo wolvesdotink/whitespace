@@ -1,6 +1,6 @@
-// A report of a post, of a comment under a post, of a story or of a profile
-// (moderation protocol section 1): what the form holds, the body it sends, and what the hub's
-// answer makes of the form.
+// A report of a post, of a comment under a post, of a story, of a profile or
+// of an organisation (moderation protocol section 1): what the form holds, the
+// body it sends, and what the hub's answer makes of the form.
 
 import type { components } from "@whitespace/api-client";
 import type { MessageId } from "@whitespace/i18n";
@@ -35,13 +35,14 @@ function isCategory(value: string): value is Category {
 
 /**
  * What a report is about: a post, a comment, which the hub names together
- * with the post it stands under, a story, or a profile.
+ * with the post it stands under, a story, a profile, or an organisation.
  */
 export type Subject =
   | { readonly kind: "post"; readonly post: string }
   | { readonly kind: "comment"; readonly post: string; readonly comment: string }
   | { readonly kind: "story"; readonly story: string }
-  | { readonly kind: "profile"; readonly account: string };
+  | { readonly kind: "profile"; readonly account: string }
+  | { readonly kind: "organisation"; readonly organisation: string };
 
 /** The sentences of the form that name what it reports. */
 export const SUBJECT_WORDS: Readonly<
@@ -70,6 +71,12 @@ export const SUBJECT_WORDS: Readonly<
     intro: "report.profileIntro",
     repeat: "report.profileRepeat",
     gone: "report.profileGone",
+  },
+  organisation: {
+    title: "report.organisationTitle",
+    intro: "report.organisationIntro",
+    repeat: "report.organisationRepeat",
+    gone: "report.organisationGone",
   },
 };
 
@@ -130,6 +137,7 @@ export function reportBody(subject: Subject, draft: ReportDraft): NewReport | nu
   const report = {
     ...(subject.kind === "story" && { story_id: subject.story }),
     ...(subject.kind === "profile" && { account: subject.account }),
+    ...(subject.kind === "organisation" && { organisation_id: subject.organisation }),
     ...("post" in subject && { post_id: subject.post }),
     ...(subject.kind === "comment" && { comment_id: subject.comment }),
     category,
@@ -162,12 +170,18 @@ export type ReportForm =
    */
   | { readonly kind: "gone" };
 
+const GONE: readonly Problem["kind"][] = [
+  "post_gone",
+  "comment_gone",
+  "story_gone",
+  "profile_gone",
+  "organisation_gone",
+];
+
 /** What the hub's answer to the report makes of the form. */
 export function formAfter(answer: Outcome<ReportReceipt>): ReportForm {
   if (answer.ok) return { kind: "received", receipt: answer.value };
   const { kind } = answer.problem;
-  if (["post_gone", "comment_gone", "story_gone", "profile_gone"].includes(kind)) {
-    return { kind: "gone" };
-  }
+  if (GONE.includes(kind)) return { kind: "gone" };
   return { kind: "open", problem: answer.problem };
 }
