@@ -72,6 +72,7 @@ mod appeals;
 mod cases;
 mod complaints;
 mod decisions;
+mod earlier;
 mod own;
 mod reports;
 mod reversal;
@@ -98,6 +99,7 @@ pub(crate) use complaints::{
     ComplaintDecided, ComplaintRuling, Contested, complain, decide_complaint, open_complaints,
 };
 pub(crate) use decisions::{Basis, Decided, Decision, Restrictions, Ruling, Sanction, decide};
+pub(crate) use earlier::Earlier;
 pub(crate) use own::{
     OwnDecision, OwnReport, Statement, TimePosition, Verdict, own_reports, statements,
 };
@@ -334,12 +336,14 @@ use content_columns;
 
 /// Opens a case about `content` as `case_id`, or finds the open one, and
 /// locks its row. Returns the id of the case that is open. `complaint_id`
-/// names the complaint whose reversal opens it.
+/// names the complaint whose reversal opens it. `sent_at` says when the author
+/// sent the content; a reversal takes it from the case it reverses.
 async fn open_case(
     conn: &mut PgConnection,
     case_id: [u8; 16],
     content: &Content,
     complaint_id: Option<[u8; 16]>,
+    sent_at: Option<i64>,
 ) -> Result<[u8; 16], Failure> {
     let words = content.words();
     let (organisation, page) = match &content.named {
@@ -352,9 +356,12 @@ async fn open_case(
     let open: Vec<u8> = sqlx::query_scalar(
         "INSERT INTO moderation.cases
              (case_id, kind, author, content_id, post_id, state, opened_at, complaint_id,
-              handle, display_name, bio, organisation, page)
+              handle, display_name, bio, organisation, page, sent_at)
          VALUES ($1, $2, $3, $4, $5, $6, floor(extract(epoch FROM now()))::bigint, $7,
-                 $8, $9, $10, $11, $12)
+                 $8, $9, $10, $11, $12,
+                 coalesce($13, (SELECT w.sent_at FROM moderation.complaints k
+                                JOIN moderation.cases w USING (case_id)
+                                WHERE k.complaint_id = $7)))
          ON CONFLICT (kind, content_id) WHERE state = 'open'
          DO UPDATE SET state = moderation.cases.state
          RETURNING case_id",
@@ -371,6 +378,7 @@ async fn open_case(
     .bind(words.and_then(|words| words.bio.as_ref()))
     .bind(organisation)
     .bind(page)
+    .bind(sent_at)
     .fetch_one(conn)
     .await?;
     id16(open)

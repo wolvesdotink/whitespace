@@ -5,7 +5,7 @@ mod common;
 
 use axum::http::StatusCode;
 use common::Reply;
-use common::devices::{Device, request};
+use common::devices::{Device, hex, request};
 use common::reports::{Site, removal, removed, text};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -246,6 +246,20 @@ async fn a_removed_page_is_its_members_alone_until_every_removal_is_reversed(poo
         site.decide(&second_case, removed()).await["withheld"],
         json!(true)
     );
+
+    // It is a breach of the page's, and no warning to an owner.
+    let words = json!({"handle": "moss.eater", "display_name": "Moss", "bio": ""});
+    let owner = &site.owner;
+    site.send(owner, "PUT", "/profiles/me", &words).await;
+    let named = json!({"account": hex(owner.account.as_bytes())});
+    assert_eq!(
+        site.report_of(&site.reporter, named).await.status,
+        StatusCode::CREATED
+    );
+    let cases = site.staff("GET", "/moderation/cases", None).await;
+    let path = format!("/moderation/cases/{}", text(&cases["cases"][0]["case_id"]));
+    let read = site.staff("GET", &path, None).await;
+    assert_eq!(read["author_record"]["removals"], json!([]), "{read}");
 
     // Neither other words nor a new proof show it again.
     let other = json!({"website": "https://moss.example"});

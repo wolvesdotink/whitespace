@@ -44,6 +44,17 @@ fn lookup_error(failure: Failure) -> LookupError {
 }
 
 impl PublishedProfiles for ProfileRecords {
+    fn sent_at<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<i64>> {
+        let sent =
+            sqlx::query_scalar("SELECT updated_at FROM profiles.profiles WHERE account = $1");
+        let id = account.as_bytes();
+        Box::pin(async move { Ok(sent.bind(id.to_vec()).fetch_optional(conn).await?) })
+    }
+
     fn lock_shown<'a>(
         &'a self,
         conn: &'a mut PgConnection,
