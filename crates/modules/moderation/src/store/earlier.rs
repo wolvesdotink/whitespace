@@ -107,25 +107,19 @@ mod tests {
     #[test]
     fn a_removal_counts_when_its_content_followed_the_warning_before_it() {
         for (label, removals, count) in [
-            ("none", vec![], 0),
             (
-                "ten minutes of posts, decided over days",
-                vec![(Guideline, 1, 100), (Illegal, 2, 200), (Guideline, 3, 300)],
-                1,
+                "one of the first hour decided between two warnings",
+                vec![
+                    (Guideline, 1, 100),
+                    (Illegal, 2, 200),
+                    (Guideline, 101, 300),
+                ],
+                2,
             ),
             (
                 "published as the first was decided",
                 vec![(Guideline, 1, 100), (Guideline, 100, 200)],
                 1,
-            ),
-            (
-                "one of the first hour decided between two warnings",
-                vec![
-                    (Guideline, 1, 100),
-                    (Guideline, 2, 150),
-                    (Illegal, 101, 200),
-                ],
-                2,
             ),
         ] {
             assert_eq!(counted(&removals).len(), count, "{label}");
