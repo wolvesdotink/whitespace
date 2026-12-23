@@ -159,7 +159,8 @@ impl Event for ProjectAnnounced {
     }
 }
 
-/// `payments.support_received`: `recipient` got the payment `payment`. The
+/// `payments.support_received`: `recipient` got the payment `payment`, or it is
+/// for a project, and they get a part of it or, as the owner, the fund. The
 /// payments module publishes it in the transaction that enters the charge. It
 /// names neither the giver nor the amount: the recipient's list does, as far
 /// as the giver chose.

@@ -87,7 +87,7 @@ impl Hub {
     async fn declare(&self, who: u8, fund: u32, shares: &[(u8, u32)]) -> Reply {
         let share = |(n, share): &(u8, u32)| json!({"member": hex(&[*n; 16]), "share": share});
         let shares: Vec<Value> = shares.iter().map(share).collect();
-        let body = json!({"fund": fund, "shares": shares});
+        let body = json!({"fund": fund, "shares": shares, "hidden": false});
         self.call("PUT", who, "", body).await
     }
 
@@ -189,6 +189,15 @@ impl Hub {
         banks
     }
 
+    /// Whom the hub told that a payment came.
+    async fn told(&self, payment: Uuid) -> Vec<String> {
+        let told = "SELECT left(payload ->> 'recipient', 2) FROM ws_core.events \
+                    WHERE topic = 'payments.support_received' AND payload ->> 'payment' = $1 \
+                    ORDER BY 1";
+        let told = sqlx::query_scalar(told).bind(hex(payment.as_bytes()));
+        told.fetch_all(&self.site.pool).await.unwrap()
+    }
+
     /// What the four accounts got of a payment.
     async fn got(&self, payment: Uuid) -> [u64; 4] {
         let transfers = self.money.transfers(payment).await;
@@ -213,7 +222,8 @@ async fn each_member_gets_their_accepted_share_and_the_owner_the_fund(pool: PgPo
     let undeclared = hub.paid().await;
     let agreed = hub.agree().await;
     let share = |n: u8, share| json!({"member": hex(&[n; 16]), "share": share, "accepted": true});
-    let split = json!({"fund": 50, "of": 100, "shares": [share(2, 30), share(3, 20)]});
+    let shares = [share(2, 30), share(3, 20)];
+    let split = json!({"fund": 50, "of": 100, "shares": shares, "hidden": false});
     assert_eq!(*agreed.assert_status(StatusCode::OK), split);
     let (first, charge) = hub.pay().await;
     hub.declare(1, 40, &[(2, 30), (3, 30)]).await;
@@ -238,6 +248,8 @@ async fn a_share_counts_only_while_its_member_agrees_to_what_it_is(pool: PgPool)
         is(&hub.accept(2, share, of).await, 409, "split_changed");
     }
     is(&hub.accept(1, 30, 100).await, 409, "split_changed");
+    let unsaid = json!({"fund": 50, "shares": []});
+    is(&hub.call("PUT", 1, "", unsaid).await, 400, "malformed");
     let disable = "UPDATE payments.payees SET state = 'disabled' WHERE account = $1";
     let disable = sqlx::query(disable).bind(vec![3u8; 16]);
     disable.execute(&hub.site.pool).await.unwrap();
@@ -383,6 +395,8 @@ async fn a_part_that_grows_with_a_loss_waits_for_what_the_others_give_back(pool:
     hub.money.see(seen, 0).await;
     hub.money.work(7 * DAY).await;
     assert_eq!(hub.got(payment).await, [0, 169, 676, 0]);
+    // The fund got nothing, so the owner hears of nothing.
+    assert_eq!(hub.told(payment).await, ["02", "03"]);
 
     hub.lose(&id, 401, 8 * DAY).await;
     hub.money.work(8 * DAY).await;
@@ -391,6 +405,13 @@ async fn a_part_that_grows_with_a_loss_waits_for_what_the_others_give_back(pool:
     let back = hub.money.transfers(payment).await;
     let back = back.iter().flat_map(|t| &t.reversals);
     assert_eq!(back.map(|r| r.amount.amount()).sum::<u64>(), 81 + 321);
+
+    // A share so small that it is not one cent.
+    hub.declare(1, 10_000, &[(2, 1)]).await;
+    hub.accept(2, 1, 10_001).await;
+    hub.newest_holds(0).await;
+    let payment = hub.paid().await;
+    assert_eq!(hub.told(payment).await, ["01"]);
 }
 
 /// 10.00 less the 4.00 a dispute took still cover the 0.89 of the account 3

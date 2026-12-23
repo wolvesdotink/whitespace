@@ -9,6 +9,8 @@
 //! payout and a balance transaction belong to no payment: the unique index
 //! of the ledger alone lets each in once.
 
+use std::collections::BTreeSet;
+
 use serde::Deserialize;
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
@@ -64,7 +66,7 @@ impl Error {
 pub enum Recipient {
     /// A person.
     Account(AccountId),
-    /// A project, whose members and fund share it. No route opens one yet.
+    /// A project, whose members and fund share it.
     Project([u8; 16]),
     /// The platform itself: no commission and no transfer.
     Platform,
@@ -262,7 +264,7 @@ pub(crate) async fn enter(
     }
     save(&mut tx, id, &book, entered, now).await?;
     if book.is_charged() && !was_charged && !book.give_back {
-        tell_recipient(&mut tx, id).await?;
+        tell_recipients(&mut tx, service, id, &book).await?;
     }
     tx.commit().await?;
     if let Some(why) = book.staff {
@@ -271,12 +273,26 @@ pub(crate) async fn enter(
     Ok(Outcome::Applied { staff: book.staff })
 }
 
-/// Publishes that a person got the payment `id`.
-async fn tell_recipient(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<(), Error> {
-    let recipient = "SELECT encode(account, 'hex') FROM payments.payments \
-                     JOIN payments.payees USING (payee) WHERE id = $1 AND account IS NOT NULL";
-    let recipient = sqlx::query_scalar(recipient).bind(id);
-    if let Some(recipient) = recipient.fetch_optional(&mut **tx).await? {
+/// Publishes to everybody who gets something of the payment `id` that it came:
+/// its payee, or of a project each member with a part and, if the fund has one,
+/// the owner. Everybody told finds the payment in their list.
+async fn tell_recipients(
+    tx: &mut Transaction<'_, Postgres>,
+    service: &PaymentService,
+    id: Uuid,
+    book: &Book,
+) -> Result<(), Error> {
+    let accounts = "SELECT encode(account, 'hex') FROM payments.payees \
+                    WHERE payee = ANY($1) AND account IS NOT NULL ORDER BY payee";
+    let accounts = sqlx::query_scalar(accounts).bind(book.payees());
+    let accounts: Vec<String> = accounts.fetch_all(&mut **tx).await?;
+    let mut recipients: BTreeSet<String> = accounts.into_iter().collect();
+    if let Some(project) = book.project.filter(|_| book.has_fund()) {
+        let team = service.projects.members(tx, project.as_bytes()).await?;
+        let owner = team.iter().filter(|member| member.owner);
+        recipients.extend(owner.map(|owner| hex(owner.account.as_bytes())));
+    }
+    for recipient in recipients {
         let payment = hex(id.as_bytes());
         let told = publish(tx, &SupportReceived { payment, recipient }).await;
         told.map_err(|_| Error::Internal("publishing an event failed"))?;
@@ -508,7 +524,9 @@ pub(crate) async fn book(conn: &mut PgConnection, id: Uuid) -> Result<Book, sqlx
              'claims', (SELECT coalesce(jsonb_object_agg(c.id, c.stage), '{}') \
                  FROM payments.claims c WHERE c.payment_id = p.id), \
              'intents', (SELECT coalesce(jsonb_agg(to_jsonb(i) || jsonb_build_object( \
-                     'left', r.deleted_at, 'suspended', coalesce(r.suspended, false)) \
+                     'left', r.deleted_at, 'suspended', coalesce(r.suspended, false), \
+                     'enabled', CASE WHEN r.payee IS NOT NULL \
+                         THEN r.state IS NOT DISTINCT FROM 'enabled' END) \
                      ORDER BY i.id), '[]') \
                  FROM payments.transfer_intents i LEFT JOIN payments.payees r USING (payee) \
                  WHERE i.payment_id = p.id), \
@@ -516,8 +534,7 @@ pub(crate) async fn book(conn: &mut PgConnection, id: Uuid) -> Result<Book, sqlx
                  JOIN payments.payees y ON y.payee = s.giver WHERE s.payment = p.id), \
              'stopped_at', (SELECT m.ended_at FROM payments.support s \
                  JOIN payments.monthly m ON m.id = s.monthly WHERE s.payment = p.id), \
-             'payee_left', y.deleted_at, 'suspended', y.suspended, \
-             'enabled', y.state = 'enabled') \
+             'payee_left', y.deleted_at, 'suspended', y.suspended) \
          FROM payments.payments p LEFT JOIN payments.payees y USING (payee) WHERE p.id = $1",
     )
     .bind(id)

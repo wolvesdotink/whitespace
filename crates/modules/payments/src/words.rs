@@ -180,9 +180,10 @@ pub(crate) enum SupportState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum BackReason {
-    /// The account of the giver or of the recipient was deleted, or nobody owns
-    /// the project any more.
+    /// The account of the giver or of the recipient was deleted.
     AccountDeleted,
+    /// Nobody owns the project any more.
+    NoOwner,
     /// The recipient could not receive it for 60 days.
     NotReceived,
     /// Whoever runs the hub gave it back.
@@ -211,6 +212,9 @@ pub(crate) enum ReceivedState {
     GoingBack,
     /// It went back to the giver.
     GivenBack,
+    /// It is a project's, and who reads this gets nothing of it. The README
+    /// says when.
+    NoPart,
 }
 
 /// Why money in a recipient's account at the provider is not on its way to

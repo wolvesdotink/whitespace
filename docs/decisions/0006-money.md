@@ -1,6 +1,6 @@
 # 0006: How money flows through the platform
 
-Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, step 9, support, for people, step 10, the webhooks, step 11, the transfers and the platform's share, step 12, refunds and disputes, step 13, the reconciliation, step 14, the lists, receipts and terms, step 15 but for what the questions leave open, step 16, one-off support end to end against the double, step 16a, the payout of a recipient's connected account to their bank, step 19, monthly support, of step 20 the hub's side of goals, of step 21 the split and the fund, to which no request opens a payment yet, and of step 22 one-off support to an organisation, without its screens. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
+Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, step 9, support, for people, step 10, the webhooks, step 11, the transfers and the platform's share, step 12, refunds and disputes, step 13, the reconciliation, step 14, the lists, receipts and terms, step 15 but for what the questions leave open, step 16, one-off support end to end against the double, step 16a, the payout of a recipient's connected account to their bank, step 19, monthly support, of step 20 the hub's side of goals, of step 21 the split and the fund, and of step 22 one-off support to an organisation and to a project, without its screens. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
 
 ## Decision
 
@@ -216,7 +216,7 @@ The app reads the payment's state with a signed request. It can be "pending" for
 
 **Support to the platform.** No transfer and no commission. It appears as its own line on the cost page.
 
-**Support to an organisation or a project.** The same flow. For a project, the charge triggers the split.
+**Support to an organisation or a project.** The same flow. For a project, the charge triggers the split. A project takes new money only while it is public, not archived, and its owner can receive the fund. The supporter can read how the money is divided, unless the owner hides that, and the screen has to say that an unaccepted share goes to the fund and so to the owner. All of its members read who gave and how much, so nobody can support a project with a member whom they blocked or who blocked them. Rejected: showing the gifts to the owner alone, who could then tell the members any sum.
 
 ## 4. A project's split
 
@@ -361,7 +361,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 6 | The `PaymentCosts` implementation (built) | Steps 3, 4 | Nothing |
 | 7 | The commission rate computed and stored in the costs module (built) | Step 6 | Nothing |
 | 8 | The revenue, support, platform-borne costs and difference lines on the cost page, and the rate with its numbers (built) | Steps 6, 7 | Nothing |
-| 9 | The support page on the web build and the signed-request flow for the phone (built for people, and for organisations without a screen; projects come with step 22, and Whitespace itself cannot be supported yet) | Steps 4, 5 | The owner's answer on the amount (section 3) |
+| 9 | The support page on the web build and the signed-request flow for the phone (built for people, and for organisations and projects without a screen; Whitespace itself cannot be supported yet) | Steps 4, 5 | The owner's answer on the amount (section 3) |
 | 10 | Webhooks: signature, repeats, the charge into the ledger (built) | Step 4 | Nothing |
 | 11 | The transfer worker, with the reversals, and the job that pays the platform's share to its bank (built) | Steps 4, 10 | Nothing |
 | 12 | Refunds and disputes: the staff actions, failed refunds, the rarer paths of section 2 (built) | Steps 4, 10, 11 | Nothing |
@@ -374,8 +374,8 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 18 | One-off support live | Step 17 | Lawyer Q1, Q4 to Q10; Tax Q1 to Q5; owner (store rules) |
 | 19 | Monthly support (built for people: `apps/admin/e2e/whole-support.e2e.ts` starts, renews and stops one against the double) | Steps 14, 16 | Lawyer Q11 |
 | 20 | Goals (built on the hub; missing: the screens to set, show and give towards one) | Step 16 | Lawyer Q12; owner, question 17 |
-| 21 | The split arithmetic and the fund (built, without what the owner says the fund is for and what it was spent on, and without the splits in the export) | Step 4 | Nothing |
-| 22 | Support to organisations and projects, and that staff can hold back the money of a project (built: one-off support to an organisation, without its screens) | Steps 16, 21 | Nothing. To open it for organisations: step 17's answer on a former owner's login, and words in the phone app for `organisation_payout_failed` and `organisation_login_open`, which it cannot show yet |
+| 21 | The split arithmetic and the fund (built, without what the owner says the fund is for and what it was spent on) | Step 4 | Nothing |
+| 22 | Support to organisations and projects, and that staff can hold back the money of a project (built: one-off support to both, without its screens) | Steps 16, 21 | Nothing. Only the missing provider keeps support to projects closed, no switch does, so staff have to be able to hold it back before a hub has one. To open it for organisations: step 17's answer on a former owner's login, and words in the phone app for `organisation_payout_failed` and `organisation_login_open`, which it cannot show yet |
 | 23 | Collaborations | Step 16 | Lawyer Q2 |
 | 24 | Partnerships | Step 23 | Lawyer Q3 |
 | 25 | Tax data per recipient, yearly download | Step 16 | Nothing |

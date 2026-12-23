@@ -35,4 +35,17 @@ impl ProjectMembers for MemberRecords {
             Ok(rows.into_iter().map(member).collect())
         })
     }
+
+    fn is_open<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let open = "SELECT EXISTS (SELECT 1 FROM projects.projects WHERE id = $1
+                 AND public_at <= now() AND removed_by = '{}' AND archived_at IS NULL)";
+            let open = sqlx::query_scalar(open).bind(&project[..]);
+            Ok(open.fetch_one(conn).await?)
+        })
+    }
 }

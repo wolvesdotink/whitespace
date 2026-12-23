@@ -2,7 +2,7 @@
 //! account's payments end, and a charge that lands all the same is entered,
 //! which marks it to go back.
 //! Section 9 of `docs/decisions/0006-money.md`, "Deletion". When a moderator
-//! closes an account or removes the page of an organisation, the sessions in
+//! closes an account or removes the page of an organisation or a project, the sessions in
 //! which it would receive end too, and a charge that lands all the same stays.
 //!
 //! Both set `next_try` on each payment that is neither paid nor ended. A step
@@ -11,12 +11,12 @@
 //! one that died or failed is made again.
 
 use serde::Deserialize;
-use sqlx::PgPool;
 use sqlx::types::Json;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 use ws_core::{
-    AppState, ChargeId, CheckoutId, CheckoutState, Delivery, Event, ProviderError, Subscription,
-    begin_write,
+    AppState, ChargeId, CheckoutId, CheckoutState, Delivery, Event, PageStanding, ProjectRemoved,
+    ProviderError, Subscription, begin_write,
 };
 use ws_protocol::UnixTime;
 
@@ -51,16 +51,53 @@ async fn end_open(state: &AppState, event: &impl Event) -> Result<(), Failure> {
     if owners_if_open(state, &mut tx, &account).await?.is_some() {
         return Ok(());
     }
+    end_open_of(&mut tx, payee).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The handler of `moderation.project_removed`. The event names the owner and
+/// not the project, so it looks at every project that somebody can still pay.
+/// Who stores a payment holds the page, so the decision came before or after.
+pub(crate) fn end_of_projects() -> Subscription {
+    let handler = |state: AppState, _: Delivery<ProjectRemoved>| async move {
+        end_removed(&state)
+            .await
+            .map_err(Failure::into_handler_error)
+    };
+    Subscription::new("end_support_of_projects", handler)
+}
+
+async fn end_removed(state: &AppState) -> Result<(), Failure> {
+    let missing = Failure::Internal("the handler state has no projects");
+    let pages = state.published_projects().ok_or(missing)?;
+    let open = "SELECT DISTINCT project FROM payments.payments \
+                JOIN payments.support ON payment = id \
+                WHERE project IS NOT NULL AND charge_id IS NULL AND NOT ended ORDER BY project";
+    let open: Vec<Uuid> = sqlx::query_scalar(open).fetch_all(state.pool()).await?;
+    for project in open {
+        // One for each project: what a deletion locks is in the order of the
+        // payments, over all projects.
+        let mut tx = begin_write(state.pool()).await?;
+        let page = pages.held_page(&mut tx, project.as_bytes()).await?;
+        if page.is_none_or(|page| page.standing != PageStanding::Shown) {
+            end_open_of(&mut tx, Some(project)).await?;
+        }
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
+/// Hands the open payments to a payee or a project to the worker.
+async fn end_open_of(conn: &mut PgConnection, of: Option<Uuid>) -> Result<(), sqlx::Error> {
     // Locked in the same order as by a deletion, so the two cannot deadlock.
     let end = "WITH open AS (SELECT payment FROM payments.support s \
                    JOIN payments.payments p ON p.id = payment \
-                   WHERE payee = $1 AND charge_id IS NULL AND NOT ended \
+                   WHERE $1 IN (payee, project) AND charge_id IS NULL AND NOT ended \
                    ORDER BY payment FOR UPDATE OF s) \
                UPDATE payments.support s SET next_try = 0 FROM open \
                WHERE s.payment = open.payment";
-    sqlx::query(end).bind(payee).execute(&mut *tx).await?;
-    tx.commit().await?;
-    Ok(())
+    sqlx::query(end).bind(of).execute(conn).await.map(|_| ())
 }
 
 /// A payment the worker has claimed.

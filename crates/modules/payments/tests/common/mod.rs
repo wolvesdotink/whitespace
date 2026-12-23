@@ -51,6 +51,10 @@ impl ProjectMembers for Team {
         let members = self.0.lock().unwrap().get(project).cloned();
         Box::pin(async { Ok(members.unwrap_or_default()) })
     }
+
+    fn is_open<'a>(&'a self, _: &'a mut PgConnection, _: &'a [u8; 16]) -> LookupFuture<'a, bool> {
+        Box::pin(async { Ok(true) })
+    }
 }
 
 /// The service of a hub that takes 10 percent, with caps that nobody reaches.

@@ -1,5 +1,5 @@
-//! How a person gives money to another or to an organisation. The hub stores the payment before it
-//! asks the provider for a checkout session, holds no transaction during a
+//! How a person gives money to another, to an organisation or to a project. The
+//! hub stores the payment before it asks the provider for a checkout session, holds no transaction during a
 //! call, and answers the address of one session only. The README says why
 //! nobody pays twice for one payment.
 
@@ -17,19 +17,20 @@ use uuid::Uuid;
 use ws_core::{
     AccountStanding, AppState, CheckoutId, CheckoutState, CreateCheckout, Currency, LimitClass,
     LookupError, Money, PathId, Position, Problem, ProviderError, SignedRequest, Standing,
-    begin_read_as, begin_write_on, hex, limited, no_query, parse_hex, path_id,
+    begin_read_as, begin_write_as, begin_write_on, hex, limited, no_query, parse_hex, path_id,
 };
 use ws_protocol::AccountId;
 
 use crate::book::Book;
 use crate::error::{Code, Failure};
 use crate::onboarding::{Refusals, service, standing};
-use crate::recipients::takes_from;
+use crate::payees::payees_of;
+use crate::recipients::takes;
 use crate::store::{self, Recipient, clock, open_payment, seconds};
 use crate::terms::giving;
 use crate::transfers::{DAY, ask};
 use crate::words::{BackReason, GoalState, Kind, SupportState, Visibility};
-use crate::{PaymentService, log_word};
+use crate::{PaymentService, log_word, split};
 
 /// The version of the words a giver states now. The README holds them.
 const WORDS: i32 = 1;
@@ -55,8 +56,11 @@ struct SupportInput {
     /// random one, and the same one for a repeat.
     id: String,
     /// The account of the person or the organisation who gets the money, 32
-    /// lowercase hex digits.
-    recipient: String,
+    /// lowercase hex digits. It names either this or `project`.
+    recipient: Option<String>,
+    /// The project whose members get the money by its split, 32 lowercase hex
+    /// digits.
+    project: Option<String>,
     /// The amount in euro cents, at least 200.
     amount: u32,
     visibility: Visibility,
@@ -70,7 +74,7 @@ struct SupportInput {
     terms: String,
     /// Whether to give the same again each month until the giver stops, see
     /// `DELETE /payments/monthly/{id}`. `false` without it, and for an
-    /// organisation, which cannot be supported each month yet.
+    /// organisation or a project, which cannot be supported each month yet.
     #[serde(default)]
     monthly: bool,
     /// The recipient's open goal to give towards, from
@@ -92,8 +96,11 @@ struct SupportCheckout {
 pub(crate) struct SupportView {
     /// The payment, 32 lowercase hex digits.
     id: String,
-    /// The account it is for, 32 lowercase hex digits, or `null` if it is deleted.
+    /// The account it is for, 32 lowercase hex digits, or `null` if it is
+    /// deleted or if the payment is for a project.
     recipient: Option<String>,
+    /// The project it is for, 32 lowercase hex digits, also one that is gone.
+    project: Option<String>,
     visibility: Visibility,
     /// The amount in euro cents.
     amount: i64,
@@ -131,6 +138,7 @@ impl SupportView {
             commission: (support.paid_at.and(book)).map(|book| book.taken(Kind::Commission)),
             gone_back: book.and_then(Book::gone_back),
             recipient: support.other,
+            project: support.project.map(|id| hex(id.as_bytes())),
             visibility: support.visibility,
             amount: support.amount,
             terms: support.terms,
@@ -143,7 +151,7 @@ impl SupportView {
     }
 }
 
-/// Support a person or an organisation.
+/// Support a person, an organisation or a project.
 ///
 /// Stores the payment and answers the provider's page to pay it on. A repeat
 /// with the same id and content answers the same page, so nobody pays twice.
@@ -180,7 +188,13 @@ async fn give(
     let input = serde_json::from_slice::<SupportInput>(signed.body()).ok();
     let input = input.filter(|input| input.adult).and_then(|input| {
         let id = Uuid::from_bytes(parse_hex(input.id.as_bytes())?);
-        let recipient = AccountId::from_bytes(parse_hex(input.recipient.as_bytes())?);
+        let recipient = match (&input.recipient, &input.project) {
+            (Some(account), None) => {
+                Recipient::Account(AccountId::from_bytes(parse_hex(account.as_bytes())?))
+            }
+            (None, Some(project)) => Recipient::Project(parse_hex(project.as_bytes())?),
+            _ => return None,
+        };
         let goal = input.goal.as_ref();
         let goal = goal.map(|goal| parse_hex(goal.as_bytes()).map(Uuid::from_bytes));
         (goal != Some(None)).then_some((id, recipient, goal.flatten(), input))
@@ -207,7 +221,7 @@ async fn give(
         return refuse(Code::TermsNotCurrent, "Show the current terms first.");
     }
     let (mut checkout, mut expires_at) =
-        store(&state, service, id, (&giver, &recipient), (&input, goal)).await?;
+        store(&state, service, id, (&giver, recipient), (&input, goal)).await?;
     if checkout.is_none() {
         let params = CreateCheckout {
             amount: Money::new(input.amount.into(), Currency::Eur),
@@ -272,7 +286,8 @@ async fn read_support(
     let standing = standing(&state)?;
     let mut tx = begin_read_as::<Code>(state.pool(), standing, &caller).await?;
     let only = Some(Uuid::from_bytes(id));
-    let found = list(&mut tx, standing, (&caller, true), (None, only), 1).await?;
+    let whose = (&caller, Side::Gave);
+    let found = list(&mut tx, standing, whose, (None, only), 1).await?;
     let unknown = Failure::refuse(Code::PaymentNotFound, "The caller gave no such payment.");
     let found = found.into_iter().next().ok_or(unknown)?;
     Ok(Json(SupportView::of(found, &mut tx).await?))
@@ -288,57 +303,74 @@ fn unavailable(error: ProviderError) -> Failure {
 /// Stores the payment, or finds it stored. Answers its session, or `None`
 /// if it has none and the caller may ask for one, and the session's end.
 ///
-/// The rows of both accounts are locked, in one order for everybody, so
-/// the sums stand until the commit. Every refusal but the giver's own cap
-/// and id is the same one: it must not tell of a block, of what the
-/// recipient set up, or of what they got today.
+/// The rows of both accounts are locked, in one order for everybody, or that
+/// of the giver after the project, so the sums stand until the commit. Every
+/// refusal but the giver's own cap and id is the same one: it must not tell of
+/// a block, of what the recipient set up, or of what they got today.
 async fn store(
     state: &AppState,
     service: &PaymentService,
     id: Uuid,
-    (giver, recipient): (&AccountId, &AccountId),
+    (giver, to): (&AccountId, Recipient),
     (input, goal): (&SupportInput, Option<Uuid>),
 ) -> Result<(Option<String>, i64), Failure> {
-    let missing = Failure::Internal("the app has no block check");
-    let blocks = state.block_check().ok_or(missing)?;
     let refused = || Failure::refuse(Code::CannotReceive, "It cannot be given this now.");
     let (pool, standing) = (state.pool(), standing(state)?);
     let now = clock(pool).await?;
-    let (mut tx, other) = begin_write_on::<Code>(pool, standing, giver, recipient).await?;
-    // The monthly checks know people only.
-    let is_organisation = other == Standing::Organisation && !input.monthly;
-    if giver == recipient || (other != Standing::Active && !is_organisation) {
-        return Err(refused());
-    }
-    let rows: Vec<(Vec<u8>, Uuid, bool)> = sqlx::query_as(
-        "INSERT INTO payments.payees AS p (account) \
-         SELECT account FROM unnest($1::bytea[]) AS account ORDER BY account \
-         ON CONFLICT (account) DO UPDATE SET account = EXCLUDED.account \
-         RETURNING account, payee, state = 'enabled' AND NOT suspended",
-    )
-    .bind([giver, recipient].map(|a| a.as_bytes().to_vec()))
-    .fetch_all(&mut *tx)
-    .await?;
-    let row = |of: &AccountId| rows.iter().find(|(a, ..)| a == &of.as_bytes()[..]);
-    let (Some(&(_, giver_row, _)), Some(&(_, payee, enabled))) = (row(giver), row(recipient))
-    else {
+    let (mut tx, accounts, project) = match to {
+        Recipient::Account(recipient) => {
+            let begun = begin_write_on::<Code>(pool, standing, giver, &recipient);
+            let (tx, other) = begun.await?;
+            // The monthly checks know people only.
+            let is_organisation = other == Standing::Organisation && !input.monthly;
+            if *giver == recipient || (other != Standing::Active && !is_organisation) {
+                return Err(refused());
+            }
+            (tx, vec![*giver, recipient], None)
+        }
+        Recipient::Project(project) if !input.monthly => {
+            let missing = Failure::Internal("the app has no projects");
+            let pages = state.published_projects().ok_or(missing)?;
+            let mut tx = begin_write_as::<Code>(pool, standing, giver).await?;
+            // No decision removes the page before the commit, and the handler
+            // of a later one finds the payment.
+            if pages.lock_shown(&mut tx, &project).await?.is_none() {
+                return Err(refused());
+            }
+            let project = Uuid::from_bytes(project);
+            split::lock(&mut tx, project).await?;
+            (tx, vec![*giver], Some(project))
+        }
+        Recipient::Project(_) | Recipient::Platform => return Err(refused()),
+    };
+    let rows = payees_of(&mut tx, &accounts).await?;
+    let row = |is_giver: bool| {
+        let mut rows = rows.iter();
+        rows.find(|(account, _)| (account == giver) == is_giver)
+            .map(|(_, payee)| *payee)
+    };
+    let (Some(giver_row), Some(got_by)) = (row(true), project.or(row(false))) else {
         return Err(Failure::Internal("an account has no row"));
     };
-    if !takes_from(state, &mut tx, giver, recipient).await? {
+    let (is_open, able) = takes(state, service, &mut tx, giver, to).await?;
+    if !is_open {
         return Err(refused());
     }
 
-    // A repeat keeps its goal.
+    // A repeat keeps its goal. A project has none.
     let is_goal = "SELECT EXISTS (SELECT FROM payments.goals WHERE id = $1 AND payee = $2 \
                        AND (ended_at IS NULL OR EXISTS ( \
                            SELECT FROM payments.support WHERE payment = $3 AND goal = $1)))";
-    let is_goal = sqlx::query_scalar(is_goal).bind(goal).bind(payee).bind(id);
+    let is_goal = sqlx::query_scalar(is_goal)
+        .bind(goal)
+        .bind(row(false))
+        .bind(id);
     if goal.is_some() && !is_goal.fetch_one(&mut *tx).await? {
         let detail = "It is no open goal of theirs.";
         return Err(Failure::refuse(Code::GoalEnded, detail));
     }
 
-    let (to, amount) = (Recipient::Account(*recipient), input.amount.into());
+    let amount = input.amount.into();
     let same = open_payment(&mut tx, id, to, Money::new(amount, Currency::Eur), now).await?;
     // A session keeps its end. Without one, this is a new attempt, which the
     // end of an earlier one, before a closing was reversed, does not touch.
@@ -392,13 +424,13 @@ async fn store(
     // provider says that it ended, and a call that may be under way.
     let (given, received): (bool, bool) = sqlx::query_as(
         "SELECT coalesce(sum(p.amount) FILTER (WHERE s.giver = $1), 0) <= $3, \
-                coalesce(sum(p.amount) FILTER (WHERE p.payee = $2), 0) <= $4 \
+                coalesce(sum(p.amount) FILTER (WHERE $2 IN (p.payee, p.project)), 0) <= $4 \
          FROM payments.support s JOIN payments.payments p ON p.id = s.payment \
-         WHERE (s.giver = $1 OR p.payee = $2) AND s.expires_at > $5 - $6 AND NOT s.ended \
+         WHERE (s.giver = $1 OR p.payee = $2 OR p.project = $2) AND s.expires_at > $5 - $6 AND NOT s.ended \
              AND (s.checkout_id IS NOT NULL OR p.charge_id IS NOT NULL OR s.expires_at > $5)",
     )
     .bind(giver_row)
-    .bind(payee)
+    .bind(got_by)
     .bind(i64::from(service.giver_cap))
     .bind(i64::from(service.recipient_cap))
     .bind(seconds(now))
@@ -409,8 +441,7 @@ async fn store(
         let detail = "The caller reached the limit of a day.";
         return Err(Failure::refuse(Code::SupportLimitReached, detail));
     }
-    let blocked = blocks.blocked_between(&mut tx, giver, recipient).await?;
-    if blocked || !enabled || !received {
+    if !able || !received {
         return Err(refused());
     }
     tx.commit().await?;
@@ -425,10 +456,25 @@ pub(crate) async fn end(pool: &PgPool, checkout: &CheckoutId) -> Result<(), sqlx
     end.execute(pool).await.map(|_| ())
 }
 
+/// Whose payments a list holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Side<'a> {
+    /// Those the account gave.
+    Gave,
+    /// Those it got, or a part of. It owns these projects, whose fund it gets.
+    Got(&'a [[u8; 16]]),
+    /// Those this project got. The caller knows that the account may read them.
+    Project(Uuid),
+}
+
 /// One support payment as one of its two sides may know it.
 #[derive(Deserialize)]
 pub(crate) struct Support {
     pub(crate) id: Uuid,
+    /// The project it is for, if it is for one.
+    pub(crate) project: Option<Uuid>,
+    /// The payee that the account of the list is, if it is one.
+    pub(crate) reader: Option<Uuid>,
     /// The account on the other side in hex, or `None` if it is deleted or
     /// is a giver who chose to stay unnamed.
     pub(crate) other: Option<String>,
@@ -476,40 +522,61 @@ impl Support {
     }
 }
 
-/// At most `limit` support payments, the newest first: with `gave` those
-/// `account` gave, by when it asked for them, otherwise those it got that are
+/// At most `limit` support payments of a side of `account`, the newest first:
+/// what it gave by when it asked for them, otherwise those that are
 /// paid, by when they were. Only what comes after the position, and `only`
 /// the one with this id.
 pub(crate) async fn list(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
-    (account, gave): (&AccountId, bool),
+    (account, side): (&AccountId, Side<'_>),
     (after, only): (Option<Position>, Option<Uuid>),
     limit: i64,
 ) -> Result<Vec<Support>, LookupError> {
+    let (owned, project): (Option<&[[u8; 16]]>, _) = match side {
+        Side::Gave => (None, None),
+        Side::Got(owned) => (Some(owned), None),
+        Side::Project(project) => (None, Some(project)),
+    };
+    let owned = owned.map(|ids| {
+        ids.iter()
+            .copied()
+            .map(Uuid::from_bytes)
+            .collect::<Vec<_>>()
+    });
     let rows: Vec<Jsonb<Support>> = sqlx::query_scalar(
-        "SELECT to_jsonb(s) || to_jsonb(p) || jsonb_build_object( \
-             'paid_at', charge.entered_at, 'listed_at', listed.at, \
+        "WITH me AS (SELECT payee FROM payments.payees WHERE account = $1) \
+         SELECT to_jsonb(s) || to_jsonb(p) || jsonb_build_object( \
+             'paid_at', charge.entered_at, 'listed_at', listed.at, 'reader', (TABLE me), \
              'goal_state', (SELECT CASE WHEN ended_at IS NULL THEN 'open' ELSE 'ended' END \
                  FROM payments.goals WHERE id = s.goal), \
              'other', CASE WHEN $2 THEN encode(r.account, 'hex') \
                  WHEN s.visibility <> 'unnamed' THEN encode(g.account, 'hex') END) \
-         FROM payments.payees me \
-         JOIN payments.payments p ON p.id IN ( \
-             SELECT payment FROM payments.support WHERE $2 AND giver = me.payee \
-             UNION ALL SELECT id FROM payments.payments WHERE NOT $2 AND payee = me.payee) \
+         FROM payments.payments p \
          JOIN payments.support s ON s.payment = p.id \
          JOIN payments.payees g ON g.payee = s.giver \
-         JOIN payments.payees r ON r.payee = p.payee \
+         LEFT JOIN payments.payees r ON r.payee = p.payee \
          LEFT JOIN payments.entries charge ON charge.payment_id = p.id AND charge.kind = 'charge' \
          CROSS JOIN LATERAL ( \
              SELECT CASE WHEN $2 THEN p.opened_at ELSE charge.entered_at END AS at) listed \
-         WHERE me.account = $1 AND listed.at IS NOT NULL AND ($5 IS NULL OR p.id = $5) \
-             AND ($3 IS NULL OR (listed.at, p.id) < ($3, $4)) \
-         ORDER BY listed.at DESC, p.id DESC LIMIT $6",
+         WHERE p.id IN ( \
+                 SELECT payment FROM payments.support WHERE $2 AND giver = (TABLE me) \
+                 UNION ALL SELECT id FROM payments.payments \
+                     WHERE $3 IS NOT NULL AND payee = (TABLE me) \
+                 UNION ALL SELECT payment_id FROM payments.transfer_intents \
+                     WHERE $3 IS NOT NULL AND payee = (TABLE me) \
+                 UNION ALL SELECT payment_id FROM payments.transfer_intents i \
+                     JOIN payments.payments f ON f.id = payment_id \
+                     WHERE f.project = ANY($3) AND i.fund AND i.payee IS NULL \
+                 UNION ALL SELECT id FROM payments.payments WHERE project = $4) \
+             AND listed.at IS NOT NULL AND ($7 IS NULL OR p.id = $7) \
+             AND ($5 IS NULL OR (listed.at, p.id) < ($5, $6)) \
+         ORDER BY listed.at DESC, p.id DESC LIMIT $8",
     )
     .bind(&account.as_bytes()[..])
-    .bind(gave)
+    .bind(side == Side::Gave)
+    .bind(owned)
+    .bind(project)
     .bind(after.map(|(at, _)| at.unix_timestamp()))
     .bind(after.map(|(_, id)| Uuid::from_bytes(id)))
     .bind(only)

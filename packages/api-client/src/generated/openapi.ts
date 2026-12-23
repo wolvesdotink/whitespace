@@ -3087,6 +3087,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/payments/projects/{id}/received": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The payments a project got, for its members.
+         * @description Each member reads who gave, unless they chose to stay unnamed, how much,
+         *     and their own part. The owner also reads that of the fund, and so can tell
+         *     when the part of a member went there. No other member learns where the part
+         *     of another is.
+         */
+        get: operations["list_project_received"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/payments/projects/{id}/split": {
         parameters: {
             query?: never;
@@ -3128,6 +3151,29 @@ export interface paths {
          *     they read, so a change by the owner in between is not accepted unread.
          */
         post: operations["accept_share"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/payments/projects/{id}/terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read whether a project can be supported, and how its money is divided.
+         * @description `can_receive` is one answer for a project that is unknown, not public,
+         *     removed by a moderator or archived, whose owner cannot receive money or has
+         *     a closed account, that the caller belongs to, and with one of whose members
+         *     there is a block in either direction. Nobody can support one each month yet.
+         */
+        get: operations["read_project_terms"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3189,7 +3235,7 @@ export interface paths {
         get: operations["list_given"];
         put?: never;
         /**
-         * Support a person or an organisation.
+         * Support a person, an organisation or a project.
          * @description Stores the payment and answers the provider's page to pay it on. A repeat
          *     with the same id and content answers the same page, so nobody pays twice.
          */
@@ -4958,7 +5004,7 @@ export interface components {
          *     sides may read. The reason staff write stays with staff.
          * @enum {string}
          */
-        BackReason: "account_deleted" | "not_received" | "operator" | "bank";
+        BackReason: "account_deleted" | "no_owner" | "not_received" | "operator" | "bank";
         /** @description Whether the caller blocks an account. */
         BlockView: {
             /**
@@ -8385,6 +8431,10 @@ export interface components {
             /** @description The new role: `contributor`, `admin` or `owner`. */
             role: string;
         };
+        /** @description The same for a project, and who gets the money. */
+        ProjectTermsView: components["schemas"]["RecipientView"] & {
+            split?: components["schemas"]["SupportSplit"] | null;
+        };
         /** @description One project as the caller sees it. */
         ProjectViewResponse: {
             /**
@@ -8711,7 +8761,7 @@ export interface components {
          * @description Where the money of a support is, as its recipient reads it.
          * @enum {string}
          */
-        ReceivedState: "arriving" | "transferred" | "cannot_receive" | "disputed" | "held" | "going_back" | "given_back";
+        ReceivedState: "arriving" | "transferred" | "cannot_receive" | "disputed" | "held" | "going_back" | "given_back" | "no_part";
         /** @description A device to which a key of the organisation can be sealed. */
         ReceivingDevice: {
             /** @description The account of the member, 32 lowercase hex digits. */
@@ -9097,6 +9147,8 @@ export interface components {
              *     owner, marked as the project's fund.
              */
             fund: number;
+            /** @description Whether supporters do not see the split. */
+            hidden: boolean;
             /** @description The shares of members, each once. */
             shares: components["schemas"]["ShareInput"][];
         };
@@ -9107,6 +9159,8 @@ export interface components {
              *     share that is not accepted, and the cents that rounding leaves.
              */
             fund: number;
+            /** @description Whether supporters do not see it. */
+            hidden: boolean;
             /**
              * Format: int64
              * @description The sum of all shares, with the fund's.
@@ -9457,14 +9511,19 @@ export interface components {
             /**
              * @description Whether to give the same again each month until the giver stops, see
              *     `DELETE /payments/monthly/{id}`. `false` without it, and for an
-             *     organisation, which cannot be supported each month yet.
+             *     organisation or a project, which cannot be supported each month yet.
              */
             monthly?: boolean;
             /**
-             * @description The account of the person or the organisation who gets the money, 32
-             *     lowercase hex digits.
+             * @description The project whose members get the money by its split, 32 lowercase hex
+             *     digits.
              */
-            recipient: string;
+            project?: string | null;
+            /**
+             * @description The account of the person or the organisation who gets the money, 32
+             *     lowercase hex digits. It names either this or `project`.
+             */
+            recipient?: string | null;
             /**
              * @description The terms the giver agreed to: the SHA-256 of the whole body of the
              *     hub's answer to `GET /legal/support/{language}`, 64 lowercase hex
@@ -9484,7 +9543,7 @@ export interface components {
             /** @description The payments, the newest first. */
             payments: components["schemas"]["SupportReceivedView"][];
         };
-        /** @description A payment as its recipient reads it. */
+        /** @description A payment as its recipient reads it, or one of them for a project. */
         SupportReceivedView: {
             /**
              * Format: int64
@@ -9498,8 +9557,8 @@ export interface components {
             commission: number;
             /**
              * Format: int64
-             * @description When the transfer to the recipient's account at the provider is due,
-             *     in Unix seconds.
+             * @description When the transfer to the account at the provider is due, in Unix
+             *     seconds.
              */
             due_at?: number | null;
             /**
@@ -9507,6 +9566,12 @@ export interface components {
              * @description The provider's fee for it, in euro cents.
              */
             fee: number;
+            /**
+             * Format: int64
+             * @description What the project's fund gets of it, in euro cents, for the project's
+             *     owner and for whoever was paid it. `null` for everybody else.
+             */
+            fund?: number | null;
             /**
              * @description The account that gave it, 32 lowercase hex digits. `null` if the giver
              *     chose to stay unnamed, or if their account is deleted.
@@ -9520,15 +9585,50 @@ export interface components {
              * @description When the hub entered the payment, in Unix seconds.
              */
             paid_at?: number | null;
+            /** @description The project it is for, 32 lowercase hex digits. */
+            project?: string | null;
             /**
              * Format: int64
-             * @description What the recipient has of it or is to get, in euro cents: nothing once
+             * @description What the reader has of it or is to get, in euro cents: nothing once
              *     it went back, and less than the fees leave if the giver's bank took a
-             *     part.
+             *     part. Of a payment to a project it is their part as a member.
              */
             share: number;
+            /** @description Where `share` and `fund` are. */
             state: components["schemas"]["ReceivedState"];
             visibility: components["schemas"]["Visibility"];
+        };
+        SupportShare: {
+            /**
+             * @description The member's account, 32 lowercase hex digits, or `null` for one whom
+             *     the project's page does not show either.
+             */
+            member?: string | null;
+            /** Format: int64 */
+            share: number;
+        };
+        /** @description How a project's money is divided now, as a supporter reads it. */
+        SupportSplit: {
+            /**
+             * Format: int64
+             * @description What the project's fund gets, which its owner is paid: its own share
+             *     and `not_accepted`.
+             */
+            fund: number;
+            /**
+             * Format: int64
+             * @description The shares of members who did not accept them yet. Until they do, the
+             *     fund gets them.
+             */
+            not_accepted: number;
+            /**
+             * Format: int64
+             * @description The sum of all shares. It is 0 while the owner declared none, and then
+             *     all of the money goes to the fund.
+             */
+            of: number;
+            /** @description The shares of members who accepted them. */
+            shares: components["schemas"]["SupportShare"][];
         };
         /**
          * @description What became of a support payment, as its giver reads it.
@@ -9575,7 +9675,12 @@ export interface components {
              *     which can be a short time after the giver paid.
              */
             paid_at?: number | null;
-            /** @description The account it is for, 32 lowercase hex digits, or `null` if it is deleted. */
+            /** @description The project it is for, 32 lowercase hex digits, also one that is gone. */
+            project?: string | null;
+            /**
+             * @description The account it is for, 32 lowercase hex digits, or `null` if it is
+             *     deleted or if the payment is for a project.
+             */
             recipient?: string | null;
             state: components["schemas"]["SupportState"];
             /** @description The terms the giver agreed to, see `POST /payments/support`. */
@@ -17972,6 +18077,73 @@ export interface operations {
             };
         };
     };
+    list_project_received: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. */
+                cursor?: string;
+                /** @description How many payments at most, 1 to 100. 50 without it. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the payments. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["SupportReceivedList"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project_not_found`: the caller is in no such project. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     read_split: {
         parameters: {
             query?: never;
@@ -18184,6 +18356,65 @@ export interface operations {
             };
         };
     };
+    read_project_terms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer, the terms and the split. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["ProjectTermsView"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `payments_off`: the hub has no payment provider, or no terms for
+             *     supporters.
+             */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_received: {
         parameters: {
             query?: {
@@ -18301,7 +18532,10 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `payments_off`: the hub has no payment provider, or no terms for supporters. */
+            /**
+             * @description `payments_off`: the hub has no payment provider, or no terms for
+             *     supporters.
+             */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

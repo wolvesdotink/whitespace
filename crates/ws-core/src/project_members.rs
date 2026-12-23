@@ -29,4 +29,12 @@ pub trait ProjectMembers: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         project: &'a [u8; 16],
     ) -> LookupFuture<'a, Vec<ProjectMember>>;
+
+    /// Whether everybody can read `project` now and it goes on: it is public,
+    /// no moderator removed it and it is not archived. Locks nothing.
+    fn is_open<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, bool>;
 }
