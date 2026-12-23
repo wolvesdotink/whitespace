@@ -738,7 +738,7 @@ The notifications module in `crates/modules/notifications` keeps, for each accou
 | `PUT /notifications/push` | yes | Register where the hub wakes the device that signed |
 | `DELETE /notifications/push` | yes | Turn that off |
 
-A notification holds no content of its own, only what it points to. The hub keeps the newest 500 decisions about an account and the newest 12 of each kind that other accounts or the account's own comments cause, and keeps no record of what a person has read. When a device is added to an account or paused, the hub wakes the account's other devices by a push that carries nothing, so its owner can notice a sign-in that was not theirs, and it wakes a revoked device a last time. `crates/modules/notifications/README.md` lists each decision and why.
+A notification holds no content of its own, only what it points to. The hub keeps the newest 500 decisions about an account and the newest 12 of each kind that other accounts cause, the newest 12 about the account's own comments, and keeps no record of what a person has read. When a device is added to an account or paused, the hub wakes the account's other devices by a push that carries nothing, so its owner can notice a sign-in that was not theirs, and it wakes a revoked device a last time. `crates/modules/notifications/README.md` lists each decision and why.
 
 ## Organisations
 

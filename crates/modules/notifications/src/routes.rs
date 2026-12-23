@@ -121,7 +121,8 @@ pub enum About {
         post_id: String,
     },
     /// In the account export alone, in place of the two before: the comment,
-    /// whose post and state the export's section `comments` holds.
+    /// whose post and state the export's section `comments` holds, unless the
+    /// comment went with its post.
     CommentDecided {
         /// The comment id, 66 lowercase hex digits.
         comment_id: String,

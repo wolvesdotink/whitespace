@@ -16155,7 +16155,7 @@
           },
           {
             "type": "object",
-            "description": "In the account export alone, in place of the two before: the comment,\nwhose post and state the export's section `comments` holds.",
+            "description": "In the account export alone, in place of the two before: the comment,\nwhose post and state the export's section `comments` holds, unless the\ncomment went with its post.",
             "required": [
               "comment_id",
               "kind"
