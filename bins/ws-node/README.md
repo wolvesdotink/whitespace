@@ -63,7 +63,7 @@ ws-node --disconnect <account id>
 
 - Run it beside the serving node. From the next request on, the node refuses the account's uploads and new leases with `account_not_served`. A repeat says that nothing changed.
 - What the node holds for the account stays readable until the leases on it end, and the node then deletes it. The hub renews a lease at half its term, so the first photos can end three and a half days after the command, and the last end after about seven. An object that another account also keeps stays.
-- The hub is not told. The account's owner reads at the next photo that their own storage refuses it, and disconnects in the app, or asks you to run `--connect` again.
+- The hub is not told. The account's owner reads at the next photo that their own storage refuses it, or, without a new photo, on the page of the computer within three and a half days, and disconnects in the app, or asks you to run `--connect` again.
 - `--connect` takes the account back at once. The hub still knows the node, so the owner needs the new code only for a new address, or after they disconnected in the app. Do it within three days. The hub tries a refused renewal again within about 70 minutes, and photos whose leases end before that are lost.
 
 ## The hub's keys

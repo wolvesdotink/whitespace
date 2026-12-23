@@ -3263,6 +3263,62 @@ async fn a_node_that_was_away_keeps_its_posts(pool: PgPool) {
     assert_eq!(previews, [true, true]);
 }
 
+/// Two photos, five minutes apart: the node refuses to renew the first, and the
+/// person reads when the last one ends. A renewal that works, or a new code,
+/// ends that.
+#[sqlx::test(migrations = false)]
+async fn a_node_that_refuses_the_account_says_until_when_its_photos_last(pool: PgPool) {
+    const DAY: u64 = 86_400;
+    let term = 7 * DAY;
+    let limits = Limits {
+        lease_term_secs: term,
+        ..WORLD_LIMITS
+    };
+    let world = World::with_limits(pool, limits).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let wren = world.site.creator(account(2), 2).await;
+    for creator in [&quill, &wren] {
+        world.connect_node(creator).await;
+    }
+    let first = world.publish_on_node(&quill, 1, None).await;
+    world.set_clock(START + 300).await;
+    world.publish_on_node(&quill, 2, None).await;
+    let until = async |creator: &Creator| {
+        let own = world
+            .site
+            .call("GET", "/media/nodes", Some(creator.account));
+        own.await.assert_status(StatusCode::OK)["node"]["refused_until"].clone()
+    };
+    let pass = async |at: u64, refusing: Option<&'static str>| {
+        world.site.storage.state().refusing = refusing;
+        world.set_clock(at).await;
+        world.renew_at_nodes().await;
+    };
+
+    let due = START + term / 2 - 3600;
+    pass(due, Some("account_not_served")).await;
+    assert_eq!(until(&quill).await, json!(START + 300 + term));
+    assert_eq!(until(&wren).await, Value::Null);
+    pass(due + 600, None).await;
+    assert_eq!(until(&quill).await, Value::Null);
+
+    let again = due + term / 2;
+    pass(again, Some("wrong_signer")).await;
+    assert_ne!(until(&quill).await, Value::Null);
+    world.site.storage.state().refusing = None;
+    let code = connect_code(&hub_root(), 1, quill.account, NODE_URL, again);
+    let body = json!({ "code": code }).to_string().into_bytes();
+    let connected = world
+        .site
+        .call_with("POST", "/media/nodes", Some(quill.account), body)
+        .await;
+    let node = connected.assert_status(StatusCode::OK).clone();
+    assert_eq!(node["refused_until"], Value::Null);
+    world.renew_at_nodes().await;
+    let leases = world.site.storage.leases_for(first);
+    assert_eq!(leases.last(), Some(&(again, again + term)));
+}
+
 /// The end of a post on hosted storage ends its holds there, also of a photo
 /// that a post on the node names too.
 #[sqlx::test(migrations = false)]

@@ -22,6 +22,7 @@ const ABOUT = [
   "computer.aboutAsked",
   "computer.aboutAddress",
   "computer.aboutOff",
+  "computer.aboutRecordings",
   "computer.aboutDeleted",
 ] as const;
 
@@ -151,11 +152,23 @@ export function PhotoComputerScreen({ api }: { api: AccountApi }) {
   );
 }
 
-/** Whether the computer answered the hub's last check, and when it last did. */
+/**
+ * Whether the computer answered the hub's last check, when it last did, and
+ * until when its photos last, or lasted, if it refuses to keep them.
+ */
 export function NodeHealth({ node }: { node: OwnNode }) {
   const intl = useIntl();
-  const id = node.answering ? "computer.answers" : "computer.silent";
-  return <Text>{intl.formatMessage({ id }, { date: new Date(node.answered_at * 1000) })}</Text>;
+  const says = (id: MessageId, at: number) => (
+    <Text>{intl.formatMessage({ id }, { date: new Date(at * 1000) })}</Text>
+  );
+  const until = node.refused_until;
+  const over = until !== null && until * 1000 <= Date.now();
+  return (
+    <>
+      {says(node.answering ? "computer.answers" : "computer.silent", node.answered_at)}
+      {until !== null && says(over ? "computer.refusesOver" : "computer.refuses", until)}
+    </>
+  );
 }
 
 function Connected({

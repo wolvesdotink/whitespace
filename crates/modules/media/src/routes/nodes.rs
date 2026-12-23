@@ -1,6 +1,8 @@
 //! The routes of the storage node of a person or an organisation,
 //! `/media/nodes`.
 
+use ws_protocol::UnixTime;
+
 use super::*;
 use crate::nodes;
 use crate::store::nodes::{self as records, ConnectedNode};
@@ -30,6 +32,11 @@ pub struct NodeView {
     /// Whether the node passed the hub's last check. A node that did not
     /// stays connected.
     pub answering: bool,
+    /// When the last of the account's photos there ends, in seconds since
+    /// the Unix epoch, if the node refused to keep one of them when the hub
+    /// last asked. Others end before. Null while the node keeps them.
+    #[schema(required)]
+    pub refused_until: Option<u64>,
 }
 
 /// The caller's storage node.
@@ -48,6 +55,7 @@ fn view(node: ConnectedNode) -> NodeView {
         connected_at: node.connected_at.as_secs(),
         answered_at: node.answered_at.as_secs(),
         answering: node.answering,
+        refused_until: node.refused_until.map(UnixTime::as_secs),
     }
 }
 

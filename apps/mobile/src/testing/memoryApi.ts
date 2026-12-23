@@ -261,6 +261,7 @@ export const OWN_NODE: OwnNode = {
   connected_at: 1_800_000_000,
   answered_at: 1_800_100_000,
   answering: false,
+  refused_until: null,
 };
 
 /** The provider id that `readImage` takes for a storage node, somebody's own computer. */

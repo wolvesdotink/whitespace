@@ -141,6 +141,22 @@ it("disconnects only after the question about the photos there", async () => {
   expect(memory.requests.at(-1)).toBe("DELETE /media/nodes");
 });
 
+it("says until when the photos last on a computer that refuses the account, or that they ended", async () => {
+  const refusedUntil = (year: number) => ({
+    ...NODE,
+    refused_until: Date.UTC(year, 0, 20, 12) / 1000,
+  });
+  await open(refusedUntil(2200));
+  expect(await screen.findByText(/All of them end by January 20, 2200/)).toBeOnTheScreen();
+  await screen.unmount();
+  await open(refusedUntil(2020));
+  expect(await screen.findByText(/photos it kept ended by January 20, 2020/)).toBeOnTheScreen();
+  await screen.unmount();
+  await open(NODE);
+  expect(await screen.findByText(/^It answered the last check/)).toBeOnTheScreen();
+  expect(screen.queryByText(/refuses to keep/)).toBeNull();
+});
+
 it("reads the hub's answers about a code apart from those about the request", async () => {
   const kind = async (status: number, code: string, wait = "60") => {
     const headers = { "Content-Type": "application/problem+json", "Retry-After": wait };

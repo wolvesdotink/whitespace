@@ -311,6 +311,11 @@ impl Module for Media {
                 "smaller versions of videos",
                 include_str!("../migrations/0014_renditions.sql"),
             ),
+            Migration::new(
+                16,
+                "leases a node refused",
+                include_str!("../migrations/0016_refused_leases.sql"),
+            ),
         ]
     }
 

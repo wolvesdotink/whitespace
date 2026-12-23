@@ -23192,7 +23192,8 @@
           "base_url",
           "connected_at",
           "answered_at",
-          "answering"
+          "answering",
+          "refused_until"
         ],
         "properties": {
           "answered_at": {
@@ -23218,6 +23219,15 @@
           "provider_id": {
             "type": "string",
             "description": "The node's provider id, 64 lowercase hex digits."
+          },
+          "refused_until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the last of the account's photos there ends, in seconds since\nthe Unix epoch, if the node refused to keep one of them when the hub\nlast asked. Others end before. Null while the node keeps them.",
+            "minimum": 0
           }
         }
       },

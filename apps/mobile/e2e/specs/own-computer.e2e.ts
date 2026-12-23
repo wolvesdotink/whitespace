@@ -66,6 +66,7 @@ test("a person connects a computer for their photos, sees it on the footprint an
     connected_at: 1_800_000_000,
     answered_at: 1_800_100_000,
     answering: true,
+    refused_until: 1_800_600_000,
   };
   const { promise: held, resolve: release } = Promise.withResolvers<void>();
   await page.route("**/media/nodes", async (route) => {

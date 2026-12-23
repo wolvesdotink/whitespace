@@ -6434,6 +6434,13 @@ export interface components {
             connected_at: number;
             /** @description The node's provider id, 64 lowercase hex digits. */
             provider_id: string;
+            /**
+             * Format: int64
+             * @description When the last of the account's photos there ends, in seconds since
+             *     the Unix epoch, if the node refused to keep one of them when the hub
+             *     last asked. Others end before. Null while the node keeps them.
+             */
+            refused_until: number | null;
         };
         /**
          * @description Some of what a transparency report asks for and the hub does not count.
