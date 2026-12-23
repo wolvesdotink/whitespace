@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use ws_protocol::ObjectVerifier;
 
 use super::sweep::SweepReport;
-use super::{CHUNK_LEN, Failures, Provider};
+use super::{Failures, Provider};
 use crate::hooks::hook;
 use crate::rules;
 use crate::state::{ServableOutcome, StagedObject};
@@ -275,8 +275,8 @@ where
         let mut offset = 0u64;
         while offset < staged.size {
             let len = usize::try_from(staged.size - offset)
-                .unwrap_or(CHUNK_LEN)
-                .min(CHUNK_LEN);
+                .unwrap_or(B::READ_LEN)
+                .min(B::READ_LEN);
             let bytes = match self
                 .inner
                 .backend

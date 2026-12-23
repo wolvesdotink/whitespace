@@ -6,7 +6,7 @@ use axum::body::Body;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use ws_core::Problem;
-use ws_storage::{ProviderError, Refusal};
+use ws_storage::{ProviderError, Refusal, StorageError};
 
 /// The status of a problem code, by the two tables of section 9. A code
 /// the tables do not list is a failure of the provider. `storage_full`
@@ -43,12 +43,14 @@ pub fn status_of(code: &str) -> StatusCode {
 }
 
 /// The problem code of a provider error: the refusal's code, `unavailable`
-/// before restart recovery, and `provider_failure` for a failure of the
-/// provider's storage.
+/// before restart recovery and while the storage does not answer, and
+/// `provider_failure` for a failure of the provider's storage.
 pub fn code_of(error: &ProviderError) -> &'static str {
     match error {
         ProviderError::Refused(refusal) => refusal_code(*refusal),
-        ProviderError::NotRecovered => "unavailable",
+        ProviderError::NotRecovered | ProviderError::Storage(StorageError::Unavailable(_)) => {
+            "unavailable"
+        }
         _ => "provider_failure",
     }
 }
@@ -155,6 +157,11 @@ mod tests {
             let error = ProviderError::Refused(Refusal::Protocol(error));
             assert_eq!(code_of(&error), "provider_failure");
         }
-        assert_eq!(code_of(&ProviderError::NotRecovered), "unavailable");
+        for passing in [
+            ProviderError::NotRecovered,
+            StorageError::Unavailable("no answer".to_owned()).into(),
+        ] {
+            assert_eq!(code_of(&passing), "unavailable");
+        }
     }
 }

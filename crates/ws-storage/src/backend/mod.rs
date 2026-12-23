@@ -3,8 +3,7 @@
 //! A backend stores storage generations (section 10.4) by
 //! [`GenerationId`] and knows nothing about content ids, grants or leases.
 //! The state store decides which generation is attached to which content
-//! id. So a backend never deletes or serves bytes by content id, and a
-//! later backend, such as S3, needs only these few operations.
+//! id. So a backend never deletes or serves bytes by content id.
 
 #[cfg(unix)]
 mod fs;
@@ -15,6 +14,10 @@ use std::future::Future;
 pub use fs::{FsBackend, FsClaim, FsFence};
 
 use crate::{GenerationId, StorageError};
+
+/// The default of [`StorageBackend::READ_LEN`]. Reads of 1 MiB would save
+/// statements of the check before each, but take four times the memory.
+pub const CHUNK_LEN: usize = 256 * 1024;
 
 /// A store of byte generations, keyed by generation id.
 ///
@@ -48,6 +51,10 @@ use crate::{GenerationId, StorageError};
 /// - The provider needs exclusive control of where the backend keeps the
 ///   bytes. Nothing else creates, replaces or changes them. A backend
 ///   that cannot keep others out must detect their changes and fail.
+/// - A backend that cannot tell whether it holds a generation, because its
+///   storage does not answer, fails with [`StorageError::Unavailable`] and
+///   never with [`StorageError::MissingGeneration`]: the provider detaches
+///   a missing generation for good.
 /// - Every generation has a fence, which [`fence`](Self::fence) waits
 ///   for. A fence excludes every other holder of the fence of the same
 ///   generation, in every process that uses the backend's bytes, and it
@@ -97,6 +104,14 @@ pub trait StorageBackend: Send + Sync + 'static {
     /// conditions are defined by [`Self::claim`].
     type Claim: Send + Sync + 'static;
 
+    /// How many bytes a download reads at once, and restart recovery when
+    /// it verifies staged bytes again. Each open download can hold this
+    /// much in memory while its reader is slow: at the default, the 4096
+    /// downloads that `ws-storage-http` serves at once unless configured
+    /// otherwise take 1 GiB. A backend where each read costs a round trip
+    /// asks for more, and its operator for fewer downloads.
+    const READ_LEN: usize = CHUNK_LEN;
+
     /// Claims the backend for one provider. Fails with
     /// [`StorageError::BackendClaimed`] while a claim on this backend
     /// object or on any clone of it is held. Returns the guard of the
@@ -144,6 +159,28 @@ pub trait StorageBackend: Send + Sync + 'static {
         &self,
         generation: GenerationId,
     ) -> impl Future<Output = Result<u64, StorageError>> + Send;
+
+    /// The [`size`](Self::size) of each of `generations`, in their order,
+    /// or `None` for one that `size` calls missing. A lease asks for all
+    /// its objects at once, up to 2048, while it holds their database
+    /// locks. So a backend where each answer costs a round trip asks for
+    /// several at a time. The default asks for one after the other.
+    fn sizes(
+        &self,
+        generations: &[GenerationId],
+    ) -> impl Future<Output = Result<Vec<Option<u64>>, StorageError>> + Send {
+        async move {
+            let mut sizes = Vec::with_capacity(generations.len());
+            for generation in generations {
+                sizes.push(match self.size(*generation).await {
+                    Ok(size) => Some(size),
+                    Err(StorageError::MissingGeneration(_)) => None,
+                    Err(error) => return Err(error),
+                });
+            }
+            Ok(sizes)
+        }
+    }
 
     /// Deletes every copy of a generation, durable or temporary, holding
     /// `fence` until the deletion ended. Fails if `fence` is not the fence

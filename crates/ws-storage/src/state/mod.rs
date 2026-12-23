@@ -279,13 +279,15 @@ pub enum MissingOutcome {
     Present,
 }
 
-/// Checks, while the caller holds the backend fence of a generation,
-/// whether its published bytes are missing: no regular file under its
-/// final name, or one whose length is not the recorded size passed in.
+/// Checks for each generation, passed in with its recorded size, whether
+/// its published bytes are missing: no regular file under its final name,
+/// or one of another length. The answers come in the order of the
+/// generations. The caller holds their content id locks. So the check ends
+/// within a fixed time, with an error if the backend does not answer, and
+/// the step then changes nothing.
 pub type MissingCheck = dyn Fn(
-        GenerationId,
-        u64,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Result<bool, StorageError>> + Send>>
+        Vec<(GenerationId, u64)>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<Vec<bool>, StorageError>> + Send>>
     + Send
     + Sync;
 

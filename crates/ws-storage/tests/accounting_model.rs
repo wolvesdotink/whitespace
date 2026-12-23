@@ -320,13 +320,11 @@ fn decode_time(value: i64) -> UnixTime {
 impl Run {
     fn missing(&self) -> Box<MissingCheck> {
         let files = Arc::clone(&self.files);
-        Box::new(move |generation, size| {
-            let len = files
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(&generation)
-                .copied();
-            Box::pin(async move { Ok(len != Some(size)) })
+        Box::new(move |generations| {
+            let files = files.lock().unwrap_or_else(PoisonError::into_inner);
+            let lacks = |(generation, size)| files.get(&generation) != Some(&size);
+            let missing = generations.into_iter().map(lacks).collect();
+            Box::pin(async move { Ok(missing) })
         })
     }
 
@@ -539,7 +537,7 @@ impl Run {
                     LeaseOutcome::Accepted { attached, .. } if !*conditional => {
                         for (i, entry) in attached.iter().enumerate() {
                             if let Some((generation, size)) = entry
-                                && missing(*generation, *size).await.unwrap()
+                                && missing(vec![(*generation, *size)]).await.unwrap()[0]
                             {
                                 gone.push((ids[i], *generation));
                             }

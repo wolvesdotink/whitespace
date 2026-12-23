@@ -105,6 +105,11 @@ pub enum StorageError {
         #[source]
         source: std::io::Error,
     },
+    /// The place where the backend keeps the bytes does not answer, or not
+    /// in a way that says anything about them. The same call may succeed
+    /// later. The text says what failed, without any account or content id.
+    #[error("the storage does not answer: {0}")]
+    Unavailable(String),
     /// The backend has no bytes for this generation.
     #[error("generation {0} has no bytes")]
     MissingGeneration(GenerationId),

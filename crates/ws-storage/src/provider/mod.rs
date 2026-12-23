@@ -35,13 +35,6 @@ use crate::{
     StorageBackend, StorageError, SystemClock, UploadId,
 };
 
-/// How many bytes a download reads per chunk, and restart recovery per
-/// read when it verifies staged bytes again. Each open download can hold one
-/// chunk in memory while its reader is slow, and `ws-storage-http` serves
-/// 4096 at once unless configured otherwise: 1 GiB. Chunks of 1 MiB would
-/// save statements of the check before each, but could take 4 GiB.
-pub const CHUNK_LEN: usize = 256 * 1024;
-
 /// How many rows a sweep or recovery fetches per query.
 pub(crate) const BATCH: u32 = 256;
 
@@ -593,30 +586,45 @@ where
         })
     }
 
-    /// Asks the backend whether the published bytes of a generation are
-    /// missing: no regular file under its final name, or one whose length
-    /// is not the recorded size.
+    /// Asks the backend which generations lack their published bytes: no
+    /// regular file under the final name, or one whose length is not the
+    /// recorded size.
     pub(crate) fn missing_check(&self) -> Box<MissingCheck> {
         let provider = self.clone();
-        Box::new(move |generation, size| {
+        Box::new(move |generations| {
             let provider = provider.clone();
-            Box::pin(async move { provider.bytes_missing(generation, size).await })
+            Box::pin(async move { provider.bytes_missing(&generations).await })
         })
     }
 
-    /// Whether the backend lacks a regular file of `size` bytes for
-    /// `generation` under its final name. A file of another length, such
-    /// as one truncated outside the provider, counts as missing.
+    /// For each generation and its recorded size, whether the backend lacks
+    /// a regular file of that size under its final name. A file of another
+    /// length, such as one truncated outside the provider, counts as
+    /// missing.
+    ///
+    /// Callers hold database locks. So a backend that does not answer
+    /// within [`ProviderOptions::check_timeout`] fails the check, and
+    /// nothing counts as missing.
     pub(crate) async fn bytes_missing(
         &self,
-        generation: GenerationId,
-        size: u64,
-    ) -> Result<bool, StorageError> {
-        match self.inner.backend.size(generation).await {
-            Ok(len) => Ok(len != size),
-            Err(StorageError::MissingGeneration(_)) => Ok(true),
-            Err(error) => Err(error),
+        generations: &[(GenerationId, u64)],
+    ) -> Result<Vec<bool>, StorageError> {
+        if generations.is_empty() {
+            return Ok(Vec::new());
         }
+        let ids: Vec<_> = generations.iter().map(|(id, _)| *id).collect();
+        let limit = self.inner.options.check_timeout;
+        let sizes = tokio::time::timeout(limit, self.inner.backend.sizes(&ids))
+            .await
+            .map_err(|_| {
+                let checked = ids.len();
+                StorageError::Unavailable(format!("no answer about {checked} files in {limit:?}"))
+            })??;
+        if sizes.len() != ids.len() {
+            return Err(StorageError::Corrupt("sizes for other generations"));
+        }
+        let missing = |((_, size), found): (&(_, u64), Option<u64>)| found != Some(*size);
+        Ok(generations.iter().zip(sizes).map(missing).collect())
     }
 
     /// Detaches `generation` from `content_id` if the backend does not have

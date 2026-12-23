@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use ws_protocol::{ContentId, MediaType, UnixTime};
 
+use super::Provider;
 use super::end::EndSignal;
-use super::{CHUNK_LEN, Provider};
 use crate::hooks::hook;
 use crate::state::Served;
 use crate::{
@@ -276,7 +276,8 @@ where
             let Some(served) = self.serving(content_id).await? else {
                 return Ok(None);
             };
-            if !self.bytes_missing(served.generation, served.size).await? {
+            let selected = [(served.generation, served.size)];
+            if self.bytes_missing(&selected).await? != [true] {
                 return Ok(Some(served));
             }
             hook!(self.inner.hooks, DownloadMissing);
@@ -488,8 +489,8 @@ where
             return Err(Refusal::NotFound.into());
         }
         let len = usize::try_from(self.end - self.next)
-            .unwrap_or(CHUNK_LEN)
-            .min(CHUNK_LEN);
+            .unwrap_or(B::READ_LEN)
+            .min(B::READ_LEN);
         let inner = &self.provider.inner;
         let bytes = match inner
             .backend

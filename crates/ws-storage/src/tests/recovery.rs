@@ -4,13 +4,15 @@
 //! the same database and directory and runs recovery.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use sqlx::PgPool;
-use ws_protocol::{ContentId, GrantId, MediaType};
+use ws_protocol::{ContentId, GrantId, MediaType, ObjectState};
 use ws_storage::{
-    FsBackend, GenerationId, HubKeys, PgStateStore, Provider, ProviderError, Refusal,
-    ServableOutcome, StagedObject, StateStore, StorageBackend, StorageError,
+    FsBackend, GenerationId, HubKeys, PgStateStore, Provider, ProviderError, ProviderOptions,
+    Refusal, ServableOutcome, StagedObject, StateStore, StorageBackend, StorageError,
 };
 
 use super::common::*;
@@ -349,10 +351,12 @@ async fn crash_after_step_one_with_a_trailing_byte(pool: PgPool) {
 }
 
 /// A backend that cannot delete the generations in `stuck`, as when a
-/// disk refuses to unlink a file.
+/// disk refuses to unlink a file, and that answers no question about sizes
+/// while it is `silent`.
 struct StuckBackend {
     inner: FsBackend,
     stuck: Arc<Mutex<HashSet<GenerationId>>>,
+    silent: Arc<AtomicBool>,
 }
 
 impl StorageBackend for StuckBackend {
@@ -390,6 +394,9 @@ impl StorageBackend for StuckBackend {
     }
 
     async fn size(&self, generation: GenerationId) -> Result<u64, StorageError> {
+        if self.silent.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         self.inner.size(generation).await
     }
 
@@ -412,25 +419,70 @@ impl StorageBackend for StuckBackend {
     }
 }
 
+type StuckProvider = Provider<StuckBackend, PgStateStore, HubKeys, ws_storage::ManualClock>;
+
 /// Another process of the fixture's provider, without hooks, whose
 /// backend cannot delete the generations in `stuck`. Recovery has not run
 /// on it.
 async fn stuck_provider(
     f: &mut Hooked,
     stuck: &Arc<Mutex<HashSet<GenerationId>>>,
-) -> Provider<StuckBackend, PgStateStore, HubKeys, ws_storage::ManualClock> {
+) -> StuckProvider {
+    let options = ProviderOptions::default();
+    provider_on(f, stuck, &Arc::default(), options).await
+}
+
+async fn provider_on(
+    f: &mut Hooked,
+    stuck: &Arc<Mutex<HashSet<GenerationId>>>,
+    silent: &Arc<AtomicBool>,
+    options: ProviderOptions,
+) -> StuckProvider {
     f.close_provider().await;
-    Provider::new(
+    Provider::with_options(
         f.provider_id,
         StuckBackend {
             inner: f.backend.clone(),
             stuck: Arc::clone(stuck),
+            silent: Arc::clone(silent),
         },
         PgStateStore::new(f.pool.clone()),
         HubKeys::new(f.hub.verifying_key().clone()),
         f.clock.clone(),
+        options,
     )
     .unwrap()
+}
+
+/// A backend that does not answer holds the database locks of a lease for a
+/// fixed time. The provider then says that it cannot tell, and does not take
+/// the object for lost.
+#[sqlx::test(migrations = false)]
+async fn a_backend_that_does_not_answer_loses_no_object(pool: PgPool) {
+    let mut f = Hooked::new(pool).await;
+    let id = f.put(&object(23, 100)).await;
+    let before = f.retain_until(id).await;
+    let silent = Arc::new(AtomicBool::new(false));
+    let options = ProviderOptions {
+        check_timeout: Duration::from_secs(1),
+        ..ProviderOptions::default()
+    };
+    let p = provider_on(&mut f, &Arc::default(), &silent, options).await;
+    p.recover().await.unwrap();
+
+    silent.store(true, Ordering::SeqCst);
+    let lease = f.lease(&[id], t(T0 + 86_400));
+    let asked = async { tokio::join!(p.accept_lease(&lease), read(&p, id, None)) };
+    let (leased, opened) = tokio::time::timeout(WAIT_LIMIT, asked).await.unwrap();
+    for error in [leased.unwrap_err(), opened.unwrap_err()] {
+        let unavailable = matches!(error, ProviderError::Storage(StorageError::Unavailable(_)));
+        assert!(unavailable, "{error:?}");
+    }
+    assert_eq!(f.retain_until(id).await, before);
+
+    silent.store(false, Ordering::SeqCst);
+    let leased = p.accept_lease(&lease).await.unwrap();
+    assert_eq!(states(&leased), vec![ObjectState::Present]);
 }
 
 async fn generation_of(f: &Hooked, grant: &[u8]) -> GenerationId {

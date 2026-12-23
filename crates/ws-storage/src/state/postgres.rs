@@ -1625,7 +1625,7 @@ impl StateStore for PgStateStore {
         let lost = match row.attached {
             Some(attached)
                 if attached.generation != staged.generation
-                    && missing(attached.generation, attached.size).await? =>
+                    && missing(vec![(attached.generation, attached.size)]).await? == [true] =>
             {
                 Some(attached.generation)
             }
@@ -1921,10 +1921,13 @@ impl StateStore for PgStateStore {
         // An object whose file is missing counts as absent for everything
         // below: the admission, the conditional check and the state.
         let mut lost = vec![false; objects.len()];
-        for (i, (row, _)) in rows.iter().enumerate() {
-            if let Some(attached) = row.attached {
-                lost[i] = missing(attached.generation, attached.size).await?;
-            }
+        let (checked, files): (Vec<_>, Vec<_>) = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (row, _))| row.attached.map(|a| (i, (a.generation, a.size))))
+            .unzip();
+        for (i, missing) in checked.into_iter().zip(missing(files).await?) {
+            lost[i] = missing;
         }
         if lease.limits.max_bytes.is_some() {
             // After the content id locks: every step that admits a hold of
@@ -2169,7 +2172,7 @@ impl StateStore for PgStateStore {
         // changes only the row it locked and lists a generation that no
         // other step lists while this one holds the content id lock.
         let fence = fence(generation).await?;
-        if !missing(generation, attached.size).await? {
+        if missing(vec![(generation, attached.size)]).await? != [true] {
             tx.commit().await?;
             drop(fence);
             return Ok(MissingOutcome::Present);

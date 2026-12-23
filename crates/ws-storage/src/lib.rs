@@ -154,7 +154,7 @@ mod provider;
 pub mod rules;
 mod state;
 
-pub use backend::{ClaimReleased, ClaimSignal, StagedWriter, StorageBackend};
+pub use backend::{CHUNK_LEN, ClaimReleased, ClaimSignal, StagedWriter, StorageBackend};
 #[cfg(unix)]
 pub use backend::{FsBackend, FsClaim, FsFence};
 pub use clock::{ManualClock, OsClock, SystemClock};
@@ -166,13 +166,13 @@ pub use meter::{
     UsageReport, UsageSink,
 };
 pub use policy::{
-    AccountLimits, AccountUsage, DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_UPLOADS,
-    DEFAULT_METER_READ_TIMEOUT, ProviderOptions, ServedAccounts, ServesFuture, UploadPolicy,
-    WatchTimings,
+    AccountLimits, AccountUsage, DEFAULT_CHECK_TIMEOUT, DEFAULT_MAX_STORED_BYTES,
+    DEFAULT_MAX_UPLOADS, DEFAULT_METER_READ_TIMEOUT, ProviderOptions, ServedAccounts, ServesFuture,
+    UploadPolicy, WatchTimings,
 };
 pub use provider::{
-    ByteRange, CHUNK_LEN, Conditional, DelistApplied, DelistStatus, Download, Provider,
-    RangeRequest, RecoveryReport, SweepReport, Upload, UploadReceipt,
+    ByteRange, Conditional, DelistApplied, DelistStatus, Download, Provider, RangeRequest,
+    RecoveryReport, SweepReport, Upload, UploadReceipt,
 };
 #[cfg(all(test, unix))]
 mod tests;
