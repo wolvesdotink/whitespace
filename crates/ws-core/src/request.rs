@@ -39,10 +39,10 @@ pub fn no_query<C: RefusalCode>(signed: &SignedRequest) -> Result<(), Failure<C>
     query(signed.query_pairs(), []).map(|[]| ())
 }
 
-/// Refuses a query with any parameter but one `organisation`, for a route that
-/// acts through [`acting_account`](crate::acting_account).
-pub fn organisation_query<C: RefusalCode>(signed: &SignedRequest) -> Result<(), Failure<C>> {
-    query(signed.query_pairs(), [b"organisation"]).map(|[_]| ())
+/// Whether the request names an organisation, for a route that acts through
+/// [`acting_account`](crate::acting_account). Refuses any other parameter.
+pub fn organisation_query<C: RefusalCode>(signed: &SignedRequest) -> Result<bool, Failure<C>> {
+    query(signed.query_pairs(), [b"organisation"]).map(|[named]| named.is_some())
 }
 
 /// The value of each `allowed` parameter. Refuses any other, and one that

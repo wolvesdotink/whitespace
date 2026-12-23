@@ -13665,9 +13665,20 @@
         "tags": [
           "payments"
         ],
-        "summary": "Read whether the caller can receive money.",
-        "description": "Only the account itself learns it. It is what the provider last said.",
+        "summary": "Read whether the caller can receive money, or an organisation of theirs.",
+        "description": "Only the account itself learns it, and the owners of an organisation. It is\nwhat the provider last said.",
         "operationId": "read",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The organisation, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The state.",
@@ -13691,6 +13702,16 @@
           },
           "401": {
             "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller owns no such organisation, or it\nhas no voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13752,8 +13773,19 @@
           "payments"
         ],
         "summary": "Set up to receive money.",
-        "description": "Stores the statement, creates the caller's account at the payment provider\nand answers a link to its pages. A repeat keeps the first of both.",
+        "description": "Stores the statement, creates the caller's account at the payment provider\nand answers a link to its pages. A repeat keeps the first of both. An owner\ndoes it for an organisation with a public page, on a device that is not new.",
         "operationId": "start",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The organisation to set up, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -13795,8 +13827,28 @@
               }
             }
           },
+          "403": {
+            "description": "`device_too_new`: for an organisation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller owns no such organisation, or it\nhas no voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "409": {
-            "description": "`words_outdated`: the hub asks for other words. `country_fixed`: the account is for another country. Nothing was stored.",
+            "description": "`words_outdated`: the hub asks for other words. `country_fixed`: the account is for another country. `cannot_receive`: the page of the organisation is not public. Nothing was stored.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13870,8 +13922,19 @@
           "payments"
         ],
         "summary": "Ask for a new link to the provider's pages.",
-        "description": "To go on after a link ran out, or because the provider asks for more.",
+        "description": "To go on after a link ran out, or because the provider asks for more, or to\ncorrect the bank. An owner does it for an organisation, on a device that is\nnot new.",
         "operationId": "renew_link",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The organisation, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The link.",
@@ -13903,8 +13966,28 @@
               }
             }
           },
+          "403": {
+            "description": "`device_too_new`: for an organisation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller owns no such organisation, or it\nhas no voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "409": {
-            "description": "`not_started`: the caller has made no statement.",
+            "description": "`not_started`: nobody has made the statement.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13967,9 +14050,20 @@
         "tags": [
           "payments"
         ],
-        "summary": "The payouts to the caller's bank, and when the next one leaves.",
-        "description": "Only the account itself reads them.",
+        "summary": "The payouts to the caller's bank, or to that of an organisation of theirs,\nand when the next one leaves.",
+        "description": "Only the account itself reads them, and the owners of an organisation.",
         "operationId": "list_payouts",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The organisation, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The payouts.",
@@ -13993,6 +14087,16 @@
           },
           "401": {
             "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller owns no such organisation, or it\nhas no voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14430,10 +14534,19 @@
         "tags": [
           "payments"
         ],
-        "summary": "The payments the caller got.",
+        "summary": "The payments the caller got, or an organisation of theirs.",
         "description": "One that nobody paid is in no list. The hub names no giver who chose to\nstay unnamed.",
         "operationId": "list_received",
         "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "An organisation the caller owns, whose list to read, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "cursor",
             "in": "query",
@@ -14478,6 +14591,16 @@
           },
           "401": {
             "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller owns no such organisation, or it\nhas no voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14541,7 +14664,7 @@
           "payments"
         ],
         "summary": "Read whether an account can be supported.",
-        "description": "`can_receive` is one answer for an unknown, deleted or closed account, the\ncaller's own, one that cannot receive money, and one with a block in either\ndirection. A recipient who reached the limit of a day still counts as able.",
+        "description": "`can_receive` is one answer for an unknown, deleted or closed account, the\ncaller's own, one that cannot receive money, an organisation whose page is not\npublic or that the caller owns, and one with a block in either direction.\nNobody can support an organisation each month yet. A recipient who reached the limit of a day still counts as able.",
         "operationId": "read_recipient",
         "parameters": [
           {
@@ -14746,7 +14869,7 @@
         "tags": [
           "payments"
         ],
-        "summary": "Support a person.",
+        "summary": "Support a person or an organisation.",
         "description": "Stores the payment and answers the provider's page to pay it on. A repeat\nwith the same id and content answers the same page, so nobody pays twice.",
         "operationId": "give",
         "requestBody": {
@@ -22800,6 +22923,46 @@
                 "description": "The organisation's id, 32 lowercase hex digits."
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "The bank returned a payout of an organisation that the caller owns. An\nowner has to correct the bank details at the payment provider. The\npayouts are at `GET /payments/payouts` for the organisation.",
+            "required": [
+              "organisation",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "organisation_payout_failed"
+                ]
+              },
+              "organisation": {
+                "type": "string",
+                "description": "The organisation's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Somebody no longer owns an organisation that the caller owns and that\nset up to receive money. Their login at the payment provider may still\nwork: an owner has to change it there.",
+            "required": [
+              "organisation",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "organisation_login_open"
+                ]
+              },
+              "organisation": {
+                "type": "string",
+                "description": "The organisation's id, 32 lowercase hex digits."
+              }
+            }
           }
         ],
         "description": "What a notification points to. `kind` names what happened, and the\nother members, which each kind names for itself, the ids to follow."
@@ -27584,7 +27747,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Where a person can live to receive money, ISO 3166-1 alpha-2."
+            "description": "Where a person or an organisation can receive money, ISO 3166-1 alpha-2."
           },
           "state": {
             "oneOf": [
@@ -30922,7 +31085,7 @@
       },
       "StatementInput": {
         "type": "object",
-        "description": "What a person states before they can receive money.",
+        "description": "What a person states before they or their organisation can receive money.",
         "required": [
           "adult",
           "legal_notice_read",
@@ -30936,11 +31099,15 @@
           },
           "country": {
             "type": "string",
-            "description": "Where the person lives, ISO 3166-1 alpha-2, such as `DE`."
+            "description": "Where the person lives or the organisation has its seat, ISO 3166-1\nalpha-2, such as `DE`."
           },
           "legal_notice_read": {
             "type": "boolean",
             "description": "They know that the law can ask for a legal notice. Only `true` is taken."
+          },
+          "may_act": {
+            "type": "boolean",
+            "description": "They may act for the organisation. `true` for one, and `false` or left\nout for the person themself."
           },
           "words": {
             "type": "integer",
@@ -31239,7 +31406,7 @@
       },
       "SupportInput": {
         "type": "object",
-        "description": "What a person gives to another.",
+        "description": "What a person gives.",
         "required": [
           "id",
           "recipient",
@@ -31273,11 +31440,11 @@
           },
           "monthly": {
             "type": "boolean",
-            "description": "Whether to give the same again each month until the giver stops, see\n`DELETE /payments/monthly/{id}`. `false` without it."
+            "description": "Whether to give the same again each month until the giver stops, see\n`DELETE /payments/monthly/{id}`. `false` without it, and for an\norganisation, which cannot be supported each month yet."
           },
           "recipient": {
             "type": "string",
-            "description": "The account of the person who gets the money, 32 lowercase hex digits."
+            "description": "The account of the person or the organisation who gets the money, 32\nlowercase hex digits."
           },
           "terms": {
             "type": "string",

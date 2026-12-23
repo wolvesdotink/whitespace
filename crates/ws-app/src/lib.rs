@@ -74,6 +74,8 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
 /// comments module's handler of a block asks too, and the posts module's
 /// published posts, and for the end of an organisation without an owner the
 /// identity module's accounts of organisations,
+/// and for the money of an organisation and its owners' notifications the
+/// organisations module's answer who owns one and whether its page is public,
 /// and for the delisting of a removed post's media and the deletion of what
 /// a deleted post or story named the answers of the posts and the stories
 /// module which manifests they name, and for the removal of ended stories
@@ -99,6 +101,9 @@ pub fn handler_state(pool: PgPool) -> AppState {
         .with_content_cases(ws_moderation::Cases)
         .with_media_delisting(ws_media::Delister(ws_stories::ChainedManifestUsers::new(
             ws_posts::PostsManifests,
+            ws_identity::IdentityDirectory::new(),
+        )))
+        .with_published_organisations(ws_organisations::OrganisationRecords(Box::new(
             ws_identity::IdentityDirectory::new(),
         )))
 }

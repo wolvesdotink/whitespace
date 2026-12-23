@@ -23,7 +23,8 @@ pub(crate) struct Known {
 /// The `seq` of each of `rows`, the activity of `account`, that its list
 /// leaves out now, and what is [`Known`] of the others. It leaves out a comment of `account` that is gone, a post without a
 /// published comment of another account, a follow that ended, an invitation
-/// that is no longer open, a project that `account` no longer owns, one
+/// that is no longer open, a project that `account` no longer owns, what
+/// concerns the money of an organisation that it no longer owns, a project
 /// that does not go public any more or that `account` left, a key of an
 /// organisation of which `account` is no owner or admin any more, comments
 /// and a follow of accounts that are deleted or closed, and a follow and an
@@ -41,7 +42,7 @@ pub(crate) async fn ended(
     rows: &[Stored],
 ) -> Result<(Vec<i64>, Known), Failure> {
     let (mut posts, mut followers, mut inviting) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut projects, mut own) = (Vec::new(), Vec::new());
+    let (mut projects, mut own, mut owned) = (Vec::new(), Vec::new(), Vec::new());
     // What stands, each with an account behind it.
     let mut stands: Vec<(Subject, Option<AccountId>)> = Vec::new();
     for row in rows {
@@ -53,6 +54,9 @@ pub(crate) async fn ended(
             Subject::ProjectInvited(id)
             | Subject::ProjectOwned(id)
             | Subject::ProjectAnnounced(id) => projects.push(id),
+            Subject::OrganisationPayoutFailed(_) | Subject::OrganisationLoginOpen(_) => {
+                owned.push(row.subject);
+            }
             // What a person got stays theirs to read of, also when it went back.
             Subject::SupportReceived(_) => stands.push((row.subject, None)),
             Subject::KeyShared(id) => {
@@ -110,6 +114,12 @@ pub(crate) async fn ended(
             open.into_iter()
                 .map(|(id, by)| (Subject::OrganisationInvited(id), by)),
         );
+    }
+    if !owned.is_empty() {
+        let pages = state.published_organisations().ok_or(UNWIRED)?;
+        let now = pages.owned(conn, account).await?;
+        owned.retain(|subject| now.iter().any(|id| subject.id() == id));
+        stands.extend(owned.into_iter().map(|subject| (subject, None)));
     }
     if projects_too && !projects.is_empty() {
         let places = state.project_places().ok_or(UNWIRED)?;

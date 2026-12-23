@@ -17,8 +17,9 @@ use sqlx::PgPool;
 use uuid::Uuid;
 use ws_core::payment_double::{Fault, InMemoryProvider};
 use ws_core::{
-    BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId, CheckoutState, Currency,
-    DisputeStatus, FixedRate, PaymentProvider, SubscriptionId, SubscriptionState, WebhookEvent,
+    AccountHolder, BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId, CheckoutState,
+    Currency, DisputeStatus, FixedRate, PaymentProvider, SubscriptionId, SubscriptionState,
+    WebhookEvent,
 };
 use ws_payments::{
     PaymentService, Payments, Seen, SupportTerms, apply, monthly_step, reconcile_step, refund_step,
@@ -72,7 +73,8 @@ impl Hub {
         for seed in 1..10 {
             site.person(seed).await;
             let key = seed.to_string();
-            let connected = provider.create_connected_account("DE", "", &key);
+            let connected =
+                provider.create_connected_account(AccountHolder::Person, "DE", "", &key);
             let connected = connected.await.unwrap();
             let enabled = ws_core::AccountStatus::Enabled;
             provider.set_account_status(&connected, enabled).unwrap();

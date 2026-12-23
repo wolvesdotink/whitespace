@@ -17,8 +17,8 @@ use site::{Reply, Site, TestBlockCheck, TestStanding, account, hex};
 use sqlx::PgPool;
 use ws_core::payment_double::{Fault, InMemoryProvider};
 use ws_core::{
-    AccountStatus, AccountSuspended, BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId,
-    CheckoutState, Currency, DisputeStatus, FixedRate, Money, PaymentProvider, Refund,
+    AccountHolder, AccountStatus, AccountSuspended, BalanceTransactionKind, BasisPoints, ChargeId,
+    CheckoutId, CheckoutState, Currency, DisputeStatus, FixedRate, Money, PaymentProvider, Refund,
     RefundStatus, WebhookEvent,
 };
 use ws_payments::{
@@ -480,7 +480,9 @@ async fn a_recipient_reads_where_the_money_is_and_both_why_it_went_back(pool: Pg
     let hub = Hub::start(pool).await;
     let pool = &hub.site.pool;
     let provider = &hub.provider;
-    let connected = provider.create_connected_account("DE", "", "a").await;
+    let connected = provider
+        .create_connected_account(AccountHolder::Person, "DE", "", "a")
+        .await;
     let connected = connected.unwrap();
     let enabled = AccountStatus::Enabled;
     provider.set_account_status(&connected, enabled).unwrap();

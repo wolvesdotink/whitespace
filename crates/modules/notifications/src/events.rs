@@ -12,10 +12,10 @@ use ws_core::{
     AccountDeleted, AccountExport, AccountInvited, AccountKeysChanged, AccountStanding,
     AccountSuspended, AppState, BlockCheck, CommentDecided, CommentPublished, CommentRemoved,
     ComplaintDecided, Delivery, DeviceRevoked, Event, ExportError, ExportFuture, ExportSink,
-    Followed, HandlerError, KeyShared, MonthlyChange, MonthlySupportChanged, OrganisationRemoved,
-    PayoutFailed, PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered,
-    ProjectRemoved, ReportDecided, StoryRemoved, Subscription, SupportReceived, SuspensionEnded,
-    parse_hex,
+    Followed, FormerOwnerLogin, HandlerError, KeyShared, MonthlyChange, MonthlySupportChanged,
+    OrganisationRemoved, PayoutFailed, PostRemoved, ProfileRemoved, ProjectAnnounced,
+    ProjectPlaceOffered, ProjectRemoved, ReportDecided, StoryRemoved, Subscription,
+    SupportReceived, SuspensionEnded, parse_hex,
 };
 use ws_protocol::AccountId;
 
@@ -119,6 +119,14 @@ impl Notice for PayoutFailed {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let payout = parse_hex(self.payout.as_bytes())?;
         Some((account(&self.recipient)?, Subject::PayoutFailed(payout)))
+    }
+}
+
+impl Notice for FormerOwnerLogin {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let organisation = account(&self.organisation)?;
+        let subject = Subject::OrganisationLoginOpen(*organisation.as_bytes());
+        Some((organisation, subject))
     }
 }
 
@@ -259,11 +267,38 @@ pub(crate) fn notify<E: Notice>(name: &'static str) -> Subscription {
                 .account_standing()
                 .ok_or("the handler state has no account standing")?;
             let made_at = delivery.occurred_at.unix_timestamp();
-            store::add(state.pool(), standing, &account, subject, made_at)
-                .await
-                .map_err(|failure| handler_error(&failure))
+            let told = told(&state, account, subject).await;
+            for (account, subject) in told.map_err(|failure| handler_error(&failure))? {
+                store::add(state.pool(), standing, &account, subject, made_at)
+                    .await
+                    .map_err(|failure| handler_error(&failure))?;
+            }
+            Ok(())
         },
     )
+}
+
+/// Who is told of `subject`: the account the event names. Of the money of an
+/// organisation only its owners, since they can act at the payment provider.
+async fn told(
+    state: &AppState,
+    account: AccountId,
+    subject: Subject,
+) -> Result<Vec<(AccountId, Subject)>, Failure> {
+    let of_owners = match subject {
+        Subject::PayoutFailed(_) => Subject::OrganisationPayoutFailed(*account.as_bytes()),
+        Subject::OrganisationLoginOpen(_) => subject,
+        _ => return Ok(vec![(account, subject)]),
+    };
+    let missing = Failure::Internal("the handler state has no organisations");
+    let pages = state.published_organisations().ok_or(missing)?;
+    let conn = &mut *state.pool().acquire().await?;
+    let owners = pages.owners(conn, account.as_bytes()).await?;
+    if owners.is_empty() {
+        // A person, or an organisation that closed and is told nothing.
+        return Ok(vec![(account, subject)]);
+    }
+    Ok(owners.into_iter().map(|owner| (owner, of_owners)).collect())
 }
 
 /// The handler of `identity.account_keys_changed`: marks the account's

@@ -3025,15 +3025,17 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Read whether the caller can receive money.
-         * @description Only the account itself learns it. It is what the provider last said.
+         * Read whether the caller can receive money, or an organisation of theirs.
+         * @description Only the account itself learns it, and the owners of an organisation. It is
+         *     what the provider last said.
          */
         get: operations["read"];
         put?: never;
         /**
          * Set up to receive money.
          * @description Stores the statement, creates the caller's account at the payment provider
-         *     and answers a link to its pages. A repeat keeps the first of both.
+         *     and answers a link to its pages. A repeat keeps the first of both. An owner
+         *     does it for an organisation with a public page, on a device that is not new.
          */
         post: operations["start"];
         delete?: never;
@@ -3053,7 +3055,9 @@ export interface paths {
         put?: never;
         /**
          * Ask for a new link to the provider's pages.
-         * @description To go on after a link ran out, or because the provider asks for more.
+         * @description To go on after a link ran out, or because the provider asks for more, or to
+         *     correct the bank. An owner does it for an organisation, on a device that is
+         *     not new.
          */
         post: operations["renew_link"];
         delete?: never;
@@ -3070,8 +3074,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The payouts to the caller's bank, and when the next one leaves.
-         * @description Only the account itself reads them.
+         * The payouts to the caller's bank, or to that of an organisation of theirs,
+         *     and when the next one leaves.
+         * @description Only the account itself reads them, and the owners of an organisation.
          */
         get: operations["list_payouts"];
         put?: never;
@@ -3137,7 +3142,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The payments the caller got.
+         * The payments the caller got, or an organisation of theirs.
          * @description One that nobody paid is in no list. The hub names no giver who chose to
          *     stay unnamed.
          */
@@ -3160,8 +3165,9 @@ export interface paths {
         /**
          * Read whether an account can be supported.
          * @description `can_receive` is one answer for an unknown, deleted or closed account, the
-         *     caller's own, one that cannot receive money, and one with a block in either
-         *     direction. A recipient who reached the limit of a day still counts as able.
+         *     caller's own, one that cannot receive money, an organisation whose page is not
+         *     public or that the caller owns, and one with a block in either direction.
+         *     Nobody can support an organisation each month yet. A recipient who reached the limit of a day still counts as able.
          */
         get: operations["read_recipient"];
         put?: never;
@@ -3183,7 +3189,7 @@ export interface paths {
         get: operations["list_given"];
         put?: never;
         /**
-         * Support a person.
+         * Support a person or an organisation.
          * @description Stores the payment and answers the provider's page to pay it on. A repeat
          *     with the same id and content answers the same page, so nobody pays twice.
          */
@@ -4779,6 +4785,16 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "key_shared";
+            /** @description The organisation's id, 32 lowercase hex digits. */
+            organisation: string;
+        } | {
+            /** @enum {string} */
+            kind: "organisation_payout_failed";
+            /** @description The organisation's id, 32 lowercase hex digits. */
+            organisation: string;
+        } | {
+            /** @enum {string} */
+            kind: "organisation_login_open";
             /** @description The organisation's id, 32 lowercase hex digits. */
             organisation: string;
         };
@@ -7471,7 +7487,7 @@ export interface components {
             url: string;
         };
         OnboardingView: {
-            /** @description Where a person can live to receive money, ISO 3166-1 alpha-2. */
+            /** @description Where a person or an organisation can receive money, ISO 3166-1 alpha-2. */
             countries: string[];
             state?: components["schemas"]["AccountStatus"] | null;
         };
@@ -9230,14 +9246,22 @@ export interface components {
              */
             withheld_nothing?: boolean;
         };
-        /** @description What a person states before they can receive money. */
+        /** @description What a person states before they or their organisation can receive money. */
         StatementInput: {
             /** @description The person is 18 or older. Only `true` is taken. */
             adult: boolean;
-            /** @description Where the person lives, ISO 3166-1 alpha-2, such as `DE`. */
+            /**
+             * @description Where the person lives or the organisation has its seat, ISO 3166-1
+             *     alpha-2, such as `DE`.
+             */
             country: string;
             /** @description They know that the law can ask for a legal notice. Only `true` is taken. */
             legal_notice_read: boolean;
+            /**
+             * @description They may act for the organisation. `true` for one, and `false` or left
+             *     out for the person themself.
+             */
+            may_act?: boolean;
             /**
              * Format: int32
              * @description The version of the words the person read for both: 1.
@@ -9410,7 +9434,7 @@ export interface components {
             /** @description The payments, the newest first. */
             payments: components["schemas"]["SupportView"][];
         };
-        /** @description What a person gives to another. */
+        /** @description What a person gives. */
         SupportInput: {
             /** @description The giver is 18 or older. Only `true` is taken. */
             adult: boolean;
@@ -9432,10 +9456,14 @@ export interface components {
             id: string;
             /**
              * @description Whether to give the same again each month until the giver stops, see
-             *     `DELETE /payments/monthly/{id}`. `false` without it.
+             *     `DELETE /payments/monthly/{id}`. `false` without it, and for an
+             *     organisation, which cannot be supported each month yet.
              */
             monthly?: boolean;
-            /** @description The account of the person who gets the money, 32 lowercase hex digits. */
+            /**
+             * @description The account of the person or the organisation who gets the money, 32
+             *     lowercase hex digits.
+             */
             recipient: string;
             /**
              * @description The terms the giver agreed to: the SHA-256 of the whole body of the
@@ -17646,7 +17674,10 @@ export interface operations {
     };
     read: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The organisation, 32 lowercase hex digits. */
+                organisation?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -17667,6 +17698,15 @@ export interface operations {
             };
             /** @description The signature is missing or was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `organisation_not_found`: the caller owns no such organisation, or it
+             *     has no voice key.
+             */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -17699,7 +17739,10 @@ export interface operations {
     };
     start: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The organisation to set up, 32 lowercase hex digits. */
+                organisation?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -17728,7 +17771,22 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `words_outdated`: the hub asks for other words. `country_fixed`: the account is for another country. Nothing was stored. */
+            /** @description `device_too_new`: for an organisation. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `organisation_not_found`: the caller owns no such organisation, or it
+             *     has no voice key.
+             */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `words_outdated`: the hub asks for other words. `country_fixed`: the account is for another country. `cannot_receive`: the page of the organisation is not public. Nothing was stored. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -17771,7 +17829,10 @@ export interface operations {
     };
     renew_link: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The organisation, 32 lowercase hex digits. */
+                organisation?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -17796,7 +17857,22 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_started`: the caller has made no statement. */
+            /** @description `device_too_new`: for an organisation. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `organisation_not_found`: the caller owns no such organisation, or it
+             *     has no voice key.
+             */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_started`: nobody has made the statement. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -17833,7 +17909,10 @@ export interface operations {
     };
     list_payouts: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The organisation, 32 lowercase hex digits. */
+                organisation?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -17854,6 +17933,15 @@ export interface operations {
             };
             /** @description The signature is missing or was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `organisation_not_found`: the caller owns no such organisation, or it
+             *     has no voice key.
+             */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -18099,6 +18187,8 @@ export interface operations {
     list_received: {
         parameters: {
             query?: {
+                /** @description An organisation the caller owns, whose list to read, 32 lowercase hex digits. */
+                organisation?: string;
                 /** @description The `next_cursor` of the page before. */
                 cursor?: string;
                 /** @description How many payments at most, 1 to 100. 50 without it. */
@@ -18124,6 +18214,15 @@ export interface operations {
             };
             /** @description The signature is missing or was refused. */
             401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `organisation_not_found`: the caller owns no such organisation, or it
+             *     has no voice key.
+             */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

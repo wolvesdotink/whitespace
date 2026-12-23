@@ -63,7 +63,9 @@ impl Hub {
         for seed in 1..=2 {
             site.person(seed).await;
         }
-        let connected = provider.create_connected_account("DE", "", "b").await;
+        let connected = provider
+            .create_connected_account(ws_core::AccountHolder::Person, "DE", "", "b")
+            .await;
         let connected = connected.unwrap();
         let enabled = AccountStatus::Enabled;
         provider.set_account_status(&connected, enabled).unwrap();

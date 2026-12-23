@@ -2,8 +2,8 @@
 //! account's payments end, and a charge that lands all the same is entered,
 //! which marks it to go back.
 //! Section 9 of `docs/decisions/0006-money.md`, "Deletion". When a moderator
-//! closes an account, the sessions in which it would receive end too, and a
-//! charge that lands all the same stays.
+//! closes an account or removes the page of an organisation, the sessions in
+//! which it would receive end too, and a charge that lands all the same stays.
 //!
 //! Both set `next_try` on each payment that is neither paid nor ended. A step
 //! claims one of them for [`LEASE`] seconds and calls the provider without a
@@ -15,43 +15,40 @@ use sqlx::PgPool;
 use sqlx::types::Json;
 use uuid::Uuid;
 use ws_core::{
-    AccountSuspended, AppState, ChargeId, CheckoutId, CheckoutState, Delivery, Event,
-    ProviderError, Subscription, begin_write,
+    AppState, ChargeId, CheckoutId, CheckoutState, Delivery, Event, ProviderError, Subscription,
+    begin_write,
 };
 use ws_protocol::UnixTime;
 
 use crate::PaymentService;
 use crate::error::Failure;
-use crate::onboarding::standing;
+use crate::recipients::owners_if_open;
 use crate::store::{Error, Seen, apply, seconds};
 use crate::transfers::{LEASE, ask};
 
-/// The handler of `moderation.account_suspended`: hands the open payments to a
-/// closed account to the worker.
-pub(crate) fn end_on_closing() -> Subscription {
-    let handler = |state: AppState, delivery: Delivery<AccountSuspended>| async move {
+/// The handler `name` of a decision `E` about one account: hands the open
+/// payments to it to the worker if it takes no new money any more.
+pub(crate) fn end_on<E: Event>(name: &'static str) -> Subscription {
+    let handler = |state: AppState, delivery: Delivery<E>| async move {
         let end = end_open(&state, &delivery.event).await;
         end.map_err(Failure::into_handler_error)
     };
-    Subscription::new("end_support_of_closed", handler)
+    Subscription::new(name, handler)
 }
 
-async fn end_open(state: &AppState, event: &AccountSuspended) -> Result<(), Failure> {
+async fn end_open(state: &AppState, event: &impl Event) -> Result<(), Failure> {
     let [account] = event.accounts()[..] else {
         return Err(Failure::Internal("the event names nobody"));
     };
     let mut tx = begin_write(state.pool()).await?;
     // Who stores a payment locks this row before asking whether the account
-    // is closed. So they learn it, or the next statement sees the payment.
+    // takes new money. So they learn it, or the next statement sees the payment.
     let payee = "SELECT payee FROM payments.payees WHERE account = $1 FOR UPDATE";
     let payee = sqlx::query_scalar::<_, Uuid>(payee).bind(&account.as_bytes()[..]);
     let payee = payee.fetch_optional(&mut *tx).await?;
     // The decision suspended the account for a time, or was reversed since.
-    if standing(state)?
-        .hidden(&mut tx, &[account])
-        .await?
-        .is_empty()
-    {
+    // One about an organisation without an account names its owner.
+    if owners_if_open(state, &mut tx, &account).await?.is_some() {
         return Ok(());
     }
     // Locked in the same order as by a deletion, so the two cannot deadlock.

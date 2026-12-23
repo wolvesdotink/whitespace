@@ -336,6 +336,15 @@ pub struct BalanceTransaction {
     pub source: Option<String>,
 }
 
+/// Whom the provider checks before a connected account can receive money.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AccountHolder {
+    /// A person.
+    Person,
+    /// A legal entity, and the people who act for it.
+    Organisation,
+}
+
 /// The status of a payout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -442,12 +451,13 @@ pub struct VerifiedWebhook {
 /// `created_after` is in Unix seconds, and an object created in that very
 /// second is left out. A list has no particular order.
 pub trait PaymentProvider: Any + Send + Sync + 'static {
-    /// Creates a connected account for `country` (ISO 3166-1 alpha-2). The
+    /// Creates a connected account of `holder` in `country` (ISO 3166-1 alpha-2). The
     /// provider pays nothing out of it by itself: the hub starts each payout
     /// with [`create_payout`](Self::create_payout). `reference` stays with
     /// the account, so the hub finds it again when the answer gets lost.
     fn create_connected_account<'a>(
         &'a self,
+        holder: AccountHolder,
         country: &'a str,
         reference: &'a str,
         idempotency_key: &'a str,

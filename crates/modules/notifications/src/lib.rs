@@ -39,7 +39,10 @@
 //! [`ws_core::ProjectPlaceOffered`] and [`ws_core::ProjectAnnounced`].
 //! [`About::SupportReceived`] says that somebody gave the account money, from
 //! [`ws_core::SupportReceived`]. [`About::PayoutFailed`] says that a bank
-//! returned a payout of the account's money, from [`ws_core::PayoutFailed`].
+//! returned a payout of the account's money, from [`ws_core::PayoutFailed`]. The
+//! owners of an organisation get [`About::OrganisationPayoutFailed`] of its own, and
+//! [`About::OrganisationLoginOpen`] once somebody no longer owns it, from
+//! [`ws_core::FormerOwnerLogin`].
 //! [`About::CommentNotPublished`] and [`About::AppealDecided`] say what became
 //! of a comment of the account, from [`ws_core::CommentDecided`]. The list
 //! leaves out one whose comment, follow, invitation, ownership or
@@ -95,7 +98,7 @@ use std::sync::Arc;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AccountInvited, AccountSuspended, AppState, CommentDecided, CommentPublished,
-    CommentRemoved, ComplaintDecided, Followed, KeyShared, Migration, Module,
+    CommentRemoved, ComplaintDecided, Followed, FormerOwnerLogin, KeyShared, Migration, Module,
     MonthlySupportChanged, OrganisationRemoved, PayoutFailed, PostRemoved, ProfileRemoved,
     ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved, ReportDecided, StoryRemoved,
     Subscription, SupportReceived, SuspensionEnded, Task,
@@ -223,6 +226,11 @@ impl Module for Notifications {
                 "key_shared",
                 include_str!("../migrations/0020_key_shared.sql"),
             ),
+            Migration::new(
+                21,
+                "organisation_money",
+                include_str!("../migrations/0021_organisation_money.sql"),
+            ),
         ]
     }
 
@@ -252,6 +260,7 @@ impl Module for Notifications {
             events::notify::<MonthlySupportChanged>("notify_monthly_support"),
             events::notify::<PayoutFailed>("notify_payout_failed"),
             events::notify::<KeyShared>("notify_key_shared"),
+            events::notify::<FormerOwnerLogin>("notify_former_owner_login"),
             events::wake_on_changed_keys(),
             events::end_target_on_revocation(),
             events::erase_on_deletion(),

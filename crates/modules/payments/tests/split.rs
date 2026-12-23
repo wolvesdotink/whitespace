@@ -14,8 +14,8 @@ use site::{Reply, account};
 use sqlx::PgPool;
 use uuid::Uuid;
 use ws_core::{
-    AccountStatus, BalanceOwner, ChargeId, ConnectedAccountId, DisputeStatus, PaymentProvider,
-    ProjectMember, hex,
+    AccountHolder, AccountStatus, BalanceOwner, ChargeId, ConnectedAccountId, DisputeStatus,
+    PaymentProvider, ProjectMember, hex,
 };
 use ws_payments::{Payments, Recipient, Seen, needs_staff, payout_step};
 
@@ -38,7 +38,10 @@ impl Hub {
         let site = site::Site::with_state(pool, Payments::new(), with).await;
         let mut accounts = vec![money.connected.clone()];
         for key in ["b", "c", "d"] {
-            let connected = money.provider.create_connected_account("DE", "", key);
+            let connected =
+                money
+                    .provider
+                    .create_connected_account(AccountHolder::Person, "DE", "", key);
             accounts.push(connected.await.unwrap());
         }
         for (seed, connected) in (1..).zip(&accounts) {

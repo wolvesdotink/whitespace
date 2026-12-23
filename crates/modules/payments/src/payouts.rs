@@ -18,12 +18,14 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 use ws_core::{
     AccountStatus, AppState, BalanceOwner, ConnectedAccountId, Money, Payout, PayoutFailed,
-    PayoutStatus, Problem, ProviderError, SignedRequest, begin_read_as, hex, no_query, publish,
+    PayoutStatus, Problem, ProviderError, SignedRequest, begin_read_as, hex, organisation_query,
+    publish,
 };
 use ws_protocol::{AccountId, UnixTime};
 
 use crate::error::{Code, Failure};
-use crate::onboarding::{Refusals, service, standing};
+use crate::onboarding::{NotItsOwner, Refusals, service, standing};
+use crate::recipients;
 use crate::share::CURRENCY;
 use crate::store::{Error, begin, book, change, seconds};
 use crate::transfers::{DAY, LEASE, ask};
@@ -429,28 +431,31 @@ pub(crate) async fn list(
     Ok(list.map(|Jsonb(list)| list))
 }
 
-/// The payouts to the caller's bank, and when the next one leaves.
+/// The payouts to the caller's bank, or to that of an organisation of theirs,
+/// and when the next one leaves.
 ///
-/// Only the account itself reads them.
+/// Only the account itself reads them, and the owners of an organisation.
 #[utoipa::path(
     get, path = "/payouts", tag = "payments",
+    params(("organisation" = Option<String>, Query, description = "The organisation, 32 lowercase hex digits.")),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The payouts.", body = PayoutList),
         (status = 503, description = "`payments_off`: the hub has no payment provider.",
             body = Problem, content_type = "application/problem+json"),
         Refusals,
+        NotItsOwner,
     ),
 )]
 pub(crate) async fn list_payouts(
     State(state): State<AppState>,
     signed: SignedRequest,
 ) -> Result<Json<PayoutList>, Failure> {
-    no_query::<Code>(&signed)?;
     let enough = service(&state)?.payout_from;
-    let caller = signed.caller().account();
-    let mut tx = begin_read_as::<Code>(state.pool(), standing(&state)?, &caller).await?;
-    let list = list(&mut tx, &caller, Some(SHOWN)).await?;
+    organisation_query::<Code>(&signed)?;
+    let account = recipients::reading(&state, &signed).await?;
+    let mut tx = begin_read_as::<Code>(state.pool(), standing(&state)?, &account).await?;
+    let list = list(&mut tx, &account, Some(SHOWN)).await?;
     let (next, payouts) = list.map_or((None, Vec::new()), |list| (list.next, list.payouts));
     Ok(Json(PayoutList {
         next,
