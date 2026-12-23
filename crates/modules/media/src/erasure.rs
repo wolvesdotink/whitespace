@@ -1,11 +1,16 @@
-//! The handlers of an account deletion and of a moderator's removal that
-//! delists the media of a post or a story.
+//! The handlers of an account deletion, of a moderator's removal that
+//! delists the media of a post or a story, and of a deletion that gives up
+//! a manifest.
 
 use ws_core::{
-    AccountDeleted, AppState, Delivery, HandlerError, PostRemoved, StoryRemoved, Subscription,
+    AccountDeleted, AppState, Delivery, HandlerError, ManifestReleased, PostRemoved, StoryRemoved,
+    Subscription,
 };
+use ws_protocol::ContentId;
 
-use crate::error::Failure;
+use crate::env::Env;
+use crate::error::{Code, Failure};
+use crate::events::ManifestDeleted;
 use crate::store;
 
 /// What the dispatcher logs about a failed erasure: the kind of failure,
@@ -81,6 +86,66 @@ pub(crate) fn delist_on_story_removal() -> Subscription {
                 return Ok(());
             }
             store::tell_provider(state.pool())
+                .await
+                .map_err(handler_error)
+        },
+    )
+}
+
+/// The handler of `media.manifest_released`: deletes the manifest that a
+/// deleted post or story named, as [`store::delete`] does for its account.
+/// One that something else still names stays, and one that is gone needs
+/// nothing.
+pub(crate) fn delete_on_release() -> Subscription {
+    Subscription::new(
+        "delete_released_manifest",
+        |state: AppState, delivery: Delivery<ManifestReleased>| async move {
+            let (account, manifest) = delivery
+                .event
+                .ids()
+                .ok_or("the release event names no manifest")?;
+            let directory = state
+                .key_directory()
+                .ok_or("the handler state has no key directory")?;
+            let accounts = state
+                .account_standing()
+                .ok_or("the handler state has no account standing")?;
+            let users = state
+                .manifest_users()
+                .ok_or("the handler state has no manifest users")?;
+            let env = Env::default();
+            match store::delete(
+                state.pool(),
+                directory,
+                accounts,
+                users,
+                &account,
+                &manifest,
+                &env,
+            )
+            .await
+            {
+                Ok(_)
+                | Err(Failure::Refused {
+                    code: Code::ManifestInUse | Code::ManifestNotFound | Code::AccountDeleted,
+                    ..
+                }) => Ok(()),
+                Err(failure) => Err(handler_error(failure)),
+            }
+        },
+    )
+}
+
+/// The handler of `media.manifest_deleted`: [`store::end_holds`], so the
+/// hosted provider stops serving the objects at once and gives the account
+/// its place back.
+pub(crate) fn end_on_deletion() -> Subscription {
+    Subscription::new(
+        "end_deleted_holds",
+        |state: AppState, delivery: Delivery<ManifestDeleted>| async move {
+            let manifest = ContentId::from_text(&delivery.event.manifest_id)
+                .map_err(|_| "the deletion event names no manifest")?;
+            store::end_holds(state.pool(), &manifest)
                 .await
                 .map_err(handler_error)
         },

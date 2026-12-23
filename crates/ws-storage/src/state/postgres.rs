@@ -291,6 +291,11 @@
 //!    the list refuses every reservation of the account, and the
 //!    revocations order step 2 against the ending.
 //!
+//!    [`limit_hold`] is the last of these steps alone, for an account that
+//!    goes on: the hub calls it for an object of a manifest it deleted. It
+//!    removes the account's hold or lowers it to a time the hub still
+//!    promised for another manifest.
+//!
 //! 7. The store of a provider that runs in the hub's process can ask which
 //!    objects the hub still renews a lease for
 //!    ([`PgStateStore::renewed_by`]). It never offers such an object for
@@ -2731,14 +2736,9 @@ pub async fn end_account(
     account: AccountId,
     grants: &[EndedGrant],
 ) -> Result<AccountEnded, StorageError> {
-    let exists: bool =
-        sqlx::query_scalar("SELECT to_regclass('storage.provider_clock') IS NOT NULL")
-            .fetch_one(pool)
-            .await?;
-    if !exists {
+    if !has_state(pool).await? {
         return Ok(AccountEnded::default());
     }
-    ws_core::migrate(pool, SCHEMA, MIGRATIONS).await?;
     let mut ended = AccountEnded {
         state: true,
         ..AccountEnded::default()
@@ -2783,7 +2783,10 @@ pub async fn end_account(
         .fetch_all(pool)
         .await?;
         for content_id in &content_ids {
-            let (holds, lowered) = end_holds(pool, account, decode_content_id(content_id)?).await?;
+            let mut tx = begin_ending(pool).await?;
+            let (holds, lowered) =
+                limit_locked(&mut tx, account, decode_content_id(content_id)?, None).await?;
+            tx.commit().await?;
             ended.holds_ended += holds;
             ended.objects_lowered += u64::from(lowered);
         }
@@ -2854,14 +2857,9 @@ async fn delist_locked(
 ///
 /// [`StorageError::Database`] if the database fails.
 pub async fn delist_content(pool: &PgPool, content_id: ContentId) -> Result<bool, StorageError> {
-    let exists: bool =
-        sqlx::query_scalar("SELECT to_regclass('storage.provider_clock') IS NOT NULL")
-            .fetch_one(pool)
-            .await?;
-    if !exists {
+    if !has_state(pool).await? {
         return Ok(false);
     }
-    ws_core::migrate(pool, SCHEMA, MIGRATIONS).await?;
     let mut tx = begin_ending(pool).await?;
     let Some((row, _)) = lock_object(&mut tx, content_id, true).await? else {
         return Err(StorageError::Corrupt("content id lock not taken"));
@@ -2870,6 +2868,24 @@ pub async fn delist_content(pool: &PgPool, content_id: ContentId) -> Result<bool
     delist_locked(&mut tx, content_id, detached).await?;
     tx.commit().await?;
     Ok(true)
+}
+
+/// Whether the database of `pool` holds a provider's state, which is so
+/// once hosted storage ran on it. If so, it first applies the migrations of
+/// the `storage` schema.
+///
+/// # Errors
+///
+/// [`StorageError::Database`] if the database fails.
+pub async fn has_state(pool: &PgPool) -> Result<bool, StorageError> {
+    let exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('storage.provider_clock') IS NOT NULL")
+            .fetch_one(pool)
+            .await?;
+    if exists {
+        ws_core::migrate(pool, SCHEMA, MIGRATIONS).await?;
+    }
+    Ok(exists)
 }
 
 /// Begins a transaction of [`end_account`] with the ownership fence it
@@ -2884,15 +2900,21 @@ async fn begin_ending(pool: &PgPool) -> Result<Transaction<'static, Postgres>, S
     )
     .execute(&mut *tx)
     .await?;
+    fence_ending(&mut tx).await?;
+    Ok(tx)
+}
+
+/// The ownership fence of [`begin_ending`], on `tx`.
+async fn fence_ending(tx: &mut Transaction<'static, Postgres>) -> Result<(), StorageError> {
     sqlx::query("SELECT pg_advisory_xact_lock_shared($1, $2)")
         .bind(CLAIM_LOCK_SPACE)
         .bind(SHARED_MODE_KEY)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     let _: Option<i64> = sqlx::query_scalar("SELECT epoch FROM storage.provider_owner FOR SHARE")
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?;
-    Ok(tx)
+    Ok(())
 }
 
 /// Puts `account` on the list of ended accounts, under the account's lock
@@ -2945,45 +2967,82 @@ async fn revoke_grant(
     Ok(())
 }
 
+/// Ends the hold of `account` on `content_id` at the provider whose state
+/// [`has_state`] found, or lowers it to `until` if that is earlier: the last
+/// step of rule 6 of the module docs, for an account that goes on. An object
+/// that no hold keeps any longer is served to nobody from the commit on, and
+/// the account has its place back.
+///
+/// It runs on the caller's `READ COMMITTED` transaction, after every lock
+/// the caller takes, for one content id in a transaction. It is idempotent.
+///
+/// # Errors
+///
+/// [`StorageError::Database`] if the database fails.
+pub async fn limit_hold(
+    tx: &mut Transaction<'static, Postgres>,
+    account: AccountId,
+    content_id: ContentId,
+    until: Option<UnixTime>,
+) -> Result<(), StorageError> {
+    fence_ending(tx).await?;
+    limit_locked(tx, account, content_id, until).await.map(drop)
+}
+
 /// The part of rule 6 for one content id: under its lock and then the
 /// clock row, removes the hold of `account` and the account from the
-/// object, and lowers the retain until if the account's hold had it.
-/// Returns how many holds it removed and whether it lowered the retain
-/// until.
+/// object, or lowers the hold to `until`, and lowers the retain until if
+/// the account's hold had it. Returns how many holds it changed and whether
+/// it lowered the retain until.
 ///
 /// It reads the stored provider clock under its row and never stores a
 /// reading: it runs in any process, whose system time may differ from the
 /// provider's, and the clock row holds only what the provider process
 /// sampled.
-async fn end_holds(
-    pool: &PgPool,
+async fn limit_locked(
+    tx: &mut Transaction<'static, Postgres>,
     account: AccountId,
     content_id: ContentId,
+    until: Option<UnixTime>,
 ) -> Result<(u64, bool), StorageError> {
-    let mut tx = begin_ending(pool).await?;
-    let Some((row, _)) = lock_object(&mut tx, content_id, false).await? else {
+    let Some((row, _)) = lock_object(tx, content_id, false).await? else {
         // No object, so no holds: they went with the object's row.
-        tx.commit().await?;
         return Ok((0, false));
     };
     // The clock row last, as every acting step takes it, so that the
     // steps that act on a reading stay ordered against this one. Every
     // reading after this commit is at least the stored value.
-    let stored = stored_clock(&mut tx).await?;
+    let stored = stored_clock(tx).await?;
     let key = content_id.to_bytes().to_vec();
     let own: Option<i64> = sqlx::query_scalar(
-        "DELETE FROM storage.account_holds WHERE content_id = $1 AND account = $2 \
-         RETURNING retain_until",
+        "SELECT retain_until FROM storage.account_holds WHERE content_id = $1 AND account = $2",
     )
     .bind(&key)
     .bind(account.as_bytes().to_vec())
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await?;
-    sqlx::query("UPDATE storage.objects SET account = NULL WHERE content_id = $1 AND account = $2")
+    if let Some(until) = until {
+        sqlx::query(
+            "UPDATE storage.account_holds SET retain_until = LEAST(retain_until, $3) \
+             WHERE content_id = $1 AND account = $2",
+        )
         .bind(&key)
         .bind(account.as_bytes().to_vec())
-        .execute(&mut *tx)
+        .bind(encode_time(until))
+        .execute(&mut **tx)
         .await?;
+    } else {
+        for sql in [
+            "DELETE FROM storage.account_holds WHERE content_id = $1 AND account = $2",
+            "UPDATE storage.objects SET account = NULL WHERE content_id = $1 AND account = $2",
+        ] {
+            sqlx::query(sql)
+                .bind(&key)
+                .bind(account.as_bytes().to_vec())
+                .execute(&mut **tx)
+                .await?;
+        }
+    }
     let lowered = match (own, row.retain_until) {
         // The account's hold had the object's retain until: no other hold
         // keeps it later. The holds of the content id change only under
@@ -2993,7 +3052,7 @@ async fn end_holds(
                 "SELECT max(retain_until) FROM storage.account_holds WHERE content_id = $1",
             )
             .bind(&key)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?;
             // A time that has passed with the skew at the stored value,
             // so at every later reading: the stored value less the skew.
@@ -3009,13 +3068,12 @@ async fn end_holds(
             sqlx::query("UPDATE storage.objects SET retain_until = $2 WHERE content_id = $1")
                 .bind(&key)
                 .bind(to)
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
             to < encode_time(current)
         }
         _ => false,
     };
-    tx.commit().await?;
     Ok((u64::from(own.is_some()), lowered))
 }
 

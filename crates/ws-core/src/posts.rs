@@ -1,9 +1,10 @@
-//! The event of the posts module that other modules consume.
+//! The events about published content that other modules consume.
 //!
 //! [`PostDeleted`] lives here, like [`AccountDeleted`](crate::AccountDeleted),
 //! so that a module that keeps records about posts, such as the likes of
 //! the social module, can subscribe to it without depending on the posts
-//! module.
+//! module, and [`ManifestReleased`] so that the media module learns what
+//! the posts and the stories module gave up.
 
 use serde::{Deserialize, Serialize};
 use ws_protocol::{AccountId, ContentId};
@@ -36,6 +37,40 @@ impl PostDeleted {
 
 impl Event for PostDeleted {
     const TOPIC: &'static str = "posts.post_deleted";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        crate::usage::parse_account(&self.account)
+            .into_iter()
+            .collect()
+    }
+}
+
+/// `media.manifest_released`: a post or a story of `account` that named the
+/// manifest `manifest_id` was deleted.
+///
+/// The module that owns the content publishes it in the transaction that
+/// deletes it. The media module then deletes the manifest, unless
+/// [`ManifestUsers`](crate::ManifestUsers) says that something else still
+/// names it. An account deletion publishes none: the media module erases
+/// the account's manifests in its own handler.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManifestReleased {
+    /// The manifest id, as 66 lowercase hex digits.
+    pub manifest_id: String,
+    /// The account of the content, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl ManifestReleased {
+    /// The account and the manifest, or `None` if the payload does not hold
+    /// both.
+    pub fn ids(&self) -> Option<(AccountId, ContentId)> {
+        crate::usage::parse_account(&self.account).zip(ContentId::from_text(&self.manifest_id).ok())
+    }
+}
+
+impl Event for ManifestReleased {
+    const TOPIC: &'static str = "media.manifest_released";
 
     fn accounts(&self) -> Vec<AccountId> {
         crate::usage::parse_account(&self.account)
