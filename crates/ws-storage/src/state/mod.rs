@@ -651,9 +651,10 @@ pub trait StateStore: Send + Sync + 'static {
 
     /// Section 11: what the provider serves for `content_id` at the
     /// provider clock, if anything. Only an attached generation of a live
-    /// object that is not delisted is served. Serving stores no clock
-    /// reading. A refusal because the object is no longer live stores the
-    /// reading, so the object is never served again.
+    /// object that is not delisted is served. Serving need not store the
+    /// clock reading. A refusal because the object is no longer live stores
+    /// it, so the object is never served again. A step that committed before
+    /// the call is seen; the call need not wait for one that has not.
     fn serving(
         &self,
         content_id: ContentId,

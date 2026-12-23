@@ -449,7 +449,20 @@ async fn a_store_without_the_claim_changes_nothing_on_a_claimed_database(pool: P
 
     // Nothing of the claimed state changed.
     assert_eq!(f.sql_count(reserved).await, 1);
-    assert!(claimed.attached_generation(kept).await.unwrap().is_some());
+    // Only the process that holds the claim serves, and only while it does.
+    assert!(claimed.serving(kept, &clock()).await.unwrap().is_some());
+    assert!(matches!(
+        shared.serving(kept, &clock()).await,
+        Err(StorageError::StateOwned)
+    ));
+    sqlx::query("UPDATE storage.provider_owner SET epoch = epoch + 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        claimed.serving(kept, &clock()).await,
+        Err(StorageError::StateLost)
+    ));
     held.release().await;
 }
 
