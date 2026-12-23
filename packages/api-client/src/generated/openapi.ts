@@ -1794,6 +1794,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moderation/open-reports/complaint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complain about the decision on a report without an account.
+         * @description Whoever holds the code of a decided report contests its decision, by the
+         *     rules of a reporter's complaint at `POST /moderation/complaints`, and
+         *     reads what became of it with the code. A code has one complaint:
+         *     complaining again answers the first and changes nothing. The hub learns
+         *     nothing of who sent it but that they have the code.
+         */
+        post: operations["post_open_complaint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/moderation/open-reports/state": {
         parameters: {
             query?: never;
@@ -1806,8 +1830,7 @@ export interface paths {
         /**
          * Read what became of a report without an account.
          * @description The one report the code stands for, as `GET /moderation/reports` gives an
-         *     account its own, with `complaint` `by_contact` once decided. A `POST`, so
-         *     that the code stands in no address.
+         *     account its own. A `POST`, so that the code stands in no address.
          */
         post: operations["read_open_report"];
         delete?: never;
@@ -4119,9 +4142,6 @@ export interface components {
             state: "possible";
         } | {
             /** @enum {string} */
-            state: "by_contact";
-        } | {
-            /** @enum {string} */
             state: "not_available";
         } | {
             /**
@@ -4255,6 +4275,8 @@ export interface components {
              * @description When the hub received it, in seconds since the Unix epoch.
              */
             received_at: number;
+            /** @description Whether it came with the code of a report without an account. */
+            without_account: boolean;
         };
         /** @description A connect code. */
         ConnectBody: {
@@ -5600,6 +5622,19 @@ export interface components {
             key: string;
             /** @description The roles they get. */
             roles: components["schemas"]["Role"][];
+        };
+        /** @description A complaint about the decision on a report without an account. */
+        NewOpenComplaint: {
+            /**
+             * @description The code of the report, 32 lowercase hex digits, as the confirmation
+             *     gave it.
+             */
+            code: string;
+            /**
+             * @description Why, in plain text: 1 to 2000 characters, not only white space, no
+             *     control characters but line feed and tab.
+             */
+            explanation: string;
         };
         /** @description A post to publish. */
         NewPost: {
@@ -12826,6 +12861,84 @@ export interface operations {
                 };
             };
             /** @description `invalid_report`, as for `POST /moderation/reports`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `open_report`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_open_complaint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewOpenComplaint"];
+            };
+        };
+        responses: {
+            /** @description The hub took a complaint with this code before: the first complaint, unchanged. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplaintReceived"];
+                };
+            };
+            /** @description The hub took the complaint now. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplaintReceived"];
+                };
+            };
+            /** @description `malformed`: the body is not JSON of this shape, or the code does not parse. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision_not_found`: no report has this code, or its report is not decided. The answer does not say which. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any valid complaint. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_complaint`, as for `POST /moderation/complaints`. */
             422: {
                 headers: {
                     [name: string]: unknown;

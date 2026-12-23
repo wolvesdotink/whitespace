@@ -8,29 +8,31 @@ import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useLeave } from "../people/useLeave";
 import { ReportPanel } from "../reports/ReportsScreen";
-import type { ReportEntry } from "../reports/reports";
+import { withComplaint } from "../reports/reports";
 import type { Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
 import {
   type Addressed,
+  type CodedReport,
   findContent,
   newRequestId,
   readOpenReport,
+  sendOpenComplaint,
   sendOpenReport,
 } from "./openReport";
 import { ReportScreen } from "./ReportScreen";
 
 /**
  * Reports content by its address without an account, and reads with the
- * code of an earlier report what became of it. What the person enters lives
- * in memory while the page is open.
+ * code of an earlier report what became of it and complains about the
+ * decision. What the person enters lives in memory while the page is open.
  */
 export function OpenReportScreen() {
   const intl = useIntl();
   const leave = useLeave();
   const { address } = useLocalSearchParams<{ address?: string }>();
   const [form, setForm] = useState<{ subject: Addressed; requestId: string } | null>(null);
-  const [entry, setEntry] = useState<ReportEntry | null>(null);
+  const [found, setFound] = useState<CodedReport | null>(null);
   const heading = useRef<FocusTarget>(null);
   const opened = useRef(false);
   useEffect(() => {
@@ -63,12 +65,28 @@ export function OpenReportScreen() {
       <Ask
         words="code"
         ask={(code) => {
-          setEntry(null);
+          setFound(null);
           return readOpenReport(code);
         }}
-        onFound={setEntry}
+        onFound={setFound}
       />
-      <View aria-live="polite">{entry !== null && <ReportPanel entry={entry} />}</View>
+      <View aria-live="polite">
+        {found !== null && (
+          <ReportPanel
+            key={found.entry.id}
+            entry={found.entry}
+            lodge={(explanation) => sendOpenComplaint(found.code, explanation)}
+            // Another code may have been asked about since the complaint left.
+            onLodged={(complaint) =>
+              setFound((now) =>
+                now?.code === found.code
+                  ? { ...now, entry: withComplaint(now.entry, complaint) }
+                  : now,
+              )
+            }
+          />
+        )}
+      </View>
     </ActionScreen>
   );
 }
