@@ -247,6 +247,20 @@ async fn a_code_counts_for_one_organisation_and_one_website(pool: PgPool) {
     reply.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "website_file_wrong");
 }
 
+/// The mark speaks of the website alone, which a new name leaves as it was.
+#[sqlx::test]
+async fn new_words_show_on_the_public_page_which_stays_verified(pool: PgPool) {
+    let (site, web) = Web::start(pool).await;
+    let org = verified(&site, &web, 1).await;
+    site.person(9).await;
+    let mut page = get(&site, 9, &org).await.body;
+    let changed = site.set_words(1, &org, " Acme North ", "New").await;
+    assert_eq!(changed.assert_status(StatusCode::OK)["role"], "owner");
+    page["name"] = json!("Acme North");
+    page["description"] = json!("New");
+    assert_eq!(get(&site, 9, &org).await.body, page);
+}
+
 /// The fetch holds no lock: the changes go through while it runs.
 #[sqlx::test]
 async fn a_change_during_the_check_ends_it(pool: PgPool) {
@@ -320,6 +334,7 @@ async fn only_an_owner_verifies_and_every_input_has_its_rule(pool: PgPool) {
     let org = site.org_of(1).await;
     site.join(&org, 2, 2).await;
     for reply in [
+        site.set_words(2, &org, "Other", "").await,
         site.set_notice(2, &org).await,
         site.set_website(2, &org, "https://example.org").await,
         check(&site, 2, &org).await,

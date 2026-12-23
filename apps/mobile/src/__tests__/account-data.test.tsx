@@ -365,6 +365,8 @@ describe("the typed confirmation", () => {
     expect(typedMatches("", "", true)).toBe(false);
     expect(typedMatches("@", "", true)).toBe(false);
     expect(typedMatches("quil", "quill", true)).toBe(false);
+    // A keyboard may send an accent as a character of its own.
+    expect(typedMatches("cafe\u0301", "Caf\u00e9", false)).toBe(true);
   });
 
   it("takes the word in any case, also when a translation writes it with a capital", () => {
@@ -391,7 +393,9 @@ describe("exporting the account", () => {
   });
 
   it("says what it saved, and says so out loud", async () => {
-    const spoken = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation();
+    const spoken = jest
+      .spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions")
+      .mockImplementation();
     const memory = memoryApi();
     const answer = deferred<Awaited<ReturnType<typeof memory.api.exportAccount>>>();
     memory.queue("exportAccount", answer.promise);
@@ -411,6 +415,7 @@ describe("exporting the account", () => {
     await waitFor(() =>
       expect(spoken).toHaveBeenCalledWith(
         "Your export is saved as whitespace-export-x-2027-01-15.jsonl.",
+        { queue: true },
       ),
     );
     spoken.mockRestore();

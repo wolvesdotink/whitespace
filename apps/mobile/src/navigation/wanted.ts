@@ -1,6 +1,8 @@
 import type { MessageId } from "@whitespace/i18n";
 import { type Href, useGlobalSearchParams, usePathname, useRouter, useSegments } from "expo-router";
 import { createContext, useEffect, useRef } from "react";
+import { Linking, Platform } from "react-native";
+import { redirectSystemPath } from "../app/+native-intent";
 
 /** The routes a person without an account reads: an account's page, and a post with its comments. */
 const VISITOR_PAGES = ["u", "post-comments"];
@@ -69,6 +71,18 @@ export function useWantedPage(
       wanted.current = null;
     }
   }, [status, comes, router]);
+  // The router drops a link that reaches the running app of a phone during
+  // onboarding, since the guards are closed. A browser starts the app anew.
+  const onboarding = status === "other" && !signedIn;
+  useEffect(() => {
+    if (!onboarding || Platform.OS === "web") return;
+    const links = Linking.addEventListener("url", ({ url }) => {
+      const path = redirectSystemPath({ path: url, initial: false });
+      if (path === null) return;
+      wanted.current = { href: `./${path.slice(1)}` as const, needsAccount: false };
+    });
+    return () => links.remove();
+  }, [onboarding]);
   // After the render that led to the home tab: a guard's `redirectTo` would open
   // the page before it hears that it is in view, and it would not load.
   useEffect(() => {

@@ -1,5 +1,5 @@
 import type { MessageId } from "@whitespace/i18n";
-import { IconButton, Panel, Text } from "@whitespace/ui";
+import { Panel, Text } from "@whitespace/ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -22,6 +22,7 @@ import type { Entry, Membership, PagesApi } from "./api";
 import { InvitationsPart, type Named } from "./InvitationsPart";
 import { type HandOver, MemberPanel } from "./MemberPanel";
 import type { Offers, RoleWords } from "./roles";
+import { LIST_PATHS } from "./routes";
 import { Section } from "./Section";
 import { type Change, ChangeNotice, useChange } from "./useChange";
 
@@ -58,6 +59,8 @@ export type Tools<E> = {
   readonly change: Change;
   /** Ends the person's own membership. */
   readonly leave: () => void;
+  /** Sends what takes the page from the person, and then shows `said`, which takes the name, in its place. */
+  readonly end: (send: () => Promise<Outcome<null>>, said: MessageId) => void;
   /** Shows what a change made of the page, here and in the account's list. */
   readonly update: (edit: <T extends E>(current: T) => T) => void;
   /** Move focus to the sentence of `note`, and to the heading of the members. */
@@ -110,7 +113,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
 }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
-  const back = useLeave();
+  const back = useLeave(LIST_PATHS[kind]);
   const { announcer } = storesFor(api);
   // A list of one: `PagedList` drops an answer that a newer read overtook,
   // and keeps a role changed here through a read that was under way.
@@ -132,7 +135,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
         withNames(api, await requests.readSentInvitations(id, cursor)),
       ),
   );
-  const [left, setLeft] = useState(false);
+  const [ended, setEnded] = useState<MessageId | null>(null);
   const { first, items } = useSnapshot(page);
   const shown = items[0];
   const noteStart = useRef<FocusTarget>(null);
@@ -158,18 +161,14 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
       action={{ label: intl.formatMessage({ id: "common.tryAgain" }), onPress: () => void read() }}
     />
   );
-  const backButton = (
-    <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={back} />
-  );
-  if (left || isGone(first)) {
+  if (ended !== null || isGone(first)) {
     return (
-      <ActionScreen testID={kind}>
-        {backButton}
+      <ActionScreen testID={kind} back={back}>
         <Ended
           testID={`${kind}-ended`}
           text={
-            left && shown !== undefined
-              ? intl.formatMessage({ id: words.left }, { name: isolate(shown.name) })
+            ended !== null && shown !== undefined
+              ? intl.formatMessage({ id: ended }, { name: isolate(shown.name) })
               : intl.formatMessage({ id: words.gone })
           }
         />
@@ -178,8 +177,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   }
   if (shown === undefined) {
     return (
-      <ActionScreen testID={kind}>
-        {backButton}
+      <ActionScreen testID={kind} back={back}>
         {failedRead || (
           <Text tone="muted" aria-live="polite">
             {intl.formatMessage({ id: words.loading })}
@@ -226,19 +224,17 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
         announcer.say("organisation.removed", { name: isolate(byline(member).name) });
       },
     );
-  const leave = () =>
-    change.run(
-      () => requests.leave(id),
-      () => {
-        entries.filter((entry) => entry.id !== id);
-        setLeft(true);
-      },
-    );
+  const end: Tools<E>["end"] = (send, said) =>
+    void change.run(send, () => {
+      entries.filter((entry) => entry.id !== id);
+      setEnded(said);
+    });
   const said = note(shown);
   const offered = invites(shown);
   return (
     <ActionScreen
       testID={kind}
+      back={back}
       actions={
         <>
           <ChangeNotice change={change} />
@@ -247,7 +243,8 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
             name={shown.name}
             actions={actions(shown, {
               change,
-              leave,
+              leave: () => end(() => requests.leave(id), words.left),
+              end,
               update,
               toNote: () => focus(noteStart.current),
               toMembers: () => focus(membersStart.current),
@@ -256,7 +253,6 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
         </>
       }
     >
-      {backButton}
       <PageHeader
         name={shown.name}
         identifier={intl.formatMessage(

@@ -50,6 +50,9 @@ const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
     "GET /storage/v1/providers/{provider_id}/delistings",
 ];
 
+/// The unsigned operations that nobody reads without a pass.
+const ONLY_WITH_A_PASS: &[&str] = &["GET /organisations/search"];
+
 /// Three accounts, oldest first, each with a profile, a post, a story and a
 /// comment under the first one's post. The second one closes its content.
 struct Site {
@@ -203,11 +206,19 @@ async fn every_unsigned_read_of_content_asks_who_may_read_it(pool: PgPool) {
         }
     }
     let mut known: BTreeSet<String> = NO_CONTENT_OF_AN_ACCOUNT.iter().map(|&r| r.into()).collect();
+    known.extend(ONLY_WITH_A_PASS.iter().map(|&read| read.to_owned()));
     known.extend(site.direct(1).map(|read| read.0.to_owned()));
     known.extend(site.lists().map(|read| read.0.to_owned()));
     assert_eq!(unsigned, known);
 
     let pass = site.pass(&site.setup, 0).await;
+    for route in ONLY_WITH_A_PASS {
+        let target = target(route, "?q=fern");
+        let refused = site.read(&target, None).await;
+        assert_eq!(refused.json()["code"], "sign_in_required", "{route}");
+        let opened = site.read(&target, Some(&pass)).await;
+        assert_eq!(opened.status, StatusCode::OK, "{route}");
+    }
     for readers in ["signed_in", "everybody"] {
         site.set(readers).await;
         for pass in [None, Some(pass.as_str())] {

@@ -80,7 +80,9 @@ mkdir -p ~/releases
 deploy/release.sh https://hub.example.org /media/stick/root.public ~/releases
 ```
 
-The web apps carry the hub's address and root key, so an archive serves this hub alone.
+The web apps carry the hub's address and root key, so an archive serves this hub alone. It holds the hub's programs, the two apps, the scripts of `deploy`, the public root key, Whitespace's licence and, in `NOTICES.txt`, the licence texts of the free software in the programs.
+
+If you changed Whitespace, run `export EXPO_PUBLIC_SOURCE_URL=<address of your source>` before you pack. The page "Free software" of both apps names the packed version and links to that address, by default the repository of Whitespace. Section 13 of the AGPL asks you to offer your users the source of the version you run.
 
 ## 5. Fill in the site file
 

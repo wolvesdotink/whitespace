@@ -36,13 +36,13 @@ pub fn path_ids<C: RefusalCode>(path: PathIds) -> Result<([u8; 16], [u8; 16]), F
 
 /// Refuses a request that has a query.
 pub fn no_query<C: RefusalCode>(signed: &SignedRequest) -> Result<(), Failure<C>> {
-    query(signed, []).map(|[]| ())
+    query(signed.query_pairs(), []).map(|[]| ())
 }
 
 /// The value of each `allowed` parameter. Refuses any other, and one that
 /// is there twice.
 pub(crate) fn query<'a, C: RefusalCode, const N: usize>(
-    signed: &'a SignedRequest,
+    pairs: &'a [(Vec<u8>, Vec<u8>)],
     allowed: [&'static [u8]; N],
 ) -> Result<[Option<&'a [u8]>; N], Failure<C>> {
     let refused = || {
@@ -52,7 +52,7 @@ pub(crate) fn query<'a, C: RefusalCode, const N: usize>(
         )
     };
     let mut values = [None; N];
-    for (name, value) in signed.query_pairs() {
+    for (name, value) in pairs {
         let slot = allowed
             .iter()
             .zip(&mut values)

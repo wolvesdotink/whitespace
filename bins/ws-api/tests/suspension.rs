@@ -370,22 +370,28 @@ async fn a_suspended_admin_takes_back_only_what_is_their_own(pool: PgPool) {
     let admin = |whom: &Device| json!({"account": id(whom), "role": "admin"});
     let mut removals = Vec::new();
     for module in ["/organisations", "/projects"] {
-        let group = post(reporter, module, new("11")).await;
+        let joined = async |key: &str| {
+            let group = post(reporter, module, new(key)).await;
+            let invited = post(reporter, &format!("{group}/invitations"), admin(author)).await;
+            let reply = setup.call(author, "POST", &(invited + "/accept")).await;
+            assert!(reply.status.is_success(), "{:?}", reply.body);
+            group
+        };
+        let group = joined("11").await;
         let open = format!("{group}/invitations");
-        let accept = post(reporter, &open, admin(author)).await + "/accept";
-        setup.call(author, "POST", &accept).await;
         let other = post(reporter, module, new("22")).await + "/invitations";
         removals.extend([
-            (format!("{group}/members/{}", id(reporter)), 403),
-            (post(reporter, &open, admin(&one)).await, 403),
-            (post(author, &open, admin(&two)).await, 204),
-            (post(reporter, &other, admin(author)).await, 204),
-            (format!("{group}/members/{}", id(author)), 204),
+            ("DELETE", format!("{group}/members/{}", id(reporter)), 403),
+            ("DELETE", post(reporter, &open, admin(&one)).await, 403),
+            ("DELETE", post(author, &open, admin(&two)).await, 204),
+            ("DELETE", post(reporter, &other, admin(author)).await, 204),
+            ("DELETE", format!("{group}/members/{}", id(author)), 204),
+            ("POST", joined("33").await + "/leave", 204),
         ]);
     }
     site.suspend(&pool, Some(DAY)).await;
-    for (path, status) in removals {
-        let reply = setup.call(author, "DELETE", &path).await;
+    for (method, path, status) in removals {
+        let reply = setup.call(author, method, &path).await;
         assert_eq!(reply.status, status, "{path}: {:?}", reply.body);
         assert!(status == 204 || reply.json()["code"] == "account_suspended");
     }

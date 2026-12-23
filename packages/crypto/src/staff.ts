@@ -345,6 +345,22 @@ export class StaffClient {
   }
 
   /**
+   * `GET /moderation/cases/{case_id}/organisation`: the words an
+   * organisation's case is about, beside what its page says now. Nothing
+   * signs them, as with a profile. The hub writes each read to the staff
+   * log as `case_read`.
+   */
+  caseOrganisation(
+    caseId: string,
+    signal?: AbortSignal,
+  ): Answer<"get", "/moderation/cases/{case_id}/organisation"> {
+    return this.#client.get("/moderation/cases/{case_id}/organisation", {
+      path: { case_id: caseId },
+      ...withSignal(signal),
+    });
+  }
+
+  /**
    * `POST /moderation/cases/{case_id}/decision`: decides an open case and
    * closes it. The same moderator sending the same decision again gets the
    * first one back; any other decision of a closed case gets `case_closed`.

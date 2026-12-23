@@ -435,6 +435,37 @@ impl ViewerState {
         ))
     }
 
+    /// Verifies a comment of the viewer's own `account`, 16 bytes, which
+    /// the hub serves without a record (comments section 9.1).
+    /// `received_at` is the hub's unsigned word. Pin the root key with
+    /// [`pin_own_root_key`](Self::pin_own_root_key) first: under one the hub
+    /// stated, the hub could call its words the account's.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+    /// 16 bytes, then the errors of comments section 9.1.
+    pub fn verify_own_comment(
+        &self,
+        comment: &[u8],
+        standings: Vec<Vec<u8>>,
+        account: &[u8],
+        received_at: u64,
+        system_time: u64,
+    ) -> Result<VerifiedComment> {
+        let account = encoding::account(account)?;
+        let mut inner = self.lock();
+        let now = inner.now(system_time);
+        let verified = inner.state.verify_own_comment(
+            comment,
+            standings.iter().map(Vec::as_slice),
+            &account,
+            UnixTime::from_secs(received_at),
+            now,
+        )?;
+        Ok(comment_view(&verified, None))
+    }
+
     /// Verifies one story of an account's list from the bytes the hub
     /// served, the one entry point for a viewer (stories section 9): the
     /// publication record, the story envelope, the manifest envelope for
@@ -608,7 +639,7 @@ fn story_view(published: &PublishedStory) -> Result<VerifiedStory> {
 
 /// What a client shows of a verified comment, with the receipt time of its
 /// verified record if it has one.
-pub(crate) fn comment_view(
+fn comment_view(
     verified: &ws_protocol::comment::VerifiedComment,
     received_at: Option<UnixTime>,
 ) -> VerifiedComment {

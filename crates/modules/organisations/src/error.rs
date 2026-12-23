@@ -16,6 +16,8 @@ pub enum Code {
     /// `invalid_limit`: the `limit` parameter is not a whole number from 1
     /// to 100.
     InvalidLimit,
+    /// `query_too_short`: the text of a search has fewer than 2 characters.
+    QueryTooShort,
     /// `name_too_short`: the name has no visible character.
     NameTooShort,
     /// `name_too_long`: the name has more than 60 grapheme clusters.
@@ -71,6 +73,8 @@ pub enum Code {
     InvalidWebsite,
     /// `legal_notice_missing`: the organisation has no legal notice.
     LegalNoticeMissing,
+    /// `words_changed`: neither the replaced words nor the new ones stand.
+    WordsChanged,
     /// `website_missing`: the organisation names no website.
     WebsiteMissing,
     /// `website_changed`: the website changed while the hub checked it.
@@ -101,6 +105,7 @@ impl RefusalCode for Code {
             Self::Malformed => "malformed",
             Self::InvalidCursor => "invalid_cursor",
             Self::InvalidLimit => "invalid_limit",
+            Self::QueryTooShort => "query_too_short",
             Self::NameTooShort => "name_too_short",
             Self::NameTooLong => "name_too_long",
             Self::NameBadCharacters => "name_bad_characters",
@@ -122,6 +127,7 @@ impl RefusalCode for Code {
             Self::InvalidLegalContact => "invalid_legal_contact",
             Self::InvalidWebsite => "invalid_website",
             Self::LegalNoticeMissing => "legal_notice_missing",
+            Self::WordsChanged => "words_changed",
             Self::WebsiteMissing => "website_missing",
             Self::WebsiteChanged => "website_changed",
             Self::WebsiteUnreachable => "website_unreachable",
@@ -138,6 +144,7 @@ impl RefusalCode for Code {
             Self::Malformed
             | Self::InvalidCursor
             | Self::InvalidLimit
+            | Self::QueryTooShort
             | Self::NameTooShort
             | Self::NameTooLong
             | Self::NameBadCharacters
@@ -163,6 +170,7 @@ impl RefusalCode for Code {
             | Self::InvitationLimitReached
             | Self::LastOwner
             | Self::LegalNoticeMissing
+            | Self::WordsChanged
             | Self::WebsiteMissing
             | Self::WebsiteChanged => StatusCode::CONFLICT,
             Self::WebsiteCheckBusy => StatusCode::SERVICE_UNAVAILABLE,
