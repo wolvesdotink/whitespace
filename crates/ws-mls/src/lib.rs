@@ -6,7 +6,8 @@
 //! identity protocol through the MLS key certificate (messaging section
 //! 5.2). [`DeviceState`] keeps a device's groups and private keys sealed in
 //! a store of the platform, and [`Messenger`] runs its conversations of two
-//! accounts. The crate has no delivery service and no bindings.
+//! accounts, also when their devices change. The crate has no delivery service
+//! and no bindings.
 //!
 //! # What code beside the messenger must call and in which order
 //!
@@ -84,7 +85,7 @@ pub use identity::{DeviceSigner, MlsIdentity, new_mls_identity};
 pub use key_package::{KeyPackageCheckError, verify_key_package};
 pub use messenger::{
     Basis, Content, ConversationId, Creation, Device, DirectoryAnswer, Messenger, MessengerError,
-    Outcome, Unsaved,
+    Outcome, Request, Unsaved,
 };
 pub use state::{Changes, DeviceState, RecordName, Records, StateError};
 pub use verify::{DeviceKeyAnswer, verify_all_leaves, verify_leaf, verify_staged_commit_leaves};

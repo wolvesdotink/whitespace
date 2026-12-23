@@ -1,15 +1,15 @@
-//! The conversations of one device: messaging sections 6.3, 7.3, 8.2 to 8.4,
-//! 9 and 12.2, from the side of a device.
+//! The conversations of one device: messaging sections 5.3, 5.5, 6.3, 7.3, 7.7,
+//! 7.8, 8.2 to 8.4, 9 and 12.2, from the side of a device.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use openmls::group::LeafNodeLifetimePolicy;
 use openmls::prelude::{
-    ContentType, CreationFromExternalError, GroupId, KeyPackage, KeyPackageRef, LeafNode, Lifetime,
-    MlsGroup, MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn, MlsMessageOut,
-    PURE_PLAINTEXT_WIRE_FORMAT_POLICY, ProcessedMessageContent, ProtocolMessage, RatchetTreeIn,
-    Sender, StagedWelcome, WelcomeError,
+    ContentType, CreationFromExternalError, GroupId, KeyPackage, KeyPackageRef, LeafNode,
+    LeafNodeIndex, Lifetime, MlsGroup, MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn,
+    MlsMessageOut, PURE_PLAINTEXT_WIRE_FORMAT_POLICY, ProcessedMessageContent, Proposal,
+    ProtocolMessage, RatchetTreeIn, Sender, StagedCommit, StagedWelcome, WelcomeError,
     tls_codec::{Deserialize as _, Serialize as _, VLBytes},
 };
 use openmls_traits::{OpenMlsProvider as _, signatures::Signer as _};
@@ -17,14 +17,14 @@ use serde::{Deserialize, Serialize};
 use ws_crypto::{SigningKey, SymmetricKey, random_bytes};
 use ws_protocol::message::{Message, MessageId, MessageRef, encode_text, frank, open};
 use ws_protocol::post::PublishCode;
-use ws_protocol::{AccountId, KeyId, UnixTime};
+use ws_protocol::{AccountId, Error as Invalid, KeyId, UnixTime};
 
 use crate::key_package::read_key_package;
 use crate::state::Kind;
-use crate::verify::{claims, verify_parents};
+use crate::verify::{Mark, claims, inspect_leaf, verify_parents, verify_staged_commit};
 use crate::{
     CIPHERSUITE, Changes, DeviceKeyAnswer, DeviceState, Error, KeyPackageCheckError, MlsIdentity,
-    Records, StateError, capabilities, ensure_post_quantum, leaves, new_mls_identity, verify_leaf,
+    Records, StateError, capabilities, ensure_post_quantum, leaves, new_mls_identity,
 };
 
 /// Names a conversation: its MLS group id.
@@ -39,9 +39,20 @@ pub type ConversationId = [u8; 32];
 /// The messenger checks every leaf, sender and message itself. The caller
 /// verifies the directory's answers it hands in.
 ///
-/// Decision: a change of the devices ends the conversation on this device
-/// with [`Outcome::Stuck`], until a new welcome. Rejected: going on without
-/// the change, which keeps a revoked device among the readers.
+/// # When the devices change
+///
+/// After a start, and whenever it read the whole queue, the app calls
+/// [`change`](Self::change) for each conversation. If a device has to go or
+/// the account leaves, there is then a [`request`](Self::request) to send,
+/// and [`answered`](Self::answered) takes what the hub said. Without an
+/// answer the app reads the queue and sends the same request again. Nothing
+/// is encrypted before the queue brought the commit that removes the device.
+///
+/// Decision: a message that the hub took before a revocation still counts,
+/// and the notice carries the change. So what has to go stands with the
+/// conversation, beside the directory's answers. Rejected: the answers alone,
+/// with which the last messages of a deleted account are lost to whoever was
+/// offline.
 pub struct Messenger<R> {
     state: DeviceState<R>,
     account: AccountId,
@@ -62,7 +73,10 @@ pub struct Device {
 pub enum DirectoryAnswer<'a> {
     /// It lists the key.
     Listed(DeviceKeyAnswer<'a>),
-    /// It was asked for the account and lists no such key.
+    /// It was asked for the account and lists no such key. For
+    /// [`Messenger::process`] it was asked after the entry came: an older
+    /// answer lacks a device that is new since, and the members would remove
+    /// that device.
     NotListed,
     /// Nobody asked it yet, see [`MessengerError::AskDirectory`].
     Unasked,
@@ -99,6 +113,7 @@ impl Unsaved<Outcome> {
 }
 
 /// What an entry of the device's queue holds, as the hub served it.
+#[derive(Clone)]
 pub enum Content {
     /// An application message, and who sent it as the hub says.
     Message(Device, Vec<u8>),
@@ -106,8 +121,14 @@ pub enum Content {
     Commit(Vec<u8>),
     /// A welcome, and the tree fetched for it.
     Welcome(Vec<u8>, Vec<u8>),
-    /// A leave, or the notice of a revoked device or a deleted account.
-    DevicesGo,
+    /// A proposal by which an account leaves.
+    Leave(Vec<u8>),
+    /// The notice of a revoked device. It proves nothing: the app forgets
+    /// first what the directory said of the key, so that the messenger asks
+    /// for a new answer.
+    DeviceRevoked(KeyId),
+    /// The notice of a deleted account.
+    AccountDeleted(AccountId),
 }
 
 /// What an entry of the queue led to.
@@ -119,7 +140,18 @@ pub enum Outcome {
     Unsupported,
     /// The device is in a conversation with this account, also the creator.
     Joined(AccountId),
-    /// It came before, so there is nothing to show.
+    /// A commit changed the devices. The app shows who came.
+    Changed {
+        /// The devices that came.
+        added: Vec<Device>,
+        /// The devices that went.
+        removed: Vec<Device>,
+    },
+    /// Devices have to go: see [`Messenger::change`].
+    DevicesGo,
+    /// The own account left, or a commit removed this device.
+    Ended,
+    /// It came before, or changes nothing, so there is nothing to show.
     Repeated,
     /// The entry is lost, and the conversation goes on.
     Refused(MessengerError),
@@ -140,6 +172,44 @@ pub struct Creation {
     pub welcome: Vec<u8>,
 }
 
+/// What the app sends to the hub for a conversation.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Request {
+    /// Creates it.
+    Create(Creation),
+    /// Changes its devices.
+    Commit {
+        /// The commit.
+        commit: Vec<u8>,
+        /// Its welcome, if it adds a device.
+        welcome: Option<Vec<u8>>,
+    },
+    /// Leaves it: a proposal for each device of the account.
+    Leave(Vec<Vec<u8>>),
+}
+
+/// The codes with which the hub refuses a creation or a commit for good. It
+/// answers `epoch_conflict` before it looks for any of them if it knows the
+/// group of a creation or has left the epoch of a commit. So a request with
+/// such an answer was not taken before either.
+const FINAL: [&str; 11] = [
+    "malformed",
+    "over_limit",
+    "unsupported_algorithm",
+    "wrong_signer",
+    "bad_signature",
+    "wrong_account",
+    "not_yet_valid",
+    "not_reachable",
+    "forbidden_proposal",
+    "group_full",
+    "post_quantum_guard",
+];
+
+/// How long a device that left waits for the commit that removes it
+/// (messaging section 7.8).
+const LEAVE_DAYS: u64 = 30;
+
 /// Why the messenger did not do something.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the messenger did not do it: {self:?}")]
@@ -155,8 +225,15 @@ pub enum MessengerError {
     UnknownConversation,
     /// The device cannot go on in the conversation.
     Stuck,
-    /// The devices of the conversation change, or changed unseen.
+    /// A device has to go first, see [`Messenger::change`], or the devices
+    /// changed unseen.
     DevicesChange,
+    /// The own account left, or the other one has no device there any more.
+    Ended,
+    /// The directory does not confirm the revocation of the notice.
+    NotRevoked,
+    /// The sender's device was revoked before, or has to go.
+    SenderGone,
     /// They are not the devices of the two accounts, or not this account's.
     WrongDevices,
     /// The hub names another sender than the one who signed the message.
@@ -170,7 +247,7 @@ pub enum MessengerError {
     /// A leaf or the group fails its checks.
     Group(#[from] Error),
     /// The plaintext fails the checks of messaging section 9.2.
-    Message(#[from] ws_protocol::Error),
+    Message(#[from] Invalid),
     /// The text cannot be sent.
     Text(PublishCode),
 }
@@ -178,13 +255,74 @@ pub enum MessengerError {
 type Result<T, E = MessengerError> = std::result::Result<T, E>;
 
 /// The stored part of a conversation that MLS does not keep.
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct Chat {
     with: [u8; 16],
     /// The epoch this device joined at, 0 for its creator until the hub
     /// confirms. No earlier welcome may start the ratchets again.
     epoch: u64,
     stuck: bool,
+    /// The devices that have to go, by the id of the key.
+    marks: Vec<([u8; 32], Mark)>,
+    /// `with` lost its last device to a revocation, so a new one may come
+    /// (messaging section 7.7).
+    lost: bool,
+    leave: Leave,
+}
+
+/// Whether the own account leaves.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+enum Leave {
+    #[default]
+    No,
+    /// The person wants to, and the hub has not said that it knows.
+    Asked,
+    /// The hub knows since this second.
+    Taken(u64),
+}
+
+/// A leaf, its device, and whether it has to go.
+type Leaf = (LeafNodeIndex, Device, Option<Mark>);
+
+impl Chat {
+    fn is_with(&self, device: &Device) -> bool {
+        self.with == *device.account.as_bytes()
+    }
+
+    fn mark_of(&self, key: &KeyId) -> Option<Mark> {
+        let mut marks = self.marks.iter();
+        let mark = marks.find(|(marked, _)| marked == key.as_bytes());
+        mark.map(|(_, mark)| *mark)
+    }
+
+    /// The mark of a device of the group, also if only the directory gives it.
+    fn standing(
+        &self,
+        device: &Device,
+        leaf: &LeafNode,
+        index: u32,
+        basis: Basis<'_, '_>,
+    ) -> Result<Option<Mark>> {
+        match self.mark_of(&device.key_id) {
+            None => Ok(checked(leaf, index, basis)?.1),
+            mark => Ok(mark),
+        }
+    }
+
+    /// An account that left or was deleted does not come back, so `Gone`
+    /// stays. So does what a notice said.
+    fn mark(&mut self, key: &KeyId, mark: Mark) {
+        let known = self.mark_of(key);
+        let told = matches!(known, Some(Mark::Revoked { told: true, .. }));
+        if known != Some(Mark::Gone) && (!told || mark == Mark::Gone) {
+            self.unmark(key);
+            self.marks.push((*key.as_bytes(), mark));
+        }
+    }
+
+    fn unmark(&mut self, key: &KeyId) {
+        self.marks.retain(|(marked, _)| marked != key.as_bytes());
+    }
 }
 
 impl<R: Records> Messenger<R> {
@@ -273,7 +411,7 @@ impl<R: Records> Messenger<R> {
 
     /// Starts a conversation with the account `with`. `packages` are what the
     /// hub handed out: one for each device of `with` and for each other one of
-    /// the own account. [`creation`](Self::creation) gives the request.
+    /// the own account. [`request`](Self::request) gives what to send.
     pub fn create(
         &self,
         with: AccountId,
@@ -281,12 +419,8 @@ impl<R: Records> Messenger<R> {
         basis: Basis<'_, '_>,
     ) -> Result<Unsaved<ConversationId>> {
         self.operate(|| {
-            let (mut accounts, mut added) = (BTreeSet::new(), Vec::new());
-            for bytes in packages {
-                let package = read_key_package(self.state.crypto(), bytes, basis.now)?;
-                accounts.insert(checked(package.leaf_node(), 0, basis)?);
-                added.push(package);
-            }
+            let (added, devices) = self.packages(packages, basis)?;
+            let accounts = devices.iter().map(|device| device.account).collect();
             let expected = self.other(accounts)? == with;
             expected.then_some(()).ok_or(MessengerError::WrongDevices)?;
             let id: ConversationId = random_bytes().map_err(|_| StateError::Random)?;
@@ -303,33 +437,214 @@ impl<R: Records> Messenger<R> {
                 .map_err(mls)?;
             let group_info = self.group_info(&group)?;
             let tree = group.export_ratchet_tree();
-            let bundle = group
-                .commit_builder()
-                .propose_adds(added)
-                .leaf_node_lifetime_policy(LeafNodeLifetimePolicy::Skip)
-                .load_psks(state)
-                .map_err(mls)?
-                .build(state.rand(), state.crypto(), &own.signer, |_| true)
-                .map_err(mls)?
-                .stage_commit(state)
-                .map_err(mls)?;
+            let (commit, welcome) = self.stage(&mut group, added, Vec::new())?;
             let creation = Creation {
                 group_info,
                 tree: tree.tls_serialize_detached().map_err(mls)?,
-                commit: serialize(bundle.commit())?,
-                welcome: serialize(&bundle.to_welcome_msg().ok_or(MessengerError::Mls)?)?,
+                commit,
+                welcome: welcome.ok_or(MessengerError::Mls)?,
             };
-            state.put(Kind::Creation, &id, &creation)?;
-            self.store(&id, with, 0)?;
+            state.put(Kind::Request, &id, &Request::Create(creation))?;
+            let with = *with.as_bytes();
+            let chat = Chat {
+                with,
+                ..Chat::default()
+            };
+            state.put(Kind::Conversation, &id, &chat)?;
             Ok(id)
         })
     }
 
-    /// The request for a conversation that the hub has not confirmed yet.
-    pub fn creation(&self, id: &ConversationId) -> Result<Option<Creation>> {
+    /// Key packages that this device may add, and their devices. No exception
+    /// of messaging section 5.3 counts for them.
+    fn packages(
+        &self,
+        packages: &[Vec<u8>],
+        basis: Basis<'_, '_>,
+    ) -> Result<(Vec<KeyPackage>, BTreeSet<Device>)> {
+        let read = |bytes: &Vec<u8>| {
+            let package = read_key_package(self.state.crypto(), bytes, basis.now)?;
+            match checked(package.leaf_node(), 0, basis)? {
+                (device, None) => Ok((package, device)),
+                _ => Err(Error::CertificateInvalid(0, Invalid::WrongSigner).into()),
+            }
+        };
+        packages.iter().map(read).collect()
+    }
+
+    /// Makes a commit, which waits in the group until the queue brings it, and
+    /// its welcome.
+    ///
+    /// Decision: it names each removal itself. Rejected: a reference to the
+    /// proposal of a leave, which fails for a member that lacks it.
+    fn stage(
+        &self,
+        group: &mut MlsGroup,
+        added: Vec<KeyPackage>,
+        removed: Vec<LeafNodeIndex>,
+    ) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
+        let (state, own) = (&self.state, &self.identity);
+        let bundle = group
+            .commit_builder()
+            .consume_proposal_store(false)
+            .propose_adds(added)
+            .propose_removals(removed)
+            .leaf_node_lifetime_policy(LeafNodeLifetimePolicy::Skip)
+            .load_psks(state)
+            .map_err(mls)?
+            .build(state.rand(), state.crypto(), &own.signer, |_| true)
+            .map_err(mls)?
+            .stage_commit(state)
+            .map_err(mls)?;
+        let welcome = bundle
+            .to_welcome_msg()
+            .as_ref()
+            .map(serialize)
+            .transpose()?;
+        Ok((serialize(bundle.commit())?, welcome))
+    }
+
+    /// What the hub has not confirmed yet. Read the queue to its end first: it
+    /// may hold the commit of an earlier try. Then send it, also again after a
+    /// start or without an answer, and hand in the answer with
+    /// [`answered`](Self::answered).
+    pub fn request(&self, id: &ConversationId) -> Result<Option<Request>> {
         // Not before the pending commit is on disk.
-        self.operate(|| Ok(self.state.get(Kind::Creation, id)?))
-            .map(|creation| creation.value)
+        self.operate(|| Ok(self.state.get(Kind::Request, id)?))
+            .map(|request| request.value)
+    }
+
+    /// Takes the hub's answer to the [`request`](Self::request): `None` if it
+    /// took it, or the code of its refusal. A commit that it refused for good
+    /// is dropped, and a leave that it knows is done.
+    ///
+    /// Any other refusal changes nothing. After `epoch_conflict` the queue
+    /// tells which commit counted, and it can be this one.
+    pub fn answered(
+        &self,
+        id: &ConversationId,
+        refusal: Option<&str>,
+        now: UnixTime,
+    ) -> Result<Unsaved<()>> {
+        self.operate(|| {
+            let (mut chat, mut group) = self.chat(id)?;
+            let known = refusal.is_none_or(|code| code == "not_a_member");
+            let refused = refusal.is_some_and(|code| FINAL.contains(&code));
+            // The hub looks at the epoch of a commit before this, but at
+            // nothing of a creation, which it may have taken.
+            let suspended = refusal == Some("account_suspended");
+            match self.state.get(Kind::Request, id)? {
+                Some(Request::Create(_)) if refused => return self.end(id, chat, group),
+                Some(Request::Commit { .. }) if refused || suspended => {
+                    group.clear_pending_commit(&self.state)?;
+                }
+                Some(Request::Leave(_)) if known => {
+                    chat.leave = Leave::Taken(now.as_secs());
+                    self.state.put(Kind::Conversation, id, &chat)?;
+                }
+                _ => return Ok(()),
+            }
+            Ok(self.state.remove(Kind::Request, id)?)
+        })
+    }
+
+    /// The devices in a conversation. One that the directory lists for either
+    /// account and that is missing here waits to be added.
+    pub fn devices(&self, id: &ConversationId) -> Result<Vec<Device>> {
+        let (_, group) = self.chat(id)?;
+        leaves(&group).map(|(i, leaf)| named(leaf, i)).collect()
+    }
+
+    /// Makes the [`request`](Self::request) that a conversation needs: a commit
+    /// that removes each device that has to go and adds those of `packages`, or
+    /// the leave that [`leave`](Self::leave) asked for. Nothing happens if
+    /// nothing is needed, or while an earlier request waits.
+    ///
+    /// `packages` are key packages of devices of the two accounts that are not
+    /// in the conversation, or that fell behind in it and come back (messaging
+    /// section 7.7). After another member's commit won, compare them with
+    /// [`devices`](Self::devices) again. An account that left, or that a member
+    /// removed, does not come back this way.
+    pub fn change(
+        &self,
+        id: &ConversationId,
+        packages: &[Vec<u8>],
+        basis: Basis<'_, '_>,
+    ) -> Result<Unsaved<()>> {
+        self.operate(|| {
+            let (chat, group) = self.chat(id)?;
+            self.advance(id, chat, group, packages, basis)
+        })
+    }
+
+    /// Leaves a conversation with every device of the account. From now on
+    /// nothing is encrypted there. The app keeps [`change`](Self::change)
+    /// going until the queue says [`Outcome::Ended`]: another member's commit
+    /// can come first, and the leave is then made again.
+    pub fn leave(&self, id: &ConversationId, basis: Basis<'_, '_>) -> Result<Unsaved<()>> {
+        self.operate(|| {
+            let (mut chat, group) = self.chat(id)?;
+            if chat.leave == Leave::No {
+                chat.leave = Leave::Asked;
+                self.state.put(Kind::Conversation, id, &chat)?;
+            }
+            self.advance(id, chat, group, &[], basis)
+        })
+    }
+
+    fn advance(
+        &self,
+        id: &ConversationId,
+        chat: Chat,
+        mut group: MlsGroup,
+        packages: &[Vec<u8>],
+        basis: Basis<'_, '_>,
+    ) -> Result<()> {
+        if chat.epoch == 0 {
+            return Err(MessengerError::UnknownConversation);
+        }
+        if let Leave::Taken(at) = chat.leave {
+            if after(UnixTime::from_secs(at), LEAVE_DAYS) <= basis.now.as_secs() {
+                self.end(id, chat, group)?;
+            }
+            return Ok(());
+        }
+        if self.state.get::<Request>(Kind::Request, id)?.is_some() {
+            return Ok(());
+        }
+        let there = check(&group, &chat, basis)?;
+        let request = if chat.leave == Leave::Asked {
+            let mut proposals = Vec::new();
+            for (leaf, ..) in there.iter().filter(|leaf| leaf.1.account == self.account) {
+                let own = &self.identity.signer;
+                let proposed = group.propose_remove_member(&self.state, own, *leaf);
+                proposals.push(serialize(&proposed.map_err(mls)?.0)?);
+            }
+            Request::Leave(proposals)
+        } else {
+            let (added, new) = self.packages(packages, basis)?;
+            let (go, stay): (Vec<_>, Vec<_>) = there
+                .iter()
+                .partition(|(_, device, mark)| mark.is_some() || new.contains(device));
+            // The hub's word does not bring back an account that left.
+            let mut with = there.iter().filter(|(_, device, _)| chat.is_with(device));
+            let open = chat.lost || with.any(|(.., mark)| *mark != Some(Mark::Gone));
+            let comes = |new: &Device| new.account == self.account || open && chat.is_with(new);
+            let mut after = stay.iter().map(|(_, device, _)| device).chain(&new);
+            let go: Vec<_> = go.iter().map(|(leaf, ..)| *leaf).collect();
+            if go.contains(&group.own_leaf_index())
+                || !new.iter().all(comes)
+                || !new.is_empty() && !after.any(|device| chat.is_with(device))
+            {
+                return Err(MessengerError::WrongDevices);
+            }
+            if go.is_empty() && added.is_empty() {
+                return Ok(());
+            }
+            let (commit, welcome) = self.stage(&mut group, added, go)?;
+            Request::Commit { commit, welcome }
+        };
+        Ok(self.state.put(Kind::Request, id, &request)?)
     }
 
     /// The signed `GroupInfo` of epoch 0 without the `external_pub` extension
@@ -349,13 +664,20 @@ impl<R: Records> Messenger<R> {
     /// Processes the entry `number` of the queue. Hand in each one, in order,
     /// and acknowledge it, also a refused one. After an error it waits: ask
     /// the directory or try again.
+    ///
+    /// `received_at` is when the hub received it, as the entry says.
     pub fn process(
         &self,
         number: u64,
+        received_at: UnixTime,
         id: &ConversationId,
         content: &Content,
         basis: Basis<'_, '_>,
     ) -> Result<Unsaved<Outcome>> {
+        // It is not earlier now, also if this device's clock is behind. The hub
+        // took a new certificate that would else seem to come from the future.
+        let now = basis.now.max(received_at);
+        let basis = Basis { now, ..basis };
         self.operate(|| {
             let last: Option<u64> = self.state.get(Kind::QueuePosition, &())?;
             if last.is_some_and(|last| number <= last) {
@@ -363,9 +685,12 @@ impl<R: Records> Messenger<R> {
             }
             let result = match content {
                 Content::Welcome(welcome, tree) => self.join(id, welcome, tree, basis),
-                Content::Message(sender, bytes) => self.receive(id, *sender, bytes),
-                Content::Commit(bytes) => self.confirm(id, bytes),
-                Content::DevicesGo => self.chat(id).and(Err(MessengerError::DevicesChange)),
+                Content::Message(sender, bytes) => self.receive(id, *sender, bytes, received_at),
+                Content::Commit(bytes) => self.commit(id, bytes, received_at, basis),
+                Content::Leave(bytes) => self.take_leave(id, bytes, received_at),
+                Content::DeviceRevoked(_) | Content::AccountDeleted(_) => {
+                    self.notice(id, content, basis)
+                }
             };
             // OpenMLS can blame the entry for a failure of the store.
             if let Some(failure) = self.state.take_failure() {
@@ -373,45 +698,258 @@ impl<R: Records> Messenger<R> {
             }
             let outcome = match result {
                 Err(MessengerError::State(_) | MessengerError::AskDirectory(_)) => return result,
+                Err(MessengerError::DevicesChange) => Outcome::Stuck(MessengerError::DevicesChange),
                 Err(error) => {
                     self.state.discard();
-                    if error == MessengerError::DevicesChange {
-                        let (mut chat, _) = self.chat(id)?;
-                        chat.stuck = true;
-                        self.state.put(Kind::Conversation, id, &chat)?;
-                        Outcome::Stuck(error)
-                    } else {
-                        Outcome::Refused(error)
-                    }
+                    Outcome::Refused(error)
                 }
                 Ok(outcome) => outcome,
             };
+            if let Outcome::Stuck(_) = outcome {
+                self.state.discard();
+                let (mut chat, _) = self.chat(id)?;
+                chat.stuck = true;
+                self.state.remove(Kind::Request, id)?;
+                self.state.put(Kind::Conversation, id, &chat)?;
+            }
             self.state.put(Kind::QueuePosition, &(), &number)?;
             Ok(outcome)
         })
     }
 
-    /// Applies the own first commit. Only the queue says that the hub took it.
-    fn confirm(&self, id: &ConversationId, bytes: &[u8]) -> Result<Outcome> {
-        let (chat, mut group) = self.chat(id)?;
-        if current(&group, bytes)?.content_type() != ContentType::Commit {
+    /// Applies the commit that the hub took for the current epoch. The hub is
+    /// in the next one, so a device that refuses the commit cannot go on
+    /// (messaging section 8.9).
+    fn commit(
+        &self,
+        id: &ConversationId,
+        bytes: &[u8],
+        received_at: UnixTime,
+        basis: Basis<'_, '_>,
+    ) -> Result<Outcome> {
+        let (chat, group) = self.chat(id)?;
+        let message = current(&group, bytes)?;
+        if message.content_type() != ContentType::Commit {
             return Err(MessengerError::Mls);
         }
-        let creation: Option<Creation> = self.state.get(Kind::Creation, id)?;
-        if creation.is_none_or(|creation| creation.commit != bytes) {
-            return Err(MessengerError::DevicesChange);
+        let own = match self.state.get(Kind::Request, id)? {
+            Some(Request::Create(Creation { commit, .. }) | Request::Commit { commit, .. }) => {
+                commit == bytes
+            }
+            Some(Request::Leave(_)) | None => false,
+        };
+        let message = (!own).then_some(message);
+        match self.apply(id, chat, group, message, received_at, basis) {
+            Err(error @ (MessengerError::State(_) | MessengerError::AskDirectory(_))) => Err(error),
+            Err(error) => Ok(Outcome::Stuck(error)),
+            Ok(outcome) => Ok(outcome),
         }
-        let merged = group.merge_pending_commit(&self.state);
-        merged.map_err(|_| MessengerError::DevicesChange)?;
-        ensure_post_quantum(&group)?;
-        self.state.remove(Kind::Creation, id)?;
-        let with = AccountId::from_bytes(chat.with);
-        self.store(id, with, group.epoch().as_u64())?;
-        Ok(Outcome::Joined(with))
     }
 
-    fn receive(&self, id: &ConversationId, sender: Device, bytes: &[u8]) -> Result<Outcome> {
-        let (_, mut group) = self.chat(id)?;
+    /// Applies the commit in `message`, or without one the own pending commit.
+    fn apply(
+        &self,
+        id: &ConversationId,
+        mut chat: Chat,
+        mut group: MlsGroup,
+        message: Option<ProtocolMessage>,
+        received_at: UnixTime,
+        basis: Basis<'_, '_>,
+    ) -> Result<Outcome> {
+        let (added, removed);
+        if let Some(message) = message {
+            let skip = LeafNodeLifetimePolicy::Skip;
+            let message = group.process_message_with_lifetime_policy(&self.state, message, skip);
+            let message = message.map_err(mls)?;
+            let committer = message.sender().clone();
+            let ProcessedMessageContent::StagedCommitMessage(staged) = message.into_content()
+            else {
+                return Err(MessengerError::Mls);
+            };
+            if staged.self_removed() {
+                self.end(id, chat, group)?;
+                return Ok(Outcome::Ended);
+            }
+            let mut marked = Vec::new();
+            // A revoked device neither commits nor comes in after its time.
+            let mut inspect = |leaf: &LeafNode, index| {
+                let (device, mark) = checked(leaf, index, basis)?;
+                let revoked = |mark: &Mark| matches!(mark, Mark::Revoked { .. });
+                let known = chat.mark_of(&device.key_id).filter(revoked).or(mark);
+                if known.is_some_and(|mark| revoked(&mark) && !mark.permits(received_at)) {
+                    return Err(MessengerError::SenderGone);
+                }
+                marked.extend(mark.map(|mark| (device.key_id, mark)));
+                Ok(())
+            };
+            if let Sender::Member(index) = committer
+                && let Some(leaf) = group.public_group().leaf(index)
+            {
+                inspect(leaf, index.u32())?;
+            }
+            let crypto = self.state.crypto();
+            verify_staged_commit(&group, &committer, &staged, crypto, &mut inspect)?;
+            (added, removed) = self.moves(&mut chat, &group, &staged, basis)?;
+            for (key, mark) in marked {
+                chat.mark(&key, mark);
+            }
+            let merged = group.merge_staged_commit(&self.state, *staged);
+            merged.map_err(mls)?;
+        } else {
+            let staged = group.pending_commit().ok_or(MessengerError::Mls)?;
+            (added, removed) = self.moves(&mut chat, &group, staged, basis)?;
+            group.merge_pending_commit(&self.state).map_err(mls)?;
+        }
+        ensure_post_quantum(&group)?;
+        // A request of the epoch before is void: the commit that lost, or a
+        // leave that `advance` makes again.
+        self.state.remove(Kind::Request, id)?;
+        let first = chat.epoch == 0;
+        if first {
+            chat.epoch = group.epoch().as_u64();
+        }
+        self.state.put(Kind::Conversation, id, &chat)?;
+        Ok(match first {
+            true => Outcome::Joined(AccountId::from_bytes(chat.with)),
+            false => Outcome::Changed { added, removed },
+        })
+    }
+
+    /// The devices that `commit` adds and removes. Moves the marks along, and
+    /// what is known of the other account when its last device goes.
+    fn moves(
+        &self,
+        chat: &mut Chat,
+        group: &MlsGroup,
+        commit: &StagedCommit,
+        basis: Basis<'_, '_>,
+    ) -> Result<(Vec<Device>, Vec<Device>)> {
+        let added = commit.add_proposals().map(|add| {
+            let device = named(add.add_proposal().key_package().leaf_node(), 0)?;
+            let of_two = device.account == self.account || chat.is_with(&device);
+            of_two.then_some(device).ok_or(MessengerError::WrongDevices)
+        });
+        let added = added.collect::<Result<Vec<_>>>()?;
+        let gone = commit.remove_proposals();
+        let gone: Vec<_> = gone.map(|r| r.remove_proposal().removed().u32()).collect();
+        let mut stays = added.iter().any(|device| chat.is_with(device));
+        let (mut removed, mut lost) = (Vec::new(), None);
+        for (index, leaf) in leaves(group) {
+            let device = named(leaf, index)?;
+            if !gone.contains(&index) {
+                stays |= chat.is_with(&device);
+                continue;
+            }
+            if chat.is_with(&device) {
+                let mark = chat.standing(&device, leaf, index, basis)?;
+                lost = Some(lost != Some(false) && matches!(mark, Some(Mark::Revoked { .. })));
+            }
+            chat.unmark(&device.key_id);
+            removed.push(device);
+        }
+        chat.lost = !stays && lost.unwrap_or(chat.lost);
+        Ok((added, removed))
+    }
+
+    /// Keeps a proposal by which an account leaves: the commit that removes it
+    /// can name the proposal by its hash.
+    fn take_leave(
+        &self,
+        id: &ConversationId,
+        bytes: &[u8],
+        received_at: UnixTime,
+    ) -> Result<Outcome> {
+        let (mut chat, mut group) = self.chat(id)?;
+        let message = current(&group, bytes)?;
+        let message = group.process_message(&self.state, message).map_err(mls)?;
+        let ProcessedMessageContent::ProposalMessage(proposal) = message.into_content() else {
+            return Err(MessengerError::Mls);
+        };
+        let (Sender::Member(sender), Proposal::Remove(remove)) =
+            (proposal.sender(), proposal.proposal())
+        else {
+            return Err(MessengerError::Mls);
+        };
+        let device = |index| {
+            let leaf = group.public_group().leaf(index);
+            named(leaf.ok_or(MessengerError::Mls)?, 0)
+        };
+        let gone = device(remove.removed())?;
+        if device(*sender)?.account != gone.account {
+            return Err(MessengerError::WrongSender);
+        }
+        // The hub had this before any commit of the epoch, and takes none that
+        // leaves the device in (messaging section 7.8).
+        let removes = |commit: &StagedCommit| {
+            let mut removals = commit.remove_proposals();
+            removals.any(|removal| removal.remove_proposal().removed() == remove.removed())
+        };
+        if group
+            .pending_commit()
+            .is_some_and(|commit| !removes(commit))
+        {
+            group.clear_pending_commit(&self.state)?;
+            self.state.remove(Kind::Request, id)?;
+        }
+        group.store_pending_proposal(&self.state, *proposal)?;
+        chat.mark(&gone.key_id, Mark::Gone);
+        let mut outcome = Outcome::DevicesGo;
+        if gone.account == self.account {
+            chat.leave = Leave::Taken(received_at.as_secs());
+            self.state.remove(Kind::Request, id)?;
+            outcome = Outcome::Ended;
+        }
+        self.state.put(Kind::Conversation, id, &chat)?;
+        Ok(outcome)
+    }
+
+    /// Marks the devices that a notice is about. That of a revocation counts
+    /// only if the directory calls the key revoked or does not list it.
+    fn notice(
+        &self,
+        id: &ConversationId,
+        notice: &Content,
+        basis: Basis<'_, '_>,
+    ) -> Result<Outcome> {
+        let (mut chat, group) = self.chat(id)?;
+        let mut outcome = Outcome::Repeated;
+        for (index, leaf) in leaves(&group) {
+            let device = named(leaf, index)?;
+            let mark = match notice {
+                Content::DeviceRevoked(key) if *key == device.key_id => {
+                    match checked(leaf, index, basis)?.1 {
+                        None => return Err(MessengerError::NotRevoked),
+                        Some(Mark::Revoked { at, .. }) => Mark::Revoked { at, told: true },
+                        Some(Mark::Gone) => Mark::Gone,
+                    }
+                }
+                Content::AccountDeleted(account) if *account == device.account => Mark::Gone,
+                _ => continue,
+            };
+            chat.mark(&device.key_id, mark);
+            outcome = Outcome::DevicesGo;
+        }
+        self.state.put(Kind::Conversation, id, &chat)?;
+        Ok(outcome)
+    }
+
+    /// Deletes the group with its keys. What stays says from which epoch on a
+    /// welcome counts.
+    fn end(&self, id: &ConversationId, mut chat: Chat, mut group: MlsGroup) -> Result<()> {
+        chat.epoch = group.epoch().as_u64();
+        group.delete(&self.state)?;
+        self.state.remove(Kind::Request, id)?;
+        Ok(self.state.put(Kind::Conversation, id, &chat)?)
+    }
+
+    fn receive(
+        &self,
+        id: &ConversationId,
+        sender: Device,
+        bytes: &[u8],
+        received_at: UnixTime,
+    ) -> Result<Outcome> {
+        let (chat, mut group) = self.chat(id)?;
         let message = current(&group, bytes)?;
         let message = group.process_message(&self.state, message).map_err(mls)?;
         // The key of the message is used from here on. A refusal is an outcome
@@ -424,12 +962,16 @@ impl<R: Records> Messenger<R> {
         if leaf.and_then(|leaf| named(leaf, 0).ok()) != Some(sender) {
             return refused(MessengerError::WrongSender);
         }
+        let mark = chat.mark_of(&sender.key_id);
+        if mark.is_some_and(|mark| !mark.permits(received_at)) {
+            return refused(MessengerError::SenderGone);
+        }
         let commitment = message.aad().to_vec();
         let ProcessedMessageContent::ApplicationMessage(message) = message.into_content() else {
             return refused(MessengerError::Mls);
         };
         let message = match open(&message.into_bytes(), &commitment) {
-            Err(ws_protocol::Error::UnknownVersion) => return Ok(Outcome::Unsupported),
+            Err(Invalid::UnknownVersion) => return Ok(Outcome::Unsupported),
             Err(error) => return refused(error.into()),
             Ok(message) => message,
         };
@@ -473,7 +1015,8 @@ impl<R: Records> Messenger<R> {
             })?
             .into_group(&self.state)
             .map_err(mls)?;
-        let with = self.other(check(&group, basis)?)?;
+        let there = check(&group, &Chat::default(), basis)?;
+        let with = self.other(there.iter().map(|(_, device, _)| device.account).collect())?;
         let epoch = group.epoch().as_u64();
         let old: Option<Chat> = self.state.get(Kind::Conversation, id)?;
         let later = old.is_none_or(|old| old.epoch < epoch && old.with == *with.as_bytes());
@@ -481,8 +1024,14 @@ impl<R: Records> Messenger<R> {
         if *group.group_id() != name || epoch == 0 || extended || !later {
             return Err(MessengerError::Mls);
         }
-        self.state.remove(Kind::Creation, id)?;
-        self.store(id, with, epoch)?;
+        let mut chat = Chat::default();
+        (chat.with, chat.epoch) = (*with.as_bytes(), epoch);
+        for (_, device, mark) in there {
+            mark.into_iter()
+                .for_each(|mark| chat.mark(&device.key_id, mark));
+        }
+        self.state.remove(Kind::Request, id)?;
+        self.state.put(Kind::Conversation, id, &chat)?;
         Ok(Outcome::Joined(with))
     }
 
@@ -492,7 +1041,8 @@ impl<R: Records> Messenger<R> {
     ///
     /// After no answer or `stale_epoch`, process the queue and call it again.
     /// After `fell_behind`, only a new welcome helps. Nothing is encrypted
-    /// while a device in the conversation is revoked or no longer listed.
+    /// while a device in the conversation has to go, which gives
+    /// [`MessengerError::DevicesChange`].
     pub fn encrypt(
         &self,
         id: &ConversationId,
@@ -506,7 +1056,16 @@ impl<R: Records> Messenger<R> {
             if chat.epoch == 0 {
                 return Err(MessengerError::UnknownConversation);
             }
-            check(&group, basis)?;
+            let there = check(&group, &chat, basis)?;
+            if chat.leave != Leave::No {
+                return Err(MessengerError::Ended);
+            }
+            if there.iter().any(|(.., mark)| mark.is_some()) {
+                return Err(MessengerError::DevicesChange);
+            }
+            if !there.iter().any(|(_, device, _)| chat.is_with(device)) {
+                return Err(MessengerError::Ended);
+            }
             let plaintext = encode_text(message, text, reply_to).map_err(MessengerError::Text)?;
             let key = SymmetricKey::generate().map_err(|_| StateError::Random)?;
             let (commitment, data) = frank(&plaintext, &key);
@@ -514,12 +1073,6 @@ impl<R: Records> Messenger<R> {
             let sent = group.create_message(&self.state, &self.identity.signer, &data);
             serialize(&sent.map_err(mls)?)
         })
-    }
-
-    fn store(&self, id: &ConversationId, with: AccountId, epoch: u64) -> Result<()> {
-        let (with, stuck) = (*with.as_bytes(), false);
-        let chat = Chat { with, epoch, stuck };
-        Ok(self.state.put(Kind::Conversation, id, &chat)?)
     }
 
     /// A conversation this device can go on in.
@@ -550,25 +1103,29 @@ fn named(leaf: &LeafNode, index: u32) -> Result<Device> {
     Ok(Device { account, key_id })
 }
 
-/// The account of a leaf that passes messaging section 5.3.
-fn checked(leaf: &LeafNode, index: u32, basis: Basis<'_, '_>) -> Result<AccountId> {
+/// The device of a leaf that passes messaging section 5.3, and whether the
+/// directory says that it has to go.
+fn checked(leaf: &LeafNode, index: u32, basis: Basis<'_, '_>) -> Result<(Device, Option<Mark>)> {
     let device = named(leaf, index)?;
     let answer = match (basis.directory)(&device.key_id) {
         DirectoryAnswer::Listed(answer) => Some(answer),
         DirectoryAnswer::NotListed => None,
         DirectoryAnswer::Unasked => return Err(MessengerError::AskDirectory(device.account)),
     };
-    verify_leaf(leaf, index, &|_| answer, basis.now)?;
-    Ok(device.account)
+    let mark = inspect_leaf(leaf, index, &|_| answer, basis.now)?;
+    Ok((device, mark))
 }
 
-/// The accounts in a group that passes every check.
-fn check(group: &MlsGroup, basis: Basis<'_, '_>) -> Result<BTreeSet<AccountId>> {
+/// The leaves of a group that passes every check, with their marks.
+fn check(group: &MlsGroup, chat: &Chat, basis: Basis<'_, '_>) -> Result<Vec<Leaf>> {
     ensure_post_quantum(group)?;
     verify_parents(group.public_group())?;
-    leaves(group)
-        .map(|(index, leaf)| checked(leaf, index, basis))
-        .collect()
+    let leaf = |(index, leaf): (u32, &LeafNode)| {
+        let device = named(leaf, index)?;
+        let mark = chat.standing(&device, leaf, index, basis)?;
+        Ok((LeafNodeIndex::new(index), device, mark))
+    };
+    leaves(group).map(leaf).collect()
 }
 
 fn after(now: UnixTime, days: u64) -> u64 {
