@@ -246,11 +246,12 @@ The key tags each encrypted message, so that a receiver can report it. No date a
 
 ```sh
 # offline machine
+umask 077
 cat ~/whitespace-keys/secrets/franking.key >> ~/whitespace-keys/secrets/franking.retired
 openssl rand -hex 32 > ~/whitespace-keys/secrets/franking.key
 ```
 
-Then copy `~/whitespace-keys` to the second disk again, and run `pack` and the commands after it as for a renewal, without `certify`. One round is enough, since one hub process runs. If a key leaked, leave out the first command, and delete the key's line in `franking.retired` if it stands there.
+Then copy `~/whitespace-keys` to the second disk again, and run `pack` and the commands after it as for a renewal, without `certify`. One round is enough, since one hub process runs. If the current key leaked, leave out the `cat`. If a retired key leaked, change nothing else and delete its line in `franking.retired`.
 
 ## Change a legal text
 

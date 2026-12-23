@@ -241,7 +241,7 @@ on hub systemctl stop ws@api
 fails on hub sh -c "journalctl -u caddy | grep -F $net.1"
 for server in hub database; do
   on "$server" journalctl --no-pager -o cat >"$work/journal"
-  for secret in "$keys"/secrets/*.{seed,key,password,token}; do fails grep -qFf "$secret" "$work/journal"; done
+  for secret in "$keys"/secrets/*.{seed,key,retired,password,token}; do fails grep -qFf "$secret" "$work/journal"; done
   # Caddy prints its environment.
   fails grep -q ^ALERT_URL= "$work/journal"
 done

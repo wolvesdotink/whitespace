@@ -1035,6 +1035,8 @@ test("a moderator removes a reported comment and a reported story, and gives eac
   expect(reads).toEqual([]);
   expect(opsSent).toEqual([]);
   expect(violations).toEqual([]);
+  const kept = await stored(page);
+  expect([kept.entries, kept.cached]).toEqual([[], []]);
 });
 
 test("a moderator removes the bio of a reported profile, which says other words meanwhile, and gives it back", async ({
@@ -1137,6 +1139,8 @@ test("a moderator removes the bio of a reported profile, which says other words 
   expect(unsigned()).toEqual([]);
   expect(opsSent).toEqual([]);
   expect(violations).toEqual([]);
+  const kept = await stored(page);
+  expect([kept.entries, kept.cached]).toEqual([[], []]);
 });
 
 test("an owner reads the servers, reboots one and enters a cost, until the role goes", async ({

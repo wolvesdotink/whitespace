@@ -127,7 +127,7 @@ WS_API_LEGAL_TEXTS_DIR=/etc/whitespace/legal-texts
 WS_STORAGE_DIR=/srv/whitespace/files
 WS_STORAGE_PROVIDER_ID=$provider_id
 WS_STORAGE_BASE_URL=https://$HUB_HOST/hosted-storage
-WS_HUB_RETIRED_FRANKING_KEYS=$(! has franking.retired || paste -sd, "$dir/secrets/franking.retired")
+WS_HUB_RETIRED_FRANKING_KEYS=$(! has franking.retired || grep . "$dir/secrets/franking.retired" | paste -sd,)
 $(settings ^WS_ | grep -vE '^WS_(REVIEWER|WEB_PUSH)_' || true)
 $push
 EOF
