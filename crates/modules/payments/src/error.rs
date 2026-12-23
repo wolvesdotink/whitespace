@@ -30,6 +30,11 @@ pub(crate) enum Code {
     NotTheOwner,
     NotAMember,
     SplitChanged,
+    GoalOpen,
+    GoalEnded,
+    GoalWordsInvalid,
+    GoalWordsRemoved,
+    NothingShown,
 }
 
 impl From<crate::Error> for Failure {
@@ -74,6 +79,11 @@ impl RefusalCode for Code {
             Self::NotTheOwner => "not_the_owner",
             Self::NotAMember => "not_a_member",
             Self::SplitChanged => "split_changed",
+            Self::GoalOpen => "goal_open",
+            Self::GoalEnded => "goal_ended",
+            Self::GoalWordsInvalid => "goal_words_invalid",
+            Self::GoalWordsRemoved => "goal_words_removed",
+            Self::NothingShown => "nothing_shown",
         }
     }
 
@@ -81,9 +91,13 @@ impl RefusalCode for Code {
         match self {
             Self::Malformed => StatusCode::BAD_REQUEST,
             Self::AccountDeleted => StatusCode::GONE,
-            Self::PaymentNotFound | Self::ProjectNotFound => StatusCode::NOT_FOUND,
+            Self::PaymentNotFound | Self::ProjectNotFound | Self::NothingShown => {
+                StatusCode::NOT_FOUND
+            }
             Self::NotTheOwner => StatusCode::FORBIDDEN,
-            Self::CountryNotSupported | Self::AmountTooSmall => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::CountryNotSupported | Self::AmountTooSmall | Self::GoalWordsInvalid => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             Self::WordsOutdated
             | Self::TermsNotCurrent
             | Self::CountryFixed
@@ -95,6 +109,9 @@ impl RefusalCode for Code {
             | Self::ActionNotPossible
             | Self::NotAMember
             | Self::SplitChanged
+            | Self::GoalOpen
+            | Self::GoalEnded
+            | Self::GoalWordsRemoved
             | Self::SupportClosed => StatusCode::CONFLICT,
             Self::PaymentsOff | Self::ProviderUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         }

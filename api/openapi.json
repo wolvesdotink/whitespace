@@ -12752,6 +12752,309 @@
         "x-whitespace-limit-class": "staff"
       }
     },
+    "/payments/goal": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Read what the caller raises.",
+        "operationId": "read_own",
+        "responses": {
+          "200": {
+            "description": "The goal and the total.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Raising"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_started`: the caller has made no statement.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "put": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Set, change or end the caller's goal, and choose what others see.",
+        "description": "A repeat changes nothing. The payments to a goal that ended stay with the\ncaller, and monthly support for it goes on without a goal.",
+        "operationId": "set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RaisingInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Raising"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_started`: the caller has made no statement. `goal_open`: another goal is open, end it first. `goal_ended`: this one ended, set a new one. `goal_words_removed`: a moderator's decision removed these words. `cannot_receive`: the caller cannot receive money now, so they set no new goal.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`amount_too_small`. `goal_words_invalid`: the words break a rule of a bio, or there are none.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "profile_write"
+      }
+    },
+    "/payments/goals/{account}": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Read what an account raises.",
+        "description": "As of the start of the day in UTC, and in steps. It does not say how many\npeople gave, or who. With few of them a step tells roughly how much came\nin about a week before, and somebody who gives small sums can work out a\nlone gift to the cent.",
+        "operationId": "read_shown",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The account id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The goal and the total, as far as the account shows them.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShownRaising"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`sign_in_required`: the account shows what it publishes only to people who are signed in. `reading_pass_refused`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`nothing_shown`: the account shows neither, there is no such account, or it can receive no money now. The hub does not say which.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
+        "x-whitespace-limit-class": "handle_lookup"
+      }
+    },
     "/payments/monthly": {
       "get": {
         "tags": [
@@ -14338,7 +14641,7 @@
             }
           },
           "409": {
-            "description": "`words_outdated`: the hub asks for other words. `terms_not_current`: the hub serves other terms now, show them first. `payment_id_taken`: the id stands for another payment. `support_closed`: nobody can pay this payment any more, read its state. `support_limit_reached`: it is more than the caller can give in a day, with their open pages. `cannot_receive`: this account cannot be given this now. The hub does not say why.",
+            "description": "`words_outdated`: the hub asks for other words. `terms_not_current`: the hub serves other terms now, show them first. `payment_id_taken`: the id stands for another payment. `support_closed`: nobody can pay this payment any more, read its state. `support_limit_reached`: it is more than the caller can give in a day, with their open pages. `cannot_receive`: this account cannot be given this now. The hub does not say why. `goal_ended`: this is no open goal of the recipient. They can still be given this without it.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24829,6 +25132,46 @@
           }
         }
       },
+      "GoalInput": {
+        "type": "object",
+        "required": [
+          "id",
+          "amount",
+          "public"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The amount in euro cents, at least 10000. It never changes.",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string",
+            "description": "An id the client made for this goal, 32 lowercase hex digits. The same\none changes the open goal."
+          },
+          "public": {
+            "type": "boolean",
+            "description": "Whether others see the goal."
+          },
+          "words": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the goal is for, under the rules of a bio. Left out, the words\nstay as they are."
+          }
+        },
+        "additionalProperties": false
+      },
+      "GoalState": {
+        "type": "string",
+        "description": "Whether the goal a payment was given towards is open.",
+        "enum": [
+          "open",
+          "ended"
+        ]
+      },
       "GrantBody": {
         "type": "object",
         "description": "What an upload grant is for.",
@@ -25862,6 +26205,17 @@
             ],
             "format": "int64",
             "description": "Since when nothing is charged any more, in Unix seconds. A payment\ncharged after that goes back."
+          },
+          "goal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GoalState",
+                "description": "The goal its months are counted for while that is open. `null` if\nthere was none."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "type": "string",
@@ -27209,6 +27563,47 @@
           }
         }
       },
+      "OwnGoal": {
+        "type": "object",
+        "required": [
+          "id",
+          "amount",
+          "public",
+          "removed",
+          "raised"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In euro cents."
+          },
+          "id": {
+            "type": "string",
+            "description": "32 lowercase hex digits."
+          },
+          "public": {
+            "type": "boolean",
+            "description": "Whether others may see the goal."
+          },
+          "raised": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What arrived for it, less what went back, in euro cents."
+          },
+          "removed": {
+            "type": "boolean",
+            "description": "Whether a moderator's decision removed the words. Others do not see\nthe goal until it has other words."
+          },
+          "words": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it is for. `null` once the profile is deleted."
+          }
+        }
+      },
       "OwnNodeView": {
         "type": "object",
         "description": "The caller's storage node.",
@@ -27370,7 +27765,7 @@
             "items": {
               "$ref": "#/components/schemas/RemovedFieldView"
             },
-            "description": "The fields whose value a moderation decision removed, in the order\n`handle`, `display_name`, `bio`, `goal`. Only this account reads such\na value, and with a removed handle the whole profile. Another value\nsaved in its place is shown at once. The words of a goal are no member\nhere: the payments module answers and replaces them."
+            "description": "The fields whose value a moderation decision removed, in the order\n`handle`, `display_name`, `bio`, `goal`. Only this account reads such\na value, and with a removed handle the whole profile. Another value\nsaved in its place is shown at once. The words of a goal are no member\nhere: `/payments/goal` answers and replaces them."
           },
           "updated_at": {
             "type": "integer",
@@ -28912,6 +29307,75 @@
           }
         }
       },
+      "Raising": {
+        "type": "object",
+        "description": "What an account raises, as only its owner reads it.",
+        "required": [
+          "total"
+        ],
+        "properties": {
+          "goal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OwnGoal",
+                "description": "The open goal."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shown": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ShownRaising",
+                "description": "What others read now, or `null` if they read nothing."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Everything people gave that arrived, less what went back, in euro\ncents. Shares of a project's money are not in it."
+          },
+          "total_public": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether others see the total. `null`, and then they do not, until the\nowner first says so with `PUT /payments/goal`."
+          }
+        }
+      },
+      "RaisingInput": {
+        "type": "object",
+        "description": "Which goal is open, and what others see of the money.",
+        "required": [
+          "goal",
+          "total_public"
+        ],
+        "properties": {
+          "goal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GoalInput",
+                "description": "The goal to have open, or `null` to end the open one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total_public": {
+            "type": "boolean",
+            "description": "Whether others see the total raised."
+          }
+        },
+        "additionalProperties": false
+      },
       "RateCalculation": {
         "type": "object",
         "description": "The numbers that produced a rate, from one finished quarter. They never\nchange. An amount that waits in a month is not in them.",
@@ -29684,6 +30148,59 @@
           "root"
         ]
       },
+      "ShownGoal": {
+        "type": "object",
+        "required": [
+          "id",
+          "amount",
+          "words",
+          "percent"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In euro cents."
+          },
+          "id": {
+            "type": "string",
+            "description": "To give towards it with `POST /payments/support`, 32 lowercase hex\ndigits."
+          },
+          "percent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How much of it is raised, in percent: 0, 10 and so on up to 100, which\nalso stands for more."
+          },
+          "words": {
+            "type": "string",
+            "description": "What it is for."
+          }
+        }
+      },
+      "ShownRaising": {
+        "type": "object",
+        "description": "What everybody reads of what an account raises.",
+        "properties": {
+          "goal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ShownGoal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total_at_least": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The total raised is at least this, in euro cents: 0, or 1, 2 or 5\ntimes a power of ten from 10 euros up. `null` if the account hides it."
+          }
+        }
+      },
       "SignUp": {
         "type": "string",
         "description": "Who can create an account at this hub, as an extension of its\n[`AppState`]. A hub without the extension opens to everybody. It never\nconcerns an account that exists: its next device enrols in every case.",
@@ -30347,6 +30864,13 @@
             "description": "The amount in euro cents, at least 200.",
             "minimum": 0
           },
+          "goal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The recipient's open goal to give towards, from\n`GET /payments/goals/{account}`. The payment is counted for it, and\ngoes to the recipient like any other, whether or not it is reached."
+          },
           "id": {
             "type": "string",
             "description": "An id the client made for this payment, 32 lowercase hex digits. Use a\nrandom one, and the same one for a repeat."
@@ -30517,6 +31041,17 @@
             "type": "integer",
             "format": "int64",
             "description": "Until when they can or could pay, in Unix seconds. For a later month,\nthe same as `opened_at`: it is charged without a page to pay on."
+          },
+          "goal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GoalState",
+                "description": "The goal it was given towards. `null` if there was none."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "gone_back": {
             "oneOf": [

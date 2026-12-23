@@ -27,7 +27,7 @@ use crate::onboarding::{Refusals, service, standing};
 use crate::store::{self, Recipient, clock, open_payment, seconds};
 use crate::terms::giving;
 use crate::transfers::{DAY, ask};
-use crate::words::{BackReason, Kind, SupportState, Visibility};
+use crate::words::{BackReason, GoalState, Kind, SupportState, Visibility};
 use crate::{PaymentService, log_word};
 
 /// The version of the words a giver states now. The README holds them.
@@ -70,6 +70,10 @@ struct SupportInput {
     /// `DELETE /payments/monthly/{id}`. `false` without it.
     #[serde(default)]
     monthly: bool,
+    /// The recipient's open goal to give towards, from
+    /// `GET /payments/goals/{account}`. The payment is counted for it, and
+    /// goes to the recipient like any other, whether or not it is reached.
+    goal: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -101,6 +105,8 @@ pub(crate) struct SupportView {
     /// The support of `GET /payments/monthly` that this is a month of, 32
     /// lowercase hex digits. `null` for a single payment.
     monthly: Option<String>,
+    /// The goal it was given towards. `null` if there was none.
+    goal: Option<GoalState>,
     /// When the giver asked for it, in Unix seconds. For a later month of a
     /// monthly support, when it was charged.
     opened_at: i64,
@@ -126,6 +132,7 @@ impl SupportView {
             amount: support.amount,
             terms: support.terms,
             monthly: support.monthly.map(|id| hex(id.as_bytes())),
+            goal: support.goal_state,
             opened_at: support.opened_at,
             expires_at: support.expires_at,
             paid_at: support.paid_at,
@@ -148,7 +155,8 @@ impl SupportView {
             `payment_id_taken`: the id stands for another payment. `support_closed`: nobody can \
             pay this payment any more, read its state. `support_limit_reached`: it is more than the caller can \
             give in a day, with their open pages. `cannot_receive`: this account cannot be \
-            given this now. The hub does not say why.",
+            given this now. The hub does not say why. `goal_ended`: this is no open goal of the \
+            recipient. They can still be given this without it.",
             body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`amount_too_small`. Nothing was stored.",
             body = Problem, content_type = "application/problem+json"),
@@ -170,9 +178,11 @@ async fn give(
     let input = input.filter(|input| input.adult).and_then(|input| {
         let id = Uuid::from_bytes(parse_hex(input.id.as_bytes())?);
         let recipient = AccountId::from_bytes(parse_hex(input.recipient.as_bytes())?);
-        Some((id, recipient, input))
+        let goal = input.goal.as_ref();
+        let goal = goal.map(|goal| parse_hex(goal.as_bytes()).map(Uuid::from_bytes));
+        (goal != Some(None)).then_some((id, recipient, goal.flatten(), input))
     });
-    let Some((id, recipient, input)) = input else {
+    let Some((id, recipient, goal, input)) = input else {
         return refuse(Code::Malformed, "The body is no support by an adult.");
     };
     if input.words != WORDS {
@@ -194,7 +204,7 @@ async fn give(
         return refuse(Code::TermsNotCurrent, "Show the current terms first.");
     }
     let (mut checkout, mut expires_at) =
-        store(&state, service, id, (&giver, &recipient), &input).await?;
+        store(&state, service, id, (&giver, &recipient), (&input, goal)).await?;
     if checkout.is_none() {
         let params = CreateCheckout {
             amount: Money::new(input.amount.into(), Currency::Eur),
@@ -284,7 +294,7 @@ async fn store(
     service: &PaymentService,
     id: Uuid,
     (giver, recipient): (&AccountId, &AccountId),
-    input: &SupportInput,
+    (input, goal): (&SupportInput, Option<Uuid>),
 ) -> Result<(Option<String>, i64), Failure> {
     let missing = Failure::Internal("the app has no block check");
     let blocks = state.block_check().ok_or(missing)?;
@@ -316,21 +326,32 @@ async fn store(
         return Err(refused());
     }
 
+    // A repeat keeps its goal.
+    let is_goal = "SELECT EXISTS (SELECT FROM payments.goals WHERE id = $1 AND payee = $2 \
+                       AND (ended_at IS NULL OR EXISTS ( \
+                           SELECT FROM payments.support WHERE payment = $3 AND goal = $1)))";
+    let is_goal = sqlx::query_scalar(is_goal).bind(goal).bind(payee).bind(id);
+    if goal.is_some() && !is_goal.fetch_one(&mut *tx).await? {
+        let detail = "It is no open goal of theirs.";
+        return Err(Failure::refuse(Code::GoalEnded, detail));
+    }
+
     let (to, amount) = (Recipient::Account(*recipient), input.amount.into());
     let same = open_payment(&mut tx, id, to, Money::new(amount, Currency::Eur), now).await?;
     // A session keeps its end. Without one, this is a new attempt, which the
     // end of an earlier one, before a closing was reversed, does not touch.
     let (as_stored, checkout, end): (bool, Option<String>, i64) = sqlx::query_as(
         "INSERT INTO payments.support AS s \
-             (payment, giver, visibility, words, expires_at, terms, monthly) \
-         VALUES ($1, $2, $3::jsonb #>> '{}', $4, $5, $6, CASE WHEN $7 THEN $1 END) \
+             (payment, giver, visibility, words, expires_at, terms, monthly, goal) \
+         VALUES ($1, $2, $3::jsonb #>> '{}', $4, $5, $6, CASE WHEN $7 THEN $1 END, $8) \
          ON CONFLICT (payment) DO UPDATE SET \
              expires_at = CASE WHEN s.checkout_id IS NULL \
                  THEN EXCLUDED.expires_at ELSE s.expires_at END, \
              ended = s.ended AND s.checkout_id IS NOT NULL, \
              next_try = CASE WHEN s.checkout_id IS NOT NULL THEN s.next_try END \
          RETURNING giver = $2 AND visibility = $3::jsonb #>> '{}' AND terms = $6 \
-             AND $7 = (monthly IS NOT NULL), checkout_id, expires_at",
+             AND $7 = (monthly IS NOT NULL) AND goal IS NOT DISTINCT FROM $8, \
+             checkout_id, expires_at",
     )
     .bind(id)
     .bind(giver_row)
@@ -339,6 +360,7 @@ async fn store(
     .bind(seconds(now).saturating_add(OPEN_FOR))
     .bind(&input.terms)
     .bind(input.monthly)
+    .bind(goal)
     .fetch_one(&mut *tx)
     .await?;
     if !same || !as_stored {
@@ -414,6 +436,7 @@ pub(crate) struct Support {
     pub(crate) words: i32,
     pub(crate) terms: String,
     monthly: Option<Uuid>,
+    goal_state: Option<GoalState>,
     pub(crate) opened_at: i64,
     pub(crate) expires_at: i64,
     pub(crate) paid_at: Option<i64>,
@@ -465,6 +488,8 @@ pub(crate) async fn list(
     let rows: Vec<Jsonb<Support>> = sqlx::query_scalar(
         "SELECT to_jsonb(s) || to_jsonb(p) || jsonb_build_object( \
              'paid_at', charge.entered_at, 'listed_at', listed.at, \
+             'goal_state', (SELECT CASE WHEN ended_at IS NULL THEN 'open' ELSE 'ended' END \
+                 FROM payments.goals WHERE id = s.goal), \
              'other', CASE WHEN $2 THEN encode(r.account, 'hex') \
                  WHEN s.visibility <> 'unnamed' THEN encode(g.account, 'hex') END) \
          FROM payments.payees me \

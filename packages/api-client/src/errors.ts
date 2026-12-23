@@ -865,6 +865,11 @@ export const paymentProblemCodes = [
   "not_the_owner",
   "not_a_member",
   "split_changed",
+  "goal_open",
+  "goal_ended",
+  "goal_words_invalid",
+  "goal_words_removed",
+  "nothing_shown",
 ] as const;
 
 /** A `code` of the payments module, for every route under `/payments` but the webhook. */

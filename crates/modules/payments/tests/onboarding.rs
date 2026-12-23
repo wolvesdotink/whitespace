@@ -14,9 +14,7 @@ use serde_json::{Value, json};
 use site::{Reply, Site};
 use sqlx::PgPool;
 use ws_core::payment_double::{Fault, InMemoryProvider};
-use ws_core::{
-    AccountStatus, BasisPoints, ConnectedAccountId, FixedRate, PaymentProvider, WebhookEvent,
-};
+use ws_core::{AccountStatus, ConnectedAccountId, PaymentProvider, WebhookEvent};
 use ws_payments::{PaymentService, Payments};
 use ws_protocol::AccountId;
 
@@ -38,15 +36,8 @@ impl Hub {
         let provider = Arc::new(InMemoryProvider::new(b"secret"));
         provider.set_time(NOW);
         let service = PaymentService {
-            provider: provider.clone(),
-            rates: Arc::new(FixedRate::new(BasisPoints::ZERO)),
-            projects: Arc::new(common::Team::default()),
             onboarding_page: "https://app.example/money".to_owned(),
-            support_page: String::new(),
-            giver_cap: 0,
-            recipient_cap: 0,
-            platform_reserve: 0,
-            payout_from: 2500,
+            ..common::service(provider.clone())
         };
         let with = |state: ws_core::AppState| state.with_extension(service);
         let site = Site::with_state(pool, Payments::new(), with).await;
@@ -279,6 +270,7 @@ async fn a_deletion_takes_the_name_and_leaves_the_account_at_the_provider(pool: 
     let data = json!({
         "stated_at": before["stated_at"], "words": 1, "country": "DE",
         "connected_account": id.as_str(), "state": "pending",
+        "total_public": null, "goals": [],
     });
     assert_eq!(export[0]["data"], data);
 

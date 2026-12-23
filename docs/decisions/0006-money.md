@@ -1,6 +1,6 @@
 # 0006: How money flows through the platform
 
-Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, step 9, support, for people, step 10, the webhooks, step 11, the transfers and the platform's share, step 12, refunds and disputes, step 13, the reconciliation, step 14, the lists, receipts and terms, step 15 but for what the questions leave open, step 16, one-off support end to end against the double, step 16a, the payout of a recipient's connected account to their bank, step 19, monthly support, and of step 21 the split and the fund, to which no request opens a payment yet. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
+Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, step 9, support, for people, step 10, the webhooks, step 11, the transfers and the platform's share, step 12, refunds and disputes, step 13, the reconciliation, step 14, the lists, receipts and terms, step 15 but for what the questions leave open, step 16, one-off support end to end against the double, step 16a, the payout of a recipient's connected account to their bank, step 19, monthly support, of step 20 the hub's side of goals, and of step 21 the split and the fund, to which no request opens a payment yet. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
 
 ## Decision
 
@@ -208,6 +208,12 @@ The app reads the payment's state with a signed request. It can be "pending" for
 
 **A goal.** A target amount with a description. Payments to it are tagged, and the bar shows their total less what was given back. No deadline.
 
+- **When a payment counts:** once it is transferred, seven days after the charge, with the amount the supporter paid. The bar can fall after a refund or a dispute. Rejected: at the charge, where a refund in the first week makes the bar fall and a watcher sees when somebody gave.
+- **What others see:** the state of the last midnight in UTC, the bar in steps of 10 percent up to 100, and the total as "at least" 10, 20, 50, 100 euros and so on. A goal starts at 100 euros. The steps blur a single gift and do not hide it. With one supporter a step says roughly what came in, and that it came about a week before. Somebody who gives several small sums themselves and watches the steps can work out a lone gift to the cent, but not from whom it is. The owner has to confirm this. Rejected: the exact sums, and showing nothing until ten people gave, with which a small goal looks empty.
+- **Public unless hidden**, each by its own switch. Nobody sees a total before its owner has said once whether they may. Neither shows while the recipient can receive no money.
+- **The words** are part of the profile, so a report of the profile covers them and a moderator can remove them. The goal then shows only with other words.
+- **A monthly support** goes on when its goal is reached or ended, after the end without a goal. Rejected: ending it with the goal, which stops support that somebody meant for a person.
+
 **Support to the platform.** No transfer and no commission. It appears as its own line on the cost page.
 
 **Support to an organisation or a project.** The same flow. For a project, the charge triggers the split.
@@ -361,7 +367,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 17 | The same against a Stripe test account | Steps 16, 16a | A Stripe account (owner) |
 | 18 | One-off support live | Step 17 | Lawyer Q1, Q4 to Q10; Tax Q1 to Q5; owner (store rules) |
 | 19 | Monthly support (built for people: `apps/admin/e2e/whole-support.e2e.ts` starts, renews and stops one against the double) | Steps 14, 16 | Lawyer Q11 |
-| 20 | Goals | Step 16 | Nothing |
+| 20 | Goals (built on the hub; missing: the screens to set, show and give towards one) | Step 16 | Lawyer Q12; owner, question 17 |
 | 21 | The split arithmetic and the fund (built, without what the owner says the fund is for and what it was spent on, and without the splits in the export) | Step 4 | Nothing |
 | 22 | Support to organisations and projects, and that staff can hold back the money of a project | Steps 16, 21 | Nothing |
 | 23 | Collaborations | Step 16 | Lawyer Q2 |
@@ -390,6 +396,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 9. How does erasure under Article 17 GDPR meet the retention duty for payment records? (Before step 18)
 10. Does the platform have money-laundering or sanctions duties beyond what Stripe does for connected accounts? (Before step 18)
 11. Is monthly support, a gift with nothing in return, a contract that needs the cancellation button of § 312k BGB, and what must the page say before the first charge? How long before a charge must a supporter be told that the commission or the terms changed, and is a change of the commission, which lowers what the recipient gets and not what the supporter pays, one of them? (Before step 19 is switched on)
+12. Does what a goal says bind the person to use the money for it, and can a supporter ask for it back if they do not? (Before step 20 is switched on)
 
 ## Questions for the tax adviser
 
@@ -419,6 +426,7 @@ All before step 18.
 14. **Stripe's fees per account and payout.** Answered: the hub pays a recipient out in the month their balance at Stripe reaches 25.00 euros, and otherwise before Stripe's 90 days end (docs.stripe.com/connect/manual-payouts). A recipient paid out in a month costs the platform about 2.10 euros plus 0.25 percent, more than the commission on 20 euros, so a person with small support costs it at most every third month. The platform bears the fee and shows it on the cost page. Rejected: monthly payouts to everyone, which cost the most; and taking the fee from the recipient's first transfer of a month, a quarter of a single gift of 10 euros and more than all of a gift of 2.
 15. **A project's money when somebody goes.** Confirm the answers of section 4: a part that its member cannot receive goes to the fund, the fund goes to whoever owns the project when it is sent, and all bear a lost dispute below the charge by their shares. Two things follow from it. An owner whom staff hold back can hand the project over, and the fund goes to the next owner. And an owner who removes a member after a supporter paid and before the hub hears of it, mostly within seconds, takes that member's part for the fund; to rule it out, the projects module would have to keep who belonged to a project when. Built this way.
 16. **What ends a monthly support.** Confirm the answers of section 3: it ends and never pauses, a support ends when money of one of its months goes back or is disputed, staff who hold back a recipient end the supports to them that fall due, a support that began goes on although a month exceeds a cap, and new terms end it unless the supporter agrees, while another commission is only told. Built this way.
+17. **What others see of a goal and the total raised.** Confirm the steps, the look at midnight, the smallest goal of 100 euros, and that a payment counts seven days after its charge, knowing that somebody who gives small sums can work out a lone gift to the cent (section 3, "A goal"). Built this way.
 
 ## What this changes in the plan
 

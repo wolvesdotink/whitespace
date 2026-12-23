@@ -64,17 +64,7 @@ impl Hub {
     /// Accounts 1 to 9, of whom each can receive.
     async fn start(pool: PgPool) -> Self {
         let provider = Arc::new(InMemoryProvider::new(b"secret"));
-        let service = PaymentService {
-            provider: provider.clone(),
-            rates: Arc::new(FixedRate::new(BasisPoints::new(1000).unwrap())),
-            projects: Arc::new(common::Team::default()),
-            onboarding_page: String::new(),
-            support_page: String::new(),
-            giver_cap: 1_000_000,
-            recipient_cap: 1_000_000,
-            platform_reserve: 0,
-            payout_from: 2500,
-        };
+        let service = common::service(provider.clone());
         let state = service.clone();
         let terms = SupportTerms::new([TERMS, NEW_TERMS].map(str::to_owned));
         let state = |app: ws_core::AppState| app.with_extension(state).with_extension(terms);
@@ -206,7 +196,13 @@ fn session(reply: &Reply) -> CheckoutId {
 #[sqlx::test(migrations = false)]
 async fn each_month_is_a_payment_like_the_first(pool: PgPool) {
     let hub = Hub::start(pool).await;
-    let id = hub.begin(1, &gift(1), 0).await;
+    let goal = "INSERT INTO payments.goals (id, payee, amount, set_at) \
+                SELECT '09090909-0909-0909-0909-090909090909', payee, 10000, 1 \
+                FROM payments.payees WHERE account = decode(repeat('02', 16), 'hex')";
+    hub.site.run(&[goal]).await;
+    let mut towards = gift(1);
+    towards["goal"] = json!(hex(&[9; 16]));
+    let id = hub.begin(1, &towards, 0).await;
     let view = hub.view(1).await;
     assert_eq!(
         (&view["state"], &view["next_charge_at"], &view["amount"]),
@@ -248,6 +244,26 @@ async fn each_month_is_a_payment_like_the_first(pool: PgPool) {
     let given = hub.site.export(account(1)).await;
     let monthly = given.iter().find(|r| r["kind"] == "support_monthly");
     assert_eq!(monthly.unwrap()["data"], hub.view(1).await);
+
+    // The support outlasts the goal, and its later months are for no goal.
+    assert_eq!(view["goal"], "open");
+    hub.site
+        .run(&["UPDATE payments.goals SET ended_at = 1"])
+        .await;
+    hub.work(2 * MONTH - DAY).await;
+    hub.at(2 * MONTH);
+    hub.charge(&id);
+    hub.hear(&WebhookEvent::SubscriptionChanged(id)).await;
+    hub.work(2 * MONTH).await;
+    let view = hub.view(1).await;
+    assert_eq!(
+        (&view["state"], &view["goal"]),
+        (&json!("active"), &json!("ended"))
+    );
+    let payments = async |sql| hub.site.count(sql).await;
+    let all = payments("SELECT count(*) FROM payments.support").await;
+    let to_goal = payments("SELECT count(goal) FROM payments.support").await;
+    assert_eq!((all, to_goal), (3, 2));
 }
 
 #[sqlx::test(migrations = false)]

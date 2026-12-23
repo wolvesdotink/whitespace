@@ -986,6 +986,29 @@ export const operationTable = {
       }
     }
   },
+  "/payments/goal": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/payments/goals/{account}": {
+    "get": {
+      "signed": false,
+      "pass": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/payments/monthly": {
     "get": {
       "signed": true,

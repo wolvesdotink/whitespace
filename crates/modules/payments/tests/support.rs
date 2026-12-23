@@ -66,15 +66,11 @@ impl Hub {
     async fn start(pool: PgPool) -> Self {
         let provider = Arc::new(InMemoryProvider::new(b"secret"));
         let service = PaymentService {
-            provider: provider.clone(),
             rates: Arc::new(FixedRate::new(BasisPoints::new(825).unwrap())),
-            projects: Arc::new(common::Team::default()),
-            onboarding_page: String::new(),
             support_page: "https://app.example/given".to_owned(),
             giver_cap: 2500,
             recipient_cap: 4000,
-            platform_reserve: 0,
-            payout_from: 2500,
+            ..common::service(provider.clone())
         };
         let state = service.clone();
         let terms = SupportTerms::new([TERMS.to_owned()]);

@@ -11,9 +11,9 @@ use sqlx::PgPool;
 use uuid::Uuid;
 use ws_core::payment_double::InMemoryProvider;
 use ws_core::{
-    AccountStatus, BalanceOwner, BalanceTransactionKind, BasisPoints, ChargeId, ConnectedAccountId,
-    CreateCheckout, CreateTransfer, Currency, DisputeId, DisputeStatus, FixedRate, ModuleRegistry,
-    Money, PaymentProvider, PayoutId, PayoutStatus, RefundId, RefundStatus, Transfer, TransferId,
+    AccountStatus, BalanceOwner, BalanceTransactionKind, ChargeId, ConnectedAccountId,
+    CreateCheckout, CreateTransfer, Currency, DisputeId, DisputeStatus, ModuleRegistry, Money,
+    PaymentProvider, PayoutId, PayoutStatus, RefundId, RefundStatus, Transfer, TransferId,
     TransferReversal, TransferReversalId, WebhookEventId,
 };
 use ws_payments::{
@@ -27,7 +27,6 @@ const START: i64 = 1_800_000_000;
 const SEVEN_DAYS: i64 = 7 * 24 * 60 * 60;
 const FEE: u64 = 55;
 const DISPUTE_FEE: i64 = 2000;
-const RATE: FixedRate = FixedRate::new(BasisPoints::new(1000).unwrap());
 
 const fn eur(amount: u64) -> Money {
     Money::new(amount, Currency::Eur)
@@ -291,15 +290,8 @@ impl Site {
 
     fn service(&self) -> PaymentService {
         PaymentService {
-            provider: self.provider.clone(),
-            rates: Arc::new(RATE),
             projects: self.team.clone(),
-            onboarding_page: String::new(),
-            support_page: String::new(),
-            giver_cap: 0,
-            recipient_cap: 0,
-            platform_reserve: 0,
-            payout_from: 2500,
+            ..common::service(self.provider.clone())
         }
     }
 

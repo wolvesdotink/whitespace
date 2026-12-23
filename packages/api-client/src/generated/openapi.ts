@@ -2876,6 +2876,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/payments/goal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read what the caller raises. */
+        get: operations["read_own"];
+        /**
+         * Set, change or end the caller's goal, and choose what others see.
+         * @description A repeat changes nothing. The payments to a goal that ended stay with the
+         *     caller, and monthly support for it goes on without a goal.
+         */
+        put: operations["set"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/payments/goals/{account}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read what an account raises.
+         * @description As of the start of the day in UTC, and in steps. It does not say how many
+         *     people gave, or who. With few of them a step tells roughly how much came
+         *     in about a week before, and somebody who gives small sums can work out a
+         *     lone gift to the cent.
+         */
+        get: operations["read_shown"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/payments/monthly": {
         parameters: {
             query?: never;
@@ -6168,6 +6213,30 @@ export interface components {
             /** @description The matches, the newest verification first. */
             organisations: components["schemas"]["FoundOrganisation"][];
         };
+        GoalInput: {
+            /**
+             * Format: int32
+             * @description The amount in euro cents, at least 10000. It never changes.
+             */
+            amount: number;
+            /**
+             * @description An id the client made for this goal, 32 lowercase hex digits. The same
+             *     one changes the open goal.
+             */
+            id: string;
+            /** @description Whether others see the goal. */
+            public: boolean;
+            /**
+             * @description What the goal is for, under the rules of a bio. Left out, the words
+             *     stay as they are.
+             */
+            words?: string | null;
+        };
+        /**
+         * @description Whether the goal a payment was given towards is open.
+         * @enum {string}
+         */
+        GoalState: "open" | "ended";
         /** @description What an upload grant is for. */
         GrantBody: {
             /** @description The content id of the bytes to upload, 66 lowercase hex digits. */
@@ -6695,6 +6764,7 @@ export interface components {
              *     charged after that goes back.
              */
             ended_at?: number | null;
+            goal?: components["schemas"]["GoalState"] | null;
             /** @description The id of its first payment, 32 lowercase hex digits. */
             id: string;
             /** Format: int64 */
@@ -7475,6 +7545,29 @@ export interface components {
             /** @description Where the comment is in its review. */
             state: components["schemas"]["CommentState"];
         };
+        OwnGoal: {
+            /**
+             * Format: int64
+             * @description In euro cents.
+             */
+            amount: number;
+            /** @description 32 lowercase hex digits. */
+            id: string;
+            /** @description Whether others may see the goal. */
+            public: boolean;
+            /**
+             * Format: int64
+             * @description What arrived for it, less what went back, in euro cents.
+             */
+            raised: number;
+            /**
+             * @description Whether a moderator's decision removed the words. Others do not see
+             *     the goal until it has other words.
+             */
+            removed: boolean;
+            /** @description What it is for. `null` once the profile is deleted. */
+            words?: string | null;
+        };
         /** @description The caller's storage node. */
         OwnNodeView: {
             node: components["schemas"]["NodeView"] | null;
@@ -7562,7 +7655,7 @@ export interface components {
              *     `handle`, `display_name`, `bio`, `goal`. Only this account reads such
              *     a value, and with a removed handle the whole profile. Another value
              *     saved in its place is shown at once. The words of a goal are no member
-             *     here: the payments module answers and replaces them.
+             *     here: `/payments/goal` answers and replaces them.
              */
             removed_fields: components["schemas"]["RemovedFieldView"][];
             /**
@@ -8396,6 +8489,28 @@ export interface components {
              */
             fell_behind: string[];
         };
+        /** @description What an account raises, as only its owner reads it. */
+        Raising: {
+            goal?: components["schemas"]["OwnGoal"] | null;
+            shown?: components["schemas"]["ShownRaising"] | null;
+            /**
+             * Format: int64
+             * @description Everything people gave that arrived, less what went back, in euro
+             *     cents. Shares of a project's money are not in it.
+             */
+            total: number;
+            /**
+             * @description Whether others see the total. `null`, and then they do not, until the
+             *     owner first says so with `PUT /payments/goal`.
+             */
+            total_public?: boolean | null;
+        };
+        /** @description Which goal is open, and what others see of the money. */
+        RaisingInput: {
+            goal: components["schemas"]["GoalInput"] | null;
+            /** @description Whether others see the total raised. */
+            total_public: boolean;
+        };
         /**
          * @description The numbers that produced a rate, from one finished quarter. They never
          *     change. An amount that waits in a month is not in them.
@@ -8821,6 +8936,36 @@ export interface components {
          * @enum {string}
          */
         SharedKeyKind: "voice" | "root";
+        ShownGoal: {
+            /**
+             * Format: int64
+             * @description In euro cents.
+             */
+            amount: number;
+            /**
+             * @description To give towards it with `POST /payments/support`, 32 lowercase hex
+             *     digits.
+             */
+            id: string;
+            /**
+             * Format: int64
+             * @description How much of it is raised, in percent: 0, 10 and so on up to 100, which
+             *     also stands for more.
+             */
+            percent: number;
+            /** @description What it is for. */
+            words: string;
+        };
+        /** @description What everybody reads of what an account raises. */
+        ShownRaising: {
+            goal?: components["schemas"]["ShownGoal"] | null;
+            /**
+             * Format: int64
+             * @description The total raised is at least this, in euro cents: 0, or 1, 2 or 5
+             *     times a power of ten from 10 euros up. `null` if the account hides it.
+             */
+            total_at_least?: number | null;
+        };
         /**
          * @description Who can create an account at this hub, as an extension of its
          *     [`AppState`]. A hub without the extension opens to everybody. It never
@@ -9180,6 +9325,12 @@ export interface components {
              */
             amount: number;
             /**
+             * @description The recipient's open goal to give towards, from
+             *     `GET /payments/goals/{account}`. The payment is counted for it, and
+             *     goes to the recipient like any other, whether or not it is reached.
+             */
+            goal?: string | null;
+            /**
              * @description An id the client made for this payment, 32 lowercase hex digits. Use a
              *     random one, and the same one for a repeat.
              */
@@ -9280,6 +9431,7 @@ export interface components {
              *     the same as `opened_at`: it is charged without a page to pay on.
              */
             expires_at: number;
+            goal?: components["schemas"]["GoalState"] | null;
             gone_back?: components["schemas"]["BackReason"] | null;
             /** @description The payment, 32 lowercase hex digits. */
             id: string;
@@ -16858,6 +17010,184 @@ export interface operations {
             };
         };
     };
+    read_own: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The goal and the total. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["Raising"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_started`: the caller has made no statement. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RaisingInput"];
+            };
+        };
+        responses: {
+            /** @description What it is now. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["Raising"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_started`: the caller has made no statement. `goal_open`: another goal is open, end it first. `goal_ended`: this one ended, set a new one. `goal_words_removed`: a moderator's decision removed these words. `cannot_receive`: the caller cannot receive money now, so they set no new goal. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `amount_too_small`. `goal_words_invalid`: the words break a rule of a bio, or there are none. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_shown: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account id, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The goal and the total, as far as the account shows them. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["ShownRaising"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `sign_in_required`: the account shows what it publishes only to people who are signed in. `reading_pass_refused`. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `nothing_shown`: the account shows neither, there is no such account, or it can receive no money now. The hub does not say which. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_monthly: {
         parameters: {
             query?: {
@@ -17767,7 +18097,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `words_outdated`: the hub asks for other words. `terms_not_current`: the hub serves other terms now, show them first. `payment_id_taken`: the id stands for another payment. `support_closed`: nobody can pay this payment any more, read its state. `support_limit_reached`: it is more than the caller can give in a day, with their open pages. `cannot_receive`: this account cannot be given this now. The hub does not say why. */
+            /** @description `words_outdated`: the hub asks for other words. `terms_not_current`: the hub serves other terms now, show them first. `payment_id_taken`: the id stands for another payment. `support_closed`: nobody can pay this payment any more, read its state. `support_limit_reached`: it is more than the caller can give in a day, with their open pages. `cannot_receive`: this account cannot be given this now. The hub does not say why. `goal_ended`: this is no open goal of the recipient. They can still be given this without it. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

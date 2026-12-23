@@ -5,6 +5,7 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use axum::http::StatusCode;
 use base64::Engine as _;
@@ -17,6 +18,7 @@ use common::{Reply, stories};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use utoipa::openapi::security::SecurityRequirement;
+use ws_api::config::Limits;
 use ws_core::AccountSuspension;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::post::TextBlock;
@@ -57,8 +59,28 @@ const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
 /// The unsigned operations that nobody reads without a pass.
 const ONLY_WITH_A_PASS: &[&str] = &["GET /organisations/search"];
 
-/// Three accounts, oldest first, each with a profile, a post, a story and a
-/// comment under the first one's post. The second one closes its content.
+/// Turns payments on.
+fn take_payments(setup: &mut Setup) {
+    let service = ws_payments::PaymentService {
+        provider: Arc::new(ws_core::payment_double::InMemoryProvider::new(b"secret")),
+        rates: Arc::new(ws_costs::StoredRate),
+        projects: Arc::new(ws_projects::MemberRecords),
+        goal_words: Arc::new(ws_profiles::ProfileRecords::new()),
+        onboarding_page: String::new(),
+        support_page: String::new(),
+        giver_cap: 0,
+        recipient_cap: 0,
+        platform_reserve: 0,
+        payout_from: 2500,
+    };
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    let state = setup.state.clone().with_extension(service);
+    let app = ws_api::app(&registry, state, Limits::default());
+    setup.app = app.unwrap_or_else(|err| panic!("{err}"));
+}
+
+/// Three accounts, oldest first, each with a profile, a post, a story, a goal
+/// and a comment under the first one's post. The second one closes its content.
 struct Site {
     setup: Setup,
     people: Vec<Device>,
@@ -67,7 +89,8 @@ struct Site {
 
 impl Site {
     async fn start(pool: &PgPool) -> Self {
-        let setup = Setup::start(pool.clone()).await;
+        let mut setup = Setup::start(pool.clone()).await;
+        take_payments(&mut setup);
         let (mut people, mut posts) = (Vec::new(), Vec::new());
         for handle in ["fern.a", "fern.b", "fern.c"] {
             let device = setup.device().await;
@@ -81,6 +104,16 @@ impl Site {
             let story = stories::signed(&device, setup.now().as_secs(), StoryContent::Text(text));
             let put = stories::put(&setup, &device, &story).await;
             assert_eq!(put.status, StatusCode::CREATED, "{:?}", put.body);
+            let account = hex(device.account.as_bytes());
+            let receives = format!(
+                "INSERT INTO payments.payees (account, stated_at, words, country, state) \
+                 VALUES ('\\x{account}', 1, 1, 'DE', 'enabled')"
+            );
+            run(pool, &receives).await;
+            let goal = json!({"id": account, "amount": 10_000, "words": handle, "public": true});
+            let goal = json!({"goal": goal, "total_public": true}).to_string();
+            let set = setup.signed(&device, "PUT", "/payments/goal", &goal);
+            assert_eq!(setup.send(set).await.status, StatusCode::OK);
             people.push(device);
         }
         Self {
@@ -125,7 +158,7 @@ impl Site {
 
     /// Each unsigned read of what one account published, as its route and
     /// what its parameter names, here for the account of `person`.
-    fn direct(&self, person: usize) -> [(&'static str, String); 6] {
+    fn direct(&self, person: usize) -> [(&'static str, String); 7] {
         let account = hex(self.people[person].account.as_bytes());
         let post = &self.posts[person];
         let handle = ["fern.a", "fern.b", "fern.c"][person];
@@ -135,7 +168,8 @@ impl Site {
             ("GET /comments/by-post/{post_id}", post.clone()),
             ("GET /stories/by-account/{account}", account.clone()),
             ("GET /profiles/{handle}", handle.to_owned()),
-            ("GET /profiles/by-account/{account}", account),
+            ("GET /profiles/by-account/{account}", account.clone()),
+            ("GET /payments/goals/{account}", account),
         ]
     }
 
