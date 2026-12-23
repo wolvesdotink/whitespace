@@ -169,6 +169,8 @@ export type Problem =
    * `sign_in_required`), and the read went without a reading pass.
    */
   | { readonly kind: "sign_in_required" }
+  /** The same refusal to a person without an account, whom only an account helps. */
+  | { readonly kind: "signed_in_only" }
   /**
    * The hub answered 429 `rate_limited`: too many requests from this
    * address or this account. `retryAt` is when a new request can pass, in
@@ -647,6 +649,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.refused" };
     case "sign_in_required":
       return { id: "problem.signInRequired" };
+    case "signed_in_only":
+      return { id: "visitor.signedInOnly" };
     case "rate_limited":
       return problem.retryAt === undefined
         ? { id: "problem.rateLimited" }

@@ -12,7 +12,9 @@
 //! ([`ws_core::CommentRemoved`]) writes it. [`About::StoryRemoved`] and
 //! `moderation.story_removed` ([`ws_core::StoryRemoved`]) do so for a story,
 //! [`About::ProfileRemoved`] and `moderation.profile_removed`
-//! ([`ws_core::ProfileRemoved`]) for the account's profile, and
+//! ([`ws_core::ProfileRemoved`]) for the account's profile,
+//! [`About::OrganisationRemoved`] and `moderation.organisation_removed`
+//! ([`ws_core::OrganisationRemoved`]) for an organisation the account owns, and
 //! [`About::AccountSuspended`] and `moderation.account_suspended`
 //! ([`ws_core::AccountSuspended`]) for a decision that suspended the account,
 //! or [`About::AccountClosed`] for one that closed it.
@@ -81,8 +83,8 @@ use std::sync::Arc;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AccountInvited, AccountSuspended, AppState, CommentPublished, CommentRemoved,
-    ComplaintDecided, Followed, Migration, Module, PostRemoved, ProfileRemoved, ReportDecided,
-    StoryRemoved, Subscription, Task,
+    ComplaintDecided, Followed, Migration, Module, OrganisationRemoved, PostRemoved,
+    ProfileRemoved, ReportDecided, StoryRemoved, Subscription, Task,
 };
 
 pub use push::{NewPushTarget, PushSettings, wake_due};
@@ -153,6 +155,11 @@ impl Module for Notifications {
                 include_str!("../migrations/0009_account_closed.sql"),
             ),
             Migration::new(
+                10,
+                "organisation_removed",
+                include_str!("../migrations/0010_organisation_removed.sql"),
+            ),
+            Migration::new(
                 11,
                 "activity",
                 include_str!("../migrations/0011_activity.sql"),
@@ -172,6 +179,7 @@ impl Module for Notifications {
             events::notify::<ComplaintDecided>("notify_complaint_decided"),
             events::notify::<StoryRemoved>("notify_story_removed"),
             events::notify::<ProfileRemoved>("notify_profile_removed"),
+            events::notify::<OrganisationRemoved>("notify_organisation_removed"),
             events::notify::<AccountSuspended>("notify_account_suspended"),
             events::notify::<CommentPublished>("notify_post_commented"),
             events::notify::<Followed>("notify_followed"),

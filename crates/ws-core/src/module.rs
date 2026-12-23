@@ -20,8 +20,8 @@ use crate::reading::ReadingAccess;
 use crate::record_signer::{DerivationSigner, HubRecordSigner};
 use crate::records::{
     AccountStanding, AccountSuspension, BlockCheck, FollowGraph, HubDirectory, KeyDirectory,
-    KeyRecords, ManifestRecords, ManifestUsers, MediaDelisting, PublishedComments, PublishedPosts,
-    PublishedProfiles, PublishedStories, StoryCases,
+    KeyRecords, ManifestRecords, ManifestUsers, MediaDelisting, PublishedComments,
+    PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories, StoryCases,
 };
 use crate::review::CommentReviewer;
 use crate::staff::{StaffLog, StaffRequestVerifier};
@@ -63,6 +63,7 @@ pub struct AppState {
     published_comments: Option<Arc<dyn PublishedComments>>,
     published_stories: Option<Arc<dyn PublishedStories>>,
     published_profiles: Option<Arc<dyn PublishedProfiles>>,
+    published_organisations: Option<Arc<dyn PublishedOrganisations>>,
     story_cases: Option<Arc<dyn StoryCases>>,
     media_delisting: Option<Arc<dyn MediaDelisting>>,
     hub_directory: Option<Arc<dyn HubDirectory>>,
@@ -99,6 +100,7 @@ impl AppState {
             published_comments: None,
             published_stories: None,
             published_profiles: None,
+            published_organisations: None,
             story_cases: None,
             media_delisting: None,
             hub_directory: None,
@@ -243,6 +245,15 @@ impl AppState {
     /// Sets the source of the words of profiles.
     pub fn with_published_profiles(mut self, profiles: impl PublishedProfiles) -> Self {
         self.published_profiles = Some(Arc::new(profiles));
+        self
+    }
+
+    /// Sets the source of the pages of organisations.
+    pub fn with_published_organisations(
+        mut self,
+        organisations: impl PublishedOrganisations,
+    ) -> Self {
+        self.published_organisations = Some(Arc::new(organisations));
         self
     }
 
@@ -400,6 +411,11 @@ impl AppState {
         self.published_profiles.as_deref()
     }
 
+    /// The source of the pages of organisations, if one is set.
+    pub fn published_organisations(&self) -> Option<&dyn PublishedOrganisations> {
+        self.published_organisations.as_deref()
+    }
+
     /// The source of which stories a moderation case needs, if one is set.
     pub fn story_cases(&self) -> Option<&dyn StoryCases> {
         self.story_cases.as_deref()
@@ -455,6 +471,10 @@ impl fmt::Debug for AppState {
             .field("published_comments", &self.published_comments.is_some())
             .field("published_stories", &self.published_stories.is_some())
             .field("published_profiles", &self.published_profiles.is_some())
+            .field(
+                "published_organisations",
+                &self.published_organisations.is_some(),
+            )
             .field("story_cases", &self.story_cases.is_some())
             .field("media_delisting", &self.media_delisting.is_some())
             .field("hub_directory", &self.hub_directory.is_some())

@@ -1,10 +1,10 @@
 //! The texts a client sends, by the rules of [`ws_core::text`], with the
 //! codes of this module.
 
+use ws_core::LegalNotice;
 use ws_core::text::{DescriptionError, NameError, parse_description, parse_name};
 
 use crate::error::{Code, Failure};
-use crate::routes::LegalNotice;
 
 /// The normalised name, or why it is refused.
 pub(crate) fn name(input: &str) -> Result<String, Failure> {

@@ -37,10 +37,11 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use ws_core::{
-    AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldPost, HeldProfile, HeldStory,
-    LookupFuture, ManifestRecords, MediaDelisting, ModuleRegistry, Problem, ProfileField,
-    ProfileWords, PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories,
-    RequestVerifier, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture,
+    AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldOrganisation, HeldPost,
+    HeldProfile, HeldStory, LookupFuture, ManifestRecords, MediaDelisting, ModuleRegistry,
+    OrganisationWords, Problem, ProfileField, ProfileWords, PublishedComments,
+    PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories, RequestVerifier,
+    StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture,
     StaffRequestVerifier, StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
@@ -478,6 +479,54 @@ impl PublishedProfiles for NoProfiles {
     }
 }
 
+/// Holds no organisation: `bins/ws-api/tests/organisation_reports.rs` runs
+/// the cases of organisations against the real module.
+pub struct NoOrganisations;
+
+impl PublishedOrganisations for NoOrganisations {
+    fn lock_shown<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<OrganisationWords>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn held_organisation<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<HeldOrganisation>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn withhold<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+        _: [u8; 16],
+    ) -> LookupFuture<'a, Option<Vec<AccountId>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn lift<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+        _: [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn owned<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a AccountId,
+    ) -> LookupFuture<'a, Vec<[u8; 16]>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
 /// Records each post whose media a decision lists, on the decision's
 /// connection.
 pub struct Delisting;
@@ -657,6 +706,7 @@ impl Site {
             .with_published_comments(Comments)
             .with_published_stories(NoStories)
             .with_published_profiles(NoProfiles)
+            .with_published_organisations(NoOrganisations)
             .with_media_delisting(Delisting)
             .with_account_standing(Standings)
             .with_block_check(TestBlockCheck)

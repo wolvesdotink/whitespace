@@ -6,7 +6,7 @@ import type { MessageId } from "@whitespace/i18n";
 import type { IntlShape } from "react-intl";
 import { wayOut } from "../components/wayOut";
 import type { Post, PostPart } from "../session/controller";
-import { messageOf } from "../session/problems";
+import { messageOf, type Problem } from "../session/problems";
 import type { ListSnapshot, PagedList } from "../state/pagedList";
 import type { TimelineBlock, TimelineItem, TimelineMore, TimelineStatus } from "./Timeline";
 
@@ -30,20 +30,9 @@ export function listStatus<T extends { readonly id: string }, M = undefined>(
     case "loading":
       return { kind: "loading", label: intl.formatMessage({ id: labels.loading }) };
     case "error": {
-      const { id, values } = messageOf(first.problem);
-      return {
-        kind: "error",
-        message: intl.formatMessage({ id }, values),
-        retry: wayOut(
-          first.problem,
-          {
-            label: intl.formatMessage({ id: "common.tryAgain" }),
-            // With posts on screen, trying again is a refresh that keeps them.
-            onPress: () => void (snapshot.items.length > 0 ? list.refresh() : list.retry()),
-          },
-          intl,
-        ),
-      };
+      // With posts on screen, trying again is a refresh that keeps them.
+      const again = () => void (snapshot.items.length > 0 ? list.refresh() : list.retry());
+      return failed(first.problem, intl, again);
     }
     case "ready":
       return { kind: "ready" };
@@ -63,20 +52,7 @@ export function listMore<T extends { readonly id: string }, M = undefined>(
     case "loading":
       return { kind: "loading", label: intl.formatMessage({ id: labels.loadingMore }) };
     case "error": {
-      const { id, values } = messageOf(more.problem);
-      return {
-        kind: "error",
-        message: intl.formatMessage({ id }, values),
-        retry: wayOut(
-          more.problem,
-          {
-            label: intl.formatMessage({ id: "common.tryAgain" }),
-            onPress: () => void list.loadMore(),
-            disabled: snapshot.refreshing,
-          },
-          intl,
-        ),
-      };
+      return failed(more.problem, intl, () => void list.loadMore(), snapshot.refreshing);
     }
     case "idle":
       return {
@@ -89,6 +65,20 @@ export function listMore<T extends { readonly id: string }, M = undefined>(
         },
       };
   }
+}
+
+/** What a failed read says, with a retry unless reading again cannot change the answer. */
+function failed(problem: Problem, intl: IntlShape, onPress: () => void, disabled = false) {
+  const { id, values } = messageOf(problem);
+  const label = intl.formatMessage({ id: "common.tryAgain" });
+  return {
+    kind: "error" as const,
+    message: intl.formatMessage({ id }, values),
+    ...(problem.kind !== "post_gone" &&
+      problem.kind !== "signed_in_only" && {
+        retry: wayOut(problem, { label, onPress, disabled }, intl),
+      }),
+  };
 }
 
 /** A post as a timeline entry, with its date in the person's language. */

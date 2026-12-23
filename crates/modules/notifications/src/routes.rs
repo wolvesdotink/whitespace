@@ -78,6 +78,13 @@ pub enum About {
         /// The case id, 32 lowercase hex digits.
         case_id: String,
     },
+    /// A moderator's decision removed the page of an organisation the caller
+    /// owned then. Its statement of reasons, which an owner reads, is the one
+    /// with this `case_id` at `GET /moderation/statements`.
+    OrganisationRemoved {
+        /// The case id, 32 lowercase hex digits.
+        case_id: String,
+    },
     /// A moderator's decision suspended the caller's account for a time.
     /// Its statement of reasons, with the end, is the one with this
     /// `case_id` at `GET /moderation/statements`.
@@ -153,6 +160,9 @@ pub(crate) fn view(stored: Stored) -> Notification {
         Subject::ProfileRemoved(case) => About::ProfileRemoved {
             case_id: hex(&case),
         },
+        Subject::OrganisationRemoved(case) => About::OrganisationRemoved {
+            case_id: hex(&case),
+        },
         Subject::AccountSuspended(case) => About::AccountSuspended {
             case_id: hex(&case),
         },
@@ -215,11 +225,12 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// them, each a pointer to where they read it. The kinds are
 /// `post_removed`, `report_decided`, `comment_removed`,
 /// `complaint_decided`, `story_removed`, `profile_removed`,
-/// `account_suspended`, `post_commented`, `followed` and
-/// `organisation_invited`. The last three are left out while the comments,
-/// the follow or the invitation do not stand, or are those of an account
-/// that the caller blocks or that blocks the caller. Pass `cursor`
-/// from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get only the
+/// `organisation_removed`, `account_suspended`, `account_closed`,
+/// `post_commented`, `followed` and `organisation_invited`. The last three
+/// are left out while the comments, the follow or the invitation do not
+/// stand, or are those of an account that the caller blocks or that blocks
+/// the caller. Pass `cursor` from the last page for the next. Pass
+/// `newer_than`, the highest `id` the device has shown, to get only the
 /// newer ones. The hub keeps no record of what the caller read, and
 /// reading writes nothing.
 #[utoipa::path(

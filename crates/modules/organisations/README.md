@@ -11,7 +11,7 @@ Every route is signed. The account that acts or reads is always the signer, and 
 | Route | Does | Answers |
 |---|---|---|
 | `POST /organisations` | The caller creates an organisation and becomes its owner. A retry with the same `creation_key` returns the existing one with the caller's current role and compares nothing of the body. A caller who is no longer a member gets 404 | 201 created, 200 already exists, 400, 401, 404, 409, 410, 413 |
-| `GET /organisations/{id}` | One organisation the caller is a member of, or the public page of a verified one | 200, 400, 401, 404, 410, 413 |
+| `GET /organisations/{id}` | One organisation the caller is a member of, or the public page of a verified one that no moderator removed | 200, 400, 401, 404, 410, 413 |
 | `GET /organisations` | The organisations the caller is a member of, newest membership first, in pages | 200, 400, 401, 410, 413 |
 | `POST /organisations/{id}/invitations` | An admin or owner invites an account with a role up to their own. A repeat while the invitation is open returns it unchanged | 201 created, 200 already open, 400, 401, 403, 404, 409, 410, 413, 422 |
 | `GET /organisations/{id}/invitations` | The open invitations of the organisation (admin or owner) | 200, 400, 401, 403, 404, 410, 413 |
@@ -31,7 +31,7 @@ Rate limit classes of `ws-api`: `POST /organisations`, `PUT .../legal-notice` an
 Bodies:
 
 - `POST /organisations`: `{"name": "...", "description": "...", "creation_key": "<32 hex digits>"}`. A 201 also has `Location: /organisations/{id}`.
-- `GET /organisations/{id}`: `{"id": "<32 hex digits>", "name": "...", "description": "...", "verified": true, "verified_at": <epoch>|null, "website": "https://example.org"|null, "legal_notice": {"entity", "address", "contact"}|null, "created_at": <epoch>, "role": "owner"}`. The public page leaves out `created_at` and `role`.
+- `GET /organisations/{id}`: `{"id": "<32 hex digits>", "name": "...", "description": "...", "verified": true, "verified_at": <epoch>|null, "website": "https://example.org"|null, "legal_notice": {"entity", "address", "contact"}|null, "created_at": <epoch>, "role": "owner"}`. The public page leaves out `created_at` and `role`. While a moderator's decision removes the page, a member also gets `removed_by_cases`, the case ids; an owner reads the reasons in the statement of each case.
 - `GET /organisations`: `{"organisations": [{"id": "...", "name": "...", "role": "..."}], "next_cursor": "..."|null}`. Pages take a `cursor` and a `limit` of 1 to 100, 50 by default.
 - `POST /organisations/{id}/invitations`: `{"account": "<32 hex digits>", "role": "member"|"editor"|"admin"|"owner"}`. Answers `{"id", "organisation", "name", "role", "invited_by"|null, "invited_at"}`.
 - `GET /organisations/{id}/invitations`: `{"invitations": [{"id", "account", "role", "invited_by"|null, "invited_at"}], "next_cursor": "..."|null}`.
@@ -51,11 +51,15 @@ A `GET` with a body is refused (413). A deleted account gets 410 `account_delete
 
 ## Who sees what
 
-A member sees the organisations it belongs to, and every signed-in person the page of a verified one: name, description, website, legal notice and the time of the verification. For anyone else before that, and for an id that does not exist, the same 404 with the same body and headers, so the route tells nobody whether an unverified organisation exists. No count of members anywhere.
+A member sees the organisations it belongs to, and every signed-in person the page of a verified one that no moderator removed: name, description, website, legal notice and the time of the verification. For anyone else before that, after a removal, and for an id that does not exist, the same 404 with the same body and headers, so the route tells nobody whether an unverified organisation exists. No count of members anywhere.
 
 The members list is visible to every member. The invitations list is visible to admins and owners. A member below admin gets 403 `forbidden` on the invitations list, because the existing reads already tell them the organisation exists.
 
 Someone who is neither a member nor invited gets the answer an organisation that does not exist gives, from every route but the page of a verified one, and never waits for an organisation's lock, which would tell of it by a late answer.
+
+## Reports
+
+Anyone can report a public page. The [moderation module](../moderation/README.md) asks for its words through `PublishedOrganisations` of ws-core, which `OrganisationRecords` implements, and keeps a copy with the case. A decision there can remove the page: then members alone read it, until a moderator reversed every decision that removed it. The moderation module learns the owners, whom it tells, and nothing of the other members.
 
 ## Roles
 
@@ -65,15 +69,15 @@ Stored as an integer: 0 = member, 1 = editor, 2 = admin, 3 = owner. Each include
 
 1. An owner sets the legal notice and names the website, in any order. The hub draws a code for this organisation and this website.
 2. The owner puts the code, and nothing else, into the file `/.well-known/whitespace-verification.txt` of the website. Spaces and line breaks around it do not count.
-3. The owner asks for a check. The hub fetches the file through `ws-fetch`. If it holds the code, the organisation is verified and its page is public.
+3. The owner asks for a check. The hub fetches the file through `ws-fetch`. If it holds the code, the organisation is verified and its page is public, unless a moderator removed it.
 
 The hub opens no transaction and holds no lock while it fetches. Afterwards the caller must still be an owner, and the code still the current one. A failed check changes nothing and says what to correct: `website_unreachable`, `website_redirects`, `website_file_missing`, `website_file_too_large` or `website_file_wrong`. `website_check_busy` (503) means that the hub has no slot free.
 
 ## Storage
 
-Five tables in the `organisations` schema: `organisations` with the id, name, description, creation time, legal notice, website, code and time of the last check; `verified_websites` with the website, the one organisation it is verified for and the time; `creation_keys` with the account, the client key and the organisation it made, keyed by `(account, client_key)`; `members` with the organisation, account, role and join time; and `invitations` with the id, organisation, invited account, role, inviter account (nullable) and creation time, unique on `(organisation, account)`. An organisation holds at most 100 open invitations.
+Five tables in the `organisations` schema: `organisations` with the id, name, description, creation time, legal notice, website, code, time of the last check and the cases that removed the page; `verified_websites` with the website, the one organisation it is verified for and the time; `creation_keys` with the account, the client key and the organisation it made, keyed by `(account, client_key)`; `members` with the organisation, account, role and join time; and `invitations` with the id, organisation, invited account, role, inviter account (nullable) and creation time, unique on `(organisation, account)`. An organisation holds at most 100 open invitations.
 
-Locks are taken in this order: account standings (shared), organisation rows (`FOR UPDATE` to invite, to change or end a membership, to set the legal notice, the website or a verification, and to erase, `FOR SHARE` to accept), invitation rows, rows of verified websites. A write reads the caller's role after it holds the organisation's lock. An erasure takes organisation rows in ascending id order, so two never deadlock.
+Locks are taken in this order: account standings (shared), organisation rows (`FOR UPDATE` to invite, to change or end a membership, to set the legal notice, the website or a verification, to remove the page or lift that, and to erase, `FOR SHARE` to accept and to report a public page), invitation rows, rows of verified websites. A write reads the caller's role after it holds the organisation's lock. An erasure takes organisation rows in ascending id order, so two never deadlock.
 
 ## Deleted accounts
 
@@ -113,9 +117,12 @@ The `organisations` section of the account export lists the account's membership
 - **One code, `website_unreachable`, for every failure on the way to the website.** A name that leads into the hub's network answers like one that does not exist. The sentence lists what a website needs. Rejected: a code for each cause, which tells a stranger how a name looks from inside.
 - **One check a minute for one organisation, counted from the start of the last one,** also after a change of website, on top of the budget per account. An owner with many accounts gets no more through one organisation. Rejected: a limit per website, which lets a stranger who names the website keep its owner from checking.
 - **A check of a verified organisation fetches nothing.** A repeat after a lost answer converges. Rejected: fetching again, where an outage of the website would have to end the verification or mean nothing.
-- **An admin who follows the last owner starts without the legal notice and the verification.** The notice can hold the name and address of a person whose account is gone, and the new owner vouched for neither. The website and its code stay, so a new notice and a check bring the page back. Rejected: keeping both, which shows a deleted person's address on a public page.
+- **An admin who follows the last owner starts without the legal notice and the verification.** The notice can hold the name and address of a person whose account is gone, and the new owner vouched for neither. The website and its code stay, so a new notice and a check bring the page back, unless a moderator removed it. Rejected: keeping both, which shows a deleted person's address on a public page.
 - **Only an owner's export holds the website and the legal notice.** An owner answers for them, and a sole trader's notice is the owner's own data. Rejected: every member's export, which puts that address into the files of others; leaving them out, which would miss data about the owner.
 - **The module takes its way to a website as a value (`Organisations::with_reader`).** `ws-fetch` allows no test network from outside. Rejected: a setting that lets the hub fetch from a loopback address.
+- **A removal stands on the organisation's own row, one entry per case.** So no change of the words, the website, the proof or the owners ends it, and lifting one leaves another. Rejected: a mark on the verified website, which a new proof replaces; one case id, with which the reversal of the second decision would show what the first removed.
+- **A removed page stays verified for its members.** The website still proves what it proved, and a check changes nothing. Rejected: ending the verification, which a reversal would have to bring back.
+- **Any member sees that the page was removed, an owner why.** Rejected: telling owners alone, which leaves the others with a page that only looks public.
 
 ## Not here yet
 

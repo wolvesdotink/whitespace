@@ -4,11 +4,12 @@ use std::collections::HashMap;
 
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
+use ws_core::PublishedOrganisations;
 use ws_protocol::AccountId;
 
 use super::complaints::{ComplaintDecided, Lodged, complaint_decided};
 use super::decisions::{Decided, decided};
-use super::{Content, PAGE, Person, Received, content, id16, received};
+use super::{Content, PAGE, Person, Received, content, content_columns, id16, owned, received};
 use crate::error::Failure;
 use crate::{Complaint, Ground, Outcome, Party, StartedBy, hex};
 
@@ -29,38 +30,44 @@ pub(crate) struct Statement {
 /// received and the report id.
 pub(crate) type TimePosition = (i64, [u8; 16]);
 
-/// Up to [`PAGE`] decisions that restrict `author` or content they wrote,
-/// after `after`, newest first: a removal that withheld it, suspended them or closed
-/// their account, and each removal from a profile, also one that withheld nothing. A
-/// decision of no action restricts nothing, and a removal of other content
+/// Up to [`PAGE`] decisions that restrict `author`, content they wrote or an
+/// organisation they own now, after `after`, newest first: a removal that
+/// withheld it, suspended them or closed their account, and each removal from
+/// a profile, also one that withheld nothing. A decision of no action
+/// restricts nothing, and a removal of other content
 /// that was gone before it restricted nothing the author had not removed
 /// themselves.
 /// Reads the decisions and the cases, never the reports, and writes
 /// nothing.
 pub(crate) async fn statements(
     pool: &PgPool,
+    organisations: &dyn PublishedOrganisations,
     author: &AccountId,
     after: Option<TimePosition>,
 ) -> Result<Vec<Statement>, Failure> {
+    let owned = owned(&mut *pool.acquire().await?, organisations, author).await?;
     let (decided_at, case_id) = after.unzip();
-    let rows = sqlx::query(
-        "SELECT c.kind, c.author, c.content_id, c.post_id, c.handle, c.display_name, c.bio,
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        content_columns!(),
+        ",
                 d.case_id, d.outcome, d.ground, d.law, d.rule, d.explanation, d.started_by,
                 d.automated, d.reach, d.ends_at,
                 d.staff, d.decided_at, d.delist_media, d.withheld, d.suspended_until, d.closed,
                 d.fields, d.withheld_fields
          FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
-         WHERE c.author = $1
+         WHERE (c.author = $1 OR c.organisation = ANY($5))
            AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL
                 OR d.fields <> '{}' OR c.started_by = 'appeal')
            AND ($2::bigint IS NULL OR (d.decided_at, d.case_id) < ($2, $3))
          ORDER BY d.decided_at DESC, d.case_id DESC
          LIMIT $4",
-    )
+    ))
     .bind(&author.as_bytes()[..])
     .bind(decided_at)
     .bind(case_id.as_ref().map(|id| &id[..]))
     .bind(PAGE)
+    .bind(owned)
     .fetch_all(pool)
     .await?;
     let case_ids = case_ids(&rows)?;
@@ -165,9 +172,10 @@ pub(crate) async fn own_reports(
 ) -> Result<Vec<OwnReport>, Failure> {
     let (account, digest) = reporter.columns();
     let (received_at, report_id) = after.unzip();
-    let rows = sqlx::query(
-        "SELECT r.report_id, r.received_at, r.case_id,
-                c.kind, c.author, c.content_id, c.post_id, c.handle, c.display_name, c.bio,
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        content_columns!(),
+        ", r.report_id, r.received_at, r.case_id,
                 d.outcome, d.ground, d.automated, d.decided_at
          FROM moderation.reports r JOIN moderation.cases c USING (case_id)
               LEFT JOIN moderation.decisions d USING (case_id)
@@ -175,7 +183,7 @@ pub(crate) async fn own_reports(
            AND ($2::bigint IS NULL OR (r.received_at, r.report_id) < ($2, $3))
          ORDER BY r.received_at DESC, r.report_id DESC
          LIMIT $4",
-    )
+    ))
     .bind(account)
     .bind(received_at)
     .bind(report_id.as_ref().map(|id| &id[..]))

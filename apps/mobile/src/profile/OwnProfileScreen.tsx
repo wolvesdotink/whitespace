@@ -13,6 +13,7 @@ import { Timeline } from "../page/Timeline";
 import { likersHref } from "../people/routes";
 import type { AccountApi } from "../session/controller";
 import { messageOf } from "../session/problems";
+import { ShareButton } from "../share/ShareButton";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { StoriesLink } from "../stories/StoriesLink";
 import { PostMenu } from "./PostMenu";
@@ -65,6 +66,7 @@ export function OwnProfileScreen({
           menu: (
             <>
               <CommentsLink postId={post.id} author={api.account} />
+              {post.kind === "text" && <ShareButton post={post.id} />}
               <PostMenu
                 onDelete={async () => {
                   const answer = await api.deletePost(post.id);
@@ -89,7 +91,7 @@ export function OwnProfileScreen({
   // The row shows in every state of the header, so the account screen, and
   // with it signing out, can always be reached: also when the hub no longer
   // accepts this device and every read fails.
-  const toolbar = (withEdit: boolean) => (
+  const toolbar = (handle?: string) => (
     <View
       // It may shrink to the header's width, so its buttons wrap inside it.
       style={{
@@ -102,7 +104,7 @@ export function OwnProfileScreen({
       }}
       testID="profile-actions"
     >
-      {withEdit && (
+      {handle !== undefined && (
         <>
           <PillButton
             label={intl.formatMessage({ id: "ownProfile.edit" })}
@@ -115,6 +117,7 @@ export function OwnProfileScreen({
             onPress={() => router.push("/new-story")}
           />
           <StoriesLink api={api} account={api.account} />
+          <ShareButton handle={handle} />
         </>
       )}
       <View style={{ flexDirection: "row", marginStart: "auto" }}>
@@ -140,7 +143,7 @@ export function OwnProfileScreen({
         <Text tone="muted" aria-live="polite">
           {intl.formatMessage({ id: "ownProfile.loading" })}
         </Text>
-        {toolbar(false)}
+        {toolbar()}
       </Panel>
     );
   } else if (own.profile.kind === "error") {
@@ -163,7 +166,7 @@ export function OwnProfileScreen({
                 }
           }
         />
-        {toolbar(false)}
+        {toolbar()}
       </Panel>
     );
   } else if (own.profile.value === null) {
@@ -178,7 +181,7 @@ export function OwnProfileScreen({
             onPress: () => router.push("/edit-profile"),
           }}
         />
-        {toolbar(false)}
+        {toolbar()}
       </Panel>
     );
   } else {
@@ -235,7 +238,7 @@ export function OwnProfileScreen({
             </View>
           </View>
         }
-        actions={toolbar(true)}
+        actions={toolbar(profile.handle)}
       />
     );
   }

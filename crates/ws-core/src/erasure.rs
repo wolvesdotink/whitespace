@@ -50,7 +50,8 @@
 //! of the standing's when a handler of the deletion must wait for that
 //! lock before the erasure can finish, and the write names only accounts
 //! its locked rows still name: a moderator's decision locks its case and
-//! the case's reports, which the deletion's handler unlinks. The recording
+//! the case's reports, which the deletion's handler unlinks, and the row of
+//! the organisation whose owners it tells. The recording
 //! of a revocation locks the row of its device key instead, which the
 //! deletion locks and removes. The dispatcher
 //! therefore sees every event that names the account when it finishes

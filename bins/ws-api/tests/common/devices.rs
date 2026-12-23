@@ -80,6 +80,7 @@ pub fn manual_registry(clock: &Arc<ManualClock>) -> ModuleRegistry {
         .and_then(|r| r.register(ws_staff::Staff::new()))
         .and_then(|r| r.register(ws_stories::Stories::new()))
         .and_then(|r| r.register(ws_moderation::Moderation::new()))
+        .and_then(|r| r.register(ws_organisations::Organisations::new()))
         .unwrap_or_else(|err| panic!("{err}"));
     registry
 }
@@ -324,6 +325,7 @@ impl Setup {
                 ws_media::MediaRecords,
             ))
             .with_published_profiles(ws_profiles::ProfileRecords::new())
+            .with_published_organisations(ws_organisations::OrganisationRecords)
             .with_story_cases(ws_moderation::Cases)
             .with_staff_verifier(ws_staff::StaffVerifier::new(audience))
             .with_staff_log(ws_staff::Log)

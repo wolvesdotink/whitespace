@@ -433,6 +433,7 @@ pub fn state(
             MediaRecords,
         ))
         .with_published_profiles(ws_profiles::ProfileRecords::new())
+        .with_published_organisations(ws_organisations::OrganisationRecords)
         .with_media_delisting(Delister(ws_stories::ChainedManifestUsers::new(
             ws_posts::PostsManifests,
             IdentityDirectory::new(),
