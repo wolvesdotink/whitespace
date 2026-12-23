@@ -18,6 +18,7 @@ on:
       # The last pattern that matches a file decides, so this follows the line above.
       - packages/i18n/messages/phone/**
       - "!**/*.md"
+      - packages/ui/licenses/**
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
@@ -33,6 +34,9 @@ on:
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml
+      # They write the licence notices of the libraries in the build.
+      - scripts/notices.mjs
+      - scripts/phone-notices.mjs
       - .github/workflows/android.yml
   push:
     branches: [main]
@@ -48,6 +52,7 @@ on:
       # The last pattern that matches a file decides, so this follows the line above.
       - packages/i18n/messages/phone/**
       - "!**/*.md"
+      - packages/ui/licenses/**
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
@@ -63,6 +68,8 @@ on:
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml
+      - scripts/notices.mjs
+      - scripts/phone-notices.mjs
       - .github/workflows/android.yml
 
 permissions:
@@ -128,6 +135,22 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       # One CPU type is enough to prove the native code compiles, and it keeps
       # the build short. arm64-v8a is what phones use.
-      - name: Build the development app
+      # The same run lists a release's libraries for the next step, about 260 MB
+      # more to download. A run of its own would take 50 seconds more.
+      - name: Build the development app and list the libraries of a release
         working-directory: apps/mobile/android
-        run: ./gradlew assembleDebug --no-daemon -PreactNativeArchitectures=arm64-v8a
+        run: >-
+          ./gradlew assembleDebug :app:releaseLibraries --init-script ../scripts/libraries.gradle
+          --no-daemon -PreactNativeArchitectures=arm64-v8a
+      # Fails when a library came, went or changed since the notices in the
+      # app were written. The artefact is the file to commit.
+      - name: Compare the licence notices of the libraries
+        id: notices
+        run: node scripts/phone-notices.mjs android apps/mobile/android/app/build/release-libraries.txt
+      - name: Keep the new licence notices
+        if: failure() && steps.notices.conclusion == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: licence-notices-android
+          path: packages/ui/licenses/generated/android.json
+          retention-days: 7
