@@ -113,8 +113,7 @@ pub use moderation::ProfileRecords;
 #[cfg(test)]
 pub(crate) use search::HANDLE_ORDER_SQL;
 pub(crate) use search::{
-    DEFAULT_SEARCH_PAGE, MAX_QUERY_LEN, MAX_SEARCH_PAGE, MIN_QUERY_LEN, SearchCursor, SearchSort,
-    search,
+    DEFAULT_SEARCH_PAGE, MAX_SEARCH_PAGE, SearchCursor, SearchSort, refused_query, search,
 };
 
 /// How long a handle stays held for its account after the account gave it

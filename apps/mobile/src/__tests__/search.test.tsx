@@ -1,6 +1,7 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { ExploreScreen } from "../explore/ExploreScreen";
+import { isolate } from "../i18n/isolate";
 import { deferred, memoryApi, profileOf, type World } from "../testing/memoryApi";
 import { type Look, renderScreens } from "../testing/screens";
 
@@ -31,7 +32,15 @@ function SearchScreen() {
 async function renderSearch(w: Partial<World> = world(), look: Look = {}) {
   const memory = memoryApi(w, { pageSize: 2 });
   currentApi = memory.api;
-  await renderScreens(memory.api, { index: SearchScreen }, "/", look);
+  // Else the outcome of the search for organisations follows that for people.
+  if (w.organisations === undefined)
+    jest.spyOn(memory.api.organisations, "search").mockReturnValue(new Promise(() => {}));
+  await renderScreens(
+    memory.api,
+    { index: SearchScreen, "organisation-page/[organisation]": () => null },
+    "/",
+    look,
+  );
   return memory;
 }
 
@@ -112,6 +121,41 @@ describe("search results", () => {
     await fireEvent.press(screen.getByRole("button", { name: en["search.showMore"] }));
     expect(await screen.findByTestId("search-end")).toBeOnTheScreen();
     expect(within(screen.getByTestId("search-results")).getByText("Ada Third")).toBeOnTheScreen();
+  });
+});
+
+describe("organisations", () => {
+  it("stand in a section of their own, lead to the public page, and stay when the order changes", async () => {
+    const page = { name: "Adagio", description: "", members: [], invitations: [] };
+    const website = "https://adagio.example";
+    const memory = await renderSearch({
+      ...world(),
+      organisations: new Map([
+        [E, { ...page, website, verifiedAt: 1 }],
+        [D, { ...page, name: "Adagio Two" }],
+      ]),
+    });
+    await search("ada");
+    const name = en["organisationSearch.open"]
+      .replace("{name}", isolate("Adagio"))
+      .replace("{website}", isolate(website));
+    expect(await screen.findByRole("link", { name })).toBeOnTheScreen();
+    expect(screen.queryByText(/Adagio Two/)).toBeNull();
+    expect(within(screen.getByTestId("search-results")).queryByText(/Adagio/)).toBeNull();
+    const heard = screen.getByTestId("announcements");
+    expect(heard).toHaveTextContent(en["organisationSearch.announce"]);
+    await fireEvent.press(screen.getByRole("button", { name: en["search.sortHandle"] }));
+    await screen.findByTestId("search-results");
+    expect(memory.count("GET /organisations/search")).toBe(1);
+    const asked = jest.spyOn(memory.api.organisations, "search");
+    memory.queue("searchOrganisations", { ok: false, problem: { kind: "query_too_short" } });
+    await fireEvent.press(searchButton());
+    expect(await screen.findByText(en["search.error.tooShort"])).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+    await fireEvent.press(searchButton());
+    expect(asked.mock.calls[0]?.[2].aborted).toBe(true);
+    await fireEvent.press(await screen.findByRole("link", { name }));
+    expect(screen).toHavePathname(`/organisation-page/${E}`);
   });
 });
 

@@ -1,9 +1,9 @@
 // What the router does with an address that opened the app. Any page and any
-// app can send one, so only the two pages that people send each other pass.
-// app.config.js declares the same two to the phone, but the phone compares
+// app can send one, so only the pages that people send each other pass.
+// app.config.js declares the same ones to the phone, but the phone compares
 // the start of a path only.
 
-const PAGE = /^\/(u|post-comments)\/[\w.@-]+$/;
+const PAGE = /^\/(u|post-comments|organisation-page)\/[\w.@-]+$/;
 
 /** Another address opens the feed, and changes nothing in an app that runs. */
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }) {

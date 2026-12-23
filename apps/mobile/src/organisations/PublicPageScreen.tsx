@@ -7,6 +7,7 @@ import { PageHeader } from "../page/PageHeader";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi, Outcome } from "../session/controller";
 import { pageRefusal } from "../session/problems";
+import { ShareButton } from "../share/ShareButton";
 import type { PublicPage } from "./api";
 import { NoticeText, WebsiteMark } from "./WebsiteMark";
 
@@ -32,7 +33,7 @@ export function PublicPageScreen({ api, id }: { api: AccountApi; id: string }) {
           {intl.formatMessage({ id: "organisation.loading" })}
         </Text>
       ) : answer.ok ? (
-        <Found page={answer.value} />
+        <Found id={id} page={answer.value} />
       ) : pageRefusal(answer.problem) === "not_found" ? (
         <Panel testID="organisation-page-missing">
           <Text aria-live="polite">{intl.formatMessage({ id: "organisationPage.missing" })}</Text>
@@ -50,11 +51,15 @@ export function PublicPageScreen({ api, id }: { api: AccountApi; id: string }) {
   );
 }
 
-function Found({ page }: { page: PublicPage }) {
+function Found({ id, page }: { id: string; page: PublicPage }) {
   const intl = useIntl();
   return (
     <>
-      <PageHeader name={page.name} description={page.description} />
+      <PageHeader
+        name={page.name}
+        description={page.description}
+        actions={<ShareButton organisation={id} />}
+      />
       <WebsiteMark website={page.website} verifiedAt={page.verifiedAt} />
       <Panel testID="organisation-notice">
         <Text variant="title" level={2}>

@@ -746,6 +746,7 @@ export const organisationProblemCodes = [
   "malformed",
   "invalid_cursor",
   "invalid_limit",
+  "query_too_short",
   "name_too_short",
   "name_too_long",
   "name_bad_characters",
