@@ -7944,6 +7944,233 @@
         "x-whitespace-limit-class": "account_read"
       }
     },
+    "/moderation/transparency": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "The transparency numbers of every year the operator published, for\neverybody and without signing in.",
+        "operationId": "list_years",
+        "responses": {
+          "200": {
+            "description": "The published years. A cache may keep them for five minutes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransparencyYears"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `cost_read`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "cost_read"
+      }
+    },
+    "/moderation/transparency/{year}": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "The transparency numbers of any counted year, also the running one.\nRequires `read_staff_log`.",
+        "operationId": "get_year",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "path",
+            "description": "The UTC year, four digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The numbers of the year.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransparencyDraft"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the year is not four digits from 2000 on.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `read_staff_log`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`year_not_counted`: the year ended before the hub began to count, or it has not begun.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      },
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Publish the transparency numbers of a finished year, for good. Requires\n`manage_staff`.",
+        "description": "Everybody then reads what the staff read shows as `public`. Writes\n`transparency_publish` with the year to the staff log.",
+        "operationId": "publish_year",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "path",
+            "description": "The UTC year, four digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The year was published before: the first, unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransparencyYear"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The year is published now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransparencyYear"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the year is not four digits from 2000 on.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `manage_staff`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`year_not_counted`: the year ended before the hub began to count.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`year_not_over`: the year can be published from 2 January after it, in UTC.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
     "/notifications/mine": {
       "get": {
         "tags": [
@@ -22864,6 +23091,19 @@
           }
         }
       },
+      "NotCounted": {
+        "type": "string",
+        "description": "Some of what a transparency report asks for and the hub does not count.",
+        "enum": [
+          "authority_orders",
+          "media_checks",
+          "trusted_flaggers",
+          "unfounded_reports",
+          "out_of_court_disputes",
+          "monthly_users",
+          "automation_accuracy"
+        ]
+      },
       "Notification": {
         "type": "object",
         "description": "One notification of the caller.",
@@ -25618,7 +25858,8 @@
           "transfer_reverse",
           "transfers_suspend",
           "transfers_resume",
-          "payment_close"
+          "payment_close",
+          "transparency_publish"
         ]
       },
       "StartedBy": {
@@ -26379,6 +26620,42 @@
           }
         }
       },
+      "Tally": {
+        "type": "object",
+        "description": "How often something happened in a year, in all and by kind.",
+        "required": [
+          "kinds"
+        ],
+        "properties": {
+          "kinds": {
+            "type": "object",
+            "description": "Each kind that happened. None beside a null total or one above zero\nmeans that all are left out.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "median_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Of decisions, the middle time from the first report, the complaint or\nthe appeal until them. The published one is rounded up to whole hours."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The sum of the kinds, or null when it is left out as small."
+          }
+        }
+      },
       "TermsAcceptance": {
         "type": "object",
         "description": "What the person who creates an account agreed to.",
@@ -26411,6 +26688,134 @@
           "failed",
           "cancelled"
         ]
+      },
+      "TransparencyDraft": {
+        "type": "object",
+        "description": "The numbers of a year for staff.",
+        "required": [
+          "exact",
+          "public"
+        ],
+        "properties": {
+          "exact": {
+            "$ref": "#/components/schemas/TransparencyNumbers",
+            "description": "Every number as it is now. The small ones can point at a person."
+          },
+          "public": {
+            "$ref": "#/components/schemas/TransparencyNumbers",
+            "description": "What everybody reads, once the year is published or since."
+          },
+          "published_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the year was published, in seconds since the Unix epoch, or null."
+          }
+        }
+      },
+      "TransparencyNumbers": {
+        "type": "object",
+        "description": "What moderators and the comment reviewer did in one UTC year. Section 9 of\ndocs/protocol/moderation.md lists the kinds and what counts when.",
+        "required": [
+          "reports",
+          "decisions",
+          "measures",
+          "complaints",
+          "complaint_decisions",
+          "appeals",
+          "appeal_decisions",
+          "reviewer",
+          "reviewer_counted_from",
+          "not_counted"
+        ],
+        "properties": {
+          "appeal_decisions": {
+            "$ref": "#/components/schemas/Tally",
+            "description": "Appeals decided by a moderator: the verdict `stands` or is `reversed`."
+          },
+          "appeals": {
+            "$ref": "#/components/schemas/Tally",
+            "description": "Appeals received against the reviewer's verdict on a comment."
+          },
+          "complaint_decisions": {
+            "$ref": "#/components/schemas/Tally",
+            "description": "Complaints decided: the decision contested `stands` or is `reversed`."
+          },
+          "complaints": {
+            "$ref": "#/components/schemas/Tally",
+            "description": "Complaints received against decisions of moderators."
+          },
+          "decisions": {
+            "$ref": "#/components/schemas/Tally",
+            "description": "Decisions of cases that reports opened, also those reversed later."
+          },
+          "measures": {
+            "$ref": "#/components/schemas/Tally",
+            "description": "Suspensions and closures of accounts by removals, also those reversed\nor ended early later."
+          },
+          "not_counted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotCounted"
+            },
+            "description": "Some of what such a report also asks for and the hub does not count,\nwhich says nothing of whether it happened. The categories of illegal\ncontent removed and the action taken on each notice are missing too."
+          },
+          "reports": {
+            "$ref": "#/components/schemas/Tally",
+            "description": "Reports received, by ground and category."
+          },
+          "reviewer": {
+            "$ref": "#/components/schemas/Tally",
+            "description": "The verdicts of the reviewer on comments, which no person made."
+          },
+          "reviewer_counted_from": {
+            "type": "string",
+            "description": "The first day of the year that `reviewer` counts, `YYYY-MM-DD`. The\nother numbers count from 1 January."
+          }
+        }
+      },
+      "TransparencyYear": {
+        "type": "object",
+        "description": "The numbers of a year as everybody reads them, without a total from 1 to 4\nand without the kinds of a tally of which one is that small. They never\nchange.",
+        "required": [
+          "year",
+          "numbers",
+          "published_at"
+        ],
+        "properties": {
+          "numbers": {
+            "$ref": "#/components/schemas/TransparencyNumbers",
+            "description": "The numbers."
+          },
+          "published_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the operator published them, in seconds since the Unix epoch."
+          },
+          "year": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The UTC year."
+          }
+        }
+      },
+      "TransparencyYears": {
+        "type": "object",
+        "description": "The years the operator published.",
+        "required": [
+          "years"
+        ],
+        "properties": {
+          "years": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransparencyYear"
+            },
+            "description": "Newest first. A year that is missing is not published."
+          }
+        }
       },
       "UsageDay": {
         "type": "object",

@@ -69,6 +69,9 @@
 //! | `POST /moderation/complaints` | The author or a reporter contests a decision |
 //! | `GET /moderation/complaints` | The open complaints, oldest first |
 //! | `POST /moderation/complaints/{complaint_id}/decision` | Decides a complaint |
+//! | `GET /moderation/transparency` | The numbers of the years the operator published, for everybody |
+//! | `GET /moderation/transparency/{year}` | The numbers of any year, for staff who read the staff log |
+//! | `POST /moderation/transparency/{year}` | Publishes the numbers of a finished year |
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -96,6 +99,7 @@ mod error;
 mod export;
 mod routes;
 mod store;
+mod transparency;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -121,8 +125,10 @@ pub use routes::{
     NewReport, NewSuspensionEnd, OtherRead, OwnOrganisationReport, OwnProfileReport,
     OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport,
     ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement, StatementList,
-    StatementOrganisation, StatementProject, SuspensionEnd,
+    StatementOrganisation, StatementProject, SuspensionEnd, TransparencyDraft, TransparencyYear,
+    TransparencyYears,
 };
+pub use transparency::{SMALLEST_SHOWN, Tally, TransparencyNumbers};
 
 /// Declares a closed set stored and sent as snake case text.
 ///
@@ -339,6 +345,26 @@ closed_set! {
         /// The complaint shows the decision wrong: it is reversed, and a
         /// removal no longer withholds the post.
         Reversed = "reversed",
+    }
+}
+
+closed_set! {
+    /// Some of what a transparency report asks for and the hub does not count.
+    NotCounted {
+        /// Orders of authorities: no part of the hub takes them.
+        AuthorityOrders = "authority_orders",
+        /// Pictures, videos and sounds the hub's own check refused.
+        MediaChecks = "media_checks",
+        /// Reports of trusted flaggers, which the hub does not tell apart.
+        TrustedFlaggers = "trusted_flaggers",
+        /// Suspensions of people whose reports or complaints are unfounded.
+        UnfoundedReports = "unfounded_reports",
+        /// Disputes before an out-of-court body.
+        OutOfCourtDisputes = "out_of_court_disputes",
+        /// The people who use the hub each month.
+        MonthlyUsers = "monthly_users",
+        /// How often the automated means are right and how often wrong.
+        AutomationAccuracy = "automation_accuracy",
     }
 }
 
@@ -597,6 +623,11 @@ impl Module for Moderation {
                 "cases of projects",
                 include_str!("../migrations/0027_project_cases.sql"),
             ),
+            Migration::new(
+                28,
+                "published transparency numbers",
+                include_str!("../migrations/0028_transparency.sql"),
+            ),
         ]
     }
 
@@ -620,8 +651,8 @@ impl Module for Moderation {
 #[cfg(test)]
 mod tests {
     use super::{
-        CaseState, Category, Closing, ComplaintOutcome, ContentKind, Ground, Outcome, Party, Reach,
-        StartedBy,
+        CaseState, Category, Closing, ComplaintOutcome, ContentKind, Ground, NotCounted, Outcome,
+        Party, Reach, StartedBy,
     };
 
     /// What serde sends for each value of a closed set, beside its text.
@@ -647,7 +678,8 @@ mod tests {
             Party,
             ContentKind,
             ComplaintOutcome,
-            Closing
+            Closing,
+            NotCounted
         ) {
             assert_eq!(sent, Some(serde_json::Value::from(text)));
         }

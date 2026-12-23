@@ -508,6 +508,7 @@
   "log.action.transfers_suspend": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat alle Überweisungen an die Person angehalten, die Zahlung {resource} erhält.",
   "log.action.transfers_resume": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat die Überweisungen an die Person wieder freigegeben, die Zahlung {resource} erhält.",
   "log.action.payment_close": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat den Fall zur Zahlung {resource} geschlossen.",
+  "log.action.transparency_publish": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat die Transparenzzahlen von {resource} veröffentlicht.",
   "log.action_unknown": "{actor, select, none {Der Hub} other {Mitglied {actor}}}: „{action}“ an {resource}. Diese Version der Admin-App kennt diese Aktion nicht.",
   "costs.title": "Kosten",
   "costs.not_in_role": "Deine Rollen umfassen das Eintragen von Kosten nicht.",

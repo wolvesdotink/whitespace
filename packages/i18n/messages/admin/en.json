@@ -508,6 +508,7 @@
   "log.action.transfers_suspend": "{actor, select, none {The hub} other {Member {actor}}} held back all transfers to the recipient of payment {resource}.",
   "log.action.transfers_resume": "{actor, select, none {The hub} other {Member {actor}}} let the transfers to the recipient of payment {resource} go on.",
   "log.action.payment_close": "{actor, select, none {The hub} other {Member {actor}}} closed the case of payment {resource}.",
+  "log.action.transparency_publish": "{actor, select, none {The hub} other {Member {actor}}} published the transparency numbers of {resource}.",
   "log.action_unknown": "{actor, select, none {The hub} other {Member {actor}}}: “{action}” on {resource}. This version of the admin app does not know this action.",
   "costs.title": "Costs",
   "costs.not_in_role": "Your roles do not include entering costs.",

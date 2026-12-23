@@ -192,6 +192,12 @@ test.each([
     `Mitglied ${A} hat den Fall zur Zahlung ${R} geschlossen.`,
   ],
   [
+    "transparency_publish",
+    A,
+    `Member ${A} published the transparency numbers of ${R}.`,
+    `Mitglied ${A} hat die Transparenzzahlen von ${R} veröffentlicht.`,
+  ],
+  [
     "from_a_newer_hub\u202E",
     A,
     `Member ${A}: “from_a_newer_hub[U+202E]” on ${R}. This version of the admin app does not know this action.`,

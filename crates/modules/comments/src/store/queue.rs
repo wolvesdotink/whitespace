@@ -1,7 +1,9 @@
 //! The review queue and its verdicts.
 
-use sqlx::PgPool;
-use ws_core::{AccountStanding, BlockCheck, KeyDirectory, PublishedPosts, Standing, Verdict};
+use sqlx::{PgConnection, PgPool};
+use ws_core::{
+    AccountStanding, BlockCheck, KeyDirectory, PublishedPosts, ReviewCounts, Standing, Verdict,
+};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::{State, begin, is_closed, lock_switch_shared, publish_comment, publish_decided};
@@ -161,7 +163,8 @@ pub(crate) const CLAIM: &str = "WITH due AS (
 /// for a block between the two. A pass takes the post's row of
 /// `commented_posts`, gives the next position, and stamps the publication
 /// time from the hub clock. Any other verdict publishes
-/// `comments.comment_decided`.
+/// `comments.comment_decided`. The verdict counts for the transparency
+/// numbers in the same transaction, so each comment's counts once.
 pub(crate) async fn apply(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
@@ -211,10 +214,11 @@ pub(crate) async fn apply(
         tx.commit().await?;
         return Ok(Applied::Deferred);
     }
-    match verdict {
+    let counted = match verdict {
         Verdict::Pass => {
             let received_at = UnixTime::from_secs(text::u64_from_db(received_at)?);
             publish_comment(&mut tx, directory, &due.comment_id, received_at).await?;
+            State::Published.as_str().to_owned()
         }
         Verdict::Rephrase(reason) | Verdict::Hold(reason) => {
             let state = if matches!(verdict, Verdict::Rephrase(_)) {
@@ -231,10 +235,49 @@ pub(crate) async fn apply(
             .execute(&mut *tx)
             .await?;
             publish_decided(&mut tx, &due.comment_id, due.account.as_bytes()).await?;
+            format!("{}_{}", state.as_str(), reason.code())
         }
-    }
+    };
+    // The last lock of the transaction: every review of this verdict waits
+    // for the row until the commit.
+    sqlx::query(
+        "INSERT INTO comments.review_counts AS c (year, verdict, verdicts)
+         VALUES (extract(year FROM now() AT TIME ZONE 'UTC'), $1, 1)
+         ON CONFLICT (year, verdict) DO UPDATE SET verdicts = c.verdicts + 1",
+    )
+    .bind(&counted)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(Applied::Decided)
+}
+
+/// See [`ws_core::PublishedComments::review_counts`].
+pub(crate) async fn review_counts(
+    conn: &mut PgConnection,
+    year: i32,
+) -> Result<Option<ReviewCounts>, Failure> {
+    let counted_from: Option<String> = sqlx::query_scalar(
+        "SELECT to_char(greatest(min(first_day), make_date($1, 1, 1)), 'YYYY-MM-DD')
+         FROM comments.review_counts HAVING $1 BETWEEN extract(year FROM min(first_day))
+             AND extract(year FROM now() AT TIME ZONE 'UTC')",
+    )
+    .bind(year)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(counted_from) = counted_from else {
+        return Ok(None);
+    };
+    let verdicts = sqlx::query_as(
+        "SELECT verdict, verdicts FROM comments.review_counts WHERE year = $1 AND verdicts > 0",
+    )
+    .bind(year)
+    .fetch_all(conn)
+    .await?;
+    Ok(Some(ReviewCounts {
+        counted_from,
+        verdicts,
+    }))
 }
 
 /// Records a failed review of `due` at `now`, if `due`'s claim still

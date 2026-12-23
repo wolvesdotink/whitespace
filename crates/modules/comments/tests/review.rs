@@ -96,6 +96,22 @@ async fn a_pass_publishes_and_a_sent_back_comment_stays_with_its_writer(pool: sq
     // A second round finds nothing to do.
     assert_eq!(site.review().await, Round::default());
     assert_eq!(site.reviewer.inputs().len(), 3);
+    let counted = [
+        ("held_threat", 1),
+        ("published", 1),
+        ("rephrase_mockery", 1),
+    ];
+    assert_eq!(
+        verdicts_counted(&site).await,
+        counted.map(|(v, n)| (v.to_owned(), n))
+    );
+}
+
+async fn verdicts_counted(site: &Site) -> Vec<(String, i64)> {
+    sqlx::query_as("SELECT verdict, verdicts FROM comments.review_counts ORDER BY verdict")
+        .fetch_all(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
 }
 
 async fn body_record(
@@ -626,6 +642,7 @@ async fn two_reviews_after_a_claim_ran_out_publish_the_comment_once(pool: sqlx::
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(positions, 1);
+    assert_eq!(verdicts_counted(&site).await, [("published".to_owned(), 1)]);
     // Reviewing again changes nothing.
     assert_eq!(site.review().await, Round::default());
 }

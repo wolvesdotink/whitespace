@@ -532,3 +532,51 @@ A reversal of a reporter's complaint against no action removes the post from the
 | `busy` | 503 | The open case of the post or the comment changed on every attempt the hub made. Nothing changes; ask again after `Retry-After` |
 
 The route also answers the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the decision's entry was written, and the decision is then not recorded.
+
+## 9. The transparency numbers
+
+`GET /moderation/transparency`, without a signature, answers the years the operator published, newest first. A year that is missing is not published, and the answer says nothing more of it:
+
+```json
+{"years": [{"year": 2027, "published_at": 1831104000, "numbers": {
+  "reports": {"total": 58, "kinds": {"guideline_spam": 40, "guideline_harassment": 18}, "median_seconds": null},
+  "decisions": {"total": 51, "kinds": {"no_action": 30, "removed_guideline_spam": 21}, "median_seconds": 43200},
+  "measures": {"total": null, "kinds": {}, "median_seconds": null},
+  "complaints": {"total": 12, "kinds": {}, "median_seconds": null},
+  "complaint_decisions": {"total": 11, "kinds": {"author_stands": 6, "reporter_stands": 5}, "median_seconds": 90000},
+  "appeals": {"total": 40, "kinds": {"comment": 40}, "median_seconds": null},
+  "appeal_decisions": {"total": 40, "kinds": {"stands": 30, "reversed": 10}, "median_seconds": 21600},
+  "reviewer": {"total": 9120, "kinds": {"published": 9000, "rephrase_mockery": 100, "held_threat": 20}, "median_seconds": null},
+  "reviewer_counted_from": "2027-01-01",
+  "not_counted": ["authority_orders", "media_checks", "trusted_flaggers", "unfounded_reports",
+                  "out_of_court_disputes", "monthly_users", "automation_accuracy"]}}]}
+```
+
+A year is a UTC year, and each thing counts once, in the year it happened. A total of `null` is left out. A kind that is not listed beside others did not happen; no kinds beside a total above zero are left out.
+
+| Tally | Counts | Kinds |
+|---|---|---|
+| `reports` | Reports received | The ground and the category: `illegal_hate`, `guideline_spam` |
+| `decisions` | Decisions of cases that reports opened, also those a complaint reversed later | `no_action`, `removed_illegal`, `removed_guideline_` with the rule |
+| `measures` | Suspensions and closures of accounts by removals, also those reversed or ended early later | `suspended_illegal`, `suspended_guideline`, `closed_after_suspension`, `closed_grave` |
+| `complaints` | Complaints received | `author`, `reporter` |
+| `complaint_decisions` | Complaints decided | `author_` or `reporter_` with `stands` or `reversed`: what became of the decision |
+| `appeals` | Appeals received against the reviewer's verdict | `comment` |
+| `appeal_decisions` | Appeals decided by a moderator | `stands`, `reversed` |
+| `reviewer` | Verdicts of the reviewer on comments, which no person made, from `reviewer_counted_from` on | `published`, `rephrase_` or `held_` with the reason |
+
+The removal that a reporter's reversed complaint brings counts as `reporter_reversed`, and not in `decisions`, unless it decides a case with reports of its own. `median_seconds` is the middle time from the first report, the complaint or the appeal to the decision, and null for what is received. The share of `reversed` in `appeal_decisions` is one indicator of the reviewer's accuracy: it does not see the comments nobody appealed. `not_counted` names some of what a report also asks for and the hub does not count, and says nothing of whether it happened. The categories of illegal content removed and the action taken on each notice are missing too.
+
+The published numbers leave out a total from 1 to 4 with its kinds and its median. A tally of which any kind counts from 1 to 4 shows its total without any kind. The published median is rounded up to whole hours.
+
+`GET /moderation/transparency/{year}`, a staff request with `read_staff_log`, answers any counted year, also the running one: `exact`, every number as it is now; `public`, what everybody reads once the year is published or since; `published_at` or null.
+
+`POST /moderation/transparency/{year}`, a staff request with `manage_staff`, publishes a year from 2 January after it, for good: 201, or 200 with the first for a year published before. The entry `transparency_publish` in the staff log commits with it.
+
+| Code | Status | When |
+|---|---|---|
+| `malformed` | 400 | The year is not four digits from 2000 on |
+| `year_not_counted` | 404 | The year ended before the hub began to count, or it has not begun |
+| `year_not_over` | 409 | The year is not over yet |
+
+Both also answer the refusals of section 4 of [staff requests](staff.md).

@@ -35,6 +35,8 @@ pub(crate) enum Code {
     ProjectNotFound,
     ReportNotFound,
     ImageNotFound,
+    YearNotCounted,
+    YearNotOver,
 }
 
 impl Code {
@@ -66,6 +68,8 @@ impl Code {
             Self::OrganisationNotFound => "organisation_not_found",
             Self::ProjectNotFound => "project_not_found",
             Self::ReportNotFound => "report_not_found",
+            Self::YearNotCounted => "year_not_counted",
+            Self::YearNotOver => "year_not_over",
         }
     }
 
@@ -91,13 +95,15 @@ impl Code {
             | Self::ReportNotFound
             | Self::CaseNotFound
             | Self::DecisionNotFound
-            | Self::ComplaintNotFound => StatusCode::NOT_FOUND,
+            | Self::ComplaintNotFound
+            | Self::YearNotCounted => StatusCode::NOT_FOUND,
             Self::CaseClosed | Self::ComplaintDecided => StatusCode::CONFLICT,
             Self::CannotPublish
             | Self::NoPriorWarning
             | Self::NoRepeatedBreaches
             | Self::NoPriorSuspension
-            | Self::SuspensionNotRunning => StatusCode::CONFLICT,
+            | Self::SuspensionNotRunning
+            | Self::YearNotOver => StatusCode::CONFLICT,
             Self::AccountDeleted => StatusCode::GONE,
         }
     }

@@ -954,6 +954,17 @@ pub struct DecidedComment {
     pub on_appeal: bool,
 }
 
+/// How often the reviewer gave each verdict in one UTC year.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewCounts {
+    /// The first day of the year whose verdicts are counted, `YYYY-MM-DD`:
+    /// 1 January, unless the counting began later.
+    pub counted_from: String,
+    /// Each verdict given at least once: `published`, or `rephrase_` or
+    /// `held_` with the code of its [`ReviewReason`](crate::ReviewReason).
+    pub verdicts: Vec<(String, i64)>,
+}
+
 /// The comments the hub published, for modules that keep records about a
 /// comment, such as the reports of the moderation module: whether a
 /// comment id names a comment in the state `published`, who wrote it and
@@ -1013,6 +1024,15 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, Vec<DecidedComment>> {
         Box::pin(async { Ok(Vec::new()) })
     }
+
+    /// The verdicts the reviewer gave in the UTC year `year`, whatever became
+    /// of the comments since, or `None` for a year that ended before the
+    /// counting began or that has not begun. Locks nothing.
+    fn review_counts<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        year: i32,
+    ) -> LookupFuture<'a, Option<ReviewCounts>>;
 
     /// `comment_id` as the hub holds it now, for a moderator who reads the
     /// case that names it: published, hidden, withheld, held, sent back or

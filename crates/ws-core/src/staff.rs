@@ -105,7 +105,7 @@ permissions! {
     OperateInfrastructure = "operate_infrastructure",
     /// Enter and correct costs, and act on payments.
     EnterCosts = "enter_costs",
-    /// Read the staff log.
+    /// Read the staff log and the transparency numbers of any year.
     ReadStaffLog = "read_staff_log",
 }
 
@@ -272,6 +272,8 @@ pub enum StaffAction {
     TransfersResume,
     /// They noted that what the hub told staff of a payment is dealt with.
     PaymentClose,
+    /// An owner published the transparency numbers of a finished year.
+    TransparencyPublish,
 }
 
 impl StaffAction {
@@ -305,6 +307,7 @@ impl StaffAction {
         StaffAction::TransfersSuspend,
         StaffAction::TransfersResume,
         StaffAction::PaymentClose,
+        StaffAction::TransparencyPublish,
     ];
 
     /// The stable name of the action, as the log stores and answers it.
@@ -338,6 +341,7 @@ impl StaffAction {
             StaffAction::TransfersSuspend => "transfers_suspend",
             StaffAction::TransfersResume => "transfers_resume",
             StaffAction::PaymentClose => "payment_close",
+            StaffAction::TransparencyPublish => "transparency_publish",
         }
     }
 }
@@ -361,11 +365,14 @@ pub enum StaffResource {
     Account(AccountId),
     /// A payment, by its 16-byte id.
     Payment([u8; 16]),
+    /// A year, its four decimal digits two to a byte: 2026 is `20 26`, so the
+    /// hex the log answers reads as the year.
+    Year([u8; 2]),
 }
 
 impl StaffResource {
     /// The id's bytes: 16 for a staff id, a case id, an account id or a payment id, 32 for
-    /// a key id, 8 for a server, 1 (a zero byte) for the ledger.
+    /// a key id, 8 for a server, 2 for a year, 1 (a zero byte) for the ledger.
     pub fn as_bytes(&self) -> &[u8] {
         match self {
             StaffResource::Staff(staff) => staff.as_bytes(),
@@ -373,6 +380,7 @@ impl StaffResource {
             StaffResource::Case(id) | StaffResource::Payment(id) => id,
             StaffResource::Server(server) => server,
             StaffResource::Ledger => &[0],
+            StaffResource::Year(digits) => digits,
             StaffResource::Account(account) => account.as_bytes(),
         }
     }
@@ -390,7 +398,8 @@ impl StaffAction {
             | StaffAction::RevokeKey
             | StaffAction::RevokeMember
             | StaffAction::AccountExport
-            | StaffAction::AccountDelete => Permission::ManageStaff,
+            | StaffAction::AccountDelete
+            | StaffAction::TransparencyPublish => Permission::ManageStaff,
             StaffAction::CaseRead
             | StaffAction::CaseDecide
             | StaffAction::MediaDelist

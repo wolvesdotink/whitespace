@@ -7,6 +7,7 @@ mod open;
 mod parse;
 mod people;
 mod staff;
+mod transparency;
 
 use axum::Json;
 use axum::extract::DefaultBodyLimit;
@@ -36,6 +37,7 @@ pub use bodies::{
     ReportView, Statement, StatementList, StatementOrganisation, StatementProject, SuspensionEnd,
 };
 pub use parse::EXPLANATION_MAX_CHARS;
+pub use transparency::{TransparencyDraft, TransparencyYear, TransparencyYears};
 
 /// The routes, with their rate limit classes: a report, an appeal and a
 /// complaint are `report`, a budget per account, so one person cannot
@@ -45,7 +47,8 @@ pub use parse::EXPLANATION_MAX_CHARS;
 /// caller's own records. A report without an account is `open_report`, spent
 /// against the client address, and so is a complaint with its code, which a
 /// moderator reads too; the read by the code is `post_read`, as other
-/// unsigned reads by an id.
+/// unsigned reads by an id. The published transparency numbers are
+/// `cost_read`, a public page read once as it opens.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(limited(LimitClass::Report, routes!(people::post_report)))
@@ -98,6 +101,14 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         )))
         .routes(limited(LimitClass::Staff, routes!(staff::list_complaints)))
         .routes(limited(LimitClass::Staff, routes!(staff::decide_complaint)))
+        .routes(limited(
+            LimitClass::CostRead,
+            routes!(transparency::list_years),
+        ))
+        .routes(limited(
+            LimitClass::Staff,
+            routes!(transparency::get_year, transparency::publish_year),
+        ))
 }
 
 fn wired<'a, T: ?Sized>(found: Option<&'a T>, what: &'static str) -> Result<&'a T, Failure> {
