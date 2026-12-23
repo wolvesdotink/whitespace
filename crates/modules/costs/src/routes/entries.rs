@@ -1,5 +1,5 @@
-//! `POST /costs/entries`: a staff member with `enter_costs` takes in cost
-//! entries.
+//! `POST /costs/entries` and `GET /costs/entries`: a staff member with
+//! `enter_costs` takes in cost entries, and lists those of a month.
 
 use axum::Json;
 use axum::extract::State;
@@ -12,8 +12,11 @@ use ws_core::{
 };
 
 use crate::error::{Code, Failure};
-use crate::ledger::store::{TakeInError, begin_take_in, take_in_on};
-use crate::ledger::{NewEntry, Refusal, RefusalKind, Source, Sourced};
+use crate::ledger::store::{self, ENTRIES_PER_PAGE, TakeInError, begin_take_in, take_in_on};
+use crate::ledger::totals::EntryKind;
+use crate::ledger::{
+    Category, EntryId, Month, NewEntry, Refusal, RefusalKind, Source, Sourced, format_amount,
+};
 
 /// The most entries one request may hold. A person enters a month, not a
 /// year: 10 entries per category, 6 categories, with corrections.
@@ -34,6 +37,36 @@ pub(crate) struct EntriesResult {
     pub added: u64,
     /// How many entries the ledger held already with the same values.
     pub already: u64,
+}
+
+/// An entry of the ledger, as it was entered.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub(crate) struct CostEntry {
+    /// The id, which a correction of this cost names.
+    pub id: String,
+    /// The category, for a correction that of the cost it corrects.
+    pub category: Category,
+    /// Whether it is a cost or a correction of one.
+    pub kind: EntryKind,
+    /// A decimal with the currency's digits after the point.
+    pub amount: String,
+    /// The ledger's currency.
+    pub currency: String,
+    /// For a correction: the id of the cost it corrects.
+    pub corrects: Option<String>,
+    /// The private note, empty without one.
+    pub note: String,
+    /// The UTC day of the take-in, `YYYY-MM-DD`.
+    pub entered_on: String,
+}
+
+/// A page of a month's entries.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub(crate) struct CostEntryPage {
+    /// The entries, the latest day of a take-in first, then by id downwards.
+    pub entries: Vec<CostEntry>,
+    /// The `after` of the next page, or null on a page of less than 100.
+    pub next_after: Option<String>,
 }
 
 /// The entry `new` at `index` of the body. Its place is its JSON pointer.
@@ -129,6 +162,74 @@ pub(super) async fn post_entries(
         StatusCode::OK
     };
     Ok((status, Json(body)).into_response())
+}
+
+/// The entries of a month. Requires `enter_costs`.
+///
+/// Every cost and correction of the month, the running month too, up to
+/// 100 on a page. The ledger does not hold who entered an entry.
+#[utoipa::path(
+    get,
+    path = "/entries",
+    tag = "costs",
+    security(("whitespace_signature" = [])),
+    params(
+        ("month" = String, Query, description = "The month, `YYYY-MM`."),
+        ("after" = Option<String>, Query, description = "Only the entries after the one with this id: the `next_after` of the page before. An id the ledger does not hold gives an empty page."),
+    ),
+    responses(
+        (status = 200, description = "A page of the month's entries, empty for a month without any.", body = CostEntryPage),
+        (status = 400, description = "`invalid_month`: `month` is missing, twice or not a month written as `YYYY-MM`. `malformed`: `after` is twice or no entry id.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`missing_permission`: the signer does not hold `enter_costs`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(super) async fn get_entries(
+    State(state): State<AppState>,
+    staff: StaffRequest<require::EnterCosts>,
+) -> Result<Json<CostEntryPage>, Failure> {
+    let value = |name: &[u8]| match staff.query_values(name).collect::<Vec<_>>()[..] {
+        [] => Some(String::new()),
+        [value] => String::from_utf8(value.to_vec()).ok(),
+        _ => None,
+    };
+    let month = value(b"month")
+        .and_then(|month| Month::parse(&month))
+        .ok_or(Failure::refuse(
+            Code::InvalidMonth,
+            "month is a month written as YYYY-MM.",
+        ))?;
+    let after = value(b"after")
+        .filter(|after| after.is_empty() || EntryId::parse(after).is_some())
+        .ok_or(Failure::refuse(Code::Malformed, "after is one entry id."))?;
+    let (currency, booked) = store::entries(state.pool(), month, &after).await?;
+    let entries = booked
+        .into_iter()
+        .map(|entry| {
+            let currency = currency.ok_or(Failure::Internal("an entry without a currency"))?;
+            Ok(CostEntry {
+                id: entry.id.as_str().to_owned(),
+                category: entry.category,
+                kind: match entry.corrects {
+                    None => EntryKind::Cost,
+                    Some(_) => EntryKind::Correction,
+                },
+                amount: format_amount(entry.amount.into(), currency.digits()),
+                currency: currency.code().to_owned(),
+                corrects: entry.corrects.map(|id| id.as_str().to_owned()),
+                note: entry.note.as_str().to_owned(),
+                entered_on: ws_core::format_day(entry.entered_on),
+            })
+        })
+        .collect::<Result<Vec<_>, Failure>>()?;
+    let next_after = entries
+        .last()
+        .filter(|_| entries.len() == ENTRIES_PER_PAGE)
+        .map(|last| last.id.clone());
+    Ok(Json(CostEntryPage {
+        entries,
+        next_after,
+    }))
 }
 
 /// The answer for the first of the ledger's refusals: a fixed sentence per

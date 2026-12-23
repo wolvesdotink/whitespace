@@ -27,7 +27,8 @@ pub(crate) struct NewEntry {
     /// For a correction: the id of the cost it corrects.
     #[serde(default)]
     pub corrects: Option<String>,
-    /// Optional, at most 500 characters on one line. Private.
+    /// Optional, at most 500 characters on one line. Private: only staff with
+    /// `enter_costs` read it.
     #[serde(default)]
     pub note: Option<String>,
 }

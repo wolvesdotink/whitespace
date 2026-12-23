@@ -290,6 +290,37 @@ pub(crate) async fn take_in_on(
     })
 }
 
+/// How many entries a page of a month holds, as many as one of the staff
+/// log. A file can take 10,000 entries into one month, each with a note.
+pub(crate) const ENTRIES_PER_PAGE: usize = 100;
+
+/// The ledger's currency and a page of the entries of `month`, the latest
+/// day of a take-in first, then by id downwards; those after the entry with
+/// the id `after`, unless it is empty. An entry never goes, so its id stays
+/// a position.
+pub(crate) async fn entries(
+    pool: &PgPool,
+    month: Month,
+    after: &str,
+) -> Result<(Option<Currency>, Vec<Booked>), Failure> {
+    let mut tx = crate::store::begin_read(pool).await?;
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT id, month, category, amount, corrects, note, entered_on \
+         FROM costs.ledger_entries WHERE source = $1 AND month = $2 \
+             AND ($3 = '' OR (entered_on, id) < \
+                 (SELECT entered_on, id FROM costs.ledger_entries WHERE source = $1 AND id = $3)) \
+         ORDER BY entered_on DESC, id DESC LIMIT $4",
+    )
+    .bind(Source::Manual.as_str())
+    .bind(month.first_day())
+    .bind(after)
+    .bind(i64::try_from(ENTRIES_PER_PAGE).unwrap_or(i64::MAX))
+    .fetch_all(&mut *tx)
+    .await?;
+    let entries = rows.into_iter().map(booked).collect::<Result<_, _>>()?;
+    Ok((currency(&mut tx).await?, entries))
+}
+
 /// Takes in the entries of `source`: all of them or none. See the module
 /// docs.
 pub(crate) async fn take_in(

@@ -246,7 +246,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * The entries of a month. Requires `enter_costs`.
+         * @description Every cost and correction of the month, the running month too, up to
+         *     100 on a page. The ledger does not hold who entered an entry.
+         */
+        get: operations["get_entries"];
         put?: never;
         /**
          * Enter costs. Requires `enter_costs`.
@@ -4461,6 +4466,32 @@ export interface components {
             /** @description Whether they are costs or corrections of costs. */
             kind: components["schemas"]["EntryKind"];
         };
+        /** @description An entry of the ledger, as it was entered. */
+        CostEntry: {
+            /** @description A decimal with the currency's digits after the point. */
+            amount: string;
+            /** @description The category, for a correction that of the cost it corrects. */
+            category: components["schemas"]["Category"];
+            /** @description For a correction: the id of the cost it corrects. */
+            corrects?: string | null;
+            /** @description The ledger's currency. */
+            currency: string;
+            /** @description The UTC day of the take-in, `YYYY-MM-DD`. */
+            entered_on: string;
+            /** @description The id, which a correction of this cost names. */
+            id: string;
+            /** @description Whether it is a cost or a correction of one. */
+            kind: components["schemas"]["EntryKind"];
+            /** @description The private note, empty without one. */
+            note: string;
+        };
+        /** @description A page of a month's entries. */
+        CostEntryPage: {
+            /** @description The entries, the latest day of a take-in first, then by id downwards. */
+            entries: components["schemas"]["CostEntry"][];
+            /** @description The `after` of the next page, or null on a page of less than 100. */
+            next_after?: string | null;
+        };
         /**
          * @description What the platform cost in one finished month. Its amounts are decimal
          *     strings that can pass 2^53: parse them as big integers.
@@ -5687,7 +5718,10 @@ export interface components {
             id: string;
             /** @description A cost's month, `YYYY-MM`. A correction leaves it out. */
             month?: string | null;
-            /** @description Optional, at most 500 characters on one line. Private. */
+            /**
+             * @description Optional, at most 500 characters on one line. Private: only staff with
+             *     `enter_costs` read it.
+             */
             note?: string | null;
         };
         /** @description The body of an export request. */
@@ -8415,6 +8449,52 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_entries: {
+        parameters: {
+            query: {
+                /** @description The month, `YYYY-MM`. */
+                month: string;
+                /** @description Only the entries after the one with this id: the `next_after` of the page before. An id the ledger does not hold gives an empty page. */
+                after?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the month's entries, empty for a month without any. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CostEntryPage"];
+                };
+            };
+            /** @description `invalid_month`: `month` is missing, twice or not a month written as `YYYY-MM`. `malformed`: `after` is twice or no entry id. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `enter_costs`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

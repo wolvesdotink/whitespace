@@ -46,12 +46,13 @@ pub async fn staff_reply(
         .filter_map(|i| u8::from_str_radix(staff.get(2 * i..2 * i + 2)?, 16).ok())
         .collect();
     let account = AccountId::from_bytes(bytes.try_into().unwrap_or_else(|_| panic!("{staff}")));
+    let (signed_path, query) = path.split_once('?').unwrap_or((path, ""));
     let signature = RequestSignature::sign_in(
         RequestDomain::Staff,
         key,
         account,
         &setup.audience,
-        &HttpRequest::new(method, path, "", body.as_bytes()),
+        &HttpRequest::new(method, signed_path, query, body.as_bytes()),
         // The staff verifier reads no hub clock, so the real time also when
         // the test sets the hub's.
         now(),

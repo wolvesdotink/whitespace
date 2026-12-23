@@ -449,6 +449,22 @@ export class StaffClient {
   }
 
   /**
+   * `GET /costs/entries`: a page of the ledger's entries of `month`,
+   * `YYYY-MM`, after the page whose `next_after` is `after`, if given.
+   * Requires `enter_costs`.
+   */
+  costEntries(
+    month: string,
+    after?: string,
+    signal?: AbortSignal,
+  ): Answer<"get", "/costs/entries"> {
+    return this.#client.get("/costs/entries", {
+      query: { month, ...(after !== undefined && { after }) },
+      ...withSignal(signal),
+    });
+  }
+
+  /**
    * `GET /staff/log`: up to 100 entries, newest first, before the seq
    * `before` if given, and the head hash.
    */

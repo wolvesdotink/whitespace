@@ -184,17 +184,18 @@ A known gap: the staff refusals' sentences name the hub. From the service they m
 
 ## Costs
 
-The section, for a member with `enter_costs`, holds a form that enters one cost entry at a time: a cost (id, month, category, amount, currency, note) or a correction (id, the id of the cost it corrects, amount, currency, note).
+The section, for a member with `enter_costs`, holds a form that enters one cost entry at a time: a cost (id, month, category, amount, currency, note) or a correction (id, the id of the cost it corrects, amount, currency, note). Under it stand the ledger's entries of one month, first the running one.
 
 | What | When | What it tells the hub |
 | --- | --- | --- |
 | A cost entry, `POST /costs/entries`, signed | each confirmed question below | that this member entered this entry, and when |
+| The entries of a month, `GET /costs/entries`, signed | the section opens, "Show the month", "Show older entries", and after each entry | which month this member looks at; the hub logs nothing |
 
 The amount goes from the text field to the request as text, a comma turned into the hub's point; no number ever holds it. Before the question the app checks that the fields a person must fill are not blank and that the amount has two digits after one point or comma: each wrong one says so, and focus goes to the first.
 
-The form sends as the form of a case's decision does (`src/moderation/form.tsx`): a question that repeats the entry in words, one request, and after a lost answer "Try again" with the same body, which the hub answers with "already there" if it holds the entry. After an entry the form is empty and focus stands on the id, for the next one, and the page names the id of the cost entered or corrected last, which a correction needs and no route lists. An `invalid_entry` shows at the field its pointer names, an `entry_conflict` at the id. A refusal that says the member's roles or keys changed reads `GET /staff/me` again, so the section goes with the role.
+The form sends as the form of a case's decision does (`src/moderation/form.tsx`): a question that repeats the entry in words, one request, and after a lost answer "Try again" with the same body, which the hub answers with "already there" if it holds the entry. After an entry the form is empty and focus stands on the id, for the next one, and the list reads its month again; a correction names no month, so the list keeps the one shown. "Correct this cost" at a cost turns the form into a correction with that cost's id, keeps what else was typed, and puts focus on the id. The amount of a correction is the difference, and the field says so. "Show older entries" stays, off, while it reads, and when an older page ends the list, focus moves to the sentence that says so, as in the staff log. An `invalid_entry` shows at the field its pointer names, an `entry_conflict` at the id. A refusal that says the member's roles or keys changed reads `GET /staff/me` again, so the section goes with the role.
 
-The entry lives in the form's state and goes with the screen; nothing reaches storage, the address or a cache.
+The entry and the list live in the section's state and go with the screen; nothing reaches storage, the address or a cache.
 
 ### Decisions
 
@@ -202,6 +203,8 @@ The entry lives in the form's state and goes with the screen; nothing reaches st
 - **The app checks what is missing and how the amount is written.** A comma is what many people type, and the hub refuses it only after the question. One followed by exactly two digits cannot group thousands, so the app takes it. Rejected: checking the month, the id and the size of the amount here too, a second copy of the hub's rules that drifts.
 - **The amount as text.** Rejected: a number, which rounds and drops trailing zeros, so `0.10` would go out as `0.1` and be refused.
 - **A question before sending.** An entry cannot be taken back. Rejected: sending at once, which the app does for nothing that cannot be undone.
+
+- **The list opens on the running month.** Mistakes are found soon after they are made. Rejected: the month of the latest entry, which needs a second question to the hub.
 
 ## Run it
 

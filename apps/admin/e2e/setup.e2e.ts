@@ -125,6 +125,19 @@ async function watch(page: Page, admin: Admin) {
   return { violations, sent, opsSent, unsigned };
 }
 
+/** Holds the requests to `url` until the function it answers is called, which lets them and later ones through. */
+async function hold(page: Page, url: string) {
+  let open = () => {};
+  const held = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  await page.route(url, async (route) => {
+    await held;
+    await route.continue();
+  });
+  return open;
+}
+
 // The app speaks "en", so the time is the US form, to the second, with its zone.
 const time =
   "\\w{3} \\d{1,2}, \\d{4}, \\d{1,2}:\\d{2}:\\d{2} [AP]M [A-Z]{2,5}(?:[+-]\\d{1,2}(?::\\d{2})?)?";
@@ -1258,14 +1271,15 @@ test("an owner reads the servers, reboots one and enters a cost, until the role 
     ),
   );
   // The owner enters a cost through the Costs section.
-  const costRunId = `test-${randomBytes(6).toString("hex")}`;
+  // Long and without a break: with "-credit" after it, as long as an id may be.
+  const costRunId = `test-${randomBytes(26).toString("hex")}`;
   const costsLink = link(page, en["costs.title"]);
   await costsLink.click();
   await expect(heading(page, en["costs.title"])).toBeVisible();
   await expect(page.getByText(en["costs.intro"])).toBeVisible();
   await expect(page.getByText(en["costs.public_months"])).toBeVisible();
   const costsId = page.getByRole("textbox", { name: en["costs.field.id"] });
-  const costsMonth = page.getByRole("textbox", { name: en["costs.field.month"] });
+  const costsMonth = page.getByRole("textbox", { name: en["costs.field.month"], exact: true });
   const costsAmount = page.getByRole("textbox", { name: en["costs.field.amount"] });
   const costsNote = page.getByRole("textbox", { name: en["costs.field.note"] });
   // An empty form opens no question: each empty field says so, and the first takes focus.
@@ -1309,7 +1323,6 @@ test("an owner reads the servers, reboots one and enters a cost, until the role 
   releaseCosts();
   await expectAnnounced(page, "announcement", en["costs.added"]);
   await expect(page.getByTestId("costs-success")).toHaveText(en["costs.added"]);
-  await expect(page.getByText(en["costs.keep_id"].replace("{id}", costRunId))).toBeVisible();
   expect(costsSent).toBe(1);
   await page.unroute("**/costs/entries");
   // After an addition the form is empty for the next entry and the id field has focus.
@@ -1317,6 +1330,34 @@ test("an owner reads the servers, reboots one and enters a cost, until the role 
   await expect(costsId).toBeFocused();
   await expect(costsAmount).toHaveValue("");
   await expect(costsNote).toHaveValue("");
+  // The list opened on the running month and now shows the entry's, which it can correct.
+  const listed = page.getByTestId("costs-entries").getByRole("listitem");
+  await expect(listed.filter({ hasText: costRunId })).toContainText("182.40 EUR");
+  await checkStep(page, "costs list", shoot);
+  await page.getByRole("button", { name: `${en["costs.correct"]}: ${costRunId}` }).click();
+  await expect(costsId).toBeFocused();
+  const corrects = page.getByRole("textbox", { name: en["costs.field.corrects"] });
+  await expect(corrects).toHaveValue(costRunId);
+  await expect(page.getByText(en["costs.field.difference_hint"])).toBeVisible();
+  await costsId.fill(`${costRunId}-credit`);
+  await costsAmount.fill("-20.00");
+  await page.getByRole("button", { name: en["costs.submit"] }).click();
+  // Another month, shown while the correction is on its way, stays once it is entered.
+  const showMonth = async (month: string) => {
+    await page.getByRole("textbox", { name: en["costs.entries_month"] }).fill(month);
+    await page.getByRole("button", { name: en["costs.entries_show"] }).click();
+    await expect(page.getByRole("heading", { name: `Entries of ${month}` })).toBeVisible();
+  };
+  const releaseCorrection = await hold(page, "**/costs/entries");
+  await page.getByRole("button", { name: en["costs.confirm"] }).click();
+  await showMonth("2026-10");
+  releaseCorrection();
+  await expect(page.getByTestId("costs-success")).toHaveText(en["costs.added"]);
+  await expect(page.getByRole("heading", { name: "Entries of 2026-10" })).toBeVisible();
+  await showMonth("2026-11");
+  await expect(listed.filter({ hasText: `Correction of ${costRunId}` })).toContainText(
+    "-20.00 EUR",
+  );
   // Sending the same entry again answers "already there".
   await costsId.fill(costRunId);
   await costsMonth.fill("2026-11");
@@ -1331,6 +1372,28 @@ test("an owner reads the servers, reboots one and enters a cost, until the role 
   if (!costsLog.ok) throw new Error(costsLog.error.message);
   const costsEntry = costsLog.data.entries.find(({ action }) => action === "costs_enter");
   expect(costsEntry).toBeDefined();
+  // A month of 101 entries: the button for the last one stays, off and with
+  // focus, while it reads, and focus moves to the sentence that ends the list.
+  const seeded = await admin.owner.enterCosts(
+    Array.from({ length: 101 }, (_, index) => ({
+      id: `page-${index}`,
+      month: "2026-09",
+      category: "other" as const,
+      amount: "1.00",
+      currency: "EUR",
+    })),
+  );
+  if (!seeded.ok) throw new Error(seeded.error.message);
+  await showMonth("2026-09");
+  await expect(listed).toHaveCount(100);
+  const older = page.getByRole("button", { name: en["log.more"] });
+  const releasePage = await hold(page, "**/costs/entries?*");
+  await older.press("Enter");
+  await expect(older).toBeDisabled();
+  await expect(older).toBeFocused();
+  releasePage();
+  await expect(listed).toHaveCount(101);
+  await expect(page.getByText(en["costs.entries_end"]).locator("..")).toBeFocused();
   // The owner takes the role while an entry is typed: the hub refuses it, and
   // the section and its link go, without a reload.
   await costsId.fill(`${costRunId}-late`);
@@ -1340,6 +1403,17 @@ test("an owner reads the servers, reboots one and enters a cost, until the role 
   if (!demoted.ok) throw new Error(demoted.error.message);
   await page.getByRole("button", { name: en["costs.submit"] }).click();
   await page.getByRole("button", { name: en["costs.confirm"] }).click();
+  await expect(page.getByText(en["costs.not_in_role"])).toBeVisible();
+  await expect(costsLink).toHaveCount(0);
+  // The same when the list is what the hub refuses.
+  const promoted = await admin.owner.setRoles(staffId, ["owner", "moderator"]);
+  if (!promoted.ok) throw new Error(promoted.error.message);
+  await page.goto("/costs");
+  await showMonth("2026-09");
+  await expect(listed).toHaveCount(100);
+  const again = await admin.owner.setRoles(staffId, ["moderator"]);
+  if (!again.ok) throw new Error(again.error.message);
+  await older.click();
   await expect(page.getByText(en["costs.not_in_role"])).toBeVisible();
   await expect(costsLink).toHaveCount(0);
 

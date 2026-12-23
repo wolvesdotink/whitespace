@@ -1271,6 +1271,92 @@
       }
     },
     "/costs/entries": {
+      "get": {
+        "tags": [
+          "costs"
+        ],
+        "summary": "The entries of a month. Requires `enter_costs`.",
+        "description": "Every cost and correction of the month, the running month too, up to\n100 on a page. The ledger does not hold who entered an entry.",
+        "operationId": "get_entries",
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "description": "The month, `YYYY-MM`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Only the entries after the one with this id: the `next_after` of the page before. An id the ledger does not hold gives an empty page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the month's entries, empty for a month without any.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostEntryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_month`: `month` is missing, twice or not a month written as `YYYY-MM`. `malformed`: `after` is twice or no entry id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `enter_costs`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      },
       "post": {
         "tags": [
           "costs"
@@ -18003,6 +18089,79 @@
           }
         }
       },
+      "CostEntry": {
+        "type": "object",
+        "description": "An entry of the ledger, as it was entered.",
+        "required": [
+          "id",
+          "category",
+          "kind",
+          "amount",
+          "currency",
+          "note",
+          "entered_on"
+        ],
+        "properties": {
+          "amount": {
+            "type": "string",
+            "description": "A decimal with the currency's digits after the point."
+          },
+          "category": {
+            "$ref": "#/components/schemas/Category",
+            "description": "The category, for a correction that of the cost it corrects."
+          },
+          "corrects": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a correction: the id of the cost it corrects."
+          },
+          "currency": {
+            "type": "string",
+            "description": "The ledger's currency."
+          },
+          "entered_on": {
+            "type": "string",
+            "description": "The UTC day of the take-in, `YYYY-MM-DD`."
+          },
+          "id": {
+            "type": "string",
+            "description": "The id, which a correction of this cost names."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EntryKind",
+            "description": "Whether it is a cost or a correction of one."
+          },
+          "note": {
+            "type": "string",
+            "description": "The private note, empty without one."
+          }
+        }
+      },
+      "CostEntryPage": {
+        "type": "object",
+        "description": "A page of a month's entries.",
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CostEntry"
+            },
+            "description": "The entries, the latest day of a take-in first, then by id downwards."
+          },
+          "next_after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `after` of the next page, or null on a page of less than 100."
+          }
+        }
+      },
       "CostMonth": {
         "type": "object",
         "description": "What the platform cost in one finished month. Its amounts are decimal\nstrings that can pass 2^53: parse them as big integers.",
@@ -20153,7 +20312,7 @@
               "string",
               "null"
             ],
-            "description": "Optional, at most 500 characters on one line. Private."
+            "description": "Optional, at most 500 characters on one line. Private: only staff with\n`enter_costs` read it."
           }
         },
         "additionalProperties": false
