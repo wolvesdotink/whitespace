@@ -11,11 +11,16 @@
 //! 2. The caller's device key, shared, through
 //!    `KeyDirectory::lock_device_key`: publish.
 //! 3. The account's advisory lock, see [`lock_account`]: publish, delete.
-//! 4. Rows. Publish and delete wait for a row only while a fetch holds it.
+//! 4. Counts of fetches, in the order of their ids: a fetch from another
+//!    account. It waits for one of the same account for the same device.
+//! 5. Rows. Publish and delete wait for a row only while a fetch holds it.
 //!    A fetch skips locked rows, so it never waits here.
 
+use std::time::Duration;
+
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{AccountStanding, AppState, KeyDirectory, Standing};
+use ws_core::{AccountStanding, AppState, KeyDirectory, RateLimited, Standing};
+use ws_crypto::ContentHash;
 use ws_protocol::{AccountId, KeyId, UnixTime, post::KeyStatus};
 
 use crate::error::{Code, Failure};
@@ -32,6 +37,10 @@ pub const MAX_PACKAGES_PER_DEVICE: usize = 100;
 pub const MAX_PACKAGES_PER_REQUEST: usize = 20;
 /// Largest key package the hub accepts: 25 KiB, above the 21 KB measured.
 pub const MAX_KEY_PACKAGE_SIZE: usize = 25 * 1024;
+/// Most key packages of one device that another account gets per day of the hub
+/// clock (messaging section 6.4).
+const MAX_FETCHES_PER_DAY: i16 = 2;
+const DAY_SECS: i64 = 24 * 3600;
 /// Most devices with key packages per account (messaging section 13.4).
 pub const MAX_DEVICES_PER_ACCOUNT: usize = 10;
 
@@ -270,7 +279,7 @@ fn check(
         let not_after = ws_mls::verify_key_package(&provider, &entry.bytes, &device, time)
             .map_err(|error| Failure::Entry(index, error.to_string()))?;
         let mut id = PackageId::default();
-        let hash = ws_crypto::ContentHash::of(&entry.bytes);
+        let hash = ContentHash::of(&entry.bytes);
         id.iter_mut()
             .zip(hash.as_bytes())
             .for_each(|(to, from)| *to = *from);
@@ -292,6 +301,9 @@ fn check(
 /// A block, a target that is not active or whose account a decision closed
 /// and a target without packages take the same statements to the same empty
 /// answer.
+///
+/// Another account gets no package of a device above [`MAX_FETCHES_PER_DAY`],
+/// and a refusal if that is every device with a package.
 pub async fn fetch(
     state: &AppState,
     caller: AccountId,
@@ -307,6 +319,9 @@ pub async fn fetch(
     let hidden = standing(state)?.hidden(&mut tx, &[target]).await?;
     if blocked || !hidden.is_empty() || standings.last() != Some(&Standing::Active) {
         devices.clear();
+    }
+    if caller != target {
+        within_limit(&mut tx, state, &caller, &target, &mut devices, now).await?;
     }
     let mut packages: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(concat!(
         "WITH next AS MATERIALIZED (
@@ -339,6 +354,79 @@ pub async fn fetch(
     tx.commit().await?;
     packages.extend(last_resort);
     Ok(packages)
+}
+
+/// Counts one package for `caller` of each device in `devices` that has a
+/// usable one, and leaves the devices that are still within the limit.
+async fn within_limit(
+    conn: &mut PgConnection,
+    state: &AppState,
+    caller: &AccountId,
+    target: &AccountId,
+    devices: &mut Vec<Vec<u8>>,
+    now: i64,
+) -> Result<(), Failure> {
+    let stocked: Vec<Vec<u8>> = sqlx::query_scalar(concat!(
+        "SELECT DISTINCT device_key_id FROM messaging.key_packages WHERE ",
+        usable!()
+    ))
+    .bind(&target.as_bytes()[..])
+    .bind(now)
+    .bind(&*devices)
+    .fetch_all(&mut *conn)
+    .await?;
+    // Not stored: a clock that steps back finds the count of its own day.
+    let clock = directory(state)?.peek_hub_clock(&mut *conn).await?;
+    let clock = i64::try_from(clock.as_secs()).unwrap_or(i64::MAX);
+    let day = clock.div_euclid(DAY_SECS);
+    let ids: Vec<Vec<u8>> = stocked
+        .iter()
+        .map(|device| fetch_id(caller, device, day))
+        .collect();
+    let counted: Vec<Vec<u8>> = sqlx::query_scalar(
+        "INSERT INTO messaging.fetches AS f (id, day, taken) \
+         SELECT id, $2, 1 FROM unnest($1::bytea[]) AS i (id) ORDER BY id \
+         ON CONFLICT (id) DO UPDATE SET taken = f.taken + 1 WHERE f.taken < $3 \
+         RETURNING f.id",
+    )
+    .bind(&ids)
+    .bind(day)
+    .bind(MAX_FETCHES_PER_DAY)
+    .fetch_all(conn)
+    .await?;
+    if counted.is_empty() && !stocked.is_empty() {
+        let left = DAY_SECS.saturating_sub(clock.rem_euclid(DAY_SECS));
+        let left = Duration::from_secs(u64::try_from(left).unwrap_or(0));
+        return Err(Failure::Limited(RateLimited::new(left)));
+    }
+    devices.retain(|device| counted.contains(&fetch_id(caller, device, day)));
+    Ok(())
+}
+
+/// The name of a count. A hash keeps the ids out of plain sight, no more:
+/// whoever reads the database can try every account with every device.
+fn fetch_id(caller: &AccountId, device: &[u8], day: i64) -> Vec<u8> {
+    let parts: [&[u8]; 4] = [
+        b"ws-messaging fetch",
+        caller.as_bytes(),
+        device,
+        &day.to_be_bytes(),
+    ];
+    ContentHash::of(&parts.concat()).as_bytes().to_vec()
+}
+
+/// Removes the counts of the days before `now`, a reading of the hub clock.
+/// Those that a fetch holds wait for the next round, so neither waits for the
+/// other.
+pub async fn forget_fetches(pool: &PgPool, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM messaging.fetches WHERE id IN \
+         (SELECT id FROM messaging.fetches WHERE day < $1 FOR UPDATE SKIP LOCKED)",
+    )
+    .bind(now.div_euclid(DAY_SECS))
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// The usable key packages of each active device of `account`: the device

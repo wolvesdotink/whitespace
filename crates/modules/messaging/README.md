@@ -11,7 +11,7 @@ Every route is signed. Every answer carries `Cache-Control: no-store`.
 | Route | Does | Answers |
 |---|---|---|
 | `POST /messaging/key-packages` | Publishes a batch for the calling device, all or nothing. Publishing a batch again changes nothing and answers as the first time | 200, 400, 401, 409, 410, 413, 422, 429 |
-| `GET /messaging/key-packages/{account}` | Hands out one key package per device of the account | 200, 400, 401, 410, 413, 429 |
+| `GET /messaging/key-packages/{account}` | Hands out one key package per device of the account, to another account at most two of each device a day | 200, 400, 401, 410, 413, 429 |
 | `GET /messaging/key-packages` | The caller's stock: how many regular packages each of its devices has, and whether a last-resort one is there | 200, 400, 401, 410, 413, 429 |
 | `DELETE /messaging/key-packages` | Deletes the calling device's packages: the ids in the body, at most 100, or all of them without a body | 204, 400, 401, 410, 413, 429 |
 | `POST /messaging/groups` | Creates a group from its epoch 0, its first commit and the welcome, all or nothing | 201, 400, 401, 403, 409, 410, 413, 422, 429 |
@@ -57,6 +57,12 @@ A package expires 7 days after its publication, a last-resort package one year a
 
 The publish request marks it. A device has at most one, and a new one replaces the old. The hub hands it out when no regular package of the device is left, and does not consume it.
 
+## The limit of a fetch
+
+An account gets at most two packages of each device of another account per day of the hub clock, the last-resort package included (section 6.4). A device above the limit is left out of the answer. If that leaves none, the answer is 429 `rate_limited` with the seconds until the next day in `Retry-After`. So a caller compares the devices in the answer with those the directory lists before it creates a group. A count goes up only for a device with a usable package. Fetches for the own account do not count: a new device needs one package for each conversation, and somebody who drains their own devices harms only themselves. Rejected: one limit for everybody, with which a second conversation a day uses up what a person's other devices may give.
+
+A device that joins or returns to several conversations of the same two accounts gets no exception yet (section 17, question 13).
+
 ## Lock order of the key packages
 
 Each route is one transaction. It takes its locks in this order:
@@ -64,7 +70,8 @@ Each route is one transaction. It takes its locks in this order:
 1. Account standing, shared, through `AccountStanding::lock_standing`: the caller's, and on a fetch the target's in the same call.
 2. Publish: the caller's device key, shared, through `KeyDirectory::lock_device_key`. A revocation waits until the publish commits.
 3. Publish and delete: an advisory transaction lock keyed by the account, so these run one after the other for one account.
-4. Key package rows. A fetch skips rows that another transaction holds, so it waits for no row.
+4. A fetch from another account: the counts of section "The limit of a fetch", in the order of their ids. It waits here for another fetch of the same account for the same device. The hourly task deletes counts of past days and skips those a fetch holds, so it waits for none.
+5. Key package rows. A fetch skips rows that another transaction holds, so it waits for no row.
 
 The count takes only the first. The erasure takes only rows, after the deletion of the account committed.
 
@@ -114,7 +121,7 @@ One member can still fill the queue of an offline device on purpose (section 17,
 
 A fetch answers the same status, body and headers when either side blocks the other, when the account is deleted, closed or never existed, and when it has no packages. All of these run the same statements, but the time of an answer can still show that an account behind a block has rows here, because the hub reads its devices either way.
 
-The hub stores that a package was consumed, not who fetched it.
+The hub stores that a package was consumed, not who fetched it. For the limit it keeps a count under a hash of the fetching account, the device and the day. The hash only keeps the ids out of plain sight: somebody who reads the database can try every account with every device and learn who fetched whose packages that day. The hourly task deletes the counts of past days.
 
 ## Revocation and deletion
 
@@ -150,6 +157,9 @@ The `messaging` section of the account export lists each group that has a device
 - **A device that a commit removes and adds again gets the welcome alone.** Rejected: the commit as well, which it cannot process.
 - **The limits of 10 commits a minute and of the queue count by account.** Section 13.1 says per group and per device. The hub's limiter counts by account, and this is the stricter reading. Rejected: the budget for one group that messages have. A person rarely changes several groups in one minute.
 - **An epoch 0 may be as large as a key package.** Its group info and its tree hold one leaf each. Rejected: the 256 KiB of the other MLS messages, which no group of one needs.
+- **The counts of fetches are rows in the database.** Rejected: counts in memory, which each process of the hub would keep for itself and lose at a restart.
+- **A count stands under a hash without a key.** Rejected: the two ids in clear, which show at a glance who wants to talk to whom, and a hash with the franking key, which section 12.2 of the protocol keeps for the tags.
+- **The limit counts by calendar day of the hub clock.** An account can so get four packages around midnight, and 16 in the 7 days a package lives. Rejected: the time of each fetch, which the table would then show.
 - **The publish limit is 100 requests an hour per account.** Section 13.1 of the protocol says per device. The hub's limiter counts by account, and one budget for at most ten devices is the stricter reading. Rejected: a second limiter keyed by device.
 - **Capabilities must equal those of `ws_mls::capabilities`.** Rejected: accepting a superset, which lets a package advertise extensions and proposals the rule exists to keep out.
 - **One answer for every kind of "nothing there".** Rejected: 404 for a missing account, which tells the caller whether an account exists.
@@ -159,7 +169,8 @@ The `messaging` section of the account export lists each group that has a device
 
 ## Not here yet
 
-- The limit of 2 fetches per source account per target device per day (section 6.4). It needs a design that works across hub processes and does not record who asks for whom. Until then one account can fetch 50 times at once and then once every 72 seconds, and each fetch takes one regular package of every device of the target. It empties a device with 10 packages in 10 requests and one with 100 in about an hour. Every add after that uses the last-resort package, whose key does not change between uses, until the device publishes again.
+- The same package again for the same account and group (section 6.2). Until then an answer that got lost uses up one of the two packages of the day.
+- The exception to the limit of a fetch for a device that joins or returns to a conversation (section 17, question 13).
 - The setting of who may start a conversation (section 7.2).
 - The report of a message (step 12 of the protocol). The hub can check a tag, and no route asks it to.
 - A way to leave for an account whose only device in the group fell behind: its proposals name an epoch that has passed. It leaves after somebody added it again (section 7.7).

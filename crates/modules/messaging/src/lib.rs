@@ -101,6 +101,7 @@ impl Module for Messaging {
                 "message tags",
                 include_str!("../migrations/0007_message_tags.sql"),
             ),
+            Migration::new(8, "fetches", include_str!("../migrations/0008_fetches.sql")),
         ]
     }
 
@@ -126,7 +127,8 @@ impl Module for Messaging {
 const EXPIRY_INTERVAL: Duration = Duration::from_secs(3600);
 
 /// One round of the task: removes every queue entry that waited 30 days by
-/// the hub clock. The worker runs it every hour.
+/// the hub clock, and the counts of fetches of past days. The worker runs it
+/// every hour.
 ///
 /// # Errors
 ///

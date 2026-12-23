@@ -36,11 +36,11 @@ async fn a_fetch_hands_out_each_regular_package_once(pool: PgPool) {
     let used = "SELECT sum(length(key_package)) FROM messaging.key_packages";
     assert_eq!(site.number(used).await, 0);
 
-    // Fetches at once share no package.
+    // Fetches at once share no package. The own account has no limit.
     let packages: Vec<String> = (0..8).map(|_| phone.package()).collect();
     let batch: Vec<(&str, bool)> = packages.iter().map(|data| (&**data, false)).collect();
     site.publish(&phone, &batch).await;
-    let fetch = || site.fetch(&friend, account(1));
+    let fetch = || site.fetch(&laptop, account(1));
     let two = || async { tokio::join!(fetch(), fetch()) };
     let four = || async { tokio::join!(two(), two()) };
     let (((s, t), (u, v)), ((w, x), (y, z))) = tokio::join!(four(), four());
@@ -52,8 +52,7 @@ async fn a_fetch_hands_out_each_regular_package_once(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn the_last_resort_package_comes_last_and_stays(pool: PgPool) {
     let site = Site::start(pool).await;
-    let phone = site.device(account(1));
-    let friend = site.device(account(2));
+    let (phone, laptop) = (site.device(account(1)), site.device(account(1)));
     let (regular, last, newer) = (phone.package(), phone.package(), phone.package());
     let batch = [(&*last, true), (&*regular, false)];
     let first = site.publish(&phone, &batch).await;
@@ -64,14 +63,81 @@ async fn the_last_resort_package_comes_last_and_stays(pool: PgPool) {
     assert!(site.number(window).await <= 84 * 24 * 3600);
 
     for expected in [&regular, &last, &last] {
-        let reply = site.fetch(&friend, account(1)).await;
+        let reply = site.fetch(&laptop, account(1)).await;
         assert_eq!(reply.packages(), [expected]);
     }
     // A new one takes its place, and a late repeat of the old one does not.
     site.publish(&phone, &[(&newer, true)]).await;
     site.publish(&phone, &batch[..1]).await;
-    let reply = site.fetch(&friend, account(1)).await;
+    let reply = site.fetch(&laptop, account(1)).await;
     assert_eq!(reply.packages(), [&newer]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn another_account_gets_two_packages_of_a_device_a_day(pool: PgPool) {
+    const DAY: u64 = 24 * 3600;
+    let site = Site::start(pool).await;
+    site.others.world().clock = 20_000 * DAY + 100;
+    let (phone, laptop) = (site.device(account(1)), site.device(account(1)));
+    let [friend, second, other] = [2, 2, 3].map(|n| site.device(account(n)));
+    site.stock(account(1), phone.id, 10, false).await;
+
+    // Of four fetches at once from two devices of an account, two count.
+    let fetch = |device| site.fetch(device, account(1));
+    let (a, b, c, d) = tokio::join!(
+        fetch(&friend),
+        fetch(&second),
+        fetch(&friend),
+        fetch(&second)
+    );
+    let mut replies = [a, b, c, d];
+    replies.sort_by_key(|reply| reply.status);
+    for reply in &replies[..2] {
+        assert_eq!(reply.packages().len(), 1);
+    }
+    for reply in &replies[2..] {
+        reply.assert_refused(429, "rate_limited");
+        assert_eq!(reply.headers["retry-after"], "86300");
+    }
+    // A refusal takes no package, and each account and device counts alone.
+    assert_eq!(site.count(&phone).await, Some((8, false)));
+    assert_eq!(fetch(&other).await.packages().len(), 1);
+    let new = laptop.package();
+    site.publish(&laptop, &[(&new, true)]).await;
+    assert_eq!(fetch(&friend).await.packages(), [&new]);
+    assert_eq!(site.count(&phone).await, Some((7, false)));
+
+    // A block answers as nothing there, also above the limit.
+    let block = (account(1), account(2));
+    site.others.world().blocks.insert(block);
+    let blocked = fetch(&friend).await;
+    assert_eq!(blocked.assert(StatusCode::OK).packages().len(), 0);
+    site.others.world().blocks.clear();
+
+    // The task keeps the counts of this day and forgets them on the next.
+    let counts = "SELECT count(*) FROM messaging.fetches";
+    for (clock, left) in [(20_001 * DAY - 1, 3), (20_001 * DAY, 0)] {
+        site.others.world().clock = clock;
+        let expired = ws_messaging::expire_entries_now(&site.state).await;
+        expired.expect("expire");
+        assert_eq!(site.number(counts).await, left);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_limit_starts_again_with_the_day_of_the_hub_clock(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (phone, friend) = (site.device(account(1)), site.device(account(2)));
+    site.stock(account(1), phone.id, 10, false).await;
+    for (clock, status) in [
+        (0, StatusCode::OK),
+        (1, StatusCode::OK),
+        (86_399, StatusCode::TOO_MANY_REQUESTS),
+        (86_400, StatusCode::OK),
+    ] {
+        site.others.world().clock = clock;
+        site.fetch(&friend, account(1)).await.assert(status);
+    }
 }
 
 #[sqlx::test(migrations = false)]

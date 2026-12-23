@@ -187,8 +187,8 @@ impl KeyDirectory for Others {
         answer(UnixTime::from_secs(self.world().clock))
     }
 
-    fn peek_hub_clock<'a>(&'a self, _: &'a mut PgConnection) -> LookupFuture<'a, UnixTime> {
-        not_asked()
+    fn peek_hub_clock<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, UnixTime> {
+        self.hub_clock(conn)
     }
 
     fn hub_clock_at_least<'a>(
