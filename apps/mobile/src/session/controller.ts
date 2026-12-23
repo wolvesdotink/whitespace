@@ -496,6 +496,9 @@ export type Outcome<T> =
 /** An account of the story row, with the id of its newest live story. */
 export type StoryRowAccount = { readonly account: string; readonly newestStoryId: string };
 
+/** The computer an account connected for its photos, as the hub knows it. */
+export type OwnNode = components["schemas"]["NodeView"];
+
 /** What a signed-in screen can ask the hub, as this account. */
 export interface AccountApi {
   readonly organisations: OrganisationsApi;
@@ -815,6 +818,14 @@ export interface AccountApi {
   setReaders(readers: Readers): Promise<Outcome<Readers>>;
   /** One page of the account's usage per finished UTC day, newest first. Signed. */
   readUsage(before: string | null): Promise<Outcome<components["schemas"]["UsagePage"]>>;
+  /** The hub, as a computer of the person's own must know it: its address and the key id of its root key. */
+  readonly hub: { readonly address: string; readonly keyId: string };
+  /** The account's own computer for photos, or `null`. */
+  readNode(): Promise<Outcome<OwnNode | null>>;
+  /** Sends the connect code. The hub checks the computer first, for up to 20 seconds. The same code again changes nothing. */
+  connectNode(code: string): Promise<Outcome<OwnNode>>;
+  /** Ends uploads to the computer. Photos that lie there stay there. */
+  disconnectNode(): Promise<Outcome<null>>;
   exportAccount(signal?: AbortSignal): Promise<Outcome<ExportSummary | null>>;
   /**
    * Downloads an image of a verified post from the providers its signed
@@ -3154,6 +3165,14 @@ export class SessionController {
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
         return { ok: true, value: answer.data };
       },
+      hub: {
+        address: env.hub.baseUrl,
+        keyId: env.core.toHex(crypto.hubAudience(env.hub.hubRootKey)),
+      },
+      readNode: async () => nodeAnswer(await hub.get("/media/nodes"), ({ node }) => node),
+      connectNode: async (code) =>
+        nodeAnswer(await hub.post("/media/nodes", { body: { code } }), (node) => node, "node"),
+      disconnectNode: async () => nodeAnswer(await hub.delete("/media/nodes"), () => null),
       exportAccount: async (signal) => {
         const session = this.#session;
         const save = env.saveFile;
@@ -3674,6 +3693,18 @@ function readersOf(
   return answer.ok
     ? { ok: true, value: answer.data.readers }
     : { ok: false, problem: problemOf(answer.error, "signed") };
+}
+
+function nodeAnswer<T, V>(
+  answer:
+    | { readonly ok: true; readonly data: T }
+    | { readonly ok: false; readonly error: ApiError },
+  read: (data: T) => V,
+  context?: "node",
+): Outcome<V> {
+  return answer.ok
+    ? { ok: true, value: read(answer.data) }
+    : { ok: false, problem: problemOf(answer.error, context) };
 }
 
 /** Whether the person has to write the phrase down here, and no other is about to replace it. */

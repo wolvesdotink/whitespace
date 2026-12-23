@@ -57,6 +57,7 @@ describe("timedFetch", () => {
     ["PUT", "https://hub.example/profiles/me", REQUEST_TIMEOUT_MS],
     ["PUT", "https://hub.example/posts/abc", PUBLISH_TIMEOUT_MS],
     ["POST", "https://hub.example/organisations/abc/website/check", PUBLISH_TIMEOUT_MS],
+    ["POST", "https://hub.example/media/nodes", PUBLISH_TIMEOUT_MS],
     ["POST", "https://provider.example/v1/uploads", uploadTimeout(0)],
     ["POST", `https://hub.example/identity/accounts/${"a".repeat(32)}/export`, EXPORT_TIMEOUT_MS],
     [

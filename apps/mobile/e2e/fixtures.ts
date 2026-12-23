@@ -81,6 +81,8 @@ export interface WorkerFixtures {
   hubOrigin: HubOrigin;
   /** Whether the hub runs the modules' event handlers. `true` gets a stack of its own. */
   hubHandlers: boolean;
+  /** Whether the app shows the way to connect a computer of one's own. `true` gets a stack of its own. */
+  ownComputer: boolean;
   /** Whether the composer offers videos and sound. `true` gets a stack of its own. */
   recordings: boolean;
   stack: Stack;
@@ -169,14 +171,27 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   hubEnv: [{}, { scope: "worker", option: true }],
   hubOrigin: ["same", { scope: "worker", option: true }],
   hubHandlers: [false, { scope: "worker", option: true }],
+  ownComputer: [false, { scope: "worker", option: true }],
   recordings: [false, { scope: "worker", option: true }],
   stack: [
-    async ({ hubEnv, hubOrigin, hubHandlers, recordings }, use) => {
-      if (Object.keys(hubEnv).length === 0 && hubOrigin === "same" && !hubHandlers && !recordings) {
+    async ({ hubEnv, hubOrigin, hubHandlers, ownComputer, recordings }, use) => {
+      if (
+        Object.keys(hubEnv).length === 0 &&
+        hubOrigin === "same" &&
+        !hubHandlers &&
+        !ownComputer &&
+        !recordings
+      ) {
         await use(sharedStack());
         return;
       }
-      const stack = await startStack({ hubEnv, hubOrigin, handlers: hubHandlers, recordings });
+      const stack = await startStack({
+        hubEnv,
+        hubOrigin,
+        handlers: hubHandlers,
+        ownComputer,
+        recordings,
+      });
       try {
         await use(stack);
       } finally {

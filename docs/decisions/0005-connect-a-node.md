@@ -1,6 +1,6 @@
 # 0005: Connecting a storage node to an account
 
-Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`, `bins/ws-conformance`, the protocol documents and `infra/`. Built so far: the connection statement (storage section 6.7), the node's identity key, `ws-node --connect` with the accounts a node serves, the fetcher (`crates/ws-fetch`) and its process on the hub's server, the node's HTTPS client and its reads of the hub's keys, the upload check (`check_node` in `crates/ws-fetch`), the delist list of each provider with its route, the connection record with `/media/nodes` and the daily check (`crates/modules/media/README.md`, "Storage nodes"), the provider entries of connected nodes (`crates/modules/directory/README.md`), the store of previews (`crates/modules/media/README.md`, "Previews of images on nodes"), publishing with a node (the same README, "A post on a node"), which the hub does not turn on yet, and the viewer's ask with the back-off (`apps/mobile/README.md`, "Media on somebody's own computer").
+Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`, `bins/ws-conformance`, the protocol documents and `infra/`. Built so far: the connection statement (storage section 6.7), the node's identity key, `ws-node --connect` with the accounts a node serves, the fetcher (`crates/ws-fetch`) and its process on the hub's server, the node's HTTPS client and its reads of the hub's keys, the upload check (`check_node` in `crates/ws-fetch`), the delist list of each provider with its route, the connection record with `/media/nodes` and the daily check (`crates/modules/media/README.md`, "Storage nodes"), the provider entries of connected nodes (`crates/modules/directory/README.md`), the store of previews (`crates/modules/media/README.md`, "Previews of images on nodes"), publishing with a node (the same README, "A post on a node"), which the hub does not turn on yet, the viewer's ask with the back-off (`apps/mobile/README.md`, "Media on somebody's own computer"), and the connect screen with the node on the footprint screen, both hidden until step 11.
 
 ## Decision
 
@@ -108,7 +108,7 @@ A node that is offline or hostile can serve the bytes without bound to anyone wh
 
 A post names one manifest by its id and never changes (posts section 5), and a manifest signed anew has another id. So when a provider goes away for good, its posts show their placeholder until the person deletes them and posts again. The same node at a new address keeps its key, signs a new statement, and every old post finds it. Storage section 7.3 allows a later version in which the hub suggests further locations.
 
-Before a person disconnects a node or cancels hosted storage, the app shows: "Posts whose media is on this provider will show their placeholder and no picture while it is gone. You can delete a post and post it again to move its media."
+Before a person disconnects a node, the app says that new photos then go to Whitespace, that the photos on the computer stay there and show while it is on, that those posts show a blurred preview once it is off, and that deleting a post and posting it again moves a photo (`computer.disconnectAsk`). Cancelling hosted storage will need the same words.
 
 ## Viewers and privacy
 
@@ -163,34 +163,36 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 9. **The connection record.** Done: `POST`, `GET` and `DELETE /media/nodes`, the daily check, deletion and export. The node's delist list opens in the transaction that writes the record, and every grant the hub signs, also for what it derives itself, is recorded there. The record keeps `suspended`, which the directory reads.
 10. **The directory's read of connected nodes.** Done: `GET /directory/providers/{provider_id}` answers for a connected node too, by the record at that moment, and with the 404 of an unknown provider for a suspended one. It names no account, and nobody can ask it for the node of an account: a viewer learns the provider id from the manifest of a post they may read. For step 3 this gives the provider id and the address. The app asks before its first request to that address, and keys "Always" by the account and the provider id.
 11. **Grants, location check, fetch, leases and renewals at half the term for the node**, behind one switch so that publishing never half works. Done, with the switch off: `Nodes::with_uploads` in `crates/modules/media`, which `bins/ws-api` does not call. A video or a file of sound is refused for an account with a node (`node_photos_only`, question 10). Rejected: sending it to hosted storage, which stores what the person chose to keep at home. Before the switch goes on:
+    - The app's switch, `OWN_COMPUTER_OPEN` in `apps/mobile/src/node/open.ts`, goes on in the same change: before, a connected node would get nothing.
     - The staff app must show the preview of a reported picture on a node. The route of a case's image reads hosted storage alone (`image_for_case`), and nothing calls `preview_for_case` yet.
     - One run must have published, renewed and deleted a post through a real `ws-node`.
     - The app needs words for a node that is silent or full at the upload. Today it says that Whitespace cannot be reached, or asked it to wait.
     - The connect screen must say, in English and German, that videos and sound cannot be posted while a node is connected, and that photos cannot be posted while the node does not answer.
-12. **The app's connect screen.** Needs 9 and 16.
-13. **The node on the footprint screen.**
+12. **The app's connect screen.** Done, hidden until step 11 (`/photo-computer`).
+13. **The node on the footprint screen.** Done for what the hub knows today, hidden like step 12.
 14. **Conformance checks that need the provider's clock**, story expiry first.
 15. **The proxy.**
 16. **The node reads the hub's key certificates.** Done. A certificate names its signer only by the key id, so the node needs the hub root key itself, 2,593 bytes. The hub serves that key on `GET /directory/hub-root-key`; the node takes it only if its key id is the one its operator gave to `--connect`, stores it, and checks the certificates of `GET /directory/hub-keys` with it (`bins/ws-node/README.md`, "The hub's keys"). A rotation of the hub grant key asks nothing of an operator. Rejected: a setting for the root key, a text of about 3,500 characters to copy by hand; and a setting for the grant key, with which a node whose operator did nothing after a rotation would refuse every lease and lose all its media within seven days.
 
 ## The connect flow and the footprint screen
 
-1. The person taps "Connect a storage node". The screen shows the full command with the hub root key id and the account id filled in, and one field for the code.
-2. Progress: "Checking address", "Verifying provider", "Running upload check".
-3. On success: "Connected. New uploads go to your node."
-4. On failure, one message:
-   - "The connection code has expired. Run the command again."
-   - "The address is not reachable" or "The address must be HTTPS with a public name on port 443."
-   - "The provider id does not match the node at this address."
-   - "The node does not trust this hub. Run the command above on the node again."
-   - "The upload check failed. Run `ws-conformance` against your node first."
-   - "You already have a connected node. Disconnect it first."
+1. The account screen leads to "Photos on a computer you choose". The screen says what goes there, what the platform still does, what happens when the computer is off, that viewers are asked first, and that the address of the computer is public (`GET /directory/providers/{id}` needs no signature). It gives the hub's address, the full command with the hub root key id and the account id filled in, and both ids alone, each with a button to copy it, and one field for the code.
+2. The app finds the code in what was pasted, since a terminal shows the code and the sentence of `ws-node` together, sends the code alone, and shows the address and the start of the provider id before anything is sent. It refuses a code that is not whole, or that names another account or another hub, by itself. Rejected: sending the code at once. A code can name a computer the person did not mean, and they would learn where their new photos go only once it is connected.
+3. While the hub checks, one sentence says so. Rejected: "Checking address", "Verifying provider" and "Running upload check" in turn, since the hub gives one answer at the end.
+4. On success the screen shows the address, the start of the key id, the day of the connection and when the node last answered. A disconnect asks first and says what happens to photos that are there.
+5. On failure, one sentence for each code of `POST /media/nodes` says what to do next (`NODE_MESSAGES` in `apps/mobile/src/session/problems.ts`).
 
 Rejected: entering only the base URL (nothing would prove that the operator agrees).
 
-**Footprint screen.** For a node it shows the bytes and objects under live leases and when the node last answered. The hub cannot know the bytes a node serves. No saving is shown until the platform has a cost estimate.
+**Footprint screen.** For a node it shows when the node last answered, and says that the numbers of the page leave out what is there. The bytes and objects under live leases follow when a route gives them. The hub cannot know the bytes a node serves. No saving is shown until the platform has a cost estimate.
 
 **Cost page.** The plan asks for "the share of media served from self-hosted nodes", which nobody can measure. The page shows the number of accounts with a connected node.
+
+**What the routes do not give yet.** The app goes on without each of these.
+
+- Whether the hub suspended the node, and why. `GET /media/nodes` leaves it out, so a suspended node reads as one that did not answer.
+- A check on request. A new code of the same node runs one, and the screen says so. Only a failed check counts towards the three attempts of a day.
+- The bytes and objects under live leases at the node, for the footprint screen.
 
 ## Abuse and limits
 
@@ -224,3 +226,5 @@ Storage at a node is the person's own, and the hub charges nothing for it. The h
 10. **Photos only in version 1, or also video?** This decision covers photos, the types the hub scans today. Video follows decision 0004.
 11. **The 60 minutes a connection code is good for.** Long enough to hand it over, short enough that a leaked one expires. Built so.
 12. **The cost page.** The number of accounts with a node in place of the plan's share of media served, which nobody can measure.
+13. **What the screen calls a node.** Recommended, and built so: "a computer you choose", since a node may belong to somebody else and serve several accounts. Alternative: "your own computer", which tells a viewer that the author runs it.
+14. **Two switches or one.** Recommended, and built so: a constant in the app beside the hub's switch, both turned on in one change. Alternative: the hub tells the app, a route more for a state that changes once.

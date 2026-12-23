@@ -70,7 +70,8 @@ export function readHubConfig(settings: HubSettings, origin?: string): HubConfig
   };
 }
 
-function decodeBase64(text: string): Uint8Array | null {
+/** The bytes of base64 or base64url text, or `null` for any other text. */
+export function decodeBase64(text: string): Uint8Array<ArrayBuffer> | null {
   if (!/^[A-Za-z0-9+/_-]+=*$/.test(text)) return null;
   try {
     const standard = text.replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");

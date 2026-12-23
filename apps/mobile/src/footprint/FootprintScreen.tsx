@@ -6,8 +6,11 @@ import { ActionScreen } from "../components/ActionScreen";
 import type { FocusTarget } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { formatDay } from "../costs/format";
+import { OWN_COMPUTER_OPEN } from "../node/open";
+import { NodeHealth } from "../node/PhotoComputer";
 import { useShowMore } from "../page/useShowMore";
 import { useLeave } from "../people/useLeave";
+import type { AccountApi } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { useSnapshot } from "../state/accountStores";
 import { PagedList, type PageReader } from "../state/pagedList";
@@ -18,7 +21,13 @@ import type { UsageDay } from "./store";
  * The account's usage per day, with a sum for the days shown. Signed in
  * only: the hub serves a person's usage only to that person.
  */
-export function FootprintScreen({ read }: { read: PageReader<UsageDay> }) {
+export function FootprintScreen({
+  read,
+  readNode,
+}: {
+  read: PageReader<UsageDay>;
+  readNode: AccountApi["readNode"];
+}) {
   const intl = useIntl();
   const theme = useTheme();
   const leave = useLeave("/account");
@@ -45,6 +54,7 @@ export function FootprintScreen({ read }: { read: PageReader<UsageDay> }) {
       <Text tone="muted">{intl.formatMessage({ id: "footprint.storageNote" })}</Text>
       <Text tone="muted">{intl.formatMessage({ id: "footprint.explain" })}</Text>
       <Text tone="muted">{intl.formatMessage({ id: "footprint.notYet" })}</Text>
+      {OWN_COMPUTER_OPEN && <OwnComputer read={readNode} />}
       {summary !== null && (
         <Panel gap="lg" testID="footprint-summary">
           <Text variant="title" level={2}>
@@ -91,6 +101,29 @@ export function FootprintScreen({ read }: { read: PageReader<UsageDay> }) {
         <ProblemNotice problem={more.problem} action={retry(more.problem, showMore)} />
       )}
     </ActionScreen>
+  );
+}
+
+/**
+ * That the numbers leave out what lies on the person's own computer, if one
+ * is connected: the hub meters its own storage only.
+ */
+function OwnComputer({ read }: { read: AccountApi["readNode"] }) {
+  const intl = useIntl();
+  const [answer, setAnswer] = useState<Awaited<ReturnType<typeof read>>>();
+  useEffect(() => void read().then(setAnswer), [read]);
+  if (answer?.ok === false) return <ProblemNotice problem={answer.problem} />;
+  const node = answer?.value ?? null;
+  if (node === null) return null;
+  return (
+    <Panel gap="md" testID="footprint-computer">
+      <Text variant="title" level={2}>
+        {intl.formatMessage({ id: "computer.yours" })}
+      </Text>
+      <Text selectable>{node.base_url}</Text>
+      <NodeHealth node={node} />
+      <Text>{intl.formatMessage({ id: "computer.footprint" })}</Text>
+    </Panel>
   );
 }
 

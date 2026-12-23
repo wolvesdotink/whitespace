@@ -6,6 +6,7 @@ import {
   ACCOUNT_SUSPENDED,
   type ApiError,
   DEVICE_PAUSED,
+  type MediaProblemCode,
   type OrganisationProblemCode,
   type PaymentProblemCode,
   type ProjectProblemCode,
@@ -149,6 +150,33 @@ const PAGE_MESSAGES = {
     Record<ProjectProblemCode | keyof typeof MEMBER_MESSAGES | "device_too_new", MessageId>
   >,
 };
+
+/**
+ * What the hub says of a connect code, `POST /media/nodes`, with the words
+ * that say what to do next. Every way a code can be no code reads the same.
+ */
+const NODE_MESSAGES = {
+  malformed: "computer.error.code",
+  over_limit: "computer.error.code",
+  unknown_version: "computer.error.code",
+  unknown_critical_extension: "computer.error.code",
+  unsupported_algorithm: "computer.error.code",
+  wrong_structure_type: "computer.error.code",
+  wrong_signer: "computer.error.code",
+  bad_signature: "computer.error.code",
+  wrong_account: "computer.error.account",
+  wrong_audience: "computer.error.hub",
+  expired: "computer.error.expired",
+  not_yet_valid: "computer.error.clock",
+  address_not_allowed: "computer.error.address",
+  node_unreachable: "computer.error.unreachable",
+  node_mismatch: "computer.error.mismatch",
+  node_refused: "computer.error.refused",
+  node_check_failed: "computer.error.check",
+  node_conflict: "computer.error.conflict",
+  hosted_storage_off: "computer.error.off",
+  unavailable: "computer.error.later",
+} as const satisfies Partial<Record<MediaProblemCode, MessageId>>;
 
 /** The refusals of the payments module that a person can meet. */
 const PAYMENT_MESSAGES = {
@@ -408,6 +436,10 @@ export type Problem =
   | { readonly kind: "organisation"; readonly code: OrganisationRefusal }
   /** The same about a project. */
   | { readonly kind: "project"; readonly code: ProjectRefusal }
+  /** The hub refused a connect code, or could not check the computer it names. */
+  | { readonly kind: "node"; readonly code: keyof typeof NODE_MESSAGES }
+  /** The hub checks no code of this account before `retryAt`, in seconds since the Unix epoch (429). */
+  | { readonly kind: "node_wait"; readonly retryAt: number }
   /** The hub refused a request about money. */
   | { readonly kind: "payment"; readonly code: PaymentRefusal }
   /** Storage on this device failed. */
@@ -454,6 +486,7 @@ const FINAL_CREATION_REFUSALS: readonly { status: number; code: string }[] = [
  * - `complaint`: a complaint, `POST /moderation/complaints`, signed.
  * - `report`: a report, `POST /moderation/reports`, signed.
  * - `organisation`, `project`, `payment`: any request of that module, signed.
+ * - `node`: any request about the account's own computer, signed.
  */
 export type ProblemContext =
   | "signed"
@@ -466,7 +499,8 @@ export type ProblemContext =
   | "report"
   | "organisation"
   | "project"
-  | "payment";
+  | "payment"
+  | "node";
 
 function isFieldCode(code: string): code is FieldCode {
   return FIELD_CODES.some((known) => known === code);
@@ -493,6 +527,12 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       // A 422 is about the story; the same codes in a 401 are about the request.
       if (context === "story" && error.status === 422 && CLOCK_CODES.has(code)) {
         return { kind: "story_stale" };
+      }
+      // A 401 is about the request, any other status about the connect code.
+      if (context === "node" && error.status !== 401) {
+        if (has(NODE_MESSAGES, code)) return { kind: "node", code };
+        const retryAt = retryAtOf(data.headers.get("Retry-After"));
+        if (error.status === 429 && retryAt !== undefined) return { kind: "node_wait", retryAt };
       }
       if (CLOCK_CODES.has(code)) return { kind: "clock" };
       if (error.status === 410 && code === "account_deleted") return { kind: "account_deleted" };
@@ -533,6 +573,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
           context === "report" ||
           context === "organisation" ||
           context === "project" ||
+          context === "node" ||
           context === "payment") &&
         error.status === 401 &&
         code === "wrong_signer"
@@ -862,6 +903,10 @@ export function messageOf(problem: Problem): {
       return { id: PAGE_MESSAGES.organisation[problem.code] };
     case "project":
       return { id: PAGE_MESSAGES.project[problem.code] };
+    case "node":
+      return { id: NODE_MESSAGES[problem.code] };
+    case "node_wait":
+      return { id: "computer.error.wait", values: { date: new Date(problem.retryAt * 1000) } };
     case "payment":
       return { id: PAYMENT_MESSAGES[problem.code] };
     case "storage":

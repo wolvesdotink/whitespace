@@ -10,6 +10,7 @@ import { DEVICES_PATH } from "../devices/devices";
 import { LegalLinks } from "../legal/LegalLinks";
 import { MoneyPanel } from "../money/ReceiveScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { PhotoComputerPanel } from "../node/PhotoComputer";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { ORGANISATIONS_PATH } from "../organisations/routes";
 import { useLeave } from "../people/useLeave";
@@ -188,6 +189,7 @@ function SignedInDevice({
         )}
       </Panel>
       <ReadersPanel disabled={busy} />
+      <PhotoComputerPanel disabled={busy} />
       {nodeAccounts.length > 0 && (
         <Panel gap="lg">
           <Text variant="title" level={2}>

@@ -30,6 +30,7 @@ import NewStoryScreen from "../app/new-story";
 import OrganisationScreen from "../app/organisation/[organisation]";
 import OrganisationPageScreen from "../app/organisation-page/[organisation]";
 import OwnComputersScreen from "../app/own-computers";
+import PhotoComputerRoute from "../app/photo-computer";
 import CostsScreen from "../app/platform-costs";
 import CommentsScreen from "../app/post-comments/[post]";
 import ProjectScreen from "../app/project/[project]";
@@ -62,6 +63,7 @@ export const ROUTES = {
   following: FollowingScreen,
   "blocked-accounts": BlockedAccountsScreen,
   "own-computers": OwnComputersScreen,
+  "photo-computer": PhotoComputerRoute,
   "u/[handle]": AccountPageScreen,
   "likes/[post]": LikersScreen,
   "post-comments/[post]": CommentsScreen,
