@@ -278,8 +278,12 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
         (Outcome::Removed, Some(Ground::Illegal), Some(law), None)
             if one_line(&law, LAW_MAX_CHARS) =>
         {
-            let delist_media = body.delist_media;
-            Ruling::Removed(Basis::Illegal { law, delist_media }, sanction)
+            let basis = Basis::Illegal {
+                law,
+                delist_media: body.delist_media,
+                terrorist: body.terrorist,
+            };
+            Ruling::Removed(basis, sanction)
         }
         (Outcome::Removed, Some(Ground::Illegal), _, None) => {
             return Err(Failure::invalid_decision(
@@ -317,6 +321,12 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
             "Only a removal of illegal content delists its media.",
         ));
     }
+    if body.terrorist && !ruling.terrorist() {
+        return Err(Failure::invalid_decision(
+            "/terrorist",
+            "Only a removal of illegal content is one of terrorist content.",
+        ));
+    }
     if (body.suspend_until, body.close_account) != ruling.sanction_columns() {
         return Err(Failure::invalid_decision(
             if body.close_account.is_some() {
@@ -347,6 +357,7 @@ pub(super) fn parse_removal(body: NewRemoval) -> Result<store::Decision, Failure
         rule: body.rule,
         explanation: body.explanation,
         delist_media: body.delist_media,
+        terrorist: body.terrorist,
         suspend_until: None,
         close_account: None,
         fields: body.fields,
@@ -365,6 +376,7 @@ pub(super) fn parse_removal(body: NewRemoval) -> Result<store::Decision, Failure
                 "/law" => "/removal/law",
                 "/rule" => "/removal/rule",
                 "/delist_media" => "/removal/delist_media",
+                "/terrorist" => "/removal/terrorist",
                 _ => "/removal",
             }),
         },

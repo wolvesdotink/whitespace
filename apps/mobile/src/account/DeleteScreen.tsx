@@ -22,6 +22,7 @@ const STAYS = [
   "deleteAccount.staysKeys",
   "deleteAccount.staysHandle",
   "deleteAccount.staysBackups",
+  "deleteAccount.staysKept",
 ] as const;
 
 /**

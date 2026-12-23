@@ -41,6 +41,7 @@ fn decision_view(decided: Decided) -> DecisionView {
         law: law.map(str::to_owned),
         rule,
         delist_media: decided.decision.ruling.delists_media(),
+        terrorist: decided.decision.ruling.terrorist(),
         withheld: decided.withheld.any,
         fields: decided.decision.fields,
         withheld_fields: decided.withheld.fields,

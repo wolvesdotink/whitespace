@@ -6,7 +6,7 @@ mod common;
 use axum::http::StatusCode;
 use common::Reply;
 use common::devices::Device;
-use common::reports::{Site, id, removal, reversed, text};
+use common::reports::{Site, id, removal, reversed, terrorist, text};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -241,8 +241,14 @@ async fn a_removed_profile_is_shown_to_its_owner_alone_until_they_take_another_h
     // The case names the owner until they delete their account, before any
     // handler ran.
     assert_eq!(site.author_handle(&case_id).await, "fern.eater");
+    let open = site.case().await;
     site.delete_account(&site.owner).await;
     assert_eq!(site.author_handle(&case_id).await, Value::Null);
+    // Nobody could contest the decision, so the hub keeps nothing.
+    let mut late = terrorist();
+    late["fields"] = json!(["handle"]);
+    site.decide(&open, late).await;
+    assert!(!site.keeps(&open).await);
 }
 
 #[sqlx::test(migrations = false)]

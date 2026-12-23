@@ -447,8 +447,8 @@ function ProfileParts({
 
 /**
  * What a removal of `content` takes beyond its explanation: for a profile
- * the parts at fault, the ground, then the law and, where there is media to
- * delist, whether it goes, or the rule. The case's form and a complaint's reversal with a removal ask for
+ * the parts at fault, the ground, then the law, whether it is terrorist
+ * content and, where there is media to delist, whether it goes, or the rule. The case's form and a complaint's reversal with a removal ask for
  * it alike; each holds `draft` and its errors. `name` gives each choice
  * the name screen readers hear.
  */
@@ -504,6 +504,15 @@ export function RemovalFields({
             onChangeText={(law) => change({ law }, "law")}
             disabled={locked}
           />
+          <View style={{ gap: theme.space.xs }}>
+            <Checkbox
+              label={t("decide.terrorist")}
+              checked={draft.terrorist}
+              onChange={(terrorist) => change({ terrorist }, "ground")}
+              disabled={locked}
+            />
+            <Text variant="caption">{t("decide.terrorist_facts")}</Text>
+          </View>
           {offersDelisting(content) && (
             <View style={{ gap: theme.space.xs }}>
               <Checkbox

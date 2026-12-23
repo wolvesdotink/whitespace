@@ -37,6 +37,8 @@ const SENTENCES: Record<StaffAction, AdminMessageId> = {
   costs_enter: "log.action.costs_enter",
   account_export: "log.action.account_export",
   account_delete: "log.action.account_delete",
+  kept_export: "log.action.kept_export",
+  kept_extend: "log.action.kept_extend",
   payment_refund: "log.action.payment_refund",
   refund_settle: "log.action.refund_settle",
   transfer_send: "log.action.transfer_send",

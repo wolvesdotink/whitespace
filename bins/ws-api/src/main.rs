@@ -26,6 +26,10 @@
 //! [`ws_api::operator`]). Both need the shared settings and a database at
 //! the version of this binary, the export also `WS_HUB_ROOT_KEY_FILE`.
 //!
+//! `ws-api --export-kept` and `ws-api --extend-kept` serve an authority or a
+//! court that asks for what a removal as terrorist content keeps. The export
+//! reads `WS_STORAGE_DIR` for the media.
+//!
 //! `ws-api --adopt-storage` adopts existing unbound hosted storage: it
 //! checks the backend directory's files against the provider state and
 //! binds them only if they match (see [`ws_api::hosted::adopt`]), then
@@ -39,6 +43,7 @@
 
 use std::io::{IsTerminal, Write};
 use std::num::NonZeroU16;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use ws_api::config::Config;
@@ -50,9 +55,13 @@ usage: ws-api [--print-openapi | --print-grant-key | --adopt-storage | --enter-c
        ws-api --invite USES DAYS
        ws-api --export-account ACCOUNT --by OWNER --reason TEXT --to FILE [--confirm HANDLE]
        ws-api --delete-account ACCOUNT --by OWNER --reason TEXT [--confirm HANDLE]
+       ws-api --export-kept CASE --by OWNER --reason TEXT --to DIRECTORY
+       ws-api --extend-kept CASE --by OWNER --reason TEXT --until DAY
 
 USES     how many accounts the invitation is for, DAYS how long it stands: 1 to 65535
 ACCOUNT  an account id, or the handle the account has now
+CASE     the case id of a removal as terrorist content, DIRECTORY a new one for
+         what the hub keeps of it, DAY the last on which it does, YYYY-MM-DD
 FILE     a new file, which only you can read: delete it once it is handed over
 OWNER    the staff id of a current owner: yours. The staff log names it with the
          account and the time, and nothing proves that it is you
@@ -91,6 +100,24 @@ fn main() -> ExitCode {
                     export_account([id, owner, why], confirm, file)
                 }
                 ("--delete-account", []) => delete_account([id, owner, why], confirm),
+                ("--export-kept", ["--to", to]) if confirm.is_none() => {
+                    let storage = std::env::var_os("WS_STORAGE_DIR").map(PathBuf::from);
+                    on_case([owner, why], async |pool, order| {
+                        let to = Path::new(to);
+                        operator::export_kept(pool, storage.as_deref(), id, order, to).await?;
+                        Ok(format!(
+                            "exported to {}, which only you can read. Delete it once it is \
+                             handed over",
+                            to.display()
+                        ))
+                    })
+                }
+                ("--extend-kept", ["--until", day]) if confirm.is_none() => {
+                    on_case([owner, why], async |pool, order| {
+                        operator::extend_kept(pool, id, order, day).await?;
+                        Ok(format!("kept until the end of {day}"))
+                    })
+                }
                 _ => usage_error(),
             }
         }
@@ -335,6 +362,19 @@ fn on_account(
                 return Err(format!("that is not {expected}, so nothing was done"));
             }
             work(pool, &subject, &order).await
+        })
+    }))
+}
+
+/// Runs `work` for the owner and the reason a command about a case names.
+fn on_case(
+    [owner, reason]: [&str; 2],
+    work: impl AsyncFnOnce(&sqlx::PgPool, &Order) -> Result<String, String>,
+) -> ExitCode {
+    finish(Order::parse(owner, reason).and_then(|order| {
+        let config = common_config(&Vars::from_process())?;
+        on_database(&config, "ws-api-operator", async |pool| {
+            work(pool, &order).await
         })
     }))
 }

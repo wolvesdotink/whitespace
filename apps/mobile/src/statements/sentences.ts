@@ -194,7 +194,10 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
   "rule",
   "explanation",
   "media_delisted",
+  "terrorist",
+  "kept_until",
   "profile",
+  "withheld_nothing",
   "withheld_fields",
   "organisation",
   "complaint",
@@ -215,6 +218,8 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
  * removal that kept them. A story names the time it was published, since the
  * text cannot show it, and is removed until its own end, whatever the hub's
  * null in `ends_at` says of the decision. A
+ * removal of a story that had ended, or of other content that was gone, says
+ * that it changed nothing, and has no reach and no duration. A
  * profile has no photos either. Its statement names each part that was
  * removed, or says that none was, and its owner can replace each at any time.
  * The page of an organisation has none either, and no change of its owners
@@ -223,7 +228,7 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
  * reversal or a moderator turns to the past, and another for what it rests on
  * while the decision stands: an earlier removal of illegal content, or
  * repeated breaches, with how many earlier removals counted. So has closing the account, with what it
- * rests on.
+ * rests on. Terrorist content says so, and until when the hub keeps a copy.
  */
 export function statementText(statement: Statement): StatementText {
   // Read as strings: a newer hub may send what the generated types do not name.
@@ -264,14 +269,16 @@ export function statementText(statement: Statement): StatementText {
   if (removal !== null) {
     const content = removal;
     const parts: readonly string[] = statement.withheld_fields ?? [];
-    const removedSome = content !== "profile" || parts.length > 0;
+    const removedSome =
+      content === "profile" ? parts.length > 0 : statement.withheld_nothing !== true;
     if (reversedAt !== null) {
       decision.push({ id: "statements.reversed", values: { date: dateOf(reversedAt) } });
       if (removedSome) decision.push({ id: "statements.reversedPost", values: { content } });
     }
     const date = dateOf(statement.decided_at);
     if (content !== "profile") {
-      decision.push({ id: "statements.removed", values: { date, content } });
+      const id = removedSome ? "statements.removed" : "statements.removedGone";
+      decision.push({ id, values: { date, content } });
       const published = statement.published_at ?? null;
       if (content === "story" && published !== null) {
         decision.push({ id: "statements.storyPublished", values: { date: dateOf(published) } });
@@ -331,6 +338,7 @@ export function statementText(statement: Statement): StatementText {
     const rule: string | null = statement.rule ?? null;
     if (ground === "illegal" && law !== null) {
       decision.push({ id: "statements.illegal", values: { law: isolate(law), content } });
+      if (statement.terrorist) decision.push({ id: "statements.terrorist" });
     } else if (ground === "guideline" && rule !== null && isRule(rule)) {
       decision.push({ id: RULES[rule], values: { content } });
     } else {
@@ -353,13 +361,16 @@ export function statementText(statement: Statement): StatementText {
       if (statement.media_delisted) {
         facts.push({ id: "statements.mediaDelisted" });
         if (reversedAt !== null) facts.push({ id: "statements.reversedMediaStaysOff" });
-      } else if (reversedAt === null) {
+      } else if (reversedAt === null && removedSome) {
         facts.push({ id: "statements.mediaKept", values: { content } });
       }
       if (content === "story" && reversedAt === null) {
         facts.push({ id: "statements.storyNotShown" });
       }
     }
+    const keptUntil = statement.kept_until ?? null;
+    if (keptUntil !== null)
+      facts.push({ id: "statements.kept", values: { date: dateOf(keptUntil) } });
   }
   const complaint = complaintText(statement.complaint, reversedAt);
   known.push(complaint !== null);

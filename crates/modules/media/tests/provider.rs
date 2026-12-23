@@ -3056,9 +3056,10 @@ async fn moderators_alone_see_the_preview_of_a_photo_on_a_node(pool: PgPool) {
 /// What ends a photo ends its preview with the next pass: the deletion of its
 /// post or its account, a delisting, and the end of its story. A preview whose
 /// photo was never published, or has its lease at the hub's own provider, goes
-/// with the upload hold.
+/// with the upload hold. One that a removal keeps stays until its release.
 #[sqlx::test(migrations = false)]
 async fn what_ends_a_photo_ends_its_preview(pool: PgPool) {
+    use ws_core::MediaDelisting as _;
     const ENDS: u64 = START + 30_000;
     let world = World::new(pool).await;
     let quill = world.site.creator(account(1), 1).await;
@@ -3099,6 +3100,9 @@ async fn what_ends_a_photo_ends_its_preview(pool: PgPool) {
     world.site.release(quill.account, &deleted).await;
     world.site.delete_account(wren.account).await;
     let post = world.site.post_naming(b"a post", &removed).await;
+    let mut conn = world.pool.acquire().await.unwrap();
+    let kept = Delister(TestPosts).keep_media(&mut conn, &post, [9; 16]);
+    assert!(kept.await.is_ok());
     removal(&world, post, true).await;
     world.site.run_outbox().await;
     // The delisting refuses it before the pass.
@@ -3106,7 +3110,10 @@ async fn what_ends_a_photo_ends_its_preview(pool: PgPool) {
     let again = world.photo_on_node(&quill, 4, Some(ENDS));
     let again = world.site.register(&quill, &again).await;
     again.assert_refused(StatusCode::FORBIDDEN, "delisted");
-    assert_eq!(held(START + 2).await, [1, 5, 6, 7]);
+    assert_eq!(held(START + 2).await, [1, 4, 5, 6, 7]);
+    assert!(!world.served(ContentId::of(&preview(4))).await);
+    let released = Delister(TestPosts).release_media(&mut conn, [9; 16]);
+    assert!(released.await.is_ok());
 
     assert_eq!(held(START + UPLOAD_HOLD_SECS).await, [1, 5]);
     assert_eq!(held(ENDS + 2 * 86_400).await, [1]);

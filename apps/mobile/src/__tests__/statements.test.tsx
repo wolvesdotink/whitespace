@@ -241,6 +241,23 @@ describe("the sentences of a statement", () => {
       ["statements.mediaDelisted"],
     ],
     [
+      "terrorist content of which a copy stays",
+      { terrorist: true, kept_until: DECIDED },
+      ["statements.illegal", "statements.terrorist", "statements.kept"],
+      [],
+    ],
+    [
+      "terrorist content that had ended before the decision",
+      { content: STORY_REF, terrorist: true, withheld_nothing: true, media_delisted: false },
+      ["statements.removedGone", "statements.terrorist", "statements.storyNotShown"],
+      [
+        "statements.removed",
+        "statements.reachPlatform",
+        "statements.storyEnd",
+        "statements.mediaKept",
+      ],
+    ],
+    [
       "a lodged complaint",
       { complaint: { state: "lodged", complaint_id: "c".repeat(32), lodged_at: DECIDED } },
       ["statements.complaintLodged"],

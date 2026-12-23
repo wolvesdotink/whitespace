@@ -390,6 +390,7 @@ macro_rules! still_needed {
         "(l.renew OR l.kept OR m.envelope IS NOT NULL AND m.expires_at > $3)"
     };
 }
+pub(crate) mod preserved;
 pub(crate) mod previews;
 pub(crate) mod publish;
 pub(crate) mod renditions;
@@ -1839,7 +1840,8 @@ pub(crate) async fn list_media(
 /// and tells the hosted provider of every content id on the list it was not
 /// told of, with [`ws_storage::delist_content`], which stops serving the
 /// object and lists its bytes for deletion, whatever its leases, and marks
-/// each told once the provider's step committed. With no provider state in
+/// each told once the provider's step committed. The bytes of one that a case
+/// keeps ([`preserved`]) stay there, served to nobody. With no provider state in
 /// the database the provider step does nothing and the entry stays untold,
 /// for a provider that starts later.
 ///
@@ -1867,20 +1869,36 @@ pub(crate) async fn tell_provider(pool: &PgPool) -> Result<(), Failure> {
     .execute(pool)
     .await?;
     number_delisted(pool).await?;
-    let untold: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT content_id FROM media.delisted WHERE NOT provider_told ORDER BY content_id",
+    let untold: Vec<(Vec<u8>, bool)> = sqlx::query_as(
+        "SELECT content_id, EXISTS (SELECT 1 FROM media.preserved p
+                                    WHERE p.content_id = d.content_id)
+         FROM media.delisted d WHERE NOT provider_told ORDER BY content_id",
     )
     .fetch_all(pool)
     .await?;
-    for object in &untold {
-        let told = ws_storage::delist_content(pool, text::content_id_from_db(object)?)
+    for (object, keep) in &untold {
+        let told = ws_storage::delist_content(pool, text::content_id_from_db(object)?, *keep)
             .await
             .map_err(provider)?;
         if told {
-            sqlx::query("UPDATE media.delisted SET provider_told = true WHERE content_id = $1")
+            // One that was released meanwhile stays untold, for the next pass.
+            // The lock comes first: the update then reads what a release that
+            // held the row committed.
+            let mut tx = begin(pool).await?;
+            sqlx::query("SELECT FROM media.delisted WHERE content_id = $1 FOR UPDATE")
                 .bind(object)
-                .execute(pool)
+                .execute(&mut *tx)
                 .await?;
+            sqlx::query(
+                "UPDATE media.delisted d SET provider_told = true WHERE content_id = $1
+                 AND $2 = EXISTS (SELECT 1 FROM media.preserved p
+                                  WHERE p.content_id = d.content_id)",
+            )
+            .bind(object)
+            .bind(keep)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
         }
     }
     Ok(())
@@ -2646,7 +2664,7 @@ fn released_before(clock: UnixTime) -> i64 {
 /// the stories module released the manifest after the story's end, and at
 /// most [`STORY_RELEASE_SECS`], so that the bytes a case needs outlast the
 /// time between the two. Also the previews the hub keeps
-/// ([`previews`]). A plain read on `conn`, the provider's own connection.
+/// ([`previews`]) and what a removal keeps ([`preserved`]). A plain read on `conn`, the provider's own connection.
 pub fn renewed_objects<'c>(
     conn: &'c mut PgConnection,
     provider: ProviderId,
@@ -2660,7 +2678,8 @@ pub fn renewed_objects<'c>(
              JOIN media.leases l USING (manifest_id) JOIN media.manifests m USING (manifest_id)
              WHERE l.provider_id = $2 AND o.content_id = ANY($1) AND ",
             still_needed!(),
-            " UNION SELECT content_id FROM media.previews WHERE content_id = ANY($1)"
+            " UNION SELECT content_id FROM media.previews WHERE content_id = ANY($1)
+              UNION SELECT content_id FROM media.preserved WHERE content_id = ANY($1)"
         ))
         .bind(&keys)
         .bind(&provider.as_bytes()[..])

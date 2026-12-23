@@ -105,6 +105,13 @@ impl Site {
         self.staff("POST", &path, Some(decision)).await
     }
 
+    /// Whether the case keeps what it removed as terrorist content.
+    pub async fn keeps(&self, case_id: &str) -> bool {
+        let case_id = ws_core::parse_hex(case_id.as_bytes()).unwrap_or_default();
+        let kept = ws_moderation::preserved::read(self.setup.state.pool(), case_id).await;
+        kept.unwrap_or_else(|err| panic!("{err}")).is_some()
+    }
+
     /// Contests the decision `of` names as `device`. Returns the path that
     /// decides the complaint.
     pub async fn contest(&self, device: &Device, mut of: Value) -> String {
@@ -159,6 +166,12 @@ pub fn text(value: &Value) -> String {
 
 pub fn removal() -> Value {
     json!({"ground": "guideline", "rule": "harassment", "explanation": "It mocks a person."})
+}
+
+/// A removal as terrorist content.
+pub fn terrorist() -> Value {
+    json!({"outcome": "removed", "ground": "illegal", "law": "Section 129a of the Criminal Code",
+           "explanation": "It calls for an attack.", "terrorist": true})
 }
 
 /// The answer to a complaint that reverses the decision, with `removal`.

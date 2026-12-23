@@ -644,6 +644,10 @@ pub struct NewRemoval {
     /// media, as a case's removal does. Absent means false.
     #[serde(default)]
     pub delist_media: bool,
+    /// For the ground `illegal` only: it is terrorist content, as in a case's
+    /// removal. Absent means false.
+    #[serde(default)]
+    pub terrorist: bool,
     /// For a profile only, and then required: the fields at fault, as a
     /// case's removal names them.
     #[serde(default)]
@@ -731,6 +735,13 @@ pub struct NewDecision {
     /// cannot undo it. Absent means false.
     #[serde(default)]
     pub delist_media: bool,
+    /// For the ground `illegal` only: it is terrorist content (article 2(7) of
+    /// Regulation (EU) 2021/784). The hub then keeps what it removes for 184
+    /// days, for nobody but an authority or a court, also when the author
+    /// deletes it or their account, until a complaint reverses the decision.
+    /// Absent means false.
+    #[serde(default)]
+    pub terrorist: bool,
     /// For `removed` only: also suspend the content's author until this
     /// time, in seconds since the Unix epoch, 1 to 184 days from now. On the
     /// ground `illegal` it takes an earlier removal of illegal content of the
@@ -771,6 +782,8 @@ pub struct DecisionView {
     pub rule: Option<Category>,
     /// Whether the moderator chose to delist the removed post's media.
     pub delist_media: bool,
+    /// Whether the moderator removed it as terrorist content.
+    pub terrorist: bool,
     /// Whether the decision withheld the content: true for a removal of
     /// content the hub still held, false for no action, for a removal of
     /// content its author or the account deletion had removed before, for
@@ -866,6 +879,11 @@ pub struct Statement {
     /// For a project only: the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<StatementProject>,
+    /// Whether the removal withheld nothing, because the content was gone, a
+    /// story had ended or the profile said other words by then. Absent when
+    /// it withheld something.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub withheld_nothing: bool,
     /// For a profile only: the fields whose words the decision removed.
     /// Absent when it removed none, because the profile said other words in
     /// each of them by then.
@@ -924,6 +942,16 @@ pub struct Statement {
     /// profile, which have no media, and for a post or a story that was gone
     /// before the decision.
     pub media_delisted: bool,
+    /// Whether the content was removed as terrorist content, a kind of illegal
+    /// content. Absent when it was not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terrorist: bool,
+    /// Until when the hub keeps a copy of what it removed as terrorist
+    /// content, or longer if an authority or a court asks for it, in seconds
+    /// since the Unix epoch. Never says whether one asked. Absent after that
+    /// time and when it keeps none, also once a complaint reversed the decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_until: Option<i64>,
     /// Whether the platform takes a complaint about the decision.
     pub complaint: Complaint,
     /// When a moderator reversed the decision on a complaint, in seconds

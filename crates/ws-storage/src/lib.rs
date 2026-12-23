@@ -188,5 +188,5 @@ pub use state::{
     EndedGrant, Fencer, HeldFence, Inventory, LeaseOutcome, LeaseRequest, MIGRATIONS, MissingCheck,
     MissingOutcome, PgStateStore, RemovalOutcome, RenewedFuture, RenewedObjects, Reservation,
     ReserveOutcome, SCHEMA, ServableOutcome, Served, StagedObject, StateClaim, StateStore,
-    TryFencer, delist_content, end_account, has_state, limit_hold,
+    TryFencer, delist_content, end_account, has_state, limit_hold, object_file,
 };

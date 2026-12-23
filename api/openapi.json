@@ -22110,6 +22110,7 @@
         "required": [
           "outcome",
           "delist_media",
+          "terrorist",
           "withheld",
           "explanation",
           "started_by",
@@ -22233,6 +22234,10 @@
                 "type": "null"
               }
             ]
+          },
+          "terrorist": {
+            "type": "boolean",
+            "description": "Whether the moderator removed it as terrorist content."
           },
           "withheld": {
             "type": "boolean",
@@ -24046,6 +24051,10 @@
             ],
             "format": "int64",
             "description": "For `removed` only: also suspend the content's author until this\ntime, in seconds since the Unix epoch, 1 to 184 days from now. On the\nground `illegal` it takes an earlier removal of illegal content of the\nauthor, and on either ground two earlier removals that count do, each\ndecided before the author sent this content, see `AuthorRecord`.\nAbsent or null means no suspension."
+          },
+          "terrorist": {
+            "type": "boolean",
+            "description": "For the ground `illegal` only: it is terrorist content (article 2(7) of\nRegulation (EU) 2021/784). The hub then keeps what it removes for 184\ndays, for nobody but an authority or a court, also when the author\ndeletes it or their account, until a complaint reverses the decision.\nAbsent means false."
           }
         },
         "additionalProperties": false
@@ -24343,6 +24352,10 @@
                 "type": "null"
               }
             ]
+          },
+          "terrorist": {
+            "type": "boolean",
+            "description": "For the ground `illegal` only: it is terrorist content, as in a case's\nremoval. Absent means false."
           }
         },
         "additionalProperties": false
@@ -27538,6 +27551,8 @@
           "costs_enter",
           "account_export",
           "account_delete",
+          "kept_export",
+          "kept_extend",
           "payment_refund",
           "refund_settle",
           "transfer_send",
@@ -27634,6 +27649,14 @@
                 "type": "null"
               }
             ]
+          },
+          "kept_until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Until when the hub keeps a copy of what it removed as terrorist\ncontent, or longer if an authority or a court asks for it, in seconds\nsince the Unix epoch. Never says whether one asked. Absent after that\ntime and when it keeps none, also once a complaint reversed the decision."
           },
           "law": {
             "type": [
@@ -27737,12 +27760,20 @@
               }
             ]
           },
+          "terrorist": {
+            "type": "boolean",
+            "description": "Whether the content was removed as terrorist content, a kind of illegal\ncontent. Absent when it was not."
+          },
           "withheld_fields": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ProfileField"
             },
             "description": "For a profile only: the fields whose words the decision removed.\nAbsent when it removed none, because the profile said other words in\neach of them by then."
+          },
+          "withheld_nothing": {
+            "type": "boolean",
+            "description": "Whether the removal withheld nothing, because the content was gone, a\nstory had ended or the profile said other words by then. Absent when\nit withheld something."
           }
         }
       },

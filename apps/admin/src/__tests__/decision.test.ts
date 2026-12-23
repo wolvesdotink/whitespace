@@ -135,6 +135,11 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
     { ok: true, body: { ...illegal, delist_media: true, explanation: why } },
   ],
   [
+    "a removal of terrorist content",
+    draft({ ...illegal, terrorist: true }),
+    { ok: true, body: { ...illegal, delist_media: false, terrorist: true, explanation: why } },
+  ],
+  [
     "a comment's removal against the law that suspends its writer",
     draft({ ...illegal, ...suspends }),
     { ok: true, body: { ...illegal, suspend_until: NOW + 9 * DAY, explanation: why } },
@@ -288,6 +293,12 @@ test.each<[string, Partial<Draft>, Shown, boolean]>([
   ["the same with a suspension", { ...guideline, ...suspends }, gonePost, false],
   ["the removal of a comment that is gone", guideline, goneComment, true],
   ["the removal of a story that ended", guideline, aStory("ended", "text"), true],
+  [
+    "the same as terrorist content",
+    { outcome: "removed", ground: "illegal", terrorist: true },
+    aStory("ended", "text"),
+    false,
+  ],
   ["the removal from a deleted account's profile", guideline, goneProfile, true],
   ["the removal of a closed organisation", guideline, closedOrganisation, true],
   ["an appeal rejected", { outcome: "appeal_rejected" }, goneComment, false],
@@ -412,6 +423,12 @@ test.each<[string, NewDecision, string, Kind?]>([
     "a removal against the law that delists the media",
     { ...illegal, delist_media: true, explanation: why },
     "Decide: remove the post as against the law, and take its media off the platform for good.",
+  ],
+  [
+    "a removal of a comment that is terrorist content",
+    { ...illegal, terrorist: true, explanation: why },
+    "Decide: remove the comment as against the law. It counts as terrorist content, and the hub keeps a copy for six months.",
+    "comment",
   ],
   [
     "a comment's removal against the law that suspends its writer",
@@ -594,7 +611,7 @@ test("a post that is gone can be decided, unseen, and has no media to delist", (
   expect(unseenOf(t, gonePost)).toBe(unread);
   expect(offersDelisting(gonePost)).toBe(false);
   expect(outcomeHintOf(t, "removed", gonePost, true)).toMatch(
-    /^The post is gone, so removing takes nothing down .+ no statement, unless you also suspend/,
+    /^The post is gone, so removing takes nothing down .+ no statement, unless it is terrorist content or you also suspend/,
   );
 });
 
@@ -700,7 +717,7 @@ test.each<[string, CaseStoryRead, number, RegExp, RegExp, string | null, boolean
     readStory("ended", "image"),
     0,
     /the story had ended/,
-    /^The story has ended .+ Its author gets no statement\./,
+    /^The story has ended .+ Its author gets no statement, unless it is terrorist content\./,
     unseenPicture,
     false,
   ],
@@ -852,9 +869,7 @@ test.each([[true], [false]])(
       { kind: "story", shown: { kind: "gone" }, seen: 0 },
       offered,
     );
-    expect(
-      hint?.includes("no statement, unless you also suspend them or close their account."),
-    ).toBe(offered);
+    expect(hint?.includes("or you also suspend them or close their account.")).toBe(offered);
   },
 );
 

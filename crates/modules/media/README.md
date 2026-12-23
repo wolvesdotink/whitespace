@@ -302,6 +302,12 @@ Delisting an original reaches every object the hub ever derived from it: what an
 
 The hub's list and the provider's list are two pieces of state with two owners, as the protocol has them: the hub decides, a provider records what it was told. Rejected: reading the provider's list for grants and reads, which would make every post read depend on the provider's rows, and leave a hub without provider state with no list at all.
 
+### What a removal of terrorist content keeps
+
+`MediaDelisting::keep_media` writes a row in `media.preserved` for each object of the manifest of the post or story, and for each preview of an image on a storage node, with the case id, in the transaction of the decision. `renewed_objects` names these objects, so the provider's sweep leaves their bytes, also after the manifest and the account are gone. No lease and no hold comes with it: the provider serves them to nobody for it. A delisted object that a row names ends for every account like any other, and only its bytes stay. `release_media` deletes the rows of a case and marks its delisted objects untold, so the next pass of `renew_leases` has the provider delete them.
+
+The moderation module alone says until when, see its README. Rejected: a second time in this module, which could differ; and a lease that is renewed until then, which names the account and serves the bytes.
+
 ### The list of each provider
 
 A provider the hub does not run polls `GET /storage/v1/providers/{provider_id}/delistings` (section 7.1 of the HTTP binding, section 16.2 of the storage protocol). The hub keeps for it, for good:

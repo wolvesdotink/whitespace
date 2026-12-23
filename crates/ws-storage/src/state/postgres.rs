@@ -404,6 +404,7 @@
 mod meter;
 
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -2035,8 +2036,9 @@ impl StateStore for PgStateStore {
                     .filter(|_| takes_up || is_live(row))
                     .map(|attached| attached.size)
             })
-            .zip(&lost)
-            .map(|(size, lost)| size.filter(|_| !*lost))
+            .zip(lost.iter().zip(&keys))
+            // What the provider keeps of a delisted object charges nobody.
+            .map(|(size, (lost, key))| size.filter(|_| !*lost && !delisted.contains(key)))
             .collect();
         if lease.limits.max_bytes.is_some() && (lease.require_present || !takes_up) {
             let charges: Vec<(ContentId, u64)> = objects
@@ -2901,8 +2903,12 @@ async fn delist_locked(
 /// state store again, so at most the chunk it is reading and what the
 /// transport has buffered still go out.
 ///
+/// With `keep`, the object ends for every account but its bytes stay, served
+/// to nobody, for as long as [`PgStateStore::renewed_by`] names the content id;
+/// a later call without it deletes them.
+///
 /// It is idempotent: a second call finds the content id on the list and
-/// nothing attached.
+/// nothing attached, or with `keep` nobody's hold.
 ///
 /// Returns false, and changes nothing, if the database has no provider
 /// state, which is so when hosted storage never ran on it. Otherwise it
@@ -2911,7 +2917,11 @@ async fn delist_locked(
 /// # Errors
 ///
 /// [`StorageError::Database`] if the database fails.
-pub async fn delist_content(pool: &PgPool, content_id: ContentId) -> Result<bool, StorageError> {
+pub async fn delist_content(
+    pool: &PgPool,
+    content_id: ContentId,
+    keep: bool,
+) -> Result<bool, StorageError> {
     if !has_state(pool).await? {
         return Ok(false);
     }
@@ -2919,10 +2929,54 @@ pub async fn delist_content(pool: &PgPool, content_id: ContentId) -> Result<bool
     let Some((row, _)) = lock_object(&mut tx, content_id, true).await? else {
         return Err(StorageError::Corrupt("content id lock not taken"));
     };
-    let detached = row.attached.map(|a| a.generation);
-    delist_locked(&mut tx, content_id, detached).await?;
+    if keep && row.attached.is_some() {
+        sqlx::query(
+            "WITH listed AS (INSERT INTO storage.delisted (content_id) VALUES ($1)
+                             ON CONFLICT (content_id) DO NOTHING),
+                  ended AS (DELETE FROM storage.account_holds WHERE content_id = $1)
+             UPDATE storage.objects SET account = NULL, retain_until = $2 WHERE content_id = $1",
+        )
+        .bind(content_id.to_bytes().to_vec())
+        .bind(encode_time(UnixTime::from_secs(0)))
+        .execute(&mut *tx)
+        .await?;
+    } else {
+        let detached = row.attached.map(|a| a.generation);
+        delist_locked(&mut tx, content_id, detached).await?;
+    }
     tx.commit().await?;
     Ok(true)
+}
+
+/// The file with the bytes the provider holds of the object `content_id`,
+/// also when it serves them to nobody, under the directory `root` of an
+/// [`FsBackend`](crate::FsBackend). `None` if it holds none.
+///
+/// For a command on the provider's own server: it needs no claim, so it runs
+/// while the provider does. The name of the file promises nothing: the caller
+/// checks the bytes against the content id.
+///
+/// # Errors
+///
+/// [`StorageError::Database`] if the database fails.
+pub async fn object_file(
+    pool: &PgPool,
+    root: &Path,
+    content_id: ContentId,
+) -> Result<Option<PathBuf>, StorageError> {
+    if !has_state(pool).await? {
+        return Ok(None);
+    }
+    let generation: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT generation FROM storage.objects WHERE content_id = $1 AND generation IS NOT NULL",
+    )
+    .bind(content_id.to_bytes().to_vec())
+    .fetch_optional(pool)
+    .await?;
+    let generation = generation.as_deref().map(GenerationId::from_slice);
+    Ok(generation
+        .transpose()?
+        .map(|generation| root.join("objects").join(generation.to_text())))
 }
 
 /// Whether the database of `pool` holds a provider's state, which is so

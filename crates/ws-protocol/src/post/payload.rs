@@ -853,6 +853,17 @@ impl Signed<Post> {
     pub fn unverified_account(&self) -> Result<AccountId, Error> {
         Ok(envelope::read_unverified(self)?.account)
     }
+
+    /// The post, read from an envelope without checking its signature. Only
+    /// for a hub that verified these exact bytes when it accepted the post and
+    /// reads them back from its own storage.
+    ///
+    /// # Errors
+    ///
+    /// As [`unverified_manifest`](Self::unverified_manifest).
+    pub fn read_stored(&self) -> Result<Post, Error> {
+        envelope::read_unverified(self)
+    }
 }
 
 impl Verified<Post> {

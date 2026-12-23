@@ -772,6 +772,26 @@ pub trait MediaDelisting: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         content_id: &'a ContentId,
     ) -> LookupFuture<'a, ()>;
+
+    /// Keeps for the case `case_id` the bytes the hub holds of the media that
+    /// the post or the story `content_id` names, delisted or not, whatever
+    /// becomes of the content, its manifest and its account, until
+    /// [`release_media`](Self::release_media). They are served to nobody for
+    /// it. Of an image on somebody's own storage node that is the preview.
+    fn keep_media<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        content_id: &'a ContentId,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()>;
+
+    /// Ends what [`keep_media`](Self::keep_media) did for the case `case_id`:
+    /// bytes that nothing else needs go. A second call changes nothing.
+    fn release_media<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()>;
 }
 
 /// The posts the hub published, for modules that keep records about a

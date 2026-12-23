@@ -627,12 +627,13 @@ test("a member decides a reported post and the complaints about it, reads the lo
   const stops = await checkStep(page, "decision form", shoot);
   // The walk starts where focus was: its stops in a ring, from the first control of the form.
   const first = stops.indexOf(`button "${en["decide.outcome_no_action"]}"`);
-  expect([...stops.slice(first), ...stops.slice(0, first)].slice(0, 10)).toEqual([
+  expect([...stops.slice(first), ...stops.slice(0, first)].slice(0, 11)).toEqual([
     `button "${en["decide.outcome_no_action"]}"`,
     `button "${of("post", "decide.outcome_removed")}"`,
     `button "${en["decide.ground_illegal"]}"`,
     `button "${en["decide.ground_guideline"]}"`,
     `textbox "${of("post", "decide.law")}"`,
+    `checkbox "${en["decide.terrorist"]}"`,
     `checkbox "${of("post", "decide.delist")}"`,
     `checkbox "${of("post", "decide.close")}"`,
     `textbox "${of("post", "decide.explanation")}"`,
@@ -1951,7 +1952,8 @@ test("a moderator removes an organisation's page, which says something else by t
   await page
     .getByRole("textbox", { name: of("organisation", "decide.explanation") })
     .fill("It is a fraud.");
-  await expect(page.getByRole("checkbox")).toHaveCount(0);
+  // The locator is strict: a second box fails it.
+  await expect(page.getByRole("checkbox")).toHaveAccessibleName(en["decide.terrorist"]);
   await page.getByRole("button", { name: en["decide.submit"] }).click();
   await checkStep(page, "organisation removal question", shoot);
   await page.getByRole("button", { name: en["decide.confirm"] }).click();

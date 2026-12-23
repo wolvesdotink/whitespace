@@ -156,6 +156,7 @@ fn statement_view(statement: store::Statement) -> Statement {
         profile: statement.content.words().cloned().map(words_view),
         organisation,
         project,
+        withheld_nothing: outcome == Outcome::Removed && !decided.withheld.any,
         withheld_fields: decided.withheld.fields,
         outcome,
         reach: decided.reach,
@@ -172,6 +173,8 @@ fn statement_view(statement: store::Statement) -> Statement {
         rule,
         explanation: decided.decision.explanation,
         media_delisted: decided.withheld.any && decided.decision.ruling.delists_media(),
+        terrorist: decided.decision.ruling.terrorist(),
+        kept_until: statement.kept_until,
         complaint: statement.complaint,
         reversed_at: statement.reversed_at,
     }

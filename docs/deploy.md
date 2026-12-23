@@ -403,6 +403,26 @@ runuser -u postgres -- psql whitespace -c "SELECT seq, to_timestamp(at), action,
 runuser -u postgres -- psql whitespace -c "UPDATE identity.operator_reasons SET reason = 'asked by the person, file 14' WHERE entry = <seq>"
 ```
 
+## When an authority asks for removed terrorist content
+
+What a moderator removed as terrorist content stays on the hub for 184 days, for complaints, court cases and the investigation of terrorist offences (article 6 of Regulation (EU) 2021/784). No page of the admin app shows it. Check the order as above: call the number you look up yourself. Give the authority only the case it names. The admin app shows the case id in the staff log.
+
+```sh
+# hub server, as root, over `ssh -t`
+( set -a; . /etc/whitespace/api.env
+  /opt/whitespace/current/bin/ws-api --export-kept <case id> --by <owner> --reason "order of a court, file 15" --to /root/kept-15 )
+```
+
+The new directory holds `removal.json`, with the words and the signed records, and each file of its media, named by its content id. `held` is false for a file the hub does not have, such as one on a person's own storage node; a damaged or missing file has `error` too, and the command says so. Handle the directory like an export: copy it to an encrypted disk, run `rm -r /root/kept-15`, and delete your copy once it is handed over. Do not open the files out of curiosity: the entry in the staff log names you.
+
+If an authority or a court asks for longer because proceedings are open, set the last day as YYYY-MM-DD, at most about a year away. An open complaint does not hold the copy. Nothing sets an earlier one: a reversed decision ends it, and so does the day.
+
+```sh
+# hub server, as root, over `ssh -t`
+( set -a; . /etc/whitespace/api.env
+  /opt/whitespace/current/bin/ws-api --extend-kept <case id> --by <owner> --reason "order of a court, file 15" --until <day> )
+```
+
 ## Restore
 
 The same command fills a new, empty server. After `tofu apply` has made it, copy its folder and the release as in step 6, then:

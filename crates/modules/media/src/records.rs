@@ -13,7 +13,7 @@ use ws_protocol::{ContentId, ProviderId};
 use crate::error::Failure;
 use crate::hosted::HostedMedia;
 use crate::routes::{derivation_views, directory};
-use crate::store::{self, nodes, previews};
+use crate::store::{self, nodes, preserved, previews};
 
 /// The media module's [`ManifestRecords`] and [`ConnectedNodes`]. The
 /// binary puts it into the [`ws_core::AppState`] with
@@ -156,5 +156,26 @@ impl<U: ManifestUsers> MediaDelisting for Delister<U> {
                 .await
                 .map_err(lookup)
         })
+    }
+
+    fn keep_media<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        content_id: &'a ContentId,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            preserved::keep(conn, &self.0, content_id, case_id)
+                .await
+                .map_err(lookup)
+        })
+    }
+
+    fn release_media<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move { preserved::release(conn, case_id).await.map_err(lookup) })
     }
 }

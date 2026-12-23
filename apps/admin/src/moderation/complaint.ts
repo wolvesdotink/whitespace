@@ -171,6 +171,7 @@ export function complaintQuestionOf(
   const parts = [happens(t, body, party, reversal, kind)];
   if (sanction !== null && body.outcome === "reversed" && reversal === "lift")
     parts.push(t(`complaint.question_reversed_${sanction}`, { kind }));
+  if (body.removal?.terrorist === true) parts.push(t("decide.question_terrorist"));
   if (firstModerator) parts.push(t("complaint.question_first"));
   parts.push(t("complaint.question_once"));
   return parts.join(" ");

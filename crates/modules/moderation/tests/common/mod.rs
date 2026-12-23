@@ -575,6 +575,19 @@ impl MediaDelisting for Delisting {
             Ok(())
         })
     }
+
+    fn keep_media<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a ContentId,
+        _: [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn release_media<'a>(&'a self, _: &'a mut PgConnection, _: [u8; 16]) -> LookupFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 pub struct Standings;

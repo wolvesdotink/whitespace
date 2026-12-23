@@ -257,6 +257,13 @@ pub enum StaffAction {
     /// An owner deleted an account with the command on the hub's server.
     /// The actor is who the command was told, as for the export.
     AccountDelete,
+    /// An owner copied what the hub keeps of a removal as terrorist content
+    /// with the command on the hub's server. The entry commits before the
+    /// files are written, and names the actor as for the export of an account.
+    KeptExport,
+    /// An owner gave what the hub keeps of such a removal a later end, with
+    /// the command on the hub's server.
+    KeptExtend,
     /// A member of staff with `enter_costs` asked for a refund of a payment.
     /// This and the actions below commit before the hub asks the provider.
     PaymentRefund,
@@ -300,6 +307,8 @@ impl StaffAction {
         StaffAction::CostsEnter,
         StaffAction::AccountExport,
         StaffAction::AccountDelete,
+        StaffAction::KeptExport,
+        StaffAction::KeptExtend,
         StaffAction::PaymentRefund,
         StaffAction::RefundSettle,
         StaffAction::TransferSend,
@@ -334,6 +343,8 @@ impl StaffAction {
             StaffAction::CostsEnter => "costs_enter",
             StaffAction::AccountExport => "account_export",
             StaffAction::AccountDelete => "account_delete",
+            StaffAction::KeptExport => "kept_export",
+            StaffAction::KeptExtend => "kept_extend",
             StaffAction::PaymentRefund => "payment_refund",
             StaffAction::RefundSettle => "refund_settle",
             StaffAction::TransferSend => "transfer_send",
@@ -399,7 +410,9 @@ impl StaffAction {
             | StaffAction::RevokeMember
             | StaffAction::AccountExport
             | StaffAction::AccountDelete
-            | StaffAction::TransparencyPublish => Permission::ManageStaff,
+            | StaffAction::TransparencyPublish
+            | StaffAction::KeptExport
+            | StaffAction::KeptExtend => Permission::ManageStaff,
             StaffAction::CaseRead
             | StaffAction::CaseDecide
             | StaffAction::MediaDelist
