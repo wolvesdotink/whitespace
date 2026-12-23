@@ -2361,6 +2361,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/payments/cases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The payments staff must look at. Requires `enter_costs`. */
+        get: operations["list_payment_cases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/payments/cases/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read any payment as staff. Requires `enter_costs`. */
+        get: operations["read_payment_case"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/payments/cases/{id}/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Act on a payment as staff. Requires `enter_costs`.
+         * @description The worker then makes the calls to the provider that follow, so the answer
+         *     shows what was asked for, not yet what became of it. A repeat with the
+         *     same id does nothing.
+         */
+        post: operations["act_on_payment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/payments/onboarding": {
         parameters: {
             query?: never;
@@ -6437,6 +6493,76 @@ export interface components {
          */
         Party: "author" | "reporter";
         /**
+         * @description What staff can do about a payment. The README says when each is possible.
+         * @enum {string}
+         */
+        PaymentAction: "refund" | "settle_refund" | "send_transfer" | "reverse_transfer" | "suspend_transfers" | "resume_transfers" | "close_case";
+        PaymentActionInput: {
+            action: components["schemas"]["PaymentAction"];
+            /**
+             * @description An id the client made for this action, 32 lowercase hex digits. Use a
+             *     random one, and the same one for a repeat.
+             */
+            id: string;
+            /**
+             * @description Why, in 1 to 500 characters. Name no person: it stays with the
+             *     payment after an account is deleted.
+             */
+            reason: string;
+        };
+        PaymentActionTaken: {
+            action: components["schemas"]["PaymentAction"];
+            /** Format: int64 */
+            at: number;
+            reason: string;
+            /** @description The staff member, 32 lowercase hex digits. */
+            staff: string;
+        };
+        PaymentCase: {
+            /** @description The payment, 32 lowercase hex digits. */
+            payment: string;
+            /** @description Why staff must look at it: a code of the module's README. */
+            reason: string;
+        };
+        /** @description A payment as staff see it. It names neither of the two people. */
+        PaymentCaseView: {
+            /** @description What staff did, the oldest first. */
+            actions: components["schemas"]["PaymentActionTaken"][];
+            /**
+             * Format: int64
+             * @description The amount in the smallest unit of the currency.
+             */
+            amount: number;
+            /** @description The ISO 4217 code. */
+            currency: string;
+            /** Format: int64 */
+            opened_at: number;
+            /** @description What staff can do now. */
+            possible: components["schemas"]["PaymentAction"][];
+            /** @description Why staff must look at it: codes of the module's README. */
+            reasons: string[];
+            /**
+             * @description Whether the recipient deleted their account. What staff send then goes
+             *     to the account at the provider that was theirs.
+             */
+            recipient_deleted: boolean;
+            /**
+             * Format: int64
+             * @description What the platform owes the supporter after a failed refund.
+             */
+            refund_owed: number;
+            /** @description Whether staff hold back the transfers to the recipient. */
+            suspended: boolean;
+            transfer?: components["schemas"]["TransferState"] | null;
+        };
+        PaymentCases: {
+            /**
+             * @description At most 100, the oldest payment first. One with two reasons is here
+             *     twice.
+             */
+            cases: components["schemas"]["PaymentCase"][];
+        };
+        /**
          * @description What a staff member may do. The staff module maps each role to
          *     the permissions it holds; a route names the one it requires.
          * @enum {string}
@@ -7281,7 +7407,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close";
         /**
          * @description What started a case.
          * @enum {string}
@@ -7614,6 +7740,11 @@ export interface components {
              */
             version: string;
         };
+        /**
+         * @description The state of a transfer intent, as section 2 of the decision defines it.
+         * @enum {string}
+         */
+        TransferState: "scheduled" | "held" | "sent" | "confirmed" | "failed" | "cancelled";
         /**
          * @description The caller's usage on one UTC day. Amounts are whole numbers in
          *     decimal digits, as strings, so that large totals keep every digit in
@@ -13427,6 +13558,166 @@ export interface operations {
             };
             /** @description `website_check_busy`: the hub checks too many websites. */
             503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_payment_cases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cases. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["PaymentCases"];
+                };
+            };
+            /**
+             * @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see
+             *     docs/protocol/staff.md.
+             */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `enter_costs`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_payment_case: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The payment, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The payment. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["PaymentCaseView"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see
+             *     docs/protocol/staff.md.
+             */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `enter_costs`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payment_not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    act_on_payment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The payment, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentActionInput"];
+            };
+        };
+        responses: {
+            /** @description The payment after the action. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["PaymentCaseView"];
+                };
+            };
+            /** @description `malformed`. Nothing was stored. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see
+             *     docs/protocol/staff.md.
+             */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `enter_costs`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payment_not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `action_not_possible`: read the payment again, somebody may have acted on it. `action_id_taken`: the id stands for another action. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

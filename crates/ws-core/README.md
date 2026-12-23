@@ -33,7 +33,7 @@ Three traits for money, from steps 1 to 3 of `docs/decisions/0006-money.md`. The
 
 ### PaymentProvider
 
-What the hub asks of the payment provider: connected accounts with their onboarding link, how to find one again whose answer got lost, Checkout sessions, charges, transfers and their reversals, refunds, disputes, payouts, balances, and the verification of webhooks. Reversals and refunds are always of the whole amount.
+What the hub asks of the payment provider: connected accounts with their onboarding link, how to find one again whose answer got lost, Checkout sessions, charges, transfers and their reversals, refunds, disputes, payouts, balances, and the verification of webhooks. A refund is always of the whole charge. A reversal names its amount, since a lost dispute below the charge takes only a part back.
 
 Provider object ids are newtypes per kind (`ChargeId`, `TransferId`, ...), so a charge id cannot be passed where a transfer id belongs. A `ProviderError` tells a caller what it must tell apart: `Transient` (the call may have taken effect), `Refused` (it did not), `IdempotencyConflict` (the key was used for another call) and `NotFound`. Its strings are for the hub's logs only and are never shown to a person.
 
@@ -43,7 +43,7 @@ An object carries its state, and one read answers it:
 
 - A Checkout session is open with its address, completed but unpaid, paid with its charge, or expired.
 - A charge whose fee the provider has not settled has `settled: None`. The caller reads it again later.
-- A transfer holds its reversal. `list_transfers` finds it by the hub's payment id, and its metadata names the intent.
+- A transfer holds its reversals. `list_transfers` finds it by the hub's payment id, and its metadata names the intent.
 - A refund names the balance transaction that took its money, or `None` while it waits. A refund and a payout can fail after they succeeded.
 - A dispute lists the funds withdrawn, with the first fee, and the funds reinstated. An inquiry has none. `Lost` can still become `Won`. A fee for countering a dispute, or a later one of the card network, names no dispute: only `list_balance_transactions` shows it.
 
@@ -72,10 +72,10 @@ The hub passes the implementation to `ws_costs::settle_payments`, and calls that
 `InMemoryProvider` in `payment_double` is a provider in memory with ids that count up and a clock the test sets. It refuses what a provider refuses:
 
 - An idempotency key stands for one call with all its parameters, for 24 hours. The same call again gets the first answer again, a refusal included, and another call is an `IdempotencyConflict`.
-- The transfers of a charge that are not reversed come to at most its amount, less a refund that did not fail. A transfer before the fee is settled is refused.
+- The transfers of a charge that are not reversed come to at most its amount, less a refund that did not fail and what lost disputes took. A transfer before the fee is settled is refused.
 - A transfer and a payout need the available balance they draw on, and a reversal needs it on the connected account. A refund the balance does not cover waits. A dispute takes its money even below zero.
-- A transfer is reversed once, and a charge is refunded once, unless its refund failed.
-- A charge with an open or lost dispute takes no transfer and no refund. An inquiry blocks neither. A transfer made before the dispute can still be reversed.
+- The reversals of a transfer come to at most its amount, and a charge is refunded once, unless its refund failed.
+- A charge with an open dispute takes no transfer and no refund, and one with a lost dispute no refund. An inquiry blocks neither. A transfer made before the dispute can still be reversed.
 - A payout of a connected account needs an account that is `Enabled`. So does a transfer, and a source charge that exists, in the same currency. It gets the `transfer_group` of the charge.
 - A checkout, a transfer and a payout of zero are refused, and so is a checkout that expires less than 30 minutes or more than 24 hours away.
 

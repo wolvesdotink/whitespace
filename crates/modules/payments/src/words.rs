@@ -55,8 +55,9 @@ pub(crate) enum Stage {
 }
 
 /// The state of a transfer intent, as section 2 of the decision defines it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = TransferState)]
 pub(crate) enum State {
     Scheduled,
     Held,
@@ -64,6 +65,37 @@ pub(crate) enum State {
     Confirmed,
     Failed,
     Cancelled,
+}
+
+/// Why the hub asks for no refund of a payment by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum NoRefund {
+    /// The provider refused one. The money waits for staff.
+    Refused,
+    /// Staff let the money go to the payee after a refusal.
+    LetGo,
+}
+
+/// What staff can do about a payment. The README says when each is possible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = PaymentAction)]
+pub(crate) enum Act {
+    /// Give the supporter the charge back.
+    Refund,
+    /// Note that a failed refund is paid in another way. Do it before paying.
+    SettleRefund,
+    /// Send a transfer again that the provider refused, or send the money
+    /// whose refund it refused.
+    SendTransfer,
+    /// Ask 90 days more for a transfer the provider refused to take back.
+    ReverseTransfer,
+    /// Hold back every transfer to the recipient, also of other payments.
+    SuspendTransfers,
+    ResumeTransfers,
+    /// Note that the reasons are dealt with.
+    CloseCase,
 }
 
 /// Who learns that a person supported another. The README says what each

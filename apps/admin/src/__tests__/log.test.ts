@@ -150,6 +150,48 @@ test.each([
     `Mitglied ${A} hat das Konto ${R} auf dem Server gelöscht.`,
   ],
   [
+    "payment_refund",
+    A,
+    `Member ${A} asked for a refund of payment ${R}.`,
+    `Mitglied ${A} hat eine Erstattung der Zahlung ${R} angefordert.`,
+  ],
+  [
+    "refund_settle",
+    A,
+    `Member ${A} noted that the failed refund of payment ${R} is paid in another way.`,
+    `Mitglied ${A} hat vermerkt, dass die gescheiterte Erstattung der Zahlung ${R} auf anderem Weg ausgezahlt wird.`,
+  ],
+  [
+    "transfer_send",
+    A,
+    `Member ${A} asked to send the refused transfer of payment ${R} again.`,
+    `Mitglied ${A} hat angefordert, die abgelehnte Überweisung der Zahlung ${R} erneut zu senden.`,
+  ],
+  [
+    "transfer_reverse",
+    A,
+    `Member ${A} asked again to take back the transfer of payment ${R}.`,
+    `Mitglied ${A} hat erneut angefordert, die Überweisung der Zahlung ${R} zurückzuholen.`,
+  ],
+  [
+    "transfers_suspend",
+    A,
+    `Member ${A} held back all transfers to the recipient of payment ${R}.`,
+    `Mitglied ${A} hat alle Überweisungen an die Person angehalten, die Zahlung ${R} erhält.`,
+  ],
+  [
+    "transfers_resume",
+    A,
+    `Member ${A} let the transfers to the recipient of payment ${R} go on.`,
+    `Mitglied ${A} hat die Überweisungen an die Person wieder freigegeben, die Zahlung ${R} erhält.`,
+  ],
+  [
+    "payment_close",
+    A,
+    `Member ${A} closed the case of payment ${R}.`,
+    `Mitglied ${A} hat den Fall zur Zahlung ${R} geschlossen.`,
+  ],
+  [
     "from_a_newer_hub\u202E",
     A,
     `Member ${A}: “from_a_newer_hub[U+202E]” on ${R}. This version of the admin app does not know this action.`,

@@ -21,13 +21,9 @@ use ws_core::{
 };
 use ws_protocol::{AccountId, UnixTime};
 
-use crate::book::{Book, Entry};
+use crate::book::{Book, Entry, GIVE_UP, REVERSE_FOR};
 use crate::log_word;
 use crate::words::{Account, Kind, State};
-
-/// For how many seconds the hub asks again for a reversal the provider
-/// refuses: the 90 days of the decision.
-const REVERSE_FOR: i64 = 90 * 24 * 60 * 60;
 
 /// Why the module could not do its work. Nothing was written.
 #[derive(Debug, thiserror::Error)]
@@ -83,10 +79,6 @@ pub enum Seen {
     ReversalRefused(Transfer),
     /// A refund.
     Refund(Refund),
-    /// Staff pay the supporter of this failed refund in another way. Pass it
-    /// before they do: when a dispute gave the supporter the money since,
-    /// nothing is entered and `staff` says so.
-    RefundSettled(Refund),
     /// A dispute or an inquiry.
     Dispute(Dispute),
 }
@@ -98,7 +90,7 @@ impl Seen {
         match self {
             Self::Charge(charge) => charge.transfer_group.as_deref().unwrap_or_default(),
             Self::Transfer(transfer) | Self::ReversalRefused(transfer) => &transfer.transfer_group,
-            Self::Refund(refund) | Self::RefundSettled(refund) => refund.charge_id.as_str(),
+            Self::Refund(refund) => refund.charge_id.as_str(),
             Self::Dispute(dispute) => dispute.charge_id.as_str(),
         }
     }
@@ -157,22 +149,29 @@ pub async fn open_payment(
     Ok(same)
 }
 
-/// The payments staff must look at, each with a reason: what [`apply`] could
-/// not decide, a transfer the provider refused, and a transfer it refused to
-/// reverse until the hub stopped asking.
+/// The 100 oldest payments staff must look at, or `only` one, each with a
+/// reason: what [`apply`] could not decide, a transfer the provider refused,
+/// one it refused to reverse until the hub stopped asking, and money the
+/// payee cannot receive although they keep a part of it.
 pub async fn needs_staff(
     conn: &mut PgConnection,
+    only: Option<Uuid>,
     now: UnixTime,
 ) -> Result<Vec<(Uuid, String)>, Error> {
     let cases = sqlx::query_as(
-        "SELECT id, staff FROM payments.payments WHERE staff IS NOT NULL \
-         UNION ALL SELECT payment_id, 'the provider refused the transfer' \
-             FROM payments.transfer_intents WHERE state = 'failed' \
-         UNION ALL SELECT payment_id, 'the provider refused to reverse the transfer' \
-             FROM payments.transfer_intents WHERE reverse_from <= $1 \
-         ORDER BY 1, 2",
+        "SELECT id, why FROM payments.payments JOIN ( \
+             SELECT id, staff AS why FROM payments.payments WHERE staff IS NOT NULL \
+             UNION ALL SELECT payment_id, 'transfer_refused' \
+                 FROM payments.transfer_intents WHERE state = 'failed' \
+             UNION ALL SELECT payment_id, 'reversal_refused' \
+                 FROM payments.transfer_intents WHERE reverse_from <= $1 \
+             UNION ALL SELECT payment_id, 'waits_for_payee' FROM payments.transfer_intents \
+                 WHERE state = 'scheduled' AND due_at <= $3) told USING (id) \
+         WHERE $2 IS NULL OR id = $2 ORDER BY opened_at, id, why LIMIT 100",
     )
     .bind(seconds(now).saturating_sub(REVERSE_FOR))
+    .bind(only)
+    .bind(seconds(now).saturating_sub(GIVE_UP))
     .fetch_all(conn)
     .await?;
     Ok(cases)
@@ -203,7 +202,7 @@ pub async fn apply(
             let event = event.map(WebhookEventId::as_str);
             warn!(event, "payments: a charge is for no payment of the hub");
             Outcome::Applied {
-                staff: Some("the charge is for no payment of the hub"),
+                staff: Some("no_payment"),
             }
         } else {
             Outcome::Waits
@@ -256,7 +255,7 @@ pub(crate) struct Claimed {
 
 /// Claims the intent that has waited longest for the worker, and keeps every
 /// worker from it for `lease` seconds. It is one statement, so no lock
-/// outlives it. It leaves alone what was not due when the payee was deleted.
+/// outlives it.
 pub(crate) async fn claim(
     pool: &PgPool,
     now: UnixTime,
@@ -267,11 +266,8 @@ pub(crate) async fn claim(
         "UPDATE payments.transfer_intents i SET next_try = $1 + $2 \
          FROM payments.payments p LEFT JOIN payments.payees y ON y.payee = p.payee \
          WHERE p.id = i.payment_id AND i.id = ( \
-             SELECT id FROM payments.transfer_intents w \
+             SELECT id FROM payments.transfer_intents \
              WHERE next_try <= $1 AND (state IN ('scheduled', 'sent') OR reverse_from > $3) \
-             AND NOT (state = 'scheduled' AND EXISTS ( \
-                 SELECT 1 FROM payments.payments JOIN payments.payees USING (payee) \
-                 WHERE id = w.payment_id AND deleted_at < w.due_at)) \
              ORDER BY next_try LIMIT 1 FOR UPDATE SKIP LOCKED) \
          RETURNING to_jsonb(i) || jsonb_build_object('connected_account', y.connected_account)",
     )
@@ -349,7 +345,7 @@ pub async fn apply_balance_transaction(
         | Of::ConnectedReserve => return Ok(Outcome::Applied { staff: None }),
         Of::Other(_) => {
             return Ok(Outcome::Applied {
-                staff: Some("the balance moved for an unknown reason"),
+                staff: Some("unknown_movement"),
             });
         }
     };
@@ -386,7 +382,7 @@ fn minor(amount: Money) -> Result<i64, Error> {
 
 /// Begins a transaction in which a statement sees what the last holder of a
 /// lock wrote.
-async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+pub(crate) async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         .execute(&mut *tx)
@@ -417,7 +413,10 @@ async fn is_new(
 /// Locks the payment that `name` names, its id or its charge, and reads its
 /// book. The read is a statement after the lock: one that waits for the lock
 /// itself would still read what was there before.
-async fn lock(conn: &mut PgConnection, name: &str) -> Result<Option<(Uuid, Book)>, sqlx::Error> {
+pub(crate) async fn lock(
+    conn: &mut PgConnection,
+    name: &str,
+) -> Result<Option<(Uuid, Book)>, sqlx::Error> {
     // A charge id is never a UUID, so a name fits one of the two.
     let locked: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM payments.payments WHERE id = $1 OR charge_id = $2 FOR UPDATE",
@@ -442,10 +441,10 @@ pub(crate) async fn book(conn: &mut PgConnection, id: Uuid) -> Result<Book, sqlx
                  FROM payments.claims c WHERE c.payment_id = p.id), \
              'intents', (SELECT coalesce(jsonb_agg(i ORDER BY i.id), '[]') \
                  FROM payments.transfer_intents i WHERE i.payment_id = p.id), \
-             'left', EXISTS (SELECT 1 FROM payments.support s JOIN payments.payees y \
-                 ON y.payee IN (s.giver, p.payee) \
-                 WHERE s.payment = p.id AND y.deleted_at IS NOT NULL)) \
-         FROM payments.payments p WHERE p.id = $1",
+             'giver_left', (SELECT y.deleted_at FROM payments.support s \
+                 JOIN payments.payees y ON y.payee = s.giver WHERE s.payment = p.id), \
+             'payee_left', y.deleted_at, 'suspended', y.suspended) \
+         FROM payments.payments p LEFT JOIN payments.payees y USING (payee) WHERE p.id = $1",
     )
     .bind(id)
     .fetch_one(conn)
@@ -455,7 +454,7 @@ pub(crate) async fn book(conn: &mut PgConnection, id: Uuid) -> Result<Book, sqlx
 
 /// Writes the book back: the entries after the first `entered`, and the
 /// rest as it is now.
-async fn save(
+pub(crate) async fn save(
     conn: &mut PgConnection,
     id: Uuid,
     book: &Book,
@@ -469,13 +468,16 @@ async fn save(
     // A later read can find nothing to tell, but only staff know whether an
     // earlier reason is dealt with.
     sqlx::query(
-        "UPDATE payments.payments SET charge_id = $2, staff = coalesce($3, staff), \
-             give_back = $4 WHERE id = $1",
+        "UPDATE payments.payments SET charge_id = $2, staff = coalesce($3, $5), \
+             give_back = $4, no_refund = $6::jsonb #>> '{}' \
+         WHERE id = $1",
     )
     .bind(id)
     .bind(&book.charge_id)
     .bind(book.staff)
     .bind(book.give_back)
+    .bind(&book.case)
+    .bind(Json(book.no_refund))
     .execute(&mut *conn)
     .await?;
     sqlx::query(
@@ -490,13 +492,13 @@ async fn save(
     sqlx::query(
         "INSERT INTO payments.transfer_intents \
              (id, payment_id, amount, state, attempt, sent_at, due_at, next_try, transfer_id, \
-              reverse_from) \
+              reverse_from, let_go) \
          SELECT id, $2, amount, state, attempt, sent_at, due_at, due_at, transfer_id, \
-              reverse_from \
+              reverse_from, let_go \
          FROM jsonb_populate_recordset(NULL::payments.transfer_intents, $1) \
-         ON CONFLICT (id) DO UPDATE SET (state, attempt, sent_at, transfer_id, reverse_from) = \
+         ON CONFLICT (id) DO UPDATE SET (state, attempt, sent_at, transfer_id, reverse_from, let_go) = \
              (EXCLUDED.state, EXCLUDED.attempt, EXCLUDED.sent_at, EXCLUDED.transfer_id, \
-              EXCLUDED.reverse_from)",
+              EXCLUDED.reverse_from, EXCLUDED.let_go)",
     )
     .bind(Json(&book.intents))
     .bind(id)

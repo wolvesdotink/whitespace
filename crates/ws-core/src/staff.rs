@@ -103,7 +103,7 @@ permissions! {
     Moderate = "moderate",
     /// See and act on infrastructure and deployments.
     OperateInfrastructure = "operate_infrastructure",
-    /// Enter and correct costs.
+    /// Enter and correct costs, and act on payments.
     EnterCosts = "enter_costs",
     /// Read the staff log.
     ReadStaffLog = "read_staff_log",
@@ -257,6 +257,21 @@ pub enum StaffAction {
     /// An owner deleted an account with the command on the hub's server.
     /// The actor is who the command was told, as for the export.
     AccountDelete,
+    /// A member of staff with `enter_costs` asked for a refund of a payment.
+    /// This and the actions below commit before the hub asks the provider.
+    PaymentRefund,
+    /// They noted that a failed refund is paid in another way.
+    RefundSettle,
+    /// They asked for a refused transfer to be sent again.
+    TransferSend,
+    /// They asked again for a transfer the provider refused to take back.
+    TransferReverse,
+    /// They held back every transfer to the recipient of a payment.
+    TransfersSuspend,
+    /// They let the transfers to the recipient of a payment go on.
+    TransfersResume,
+    /// They noted that what the hub told staff of a payment is dealt with.
+    PaymentClose,
 }
 
 impl StaffAction {
@@ -283,6 +298,13 @@ impl StaffAction {
         StaffAction::CostsEnter,
         StaffAction::AccountExport,
         StaffAction::AccountDelete,
+        StaffAction::PaymentRefund,
+        StaffAction::RefundSettle,
+        StaffAction::TransferSend,
+        StaffAction::TransferReverse,
+        StaffAction::TransfersSuspend,
+        StaffAction::TransfersResume,
+        StaffAction::PaymentClose,
     ];
 
     /// The stable name of the action, as the log stores and answers it.
@@ -309,6 +331,13 @@ impl StaffAction {
             StaffAction::CostsEnter => "costs_enter",
             StaffAction::AccountExport => "account_export",
             StaffAction::AccountDelete => "account_delete",
+            StaffAction::PaymentRefund => "payment_refund",
+            StaffAction::RefundSettle => "refund_settle",
+            StaffAction::TransferSend => "transfer_send",
+            StaffAction::TransferReverse => "transfer_reverse",
+            StaffAction::TransfersSuspend => "transfers_suspend",
+            StaffAction::TransfersResume => "transfers_resume",
+            StaffAction::PaymentClose => "payment_close",
         }
     }
 }
@@ -330,16 +359,18 @@ pub enum StaffResource {
     Ledger,
     /// An account.
     Account(AccountId),
+    /// A payment, by its 16-byte id.
+    Payment([u8; 16]),
 }
 
 impl StaffResource {
-    /// The id's bytes: 16 for a staff id, a case id or an account id, 32 for a key id, 8
-    /// for a server, 1 (a zero byte) for the ledger.
+    /// The id's bytes: 16 for a staff id, a case id, an account id or a payment id, 32 for
+    /// a key id, 8 for a server, 1 (a zero byte) for the ledger.
     pub fn as_bytes(&self) -> &[u8] {
         match self {
             StaffResource::Staff(staff) => staff.as_bytes(),
             StaffResource::Key(key) => key.as_bytes(),
-            StaffResource::Case(case) => case,
+            StaffResource::Case(id) | StaffResource::Payment(id) => id,
             StaffResource::Server(server) => server,
             StaffResource::Ledger => &[0],
             StaffResource::Account(account) => account.as_bytes(),
@@ -372,7 +403,14 @@ impl StaffAction {
             | StaffAction::BioRemove
             | StaffAction::ComplaintDecide => Permission::Moderate,
             StaffAction::ServerReboot => Permission::OperateInfrastructure,
-            StaffAction::CostsEnter => Permission::EnterCosts,
+            StaffAction::CostsEnter
+            | StaffAction::PaymentRefund
+            | StaffAction::RefundSettle
+            | StaffAction::TransferSend
+            | StaffAction::TransferReverse
+            | StaffAction::TransfersSuspend
+            | StaffAction::TransfersResume
+            | StaffAction::PaymentClose => Permission::EnterCosts,
         }
     }
 }

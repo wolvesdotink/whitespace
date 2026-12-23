@@ -11,38 +11,15 @@ use std::time::{Duration, Instant};
 use common::{Paid, START, Site, eur};
 use sqlx::PgPool;
 use ws_core::payment_double::Fault;
-use ws_core::{AccountStatus, BalanceOwner, DisputeStatus, PaymentProvider, PayoutStatus};
-use ws_payments::{Seen, apply, needs_staff, transfer_step};
+use ws_core::{
+    AccountStatus, BalanceOwner, ChargeId, DisputeStatus, PaymentProvider, PayoutStatus,
+};
+use ws_payments::{Seen, needs_staff, refund_step, transfer_step};
 
 const MINUTE: u64 = 60;
 const DAY: u64 = 24 * 60 * MINUTE;
 /// When the first transfer is due.
 const DUE: u64 = 7 * DAY;
-
-/// A payment whose charge the hub has entered, to a payee who can receive.
-async fn charged(site: &Site) -> Paid {
-    let payment = site.pay().await;
-    let connect = "UPDATE payments.payees SET connected_account = $1";
-    let connect = sqlx::query(connect).bind(site.connected.as_str());
-    connect.execute(&site.pool).await.unwrap();
-    let settled = site.provider.settle_charge(&payment.charge, eur(600));
-    settled.unwrap();
-    let charge = site.provider.read_charge(&payment.charge).await.unwrap();
-    see(site, Seen::Charge(charge), 0).await;
-    payment
-}
-
-async fn see(site: &Site, seen: Seen, after: u64) {
-    let rates = &*site.service.rates;
-    let applied = apply(&site.pool, rates, None, &seen, site.at(after));
-    applied.await.unwrap();
-}
-
-/// What a worker does at `after`, until nothing is due.
-async fn work(site: &Site, after: u64) {
-    let now = site.at(after);
-    while transfer_step(&site.pool, &site.service, now).await.unwrap() {}
-}
 
 /// The state of the payment's one intent, and how many attempts it took.
 async fn intent(site: &Site, payment: &Paid) -> (String, i32) {
@@ -55,20 +32,19 @@ async fn intent(site: &Site, payment: &Paid) -> (String, i32) {
 async fn refund(site: &Site, payment: &Paid, after: u64) {
     let key = format!("refund-{}", payment.id);
     let refund = site.provider.create_refund(&payment.charge, &key).await;
-    see(site, Seen::Refund(refund.unwrap()), after).await;
+    site.see(Seen::Refund(refund.unwrap()), after).await;
 }
 
 /// Whether the provider holds a transfer of the payment that went back.
 async fn is_reversed(site: &Site, payment: &Paid) -> bool {
-    site.transfers(payment.id).await[0].reversal.is_some()
+    !site.transfers(payment.id).await[0].reversals.is_empty()
 }
 
 /// Why staff must look at the payment.
 async fn staff(site: &Site, payment: &Paid, after: u64) -> Vec<String> {
     let mut conn = site.pool.acquire().await.unwrap();
-    let cases = needs_staff(&mut conn, site.at(after)).await.unwrap();
-    let of_payment = cases.into_iter().filter(|(id, _)| *id == payment.id);
-    of_payment.map(|(_, why)| why).collect()
+    let cases = needs_staff(&mut conn, Some(payment.id), site.at(after)).await;
+    cases.unwrap().into_iter().map(|(_, why)| why).collect()
 }
 
 /// The end of every story in which the payee is paid.
@@ -107,13 +83,13 @@ async fn a_worker_that_dies_anywhere_leaves_exactly_one_transfer(pool: PgPool) {
     ];
     for (fault, rounds, pace) in stories {
         for waits in 0.. {
-            let payment = charged(&site).await;
+            let payment = site.charged().await;
             if let Some(fault) = fault {
                 site.provider.fail_next(fault);
             }
             let workers = async |from: u64| {
                 for round in from..from + rounds {
-                    work(&site, DUE + round * pace).await;
+                    site.work(DUE + round * pace).await;
                 }
             };
             let ended = dies_after(waits, workers(0)).await;
@@ -137,12 +113,12 @@ async fn a_worker_that_dies_anywhere_leaves_exactly_one_transfer(pool: PgPool) {
 async fn two_workers_at_once_begin_one_attempt(pool: PgPool) {
     let site = Site::start(pool).await;
     for round in 0..20 {
-        let payment = charged(&site).await;
+        let payment = site.charged().await;
         let step = |after| transfer_step(&site.pool, &site.service, site.at(after));
         // For the second, the claim of the first has run out.
         let (first, second) = tokio::join!(step(DUE), step(DUE + 5 * MINUTE));
         assert!(first.unwrap() || second.unwrap());
-        work(&site, DUE + 10 * MINUTE).await;
+        site.work(DUE + 10 * MINUTE).await;
         paid_once(&site, &payment, &format!("round {round}")).await;
         assert_eq!(intent(&site, &payment).await.1, 1, "round {round}");
     }
@@ -177,10 +153,10 @@ async fn an_unknown_outcome_waits_before_each_new_call(pool: PgPool) {
         (Fault::AnswerLost, &soon[..]),
         (Fault::AnswerLost, &found[..]),
     ] {
-        let payment = charged(&site).await;
+        let payment = site.charged().await;
         site.provider.fail_next(fault);
         for (minute, state, attempt) in looks {
-            work(&site, DUE + minute * MINUTE).await;
+            site.work(DUE + minute * MINUTE).await;
             let found = intent(&site, &payment).await;
             let expected = ((*state).to_owned(), *attempt);
             assert_eq!(found, expected, "{fault:?} at {minute}");
@@ -194,7 +170,7 @@ async fn a_refund_or_a_dispute_stops_an_intent_whose_outcome_is_unknown(pool: Pg
     let site = Site::start(pool).await;
     let later = DUE + MINUTE;
     // The transfer was not made: nobody calls again.
-    let (refunded, disputed) = (charged(&site).await, charged(&site).await);
+    let (refunded, disputed) = (site.charged().await, site.charged().await);
     for payment in [&refunded, &disputed] {
         site.provider.fail_next(Fault::NotBegun);
         transfer_step(&site.pool, &site.service, site.at(DUE))
@@ -206,9 +182,9 @@ async fn a_refund_or_a_dispute_stops_an_intent_whose_outcome_is_unknown(pool: Pg
     let dispute = site.provider.open_dispute(&disputed.charge, 1000, 2000);
     let dispute = dispute.unwrap();
     let read = async || Seen::Dispute(site.provider.read_dispute(&dispute).await.unwrap());
-    see(&site, read().await, later).await;
+    site.see(read().await, later).await;
     for (minute, states) in [(5, ["sent", "sent"]), (90, ["cancelled", "held"])] {
-        work(&site, DUE + minute * MINUTE).await;
+        site.work(DUE + minute * MINUTE).await;
         for (payment, state) in [&refunded, &disputed].into_iter().zip(states) {
             assert_eq!(intent(&site, payment).await.0, state, "at {minute}");
             assert_eq!(site.transfers(payment.id).await, []);
@@ -216,17 +192,17 @@ async fn a_refund_or_a_dispute_stops_an_intent_whose_outcome_is_unknown(pool: Pg
     }
     let won = site.provider.end_dispute(&dispute, DisputeStatus::Won);
     won.unwrap();
-    see(&site, read().await, DUE + DAY).await;
-    work(&site, DUE + DAY).await;
+    site.see(read().await, DUE + DAY).await;
+    site.work(DUE + DAY).await;
     paid_once(&site, &disputed, "a dispute won").await;
 
     // The transfer was made: it is found, and goes back.
-    let payment = charged(&site).await;
+    let payment = site.charged().await;
     site.provider.fail_next(Fault::AnswerLost);
-    work(&site, DUE).await;
+    site.work(DUE).await;
     refund(&site, &payment, later).await;
-    work(&site, DUE + 5 * MINUTE).await;
-    work(&site, DUE + 10 * MINUTE).await;
+    site.work(DUE + 5 * MINUTE).await;
+    site.work(DUE + 10 * MINUTE).await;
     assert!(is_reversed(&site, &payment).await);
 }
 
@@ -235,7 +211,7 @@ async fn a_refund_or_a_dispute_stops_an_intent_whose_outcome_is_unknown(pool: Pg
 #[sqlx::test(migrations = false)]
 async fn a_worker_waits_for_whoever_changes_the_payment(pool: PgPool) {
     let site = Site::start(pool).await;
-    let payment = charged(&site).await;
+    let payment = site.charged().await;
     let mut tx = site.pool.begin().await.unwrap();
     let lock = "SELECT 1 FROM payments.payments WHERE id = $1 FOR UPDATE";
     let lock = sqlx::query(lock).bind(payment.id).execute(&mut *tx);
@@ -257,7 +233,7 @@ async fn a_worker_waits_for_whoever_changes_the_payment(pool: PgPool) {
         held.await.unwrap();
         tx.commit().await.unwrap();
     };
-    tokio::join!(work(&site, DUE), stop);
+    tokio::join!(site.work(DUE), stop);
     assert_eq!(intent(&site, &payment).await, ("held".to_owned(), 0));
     assert_eq!(site.transfers(payment.id).await, []);
 }
@@ -265,10 +241,10 @@ async fn a_worker_waits_for_whoever_changes_the_payment(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn a_refused_transfer_is_for_staff_and_a_payee_who_cannot_receive_waits(pool: PgPool) {
     let site = Site::start(pool).await;
-    let refused = charged(&site).await;
+    let refused = site.charged().await;
     site.provider.fail_next(Fault::Refused);
     for after in [DUE - 1, DUE, DUE + DAY] {
-        work(&site, after).await;
+        site.work(after).await;
         let due = after >= DUE;
         let expected = if due { ("failed", 1) } else { ("scheduled", 0) };
         let (state, attempt) = intent(&site, &refused).await;
@@ -276,35 +252,72 @@ async fn a_refused_transfer_is_for_staff_and_a_payee_who_cannot_receive_waits(po
         assert_eq!(staff(&site, &refused, after).await.len(), usize::from(due));
     }
 
-    let waits = charged(&site).await;
+    let waits = site.charged().await;
     let set = |status| {
         let set = site.provider.set_account_status(&site.connected, status);
         set.unwrap();
     };
     set(AccountStatus::Disabled);
-    work(&site, DUE + 50 * DAY).await;
+    site.work(DUE + 50 * DAY).await;
     assert_eq!(intent(&site, &waits).await, ("scheduled".to_owned(), 0));
     set(AccountStatus::Enabled);
-    work(&site, DUE + 50 * DAY + 60 * MINUTE).await;
+    site.work(DUE + 50 * DAY + 60 * MINUTE).await;
     paid_once(&site, &waits, "enabled again").await;
 }
 
-/// The owner still decides what becomes of money that was not due.
+/// The provider refuses the refund on the first day, and loses its answer to
+/// the one of staff.
+#[sqlx::test(migrations = false)]
+async fn money_a_payee_cannot_receive_goes_back_once_after_60_days(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let payment = site.charged().await;
+    let disabled = AccountStatus::Disabled;
+    let set = site.provider.set_account_status(&site.connected, disabled);
+    set.unwrap();
+    for (day, fault, state, told) in [
+        (59, Fault::Refused, "scheduled", 0),
+        (60, Fault::Refused, "held", 1),
+        (61, Fault::AnswerLost, "held", 1),
+        (62, Fault::AnswerLost, "cancelled", 1),
+    ] {
+        site.provider.fail_next(fault);
+        if day == 61 {
+            // Nobody asks again before staff do.
+            common::act(&site.pool, payment.id, "refund").await;
+        }
+        let now = site.at(day * DAY);
+        while transfer_step(&site.pool, &site.service, now).await.unwrap() {}
+        // The lost answer is an error of the step.
+        let refund = refund_step(&site.pool, &site.service, now).await;
+        assert_eq!(refund.is_err(), day == 61, "day {day}");
+        assert_eq!(intent(&site, &payment).await.0, state, "day {day}");
+        let staff = staff(&site, &payment, day * DAY).await;
+        assert_eq!(staff.len(), told, "day {day}: {staff:?}");
+    }
+    assert_eq!(refunded(&site).await, [payment.charge]);
+}
+
+/// The charges the provider refunded.
+async fn refunded(site: &Site) -> Vec<ChargeId> {
+    let refunds = site.provider.list_refunds(0).await.unwrap();
+    refunds.into_iter().map(|refund| refund.charge_id).collect()
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_deleted_payee_gets_only_what_was_due(pool: PgPool) {
     let site = Site::start(pool).await;
-    let payment = charged(&site).await;
-    for (deleted, after, state) in [
-        (DUE - 1, DUE, "scheduled"),
-        (DUE, DUE + 60 * MINUTE, "confirmed"),
-    ] {
-        let delete = "UPDATE payments.payees SET account = NULL, deleted_at = $1";
-        let deleted = i64::try_from(START + deleted).unwrap();
-        let delete = sqlx::query(delete).bind(deleted).execute(&site.pool);
-        delete.await.unwrap();
-        work(&site, after).await;
-        assert_eq!(intent(&site, &payment).await.0, state);
-    }
+    let (payment, early) = (site.charged().await, site.charged().await);
+    let delete = "UPDATE payments.payees SET account = NULL, deleted_at = $1";
+    let deleted = i64::try_from(START + DUE).unwrap();
+    let delete = sqlx::query(delete).bind(deleted).execute(&site.pool);
+    delete.await.unwrap();
+    let later = "UPDATE payments.transfer_intents SET due_at = due_at + 1 WHERE payment_id = $1";
+    let later = sqlx::query(later).bind(early.id).execute(&site.pool);
+    later.await.unwrap();
+    site.work(DUE + 1).await;
+    assert_eq!(intent(&site, &payment).await.0, "confirmed");
+    assert_eq!(intent(&site, &early).await.0, "cancelled");
+    assert_eq!(refunded(&site).await, [early.charge]);
 
     // A dispute lost, and won after all: the money was due all along.
     let dispute = site.provider.open_dispute(&payment.charge, 1000, 2000);
@@ -312,8 +325,8 @@ async fn a_deleted_payee_gets_only_what_was_due(pool: PgPool) {
     for (day, end) in [(8, DisputeStatus::Lost), (40, DisputeStatus::Won)] {
         site.provider.end_dispute(&dispute, end).unwrap();
         let read = site.provider.read_dispute(&dispute).await.unwrap();
-        see(&site, Seen::Dispute(read), day * DAY).await;
-        work(&site, day * DAY).await;
+        site.see(Seen::Dispute(read), day * DAY).await;
+        site.work(day * DAY).await;
     }
     let states = site.intents(payment.id).await;
     assert_eq!(states, ["confirmed", "confirmed"]);
@@ -326,8 +339,8 @@ async fn a_refused_reversal_is_tried_each_day_for_90_days(pool: PgPool) {
     // The day the payee's bank returns the money, and whether the transfer
     // goes back.
     for (returned, goes_back) in [(3, true), (90, false)] {
-        let payment = charged(&site).await;
-        work(&site, DUE).await;
+        let payment = site.charged().await;
+        site.work(DUE).await;
         let key = format!("payout-{}", payment.id);
         let payout = site.provider.create_payout(&payee, &eur(300), &key).await;
         refund(&site, &payment, DUE).await;
@@ -340,8 +353,8 @@ async fn a_refused_reversal_is_tried_each_day_for_90_days(pool: PgPool) {
                 // another, so the worker has to look first.
                 site.provider.fail_next(Fault::AnswerLost);
             }
-            work(&site, DUE + 5 * MINUTE + day * DAY).await;
-            work(&site, DUE + (day + 1) * DAY).await;
+            site.work(DUE + 5 * MINUTE + day * DAY).await;
+            site.work(DUE + (day + 1) * DAY).await;
             let reversed = is_reversed(&site, &payment).await;
             assert_eq!(reversed, day == returned && goes_back, "day {day}");
         }
@@ -351,5 +364,37 @@ async fn a_refused_reversal_is_tried_each_day_for_90_days(pool: PgPool) {
         assert_eq!(entered("transfer_reversal"), usize::from(goes_back));
         let staff = staff(&site, &payment, DUE + 91 * DAY).await;
         assert_eq!(staff.is_empty(), goes_back, "{staff:?}");
+    }
+}
+
+/// The payee bears a dispute below the charge, whether they had the money or
+/// not, and gets it back when the bank changes its mind.
+#[sqlx::test(migrations = false)]
+async fn a_lost_dispute_below_the_charge_takes_its_part_back_once(pool: PgPool) {
+    let site = Site::start(pool).await;
+    for transferred in [true, false] {
+        let payment = site.charged().await;
+        if transferred {
+            site.work(DUE).await;
+        }
+        let dispute = site.provider.open_dispute(&payment.charge, 200, 0);
+        let dispute = dispute.unwrap();
+        // What the payee has a day after the bank decided.
+        for (day, end, has) in [(8, DisputeStatus::Lost, 100), (20, DisputeStatus::Won, 300)] {
+            site.provider.end_dispute(&dispute, end).unwrap();
+            let read = site.provider.read_dispute(&dispute).await.unwrap();
+            site.see(Seen::Dispute(read), day * DAY).await;
+            // The answer of the reversal or the transfer gets lost.
+            site.provider.fail_next(Fault::AnswerLost);
+            site.work(day * DAY).await;
+            site.work((day + 1) * DAY).await;
+            let transfers = site.transfers(payment.id).await;
+            let sent = transfers.iter().map(|t| t.amount.amount());
+            let back = transfers.iter().flat_map(|t| &t.reversals);
+            let back: u64 = back.map(|r| r.amount.amount()).sum();
+            assert_eq!(sent.sum::<u64>() - back, has, "{transferred}, day {day}");
+        }
+        let staff = staff(&site, &payment, 21 * DAY).await;
+        assert_eq!(staff, [""; 0], "{transferred}");
     }
 }

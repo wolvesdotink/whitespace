@@ -9964,6 +9964,270 @@
         "x-whitespace-limit-class": "website_check"
       }
     },
+    "/payments/cases": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "The payments staff must look at. Requires `enter_costs`.",
+        "operationId": "list_payment_cases",
+        "responses": {
+          "200": {
+            "description": "The cases.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentCases"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see\ndocs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `enter_costs`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/payments/cases/{id}": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Read any payment as staff. Requires `enter_costs`.",
+        "operationId": "read_payment_case",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The payment, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The payment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentCaseView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see\ndocs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `enter_costs`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`payment_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/payments/cases/{id}/actions": {
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Act on a payment as staff. Requires `enter_costs`.",
+        "description": "The worker then makes the calls to the provider that follow, so the answer\nshows what was asked for, not yet what became of it. A repeat with the\nsame id does nothing.",
+        "operationId": "act_on_payment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The payment, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentActionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The payment after the action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentCaseView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`. Nothing was stored.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see\ndocs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `enter_costs`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`payment_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`action_not_possible`: read the payment again, somebody may have acted on it. `action_id_taken`: the id stands for another action.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
     "/payments/onboarding": {
       "get": {
         "tags": [
@@ -21612,6 +21876,173 @@
           "reporter"
         ]
       },
+      "PaymentAction": {
+        "type": "string",
+        "description": "What staff can do about a payment. The README says when each is possible.",
+        "enum": [
+          "refund",
+          "settle_refund",
+          "send_transfer",
+          "reverse_transfer",
+          "suspend_transfers",
+          "resume_transfers",
+          "close_case"
+        ]
+      },
+      "PaymentActionInput": {
+        "type": "object",
+        "required": [
+          "id",
+          "action",
+          "reason"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/PaymentAction"
+          },
+          "id": {
+            "type": "string",
+            "description": "An id the client made for this action, 32 lowercase hex digits. Use a\nrandom one, and the same one for a repeat."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why, in 1 to 500 characters. Name no person: it stays with the\npayment after an account is deleted."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PaymentActionTaken": {
+        "type": "object",
+        "required": [
+          "staff",
+          "action",
+          "reason",
+          "at"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/PaymentAction"
+          },
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "staff": {
+            "type": "string",
+            "description": "The staff member, 32 lowercase hex digits."
+          }
+        }
+      },
+      "PaymentCase": {
+        "type": "object",
+        "required": [
+          "payment",
+          "reason"
+        ],
+        "properties": {
+          "payment": {
+            "type": "string",
+            "description": "The payment, 32 lowercase hex digits."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why staff must look at it: a code of the module's README."
+          }
+        }
+      },
+      "PaymentCaseView": {
+        "type": "object",
+        "description": "A payment as staff see it. It names neither of the two people.",
+        "required": [
+          "amount",
+          "currency",
+          "opened_at",
+          "refund_owed",
+          "suspended",
+          "recipient_deleted",
+          "reasons",
+          "possible",
+          "actions"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentActionTaken"
+            },
+            "description": "What staff did, the oldest first."
+          },
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The amount in the smallest unit of the currency."
+          },
+          "currency": {
+            "type": "string",
+            "description": "The ISO 4217 code."
+          },
+          "opened_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "possible": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentAction"
+            },
+            "description": "What staff can do now."
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Why staff must look at it: codes of the module's README."
+          },
+          "recipient_deleted": {
+            "type": "boolean",
+            "description": "Whether the recipient deleted their account. What staff send then goes\nto the account at the provider that was theirs."
+          },
+          "refund_owed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the platform owes the supporter after a failed refund."
+          },
+          "suspended": {
+            "type": "boolean",
+            "description": "Whether staff hold back the transfers to the recipient."
+          },
+          "transfer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TransferState",
+                "description": "Where the newest transfer to the recipient is, if there is one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PaymentCases": {
+        "type": "object",
+        "required": [
+          "cases"
+        ],
+        "properties": {
+          "cases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentCase"
+            },
+            "description": "At most 100, the oldest payment first. One with two reasons is here\ntwice."
+          }
+        }
+      },
       "Permission": {
         "type": "string",
         "description": "What a staff member may do. The staff module maps each role to\nthe permissions it holds; a route names the one it requires.",
@@ -23076,7 +23507,14 @@
           "server_reboot",
           "costs_enter",
           "account_export",
-          "account_delete"
+          "account_delete",
+          "payment_refund",
+          "refund_settle",
+          "transfer_send",
+          "transfer_reverse",
+          "transfers_suspend",
+          "transfers_resume",
+          "payment_close"
         ]
       },
       "StartedBy": {
@@ -23644,6 +24082,18 @@
             "description": "The SHA-256 of the whole body of the hub's answer to\n`GET /legal/terms/{language}` that the person was shown, 64 lowercase\nhex digits. The app computes it from that answer."
           }
         }
+      },
+      "TransferState": {
+        "type": "string",
+        "description": "The state of a transfer intent, as section 2 of the decision defines it.",
+        "enum": [
+          "scheduled",
+          "held",
+          "sent",
+          "confirmed",
+          "failed",
+          "cancelled"
+        ]
       },
       "UsageDay": {
         "type": "object",

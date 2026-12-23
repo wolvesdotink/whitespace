@@ -100,7 +100,8 @@ async fn the_double_refuses_what_a_provider_refuses() {
     let reversed = charge(&p).await;
     let sent = transfer(eur(500), &to, &reversed, "sent");
     let sent = p.create_transfer(&sent).await.unwrap().id;
-    p.reverse_transfer(&sent, "reversal").await.unwrap();
+    p.reverse_transfer(&sent, eur(200), "part").await.unwrap();
+    p.reverse_transfer(&sent, eur(300), "rest").await.unwrap();
 
     let open = charge(&p).await;
     let open_dispute = p.open_dispute(&open, 1000, 1500).unwrap();
@@ -121,6 +122,7 @@ async fn the_double_refuses_what_a_provider_refuses() {
     let currency = "the currency is not the charge's";
     let above = "the fee is above the charge";
     let disputed = "the charge has an open or lost dispute";
+    let undecided = "the charge has an open dispute";
     let over = "a dispute does not move this way";
     let ended = "the checkout has ended";
     let lifetime = "the expiry is not 30 minutes to 24 hours away";
@@ -143,14 +145,8 @@ async fn the_double_refuses_what_a_provider_refuses() {
         ("of zero", eur(0), &to, &paid, refused(zero)),
         ("from no charge", eur(1), &to, &nothing, unknown),
         ("in dollars", usd(1), &to, &paid, refused(currency)),
-        ("under a dispute", eur(1), &to, &open, refused(disputed)),
-        (
-            "after a lost dispute",
-            eur(1),
-            &to,
-            &lost,
-            refused(disputed),
-        ),
+        ("under a dispute", eur(1), &to, &open, refused(undecided)),
+        ("after a lost dispute", eur(1), &to, &lost, refused(less)),
         ("above the charge", eur(1001), &to, &paid, refused(less)),
         ("after a refund", eur(1), &to, &refunded, refused(less)),
         ("before the fee", eur(1), &to, &unsettled, refused(no_fee)),
@@ -217,9 +213,9 @@ async fn the_double_refuses_what_a_provider_refuses() {
             refused("the charge is refunded"),
         ),
         (
-            "a second reversal",
-            p.reverse_transfer(&sent, "e").await.err(),
-            refused("the transfer is reversed"),
+            "a reversal of what went back",
+            p.reverse_transfer(&sent, eur(1), "e").await.err(),
+            refused("the transfer has less left"),
         ),
         (
             "to lose a won dispute",
@@ -294,7 +290,7 @@ async fn transfers_draw_at_most_the_charge_and_what_the_platform_has() {
     let less = refused("the charge has less left");
     assert_eq!(send(56, "3").await.err(), less, "more than the charge");
     send(55, "4").await.unwrap();
-    p.reverse_transfer(&first, "5").await.unwrap();
+    p.reverse_transfer(&first, eur(945), "5").await.unwrap();
     send(945, "6").await.unwrap();
 }
 
@@ -338,10 +334,10 @@ async fn a_transfer_is_found_by_the_group_of_its_charge() {
         panic!("not one transfer: {found:?}");
     };
     assert_eq!(found.metadata, call.metadata);
-    assert_eq!(found.reversal, None);
-    let reversal = p.reverse_transfer(&found.id, "back").await.unwrap();
+    assert_eq!(found.reversals, []);
+    let reversal = p.reverse_transfer(&found.id, eur(400), "back").await;
     let found = p.list_transfers("payment-1").await.unwrap();
-    assert_eq!(found.first().unwrap().reversal, Some(reversal));
+    assert_eq!(found.first().unwrap().reversals, [reversal.unwrap()]);
 }
 
 /// The platform's balance transactions as (kind, amount, fee, source).
@@ -358,7 +354,7 @@ async fn each_movement_of_the_platforms_balance_is_listed_with_its_source() {
     let from = charge(&p).await;
     let sent = transfer(eur(845), &to, &from, "1");
     let sent = p.create_transfer(&sent).await.unwrap().id;
-    let back = p.reverse_transfer(&sent, "2").await.unwrap().id;
+    let back = p.reverse_transfer(&sent, eur(845), "2").await.unwrap().id;
     let payout = p.create_payout(&Platform, &eur(100), "3").await.unwrap().id;
     p.move_balance(Kind::Fee, -200, Currency::Eur);
     let source = |id: &str| Some(id.to_owned());
@@ -456,14 +452,18 @@ async fn a_reversal_finds_only_what_the_account_was_not_paid_out() {
     let paid = p.create_payout(&recipient, &eur(845), "3").await.unwrap();
     p.move_payout(&paid.id, PayoutStatus::Paid).unwrap();
     assert_eq!(balance(&p, &recipient).await, 0);
-    assert_eq!(p.reverse_transfer(&sent, "4").await.err(), low);
+    assert_eq!(p.reverse_transfer(&sent, eur(845), "4").await.err(), low);
 
     // The bank returns the payout after it was reported paid.
     p.move_payout(&paid.id, PayoutStatus::Failed).unwrap();
     let read = p.read_payout(&recipient, &paid.id).await.unwrap();
     assert_eq!(read.status, PayoutStatus::Failed);
-    assert_eq!(p.reverse_transfer(&sent, "4").await.err(), low, "same key");
-    p.reverse_transfer(&sent, "5").await.unwrap();
+    assert_eq!(
+        p.reverse_transfer(&sent, eur(845), "4").await.err(),
+        low,
+        "same key"
+    );
+    p.reverse_transfer(&sent, eur(845), "5").await.unwrap();
     assert_eq!(balance(&p, &recipient).await, 0);
     assert_eq!(balance(&p, &Platform).await, 945);
 }
@@ -473,7 +473,7 @@ async fn a_reversal_finds_only_what_the_account_was_not_paid_out() {
 enum Call {
     Account(&'static str),
     Transfer(CreateTransfer),
-    Reversal(TransferId),
+    Reversal(TransferId, Money),
     Refund(ChargeId),
     Payout(BalanceOwner, Money),
 }
@@ -490,7 +490,11 @@ async fn make(p: &InMemoryProvider, call: &Call, key: &str) -> Result<String, Pr
             params.idempotency_key = key.into();
             p.create_transfer(&params).await?.id.to_string()
         }
-        Call::Reversal(transfer) => p.reverse_transfer(transfer, key).await?.id.to_string(),
+        Call::Reversal(transfer, amount) => p
+            .reverse_transfer(transfer, *amount, key)
+            .await?
+            .id
+            .to_string(),
         Call::Refund(charge) => p.create_refund(charge, key).await?.id.to_string(),
         Call::Payout(owner, amount) => p.create_payout(owner, amount, key).await?.id.to_string(),
     };
@@ -519,14 +523,14 @@ async fn keyed_calls(p: &InMemoryProvider) -> Vec<(Call, Vec<Call>)> {
     let mut sent = Vec::new();
     for key in ["sent 1", "sent 2"] {
         let call = transfer(eur(100), &to, &from, key);
-        sent.push(Call::Reversal(p.create_transfer(&call).await.unwrap().id));
+        sent.push(p.create_transfer(&call).await.unwrap().id);
     }
+    let reversal = |at: usize, amount| Call::Reversal(sent[at].clone(), eur(amount));
     let (one, two) = (charge(p).await, charge(p).await);
-    let reversal = sent.remove(0);
     vec![
         (Call::Account("DE"), vec![Call::Account("FR")]),
         (Call::Transfer(base), transfers),
-        (reversal, sent),
+        (reversal(0, 100), vec![reversal(1, 100), reversal(0, 50)]),
         (Call::Refund(one), vec![Call::Refund(two)]),
         (
             Call::Payout(Platform, eur(100)),

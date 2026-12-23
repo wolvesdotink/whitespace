@@ -29,7 +29,7 @@ use crate::store::Seen;
 use crate::words::Account::{
     CommissionEarned, FeesPlatform, Losses, PlatformBank, ProviderBalance, RefundsOwed,
 };
-use crate::words::{Account, Kind, Stage, State, SupportState};
+use crate::words::{Account, Act, Kind, NoRefund, Stage, State, SupportState};
 
 /// The metadata key under which a transfer carries the id of its intent.
 pub const INTENT_METADATA: &str = "intent";
@@ -37,6 +37,15 @@ pub const INTENT_METADATA: &str = "intent";
 /// How many seconds after its charge a payment's first transfer waits: seven
 /// days to stop it on an early fraud (section 8 of the decision).
 const TRANSFER_DELAY: i64 = 7 * 24 * 60 * 60;
+
+/// How many seconds after its transfer was due a payment goes back whose payee
+/// still cannot receive it: 60 days after the charge, before the 90 days in
+/// which the provider wants funds paid out.
+pub(crate) const GIVE_UP: i64 = 60 * 24 * 60 * 60 - TRANSFER_DELAY;
+
+/// For how many seconds the hub asks again for a reversal the provider
+/// refuses: the 90 days of the decision.
+pub(crate) const REVERSE_FOR: i64 = 90 * 24 * 60 * 60;
 
 /// How many seconds after it stored `sent` the worker calls again under the
 /// same key when it finds no transfer. The provider keeps a key for 24 hours.
@@ -101,6 +110,16 @@ pub(crate) struct Intent {
     transfer_id: Option<String>,
     /// Since when the transfer has to go back.
     reverse_from: Option<i64>,
+    /// How much of what has to go back staff let the payee keep.
+    let_go: i64,
+}
+
+impl Intent {
+    /// Whether the hub stopped asking for the transfer back.
+    fn is_given_up(&self, now: i64) -> bool {
+        let until = now.saturating_sub(REVERSE_FOR);
+        self.reverse_from.is_some_and(|from| from <= until)
+    }
 }
 
 /// A call to the provider that sends an intent.
@@ -116,7 +135,8 @@ pub(crate) struct Book {
     id: Uuid,
     /// `None` for support to the platform.
     payee: Option<Uuid>,
-    amount: i64,
+    pub(crate) amount: i64,
+    pub(crate) opened_at: i64,
     /// The ISO 4217 code.
     pub(crate) currency: String,
     pub(crate) charge_id: Option<String>,
@@ -124,11 +144,18 @@ pub(crate) struct Book {
     /// The refunds and disputes by their ids, with the furthest stage seen.
     pub(crate) claims: BTreeMap<String, Stage>,
     pub(crate) intents: Vec<Intent>,
-    /// Whether an account of the payment is deleted by now.
-    left: bool,
-    /// Whether the hub refunds the charge, because it landed after that.
+    /// When the account of the giver and of the payee was deleted, if it was.
+    giver_left: Option<i64>,
+    pub(crate) payee_left: Option<i64>,
+    /// Whether the hub still has to ask for a refund of the charge.
     pub(crate) give_back: bool,
-    /// Why a person must look at the payment.
+    pub(crate) no_refund: Option<NoRefund>,
+    /// Whether staff hold back every transfer to the payee, if there is one.
+    pub(crate) suspended: Option<bool>,
+    /// Why staff were told to look at the payment, until they close the case.
+    #[serde(rename = "staff")]
+    pub(crate) case: Option<String>,
+    /// What to tell them now.
     #[serde(skip)]
     pub(crate) staff: Option<&'static str>,
 }
@@ -150,7 +177,6 @@ impl Book {
             Seen::Transfer(transfer) => self.transfer(transfer),
             Seen::ReversalRefused(transfer) => self.reversal_refused(transfer),
             Seen::Refund(refund) => self.refund(refund),
-            Seen::RefundSettled(refund) => self.refund_settled(refund),
             Seen::Dispute(dispute) => self.dispute(dispute),
         }
         if self.is_charged() {
@@ -158,16 +184,134 @@ impl Book {
         }
     }
 
+    // What staff do. The worker makes the calls that follow.
+
+    /// Whether staff can do `act` now. No two of them give the supporter the
+    /// money twice: while one refund is asked for or under way, or a refund
+    /// or a dispute has the money, there is no other.
+    pub(crate) fn can(&self, act: Act, now: i64) -> bool {
+        let at = |stage| self.claims.values().any(|s| *s == stage);
+        let is_refunding = self.give_back || at(Stage::Pending);
+        let mut intents = self.intents.iter();
+        match act {
+            Act::Refund => {
+                let is_out = at(Stage::Open)
+                    || self.disputes_out().next().is_some()
+                    || self.refund_out("")
+                    || self.any(|e| e.kind == Kind::RefundSettled);
+                self.is_charged() && !is_refunding && !is_out
+            }
+            Act::SettleRefund => self.refunds_owed() > 0 && !is_refunding,
+            Act::SendTransfer => {
+                self.waits_after_refusal() || intents.any(|i| i.state == State::Failed)
+            }
+            Act::ReverseTransfer => intents.any(|i| i.is_given_up(now)),
+            Act::SuspendTransfers => self.suspended == Some(false),
+            Act::ResumeTransfers => self.suspended == Some(true),
+            Act::CloseCase => {
+                // The list is all that shows money staff can still place.
+                let is_open = self.refunds_owed() > 0
+                    || self.waits_after_refusal()
+                    || at(Stage::Failed) && self.given_back_by().is_none();
+                !is_open && (self.case.is_some() || intents.any(|i| i.is_given_up(now)))
+            }
+        }
+    }
+
+    /// Does what staff ask for. Answers `false` if it is not possible now.
+    pub(crate) fn act(&mut self, act: Act, now: i64) -> bool {
+        if !self.can(act, now) {
+            return false;
+        }
+        let failed = self.intents.iter_mut().filter(|i| i.state == State::Failed);
+        match act {
+            Act::Refund => (self.give_back, self.no_refund) = (true, None),
+            Act::SettleRefund => self.settle_refund(),
+            Act::SendTransfer => {
+                failed.for_each(|i| i.state = State::Scheduled);
+                self.no_refund = self.no_refund.and(Some(NoRefund::LetGo));
+            }
+            Act::ReverseTransfer => {
+                let given_up = self.intents.iter_mut().filter(|i| i.is_given_up(now));
+                given_up.for_each(|i| i.reverse_from = Some(now));
+            }
+            Act::SuspendTransfers => self.suspended = Some(true),
+            Act::ResumeTransfers => self.suspended = Some(false),
+            Act::CloseCase => {
+                self.case = None;
+                self.let_go(now);
+                // The rules would tell staff of the same again.
+                return true;
+            }
+        }
+        self.settle(now);
+        true
+    }
+
+    /// Lets the payee keep what the hub gave up asking for.
+    fn let_go(&mut self, now: i64) {
+        for at in 0..self.intents.len() {
+            let intent = self.intents.get(at).filter(|i| i.is_given_up(now));
+            let transfer = intent.and_then(|i| i.transfer_id.as_deref());
+            let due = transfer.map(|id| self.to_reverse(id));
+            if let (Some(due), Some(intent)) = (due, self.intents.get_mut(at)) {
+                (intent.reverse_from, intent.let_go) = (None, due);
+            }
+        }
+    }
+
+    /// Whether the payment holds money whose refund the provider refused.
+    fn waits_after_refusal(&self) -> bool {
+        let is_held = self.intents.iter().any(|i| i.state == State::Held);
+        self.no_refund == Some(NoRefund::Refused) && is_held
+    }
+
+    /// Enters that staff pay the supporter of a failed refund in another way.
+    fn settle_refund(&mut self) {
+        let mut refunds = self.entries.iter().filter(|e| e.kind == Kind::Refund);
+        if let Some(taken) = refunds.next_back().cloned() {
+            let accounts = (RefundsOwed, PlatformBank);
+            let (id, owed) = (taken.object_id.as_str(), self.refunds_owed());
+            self.enter(Entry::new(Kind::RefundSettled, id, accounts, owed).under(&taken));
+        }
+    }
+
     // What the worker does. The provider is called between two of these.
 
     /// Begins an attempt to send a scheduled intent, and answers the call to
-    /// make. `None` means that something else got to the intent first.
-    pub(crate) fn send(&mut self, id: Uuid, to: &ConnectedAccountId, now: i64) -> Option<Order> {
+    /// make. `to` is `None` while the payee cannot receive. `None` means that
+    /// the intent waits, that something else got to it first, or that the
+    /// charge goes back: the payee's account was deleted before the money was
+    /// due, or could not receive it for too long. A refund takes the whole
+    /// charge, so it never starts here while the payee has a part of it.
+    pub(crate) fn send(
+        &mut self,
+        id: Uuid,
+        to: Option<&ConnectedAccountId>,
+        now: i64,
+    ) -> Option<Order> {
+        let left = self.payee_left;
+        let to = self.unless_suspended(to);
+        let mut intents = self.intents.iter();
+        let can_go_back =
+            self.no_refund.is_none() && intents.all(|i| i.state != State::Sent && self.has(i) == 0);
         let intent = self.intent_in(id, State::Scheduled)?;
+        let waited = now.saturating_sub(intent.due_at);
+        let is_over = left.is_some_and(|at| at < intent.due_at);
+        if can_go_back && (is_over || to.is_none() && waited >= GIVE_UP) {
+            self.give_back = true;
+            self.settle(now);
+            return None;
+        }
+        let to = to?;
         intent.state = State::Sent;
         intent.attempt = intent.attempt.saturating_add(1);
         intent.sent_at = now;
         self.order(id, to)
+    }
+
+    fn unless_suspended<T>(&self, to: Option<T>) -> Option<T> {
+        to.filter(|_| self.suspended != Some(true))
     }
 
     /// The call that sends an intent, the same for the whole attempt.
@@ -197,10 +341,11 @@ impl Book {
         to: Option<&ConnectedAccountId>,
         listed: i64,
     ) -> Option<Order> {
-        // The payee is to get nothing now, or has it from another transfer.
-        let given_back = self.given_back_by().is_some();
-        let stopped = given_back || self.is_undecided() || self.kept().is_some();
+        // The payee is to get less now, or has it from another transfer.
+        let (open, undecided) = (self.unpaid(), self.is_undecided());
+        let to = self.unless_suspended(to);
         let intent = self.intent_in(id, State::Sent)?;
+        let stopped = undecided || open < intent.amount;
         let age = listed.saturating_sub(intent.sent_at);
         if age >= NOT_MADE {
             intent.state = State::Scheduled;
@@ -223,6 +368,18 @@ impl Book {
         }
     }
 
+    /// The provider refused to refund the charge. Asking again may never help,
+    /// so the money waits for staff.
+    pub(crate) fn refund_refused(&mut self, now: i64) {
+        self.tell("refund_refused");
+        (self.give_back, self.no_refund) = (false, Some(NoRefund::Refused));
+        self.settle(now);
+    }
+
+    fn has_left(&self) -> bool {
+        self.giver_left.or(self.payee_left).is_some()
+    }
+
     fn intent_in(&mut self, id: Uuid, state: State) -> Option<&mut Intent> {
         let mut intents = self.intents.iter_mut();
         intents.find(|i| i.id == id && i.state == state)
@@ -234,12 +391,12 @@ impl Book {
     /// which charge pays for the payment.
     fn charge(&mut self, charge: &Charge, rate: BasisPoints) {
         if !self.is_amount(charge.amount, self.amount) {
-            return self.tell("the charge is not of the payment's amount");
+            return self.tell("charge_amount");
         }
         let id = charge.id.as_str();
-        self.give_back |= self.left && self.charge_id.is_none();
+        self.give_back |= self.has_left() && self.charge_id.is_none();
         if self.charge_id.get_or_insert_with(|| id.to_owned()) != id {
-            return self.tell("the payment has a second charge");
+            return self.tell("second_charge");
         }
         let Some(settled) = &charge.settled else {
             return;
@@ -247,7 +404,7 @@ impl Book {
         let fee = i64::try_from(settled.fee.amount()).ok();
         let fits = settled.fee.currency() == charge.amount.currency();
         let Some(fee) = fee.filter(|fee| fits && *fee <= self.amount) else {
-            return self.tell("the fee does not fit the charge");
+            return self.tell("fee_amount");
         };
         if !self.is_charged() {
             let (main, gross) = (self.main(), self.amount);
@@ -273,7 +430,7 @@ impl Book {
     fn transfer(&mut self, transfer: &Transfer) {
         let (id, main) = (transfer.id.as_str(), self.main());
         let Some(intent) = self.intent_of(transfer) else {
-            return self.tell("the transfer follows from no intent of the payment");
+            return self.tell("unknown_transfer");
         };
         let amount = intent.amount;
         if intent.transfer_id.is_none() {
@@ -282,17 +439,24 @@ impl Book {
             let accounts = (main, ProviderBalance);
             self.enter(Entry::new(Kind::Transfer, id, accounts, amount));
         }
-        if let Some(reversal) = &transfer.reversal
-            && let Some(sent) = self.find(Kind::Transfer, id)
-        {
-            if reversal.transfer_id != transfer.id || !self.is_amount(reversal.amount, amount) {
-                return self.tell("the reversal is not of the whole transfer");
+        let Some(sent) = self.find(Kind::Transfer, id) else {
+            return;
+        };
+        // Only a dispute below the charge asks for a part.
+        let in_parts = self.any(|e| e.kind == Kind::Dispute && e.amount < self.amount);
+        for reversal in &transfer.reversals {
+            let part = i64::try_from(reversal.amount.amount()).unwrap_or(i64::MAX);
+            if reversal.transfer_id != transfer.id
+                || !self.is_amount(reversal.amount, part)
+                || part != amount && (part > amount || !in_parts)
+            {
+                return self.tell("unknown_reversal");
             }
             // A refused reversal settled the payee's account already.
             let refused = self.refusal(id).is_some();
             let accounts = (ProviderBalance, if refused { Losses } else { main });
-            let id = reversal.id.as_str();
-            self.enter(Entry::new(Kind::TransferReversal, id, accounts, amount).under(&sent));
+            let back = reversal.id.as_str();
+            self.enter(Entry::new(Kind::TransferReversal, back, accounts, part).under(&sent));
         }
     }
 
@@ -300,25 +464,36 @@ impl Book {
     /// do if the transfer went back since, or need not go back any more.
     fn reversal_refused(&mut self, transfer: &Transfer) {
         let id = transfer.id.as_str();
-        if self.to_reverse().any(|due| due == id) && self.refusal(id).is_none() {
-            if let Some(earlier) = self.find(Kind::ReversalFailed, id) {
-                // A late win undid the earlier refusal. It holds again.
-                self.undo(earlier);
-            } else if let Some(sent) = self.find(Kind::Transfer, id) {
+        let due = self.to_reverse(id);
+        if due == 0 || self.refusal(id).is_some() {
+            return;
+        }
+        let Some(sent) = self.find(Kind::Transfer, id) else {
+            return;
+        };
+        match self.find(Kind::ReversalFailed, id) {
+            None => {
                 let accounts = (Losses, self.main());
-                let failed = Entry::new(Kind::ReversalFailed, id, accounts, sent.amount);
+                let failed = Entry::new(Kind::ReversalFailed, id, accounts, due);
                 self.enter(failed.under(&sent));
             }
+            // A late win undid the earlier refusal. It holds again.
+            Some(earlier) if !self.stands(&earlier) && earlier.amount == due => self.undo(earlier),
+            Some(_) => self.tell("second_part_refused"),
         }
     }
 
     /// Enters a refund once it has taken its money, and its failure.
     fn refund(&mut self, refund: &Refund) {
         let id = refund.id.as_str();
+        if !self.claims.contains_key(id) {
+            // What the hub had to ask for is there.
+            self.give_back = false;
+        }
         if !self.is_amount(refund.amount, self.amount) {
             // Pending for good, so the money waits for staff.
             self.advance(id, Stage::Pending);
-            return self.tell("the refund is not of the whole charge");
+            return self.tell("refund_in_part");
         }
         let took = refund.balance_transaction_id.is_some();
         let stage = match refund.status {
@@ -344,19 +519,6 @@ impl Book {
         self.advance(id, stage);
     }
 
-    /// Enters that staff paid the supporter of a failed refund in another
-    /// way.
-    fn refund_settled(&mut self, refund: &Refund) {
-        let (id, owed) = (refund.id.as_str(), self.refunds_owed());
-        if self.find(Kind::RefundSettled, id).is_none() {
-            let Some(taken) = self.find(Kind::Refund, id).filter(|_| owed > 0) else {
-                return self.tell("the payment owes no refund");
-            };
-            let accounts = (RefundsOwed, PlatformBank);
-            self.enter(Entry::new(Kind::RefundSettled, id, accounts, owed).under(&taken));
-        }
-    }
-
     /// Enters what a dispute took, its fee, and what it gave back.
     fn dispute(&mut self, dispute: &Dispute) {
         let id = dispute.id.as_str();
@@ -366,7 +528,7 @@ impl Book {
         {
             // Open for good, so the money waits for staff.
             self.advance(id, Stage::Open);
-            return self.tell("the dispute is in another currency");
+            return self.tell("dispute_currency");
         }
         let (mut taken, mut back) = (0i64, 0i64);
         for moved in &dispute.balance_transactions {
@@ -396,16 +558,16 @@ impl Book {
         };
         self.advance(id, stage);
         if let DisputeStatus::Unknown(_) = dispute.status {
-            self.tell("the dispute has a status the hub does not know");
+            self.tell("dispute_status");
         }
         if let Some(entry) = entry {
             if entry.amount < taken || back > 0 && !whole {
-                self.tell("the dispute took money twice or gave back another amount");
+                self.tell("dispute_amount");
             } else if back > 0 && self.find(Kind::DisputeWon, id).is_none() {
                 self.win(&entry);
             }
         } else if dispute.status == DisputeStatus::Won {
-            self.tell("the dispute is won and took no money");
+            self.tell("won_nothing");
         }
     }
 
@@ -460,33 +622,40 @@ impl Book {
             State::Scheduled
         };
         for intent in &mut self.intents {
-            intent.state = match intent.state {
-                State::Scheduled | State::Held | State::Failed if back => State::Cancelled,
-                State::Scheduled | State::Held => waiting,
-                State::Sent | State::Confirmed | State::Failed | State::Cancelled => intent.state,
-            };
+            if matches!(intent.state, State::Scheduled | State::Held) {
+                intent.state = waiting;
+            }
         }
-        if !back {
-            self.pay_the_rest(waiting, now);
-        }
-        let due: Vec<String> = self.to_reverse().map(str::to_owned).collect();
-        for intent in &mut self.intents {
-            let asked = intent.transfer_id.as_ref().is_some_and(|t| due.contains(t));
-            intent.reverse_from = asked.then(|| intent.reverse_from.unwrap_or(now));
+        self.pay_the_rest(waiting, now);
+        for at in 0..self.intents.len() {
+            let transfer = self.intents.get(at).and_then(|i| i.transfer_id.clone());
+            let due = transfer.as_deref().map_or(0, |id| self.to_reverse(id));
+            let refusal = transfer.and_then(|id| self.refusal(&id));
+            if let Some(refusal) = refusal.filter(|_| due == 0) {
+                // The payee keeps after all what the provider refused to take.
+                self.undo(refusal);
+            }
+            if let Some(intent) = self.intents.get_mut(at) {
+                // What a later loss takes is asked for again.
+                intent.let_go = intent.let_go.min(due);
+                let is_due = due > intent.let_go;
+                intent.reverse_from = is_due.then(|| intent.reverse_from.unwrap_or(now));
+            }
         }
         self.look_for_staff(back);
     }
 
-    /// Whether a refund, also one the hub has yet to ask for, or a dispute
-    /// keeps the money waiting. A lost dispute or a failed refund that did not
-    /// give the charge back is for staff to decide, and the money waits until
-    /// then.
+    /// Whether a refund, also one the hub has yet to ask for or was refused, or a dispute
+    /// keeps the money waiting. A lost dispute that took nothing the hub can
+    /// place, or a failed refund that did not give the charge back, is for staff
+    /// to decide, and the money waits until then.
     fn is_undecided(&self) -> bool {
         let undecided = self.claims.values().any(|stage| match stage {
-            Stage::Pending | Stage::Failed | Stage::Inquiry | Stage::Open | Stage::Lost => true,
+            Stage::Pending | Stage::Failed | Stage::Inquiry | Stage::Open => true,
+            Stage::Lost => self.lost_part().is_none(),
             Stage::Taken | Stage::InquiryClosed | Stage::Won => false,
         });
-        undecided || self.give_back
+        undecided || self.give_back || self.no_refund == Some(NoRefund::Refused)
     }
 
     /// The platform takes over the fee and returns the commission when the
@@ -513,58 +682,50 @@ impl Book {
         }
     }
 
-    /// Moves what a lost dispute took above the charge to the losses.
+    /// Moves what a lost dispute took above the charge to the losses. Of a
+    /// dispute below the charge it is what the payee was never to get.
     fn settle_excess(&mut self) {
         let lost = |e: &&Entry| self.claims.get(&e.object_id) == Some(&Stage::Lost);
         let lost: Vec<Entry> = self.disputes_out().filter(lost).cloned().collect();
         for taken in lost.iter().filter(|e| e.debit_account != Losses) {
             let accounts = (Losses, taken.debit_account);
-            let above = taken.amount.saturating_sub(self.amount);
+            let part = self.lost_part().is_some_and(|part| part.id == taken.id);
+            let most = if part { self.rest() } else { self.amount };
+            let above = taken.amount.saturating_sub(most);
             let excess = Entry::new(Kind::DisputeExcess, &taken.object_id, accounts, above);
             self.enter(excess.under(taken));
         }
     }
 
-    /// A charge that is not given back pays its payee once: through a
-    /// transfer they still have, through an intent that is alive, or through
-    /// a new intent.
+    /// The payee gets what they are to have once: through transfers they still
+    /// have, through an intent that is alive, or through a new intent. An
+    /// intent over another amount is cancelled, never changed: its transfer
+    /// can turn up.
     fn pay_the_rest(&mut self, waiting: State, now: i64) {
-        let kept = self.kept();
-        let mut intents = std::mem::take(&mut self.intents);
-        let unsent = |i: &Intent| i.transfer_id.is_none();
-        let alive = |i: &Intent| unsent(i) && i.state != State::Cancelled;
-        let paid = kept.is_some() || intents.iter().any(alive);
-        let mut refusal = None;
-        for intent in intents.iter_mut().filter(|_| kept.is_some()) {
-            if Some(intent.id) == kept {
-                intent.state = State::Confirmed;
-                refusal = intent.transfer_id.as_deref().and_then(|t| self.refusal(t));
-            } else if unsent(intent) && intent.state != State::Sent {
-                intent.state = State::Cancelled;
+        let sent = self.intents.iter().filter(|i| i.state == State::Sent);
+        let mut open = sent.fold(self.unpaid(), |open, i| open.saturating_sub(i.amount));
+        for intent in &mut self.intents {
+            if matches!(intent.state, State::Scheduled | State::Held | State::Failed) {
+                if intent.amount == open {
+                    open = 0;
+                } else {
+                    intent.state = State::Cancelled;
+                }
             }
         }
-        self.intents = intents;
-        if let Some(refusal) = refusal {
-            self.undo(refusal);
-        }
-        if paid {
-            return;
-        }
-        let shares = self.entries.iter();
-        let shares = shares.filter(|e| matches!(e.kind, Kind::Fee | Kind::Commission));
-        let rest = shares.fold(self.amount, |rest, e| rest.saturating_sub(e.amount));
-        if self.payee.is_some() && rest > 0 {
-            // A transfer in place of one that went back stays due when that was.
+        if self.payee.is_some() && open > 0 {
+            // A transfer in place of another stays due when that was.
             let due_at = self.intents.first().map(|first| first.due_at);
             self.intents.push(Intent {
                 id: Uuid::now_v7(),
-                amount: rest,
+                amount: open,
                 state: waiting,
                 attempt: 0,
                 sent_at: 0,
                 due_at: due_at.unwrap_or_else(|| now.saturating_add(TRANSFER_DELAY)),
                 transfer_id: None,
                 reverse_from: None,
+                let_go: 0,
             });
         }
     }
@@ -572,20 +733,28 @@ impl Book {
     /// The cases the decision leaves to a person.
     fn look_for_staff(&mut self, back: bool) {
         let at = |stage| self.claims.values().any(|s| *s == stage);
+        if !back && at(Stage::Lost) && self.lost_part().is_none() {
+            self.tell("lost_dispute");
+        } else if !back && at(Stage::Failed) {
+            self.tell("refund_failed");
+        } else if self.is_unclear() {
+            self.tell("refund_beside_dispute");
+        } else if self.refunds_owed() > 0 {
+            self.tell("refund_owed");
+        } else if self.waits_after_refusal() {
+            // Also money that is held only now, after staff closed the case.
+            self.tell("refund_refused");
+        }
+    }
+
+    /// Whether the refunds and disputes are ones the rules do not add up.
+    fn is_unclear(&self) -> bool {
         let disputes = || self.entries.iter().filter(|e| e.kind == Kind::Dispute);
         let below = disputes().any(|e| e.amount < self.amount);
         let several = disputes().count() > 1;
         let failed = self.any(|e| e.kind == Kind::RefundFailed);
         let beside = self.any(|e| e.kind == Kind::Refund && e.debit_account == Losses);
-        if !back && at(Stage::Lost) {
-            self.tell("a lost dispute did not give the charge back");
-        } else if !back && at(Stage::Failed) {
-            self.tell("a refund failed before it took money");
-        } else if failed && several || (failed || beside || several) && below {
-            self.tell("the refund and the disputes do not add up to the charge");
-        } else if self.refunds_owed() > 0 {
-            self.tell("the supporter is owed a failed refund");
-        }
+        failed && several || (failed || beside || several) && below
     }
 
     // What the book says.
@@ -610,6 +779,11 @@ impl Book {
         }
     }
 
+    /// Where the newest transfer to the payee is.
+    pub(crate) fn transfer_state(&self) -> Option<State> {
+        self.intents.last().map(|intent| intent.state)
+    }
+
     /// The account in which the payment's money stands.
     fn main(&self) -> Account {
         let payee = self.payee.map(Account::Payable);
@@ -632,6 +806,78 @@ impl Book {
         });
         let by = refund.or_else(|| disputes.next());
         by.map(|e| e.object_id.clone())
+    }
+
+    /// The lost dispute that took a part of the charge from the payee.
+    fn lost_part(&self) -> Option<&Entry> {
+        let main = self.main();
+        let mut out = self.disputes_out().filter(|e| {
+            let lost = self.claims.get(&e.object_id) == Some(&Stage::Lost);
+            lost && e.debit_account == main && e.amount < self.amount
+        });
+        out.next().filter(|_| !self.is_unclear())
+    }
+
+    /// What the charge leaves its payee after the fee and the commission.
+    fn rest(&self) -> i64 {
+        let main = self.main();
+        let shares = self.entries.iter().filter(|e| e.debit_account == main);
+        let shares = shares.filter(|e| matches!(e.kind, Kind::Fee | Kind::Commission));
+        shares.fold(self.amount, |rest, e| rest.saturating_sub(e.amount))
+    }
+
+    /// What the payee is to have in the end.
+    fn entitled(&self) -> i64 {
+        if self.given_back_by().is_some() {
+            return 0;
+        }
+        let lost = self.lost_part().map_or(0, |e| e.amount);
+        self.rest().saturating_sub(lost).max(0)
+    }
+
+    /// What the payee has of an intent's transfer.
+    fn has(&self, intent: &Intent) -> i64 {
+        let Some(id) = intent.transfer_id.as_deref() else {
+            return 0;
+        };
+        let back = self.reversals(id);
+        back.fold(intent.amount, |has, e| has.saturating_sub(e.amount))
+    }
+
+    /// What the payee is to have and does not have yet, below zero when they
+    /// have too much.
+    fn unpaid(&self) -> i64 {
+        let intents = self.intents.iter();
+        intents.fold(self.entitled(), |open, i| open.saturating_sub(self.has(i)))
+    }
+
+    /// How much of a transfer has to go back and has not. Of two transfers
+    /// the payee keeps the earlier one.
+    fn to_reverse(&self, transfer: &str) -> i64 {
+        let mut keeps = self.entitled();
+        for intent in &self.intents {
+            let has = self.has(intent);
+            if intent.transfer_id.as_deref() == Some(transfer) {
+                return has.saturating_sub(keeps).max(0);
+            }
+            keeps = keeps.saturating_sub(has).max(0);
+        }
+        0
+    }
+
+    /// How much of a transfer went back or has to.
+    pub(crate) fn to_go_back(&self, transfer: &str) -> i64 {
+        let back = self.reversals(transfer);
+        back.fold(self.to_reverse(transfer), |sum, e| {
+            sum.saturating_add(e.amount)
+        })
+    }
+
+    /// The entries of what went back of a transfer.
+    fn reversals(&self, transfer: &str) -> impl Iterator<Item = &Entry> {
+        let sent = self.find(Kind::Transfer, transfer).map(|e| e.id);
+        let back = self.entries.iter();
+        back.filter(move |e| e.kind == Kind::TransferReversal && e.parent == sent)
     }
 
     /// Who bears what a refund or a dispute takes now. The payee bears it
@@ -669,7 +915,7 @@ impl Book {
     }
 
     /// What the payment owes its supporter after a failed refund.
-    fn refunds_owed(&self) -> i64 {
+    pub(crate) fn refunds_owed(&self) -> i64 {
         self.entries.iter().fold(0, |owed: i64, e| {
             let sign = |account| i64::from(account == RefundsOwed);
             let change = sign(e.credit_account).saturating_sub(sign(e.debit_account));
@@ -677,35 +923,12 @@ impl Book {
         })
     }
 
-    /// The intent whose transfer the payee has. After a late win there can
-    /// be two such transfers, and the payee keeps the earlier one.
-    fn kept(&self) -> Option<Uuid> {
-        let has_it = |i: &&Intent| {
-            let transfer = i.transfer_id.as_deref();
-            transfer.is_some_and(|t| !self.is_reversed(t))
-        };
-        self.intents.iter().find(has_it).map(|i| i.id)
-    }
-
-    /// The transfers the payee must not keep and that have not gone back:
-    /// each one of a charge given back, and a second one of any other.
-    fn to_reverse(&self) -> impl Iterator<Item = &str> {
-        let back = self.given_back_by().is_some();
-        let kept = self.kept().filter(|_| !back);
-        let due = self.intents.iter().filter(move |i| Some(i.id) != kept);
-        due.filter_map(|i| i.transfer_id.as_deref())
-            .filter(|transfer| !self.is_reversed(transfer))
-    }
-
-    fn is_reversed(&self, transfer: &str) -> bool {
-        let sent = self.find(Kind::Transfer, transfer).map(|e| e.id);
-        self.any(|e| e.kind == Kind::TransferReversal && e.parent == sent)
-    }
-
-    /// The entry of a refused reversal, unless a late win undid it.
+    /// The entry of a refused reversal, unless a late win undid it or the
+    /// money came back later.
     fn refusal(&self, transfer: &str) -> Option<Entry> {
         let refusal = self.find(Kind::ReversalFailed, transfer);
-        refusal.filter(|entry| self.stands(entry))
+        let later = self.reversals(transfer).any(|e| e.credit_account == Losses);
+        refusal.filter(|entry| self.stands(entry) && !later)
     }
 
     /// The intent the transfer names, if the two agree.
@@ -817,6 +1040,7 @@ mod tests {
             due_at: 0,
             transfer_id: transfer_id.map(str::to_owned),
             reverse_from: None,
+            let_go: 0,
         };
         let payee = ConnectedAccountId::new("acct_1".to_owned());
         for (label, listed, paid, again) in [
@@ -836,13 +1060,18 @@ mod tests {
                 id: Uuid::now_v7(),
                 payee: Some(Uuid::now_v7()),
                 amount: 1000,
+                opened_at: 0,
                 currency: "EUR".to_owned(),
                 charge_id: Some("ch_1".to_owned()),
                 entries: Vec::new(),
                 claims: BTreeMap::new(),
                 intents: vec![intent(State::Confirmed, paid), sent],
-                left: false,
+                giver_left: None,
+                payee_left: None,
                 give_back: false,
+                no_refund: None,
+                suspended: Some(false),
+                case: None,
                 staff: None,
             };
             let order = book.not_listed(id, Some(&payee), listed);

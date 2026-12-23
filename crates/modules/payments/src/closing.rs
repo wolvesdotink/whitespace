@@ -1,5 +1,6 @@
 //! What a deletion leaves to do at the provider: the open sessions of the
-//! account's payments end, and a charge that lands all the same goes back.
+//! account's payments end, and a charge that lands all the same is entered,
+//! which marks it to go back.
 //! Section 9 of `docs/decisions/0006-money.md`, "Deletion". When a moderator
 //! closes an account, the sessions in which it would receive end too, and a
 //! charge that lands all the same stays.
@@ -15,15 +16,15 @@ use sqlx::types::Json;
 use uuid::Uuid;
 use ws_core::{
     AccountSuspended, AppState, ChargeId, CheckoutId, CheckoutState, Delivery, Event,
-    ProviderError, Subscription, begin_write, day_of, format_day,
+    ProviderError, Subscription, begin_write,
 };
 use ws_protocol::UnixTime;
 
 use crate::PaymentService;
 use crate::error::Failure;
-use crate::onboarding::{CLOCK_MARGIN, standing};
-use crate::store::{Error, Seen, apply, change, seconds};
-use crate::transfers::{DAY, LEASE, ask};
+use crate::onboarding::standing;
+use crate::store::{Error, Seen, apply, seconds};
+use crate::transfers::{LEASE, ask};
 
 /// The handler of `moderation.account_suspended`: hands the open payments to a
 /// closed account to the worker.
@@ -69,15 +70,11 @@ async fn end_open(state: &AppState, event: &AccountSuspended) -> Result<(), Fail
 #[derive(Deserialize)]
 struct Due {
     id: Uuid,
-    opened_at: i64,
     expires_at: i64,
     checkout_id: Option<String>,
     charge_id: Option<String>,
     /// Whether the charge is in the ledger.
     entered: bool,
-    give_back: bool,
-    /// Whether the hub knows a refund of the charge.
-    refunded: bool,
 }
 
 /// Does what one payment of a deleted or closed account needs now. Answers
@@ -95,9 +92,7 @@ pub async fn closing_step(
              ORDER BY next_try LIMIT 1 FOR UPDATE SKIP LOCKED) \
          RETURNING to_jsonb(s) || to_jsonb(p) || jsonb_build_object( \
              'entered', EXISTS (SELECT 1 FROM payments.entries \
-                 WHERE payment_id = p.id AND kind = 'charge'), \
-             'refunded', EXISTS (SELECT 1 FROM payments.claims \
-                 WHERE payment_id = p.id AND stage IN ('pending', 'taken', 'failed')))",
+                 WHERE payment_id = p.id AND kind = 'charge'))",
     )
     .bind(seconds(now))
     .bind(LEASE)
@@ -120,7 +115,7 @@ pub async fn closing_step(
 }
 
 /// Answers in how many seconds the payment needs the next step, or `None` if
-/// it is done: nobody can pay it any more, or its charge stays or went back.
+/// it is done: nobody can pay it any more, or its charge is entered.
 async fn close(
     pool: &PgPool,
     service: &PaymentService,
@@ -148,33 +143,12 @@ async fn close(
             return Ok(Some(left.min(LEASE)).filter(|left| *left > 0));
         }
     };
-    if !due.entered {
-        // The ledger takes it once its fee is known.
-        let seen = Seen::Charge(ask(provider.read_charge(&charge)).await?);
-        apply(pool, &*service.rates, None, &seen, now).await?;
-        return Ok(Some(LEASE));
-    }
-    if !due.give_back || due.refunded {
+    if due.entered {
+        // `refund_step` gives it back, if it has to go back.
         return Ok(None);
     }
-    // The provider forgets a key after a day, so look first. It refuses a
-    // second refund of a charge.
-    let since = due.opened_at.saturating_sub(CLOCK_MARGIN);
-    let mut listed = ask(provider.list_refunds(since)).await?.into_iter();
-    let refund = match listed.find(|refund| refund.charge_id == charge) {
-        Some(refund) => refund,
-        None => {
-            let key = format!("refund-{}-{}", due.id, format_day(day_of(now)));
-            match ask(provider.create_refund(&charge, &key)).await {
-                Err(ProviderError::Refused(_)) => {
-                    let why = "the provider refused to refund a charge after a deletion";
-                    change(pool, due.id, now, |book, _| book.tell(why)).await?;
-                    return Ok(Some(DAY));
-                }
-                refund => refund?,
-            }
-        }
-    };
-    apply(pool, &*service.rates, None, &Seen::Refund(refund), now).await?;
-    Ok(None)
+    // The ledger takes it once its fee is known.
+    let seen = Seen::Charge(ask(provider.read_charge(&charge)).await?);
+    apply(pool, &*service.rates, None, &seen, now).await?;
+    Ok(Some(LEASE))
 }

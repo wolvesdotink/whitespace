@@ -1,6 +1,6 @@
 # ws-payments
 
-The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), the transfer worker of step 11, the export and deletion of step 15, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
+The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), the transfer worker of step 11, the refunds and staff actions of step 12, the export and deletion of step 15, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
 
 No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app; the page after a payment does not exist yet), and the two caps on support.
 
@@ -11,6 +11,9 @@ No live provider exists yet, so no hub takes payments. A hub that has one puts a
 | `GET /payments/onboarding` | Whether the caller can receive money | 200, 400, 401, 410, 413, 429, 503 |
 | `POST /payments/support` | Stores a payment to a person and answers the provider's page to pay it on | 200, 400, 401, 409, 410, 413, 422, 429, 503 |
 | `GET /payments/support/{id}` | What became of a payment the caller gave | 200, 400, 401, 404, 410, 413, 429, 503 |
+| `GET /payments/cases` | The payments staff must look at | 200, 401, 403, 429 |
+| `GET /payments/cases/{id}` | Any payment, for staff | 200, 400, 401, 403, 404, 429 |
+| `POST /payments/cases/{id}/actions` | Does what a staff member decided about a payment | 200, 400, 401, 403, 404, 409, 413, 429 |
 | `POST /payments/webhook` | Verifies the provider's signature over the raw body, reads the object the event names from the provider, and applies it | 204, 400, 413, 429, 503 |
 
 ## The webhook
@@ -88,9 +91,9 @@ A task of `ws-worker` works on one intent at a time. It claims the intent that h
 
 | The intent | What the worker does |
 |---|---|
-| `scheduled` and due | Reads the payee's connected account at the provider. If it cannot receive, or there is none, the worker asks again after an hour. Otherwise it stores `sent` with the next attempt, and then calls. An intent that was not due when its payee's account was deleted waits |
+| `scheduled` and due | Reads the payee's connected account at the provider. If it cannot receive, or there is none, the worker asks again after an hour. Otherwise it stores `sent` with the next attempt, and then calls. While the payee has nothing of the payment, it goes back instead, see "The refunds the hub asks for", when the payee's account was deleted before the transfer was due, or when the payee still cannot receive 60 days after the charge |
 | `sent` | Lists the payment's transfers and looks for the intent's id. Found: it applies the transfer. Not found: it makes the same call again in the first 30 minutes of the attempt, then only looks, and after 90 minutes sets the intent back to `scheduled`, which begins a new attempt under a new key |
-| `confirmed`, and the transfer has to go back (`reverse_from`) | Lists the transfers, and reverses this one unless it went back already. A refusal is entered and tried again each day for 90 days |
+| `confirmed`, and the transfer has to go back (`reverse_from`) | Lists the transfers, and reverses what the ledger wants back of this one, unless it went back already. A refusal is entered and tried again each day for 90 days |
 
 A refusal of a transfer makes the intent `failed`. The worker needs a `PaymentService` too: without one its task has nothing to run, and the intents wait.
 
@@ -98,20 +101,58 @@ A refusal of a transfer makes the intent `failed`. The worker needs a `PaymentSe
 
 **A refund or a dispute while the intent is `sent`.** The intent stays `sent`, because the transfer may exist, and the worker makes no further call for it. If the transfer turns up, it is entered, and goes back if the charge did. If it does not, the intent becomes `cancelled` or `held` after the 90 minutes. Rejected: cancelling at once, which would lose sight of a transfer that was made.
 
-**After a deletion or a closing** the same task closes what is open, see "Accounts and deletion" and "Closed accounts".
+**Refunds, and what a deletion or a closing leaves open,** are work of the same task, see "The refunds the hub asks for", "Accounts and deletion" and "Closed accounts".
 
 **What the logs say.** The payment's id, why staff must look, and what kind of error the provider answered. Never an account of the hub or the provider, an amount, or the provider's own text, which can hold both. The payment's id is also the `transfer_group`, so staff find the text at the provider. Rejected: logging the text, since logs outlive a deletion.
 
-**What needs staff** is what `needs_staff` answers: a payment `apply` could not decide, a `failed` intent, and a reversal refused for 90 days. Build step 12 shows it. A reason of `apply` stays until staff clear it, because a later read does not show whether a person dealt with it. Rejected: a queue of alerts of its own; no module has one.
+## What staff do
+
+Staff who hold `enter_costs`, which is the role finance, sign requests to the three routes under `/payments/cases`, see `docs/protocol/staff.md`. No screen of the admin app uses them yet. An answer names neither the giver nor the recipient.
+
+`GET /payments/cases` lists what the hub cannot decide: a payment with a reason of `apply`, a `failed` intent (`transfer_refused`), a reversal refused for 90 days (`reversal_refused`), and money a payee cannot receive after 60 days although they keep another part of the payment (`waits_for_payee`). A reason of `apply` stays until staff close the case, because a later read does not show whether a person dealt with it. The codes of `apply`:
+
+| Reason | What happened |
+|---|---|
+| `refund_owed` | A refund failed, and the supporter has nothing |
+| `refund_failed` | A refund failed before it took money. The money is held |
+| `refund_refused` | The provider refused the refund the hub asked for. Money that is still here is held, also money that comes back later, and then the payment is listed again |
+| `refund_in_part` | Somebody refunded a part at the provider. The money is held |
+| `refund_beside_dispute` | Refunds and disputes of one payment do not add up |
+| `lost_dispute` | A lost dispute took an amount the hub cannot place. The money is held |
+| `dispute_currency`, `dispute_status`, `dispute_amount`, `won_nothing` | The hub cannot read the dispute |
+| `charge_amount`, `second_charge`, `fee_amount` | The charge does not fit the payment |
+| `unknown_transfer`, `unknown_reversal`, `second_part_refused` | A transfer or a reversal the hub did not ask for, or cannot enter |
+
+`GET /payments/cases/{id}` answers for any payment, so staff can also refund one that no reason names. `recipient_deleted` says that the recipient deleted their account, so what staff send goes to the account at the provider that was theirs. Its `possible` lists the actions that work now:
+
+| Action | Possible | Does |
+|---|---|---|
+| `refund` | While nothing gave the charge back or is about to, and no dispute has the money | Sets `give_back`. The worker refunds, and takes back a transfer that left |
+| `settle_refund` | While the payment owes its supporter a failed refund and no other refund is under way | Enters `refund_settled`. Do it before paying in another way: a dispute can give the supporter the money in between, and then it is refused |
+| `send_transfer` | For a `failed` intent, and for money whose refund the provider refused | Makes it `scheduled`, which begins a new attempt. After a refused refund the payee gets the money, also one whose account was deleted, and the hub asks for no refund by itself any more |
+| `reverse_transfer` | For a reversal refused for 90 days | Lets the worker ask for 90 days more |
+| `suspend_transfers`, `resume_transfers` | For a payment to a person | Holds back every transfer to them, whichever payment it is of, and lets it go on. Meanwhile nobody can support them, and money not sent 60 days after its charge goes back. A call that already began is not stopped |
+| `close_case` | For a reason of `apply` or a reversal refused for 90 days, but not while the supporter is owed a failed refund or the money of a refused or failed one is held | Clears it. The payee keeps what the hub asked back, and the hub asks again only if more has to go back, or if they got to keep it by a late win and a later dispute takes it |
+
+An action needs a reason of 1 to 500 characters, and an `id` the client made. The hub checks and stores it under the payment's lock, with its entry in the staff log in the same transaction, and calls the provider only afterwards. So of two members who decide at once, the second gets `action_not_possible`, and a repeat with the same `id` answers the payment and does nothing. The staff log holds no text, so the reason is here, in `payments.staff_actions`, and stays after a deletion: it must name nobody.
+
+## The refunds the hub asks for
+
+`give_back` of a payment says that the hub has to ask for a refund. Whoever sets it holds the payment's lock, and a `scheduled` intent becomes `held` in the same transaction, so no transfer leaves. The worker then looks in the provider's list for a refund the hub does not know, and asks for one only if there is none. The first new refund the hub sees ends the request, in the transaction that enters it, wherever it hears of it. So no crash, repeat or order of events leads to two.
+
+A refund takes the whole charge, so the hub starts none by itself while the payee has a part. A refund goes out when staff ask for one, for a charge that lands after an account of it was deleted, for money that was not due when its payee's account was deleted, and for money its payee could not receive for 60 days.
+
+When the provider refuses, the money is held and staff are told: they ask again, or let the payee have it. A new request goes out a day after the last one, because the provider would repeat its refusal under the key of that day. Rejected: asking each day, which has no end when a dispute took a part of the charge. Nobody tells the two people of a refund yet: that needs the notifications module.
 
 ## Use
 
 | Function | Does |
 |---|---|
 | `open_payment` | Stores a payment under the id the client made, before its checkout exists. The id is the `transfer_group` of the checkout. A repeat changes nothing, and an id that stands for another payment answers `false` |
-| `apply` | Brings one payment to what the provider says of its charge, its transfer, a refund or a dispute, or to a reversal the provider refused or a refund staff settle |
-| `needs_staff` | The payments staff must look at, each with a reason |
+| `apply` | Brings one payment to what the provider says of its charge, its transfer, a refund or a dispute, or to a reversal the provider refused |
+| `needs_staff` | The 100 oldest payments staff must look at, each with a reason |
 | `transfer_step` | One step of the transfer worker |
+| `refund_step` | One refund the hub has to ask for |
 | `closing_step` | One step that closes a payment of a deleted or closed account |
 | `apply_platform_payout` | Enters a payout of the platform's own balance, and its return when it failed |
 | `apply_balance_transaction` | Enters a movement that names no other object: a `provider_fee`, a `negative_balance` or a `top_up` |
@@ -154,11 +195,10 @@ The hub stores who gives to a person, but nothing opens a payment to the platfor
 - `support_given`, for each payment the person asked for: `id`, `recipient`, `amount`, `currency`, `visibility`, `words`, `opened_at`, `expires_at`, `paid_at` or `null`, and `state`.
 - `support_received`, for each payment to them that was paid: `giver`, `amount`, `currency`, `paid_at` and `state`. `giver` is `null` for `unnamed`, and also for a deleted account, so the file does not say which. It holds neither the payment's id nor its `visibility`, and no payment that was opened and not paid.
 
-**A deletion** takes the account off its row and keeps the rest: the random id, the connected account, its state, the statement and the country. What stays names nobody at the hub; the provider knows who the connected account belongs to. The hub closes nothing there and asks for nothing back. A transfer that was due before the deletion is still sent, also when a dispute held it back or it has to be made a second time. One that was not due waits, and `sent` or `failed` ones run their course.
+**A deletion** takes the account off its row and keeps the rest: the random id, the connected account, its state, the statement and the country. What stays names nobody at the hub; the provider knows who the connected account belongs to. The hub closes nothing there. A transfer that was due before the deletion is still sent, also when a dispute held it back or it has to be made a second time. One that was not due is refunded, on the day it would have been sent. `sent` and `failed` ones run their course.
 
-That waiting keeps three answers open, none of which the row could give once it was gone:
+The row stays because two answers are open, neither of which it could give once it was gone:
 
-- The owner's question 10: a transfer that was not due is refunded or paid to the last known account.
 - The lawyer's question 9 and the tax adviser's question 2: how long the statement and the country are kept.
 - What becomes of the connected account. The hub alone starts its payouts, so money on it needs the id. The trait has no call that closes an account.
 
@@ -166,7 +206,7 @@ The answers come after build step 15, which has the export and the deletion.
 
 **The open sessions** of the account end at the provider, both those it gave in and those it would have received from. The deletion marks its payments that are neither paid nor ended, in the statement that takes the account off its row, and the worker closes them: it ends the session, or finds that the giver paid. A payment without a session is looked at again until its end, since a request may still store one. Rejected: calling the provider in the handler of the deletion, where the name would stay for as long as the provider is down.
 
-**A charge that lands afterwards goes back.** A charge the hub first sees when an account of the payment is deleted is marked `give_back`, its intent is `held`, and the worker refunds it. That includes one paid just before the deletion whose event came after, since the hub cannot tell the two apart. The worker looks in the provider's list of refunds first, and the provider refuses a second refund of a charge, so a lost answer or a crash leads to one refund. A refusal is told to staff and tried again each day.
+**A charge that lands afterwards goes back.** A charge the hub first sees when an account of the payment is deleted is marked `give_back`, its intent is `held`, and the worker refunds it. That includes one paid just before the deletion whose event came after, since the hub cannot tell the two apart.
 
 ## Closed accounts
 
@@ -192,6 +232,8 @@ A reversal needs no step here: the next request finds the account open. A sessio
 | What a repeat answers | What the provider says of the stored session now | The stored address, which leads a person who has paid to a dead page |
 | The records of support | A table beside `payments.payments`, one row for each | More columns there, empty for every other kind of payment |
 | The row of a deleted account | Kept without the account | Removed: the hub could not name the connected account, neither to pay out what is on it nor to close it |
+| Money that was not due when its payee's account was deleted | Refunded when it would have been sent | Paid to the last known account: the person who left no longer hears of it. Refunded in the handler of the deletion: the giver has it some days earlier, for a second path to the same end |
+| Money its payee cannot receive | Refunded 60 days after the charge | Each case to staff by day 90, when the provider wants the money paid out |
 | Finding an account whose answer got lost | A `reference` and a list in the trait | The idempotency key alone, which the provider forgets after 24 hours and which can hold an error of a call that worked |
 | Where the provider sends the browser | One page for everybody, from the hub's settings | An address the client sends, which could lead a person anywhere |
 | An outdated statement in a repeat | Refused with `words_outdated` | Stored as the current one, which the person did not read |
@@ -206,4 +248,8 @@ A reversal needs no step here: the next request finds the account open. A sessio
 | A refund after the month of its charge | Counts in its own month | Correcting the month of the charge: a public number would change, and the change would show one person's payment |
 | A total that could name one person | Held back by the number of its parts and by the largest | The number alone: one large gift among nine small ones shows as nearly the whole total. Rounding: a reader still learns about how much |
 | Volume at a rate of zero | Charges count whatever their commission was | Charges with a commission only: a quarter at zero would have no volume, and the next rate would be the ceiling |
-| Unclear cases | The money waits as `held` and staff are told: a dispute below the charge or in another currency, a status the hub does not know, a refund of a part of the charge, a refund that failed before it took money | A guess that moves money |
+| An intent after a lost dispute below the charge | Cancelled, and a new one over what is left | Another amount in the same intent: a transfer of the old amount can turn up, and would then fit no intent |
+| Who acts on payments | Staff with `enter_costs`, which only the role finance holds beside the owner | A permission of its own, which no role would hold without the other |
+| Money staff hold back | A mark on the payee, read under the payment's lock before each attempt | Setting their intents to `held`, which the rules would schedule again, and which misses the next payment |
+| A reversal without a refund | Not offered: the payee is owed the money, so the ledger would send it again | An action that takes a transfer back and leaves the debt |
+| Unclear cases | The money waits as `held` and staff are told: a dispute below the charge beside a refund or another dispute, a dispute in another currency, a status the hub does not know, a refund of a part of the charge, a refund that failed before it took money | A guess that moves money |
