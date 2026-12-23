@@ -112,6 +112,7 @@ mod error;
 mod export;
 mod invitations;
 mod members;
+mod money;
 mod pages;
 mod routes;
 mod store;
@@ -124,6 +125,7 @@ use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use error::Code;
 pub use invitations::PlaceRecords;
+pub use money::MemberRecords;
 pub use routes::{
     CreateProjectInput, ProjectAcceptView, ProjectEntry, ProjectInvitation, ProjectInvitationPage,
     ProjectInviteInput, ProjectMemberEntry, ProjectMemberPage, ProjectPage, ProjectReplacedWords,

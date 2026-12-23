@@ -65,6 +65,8 @@
 //!   the costs module.
 //! - [`PaymentCosts`]: what the costs module reads from the payments
 //!   module, on a hub that takes payments.
+//! - [`ProjectMembers`]: who the payments module divides the money of a
+//!   project between, from the projects module.
 //! - [`Task`]: a loop a module runs in the worker beside the dispatcher.
 //! - [`UsageRecorded`]: how a source of cost, such as the hub's storage
 //!   provider, reports usage to the costs module without depending on it.
@@ -170,6 +172,7 @@ mod payment;
 pub mod payment_double;
 mod posts;
 mod problem;
+mod project_members;
 mod push;
 mod reading;
 mod record_signer;
@@ -227,6 +230,7 @@ pub use page::{
 pub use pages::{PageKind, Pages, ProjectDeleted, ProjectsOpen};
 pub use posts::{ManifestReleased, PostDeleted};
 pub use problem::{PROBLEM_JSON, Problem};
+pub use project_members::{ProjectMember, ProjectMembers};
 pub use push::{PushError, PushKind, PushProvider, Wake, WakeFuture};
 pub use reading::{
     READING_PASS_HEADER, READING_PASS_REFUSED, READING_PASS_SECURITY_SCHEME, Reader, ReadingAccess,

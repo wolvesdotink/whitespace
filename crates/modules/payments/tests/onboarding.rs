@@ -2,6 +2,7 @@
 
 #![allow(dead_code, reason = "these tests use part of the shared helpers")]
 
+mod common;
 #[path = "../../../ws-core/tests/support/site.rs"]
 mod site;
 
@@ -39,6 +40,7 @@ impl Hub {
         let service = PaymentService {
             provider: provider.clone(),
             rates: Arc::new(FixedRate::new(BasisPoints::ZERO)),
+            projects: Arc::new(common::Team::default()),
             onboarding_page: "https://app.example/money".to_owned(),
             support_page: String::new(),
             giver_cap: 0,

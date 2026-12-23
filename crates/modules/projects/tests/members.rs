@@ -6,6 +6,8 @@ mod common;
 use axum::http::StatusCode;
 use common::{Site, TestStanding, account, member};
 use sqlx::PgPool;
+use ws_core::{ProjectMembers, parse_hex};
+use ws_projects::MemberRecords;
 
 /// A project with an owner 1, the admins 2 and 5 and the contributors 3 and
 /// 4. Account 9 is none of it.
@@ -246,4 +248,26 @@ async fn the_owner_of_an_archived_project_may_leave(pool: PgPool) {
     let own = site.ask("GET", account(1), &format!("/{project}")).await;
     own.assert_refused(StatusCode::NOT_FOUND, "not_found");
     assert_eq!(site.role(2, &project).await, "admin");
+}
+
+/// What the payments module divides a project's money by.
+#[sqlx::test]
+async fn the_payments_module_learns_who_owns_a_project_and_since_when_who_is_in_it(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let project = project_with_every_role(&site).await;
+    let id = parse_hex::<16>(project.as_bytes()).unwrap();
+    let joined = "UPDATE projects.members SET joined_at = to_timestamp(1000 - get_byte(member, 0))";
+    site.run(&[joined]).await;
+    let mut conn = site.pool.acquire().await.unwrap();
+    let members = MemberRecords.members(&mut conn, &id).await.unwrap();
+    let mut found = members.iter().map(|m| (m.account, m.owner, m.since));
+    let last = found.next_back();
+    assert_eq!(
+        last,
+        Some((account(1), true, 999)),
+        "the first to join comes first"
+    );
+    assert!(found.all(|(_, owner, since)| !owner && since < 999));
+    let nobody = MemberRecords.members(&mut conn, &[0; 16]).await.unwrap();
+    assert_eq!(nobody, []);
 }

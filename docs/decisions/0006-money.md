@@ -1,6 +1,6 @@
 # 0006: How money flows through the platform
 
-Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, step 9, support, for people, step 10, the webhooks, step 11, the transfers and the platform's share, step 12, refunds and disputes, step 13, the reconciliation, step 14, the lists, receipts and terms, and step 15 but for what the questions leave open. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
+Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, step 9, support, for people, step 10, the webhooks, step 11, the transfers and the platform's share, step 12, refunds and disputes, step 13, the reconciliation, step 14, the lists, receipts and terms, step 15 but for what the questions leave open, and of step 21 the split and the fund, to which no request opens a payment yet. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
 
 ## Decision
 
@@ -39,7 +39,7 @@ One new module, `crates/modules/payments`, schema `payments`. It owns the ledger
 
 | Need | Interface | Implemented by |
 |---|---|---|
-| Who the recipient is: account or project, members and shares | `PaymentRecipient` (new) | The organisations or projects module; in version 1 the payments module answers for an individual |
+| Who belongs to a project, and who owns it | `ProjectMembers` (built) | The projects module. The payments module owns the shares |
 | Revenue and costs for the cost page | `PaymentCosts` (built) | The payments module |
 | The commission rate | `CommissionRate` (built) | The costs module, which the plan says sets it once a quarter |
 | Account standing | `AccountStanding` | The identity module |
@@ -55,7 +55,7 @@ Rejected: a trait with only single-object reads. Reconciliation needs lists.
 
 ## 2. The record of money in the hub
 
-Each entry has a debit account and a credit account and one amount, so the ledger always sums to zero. **The first rule:** `provider_balance` holds exactly what the platform's Stripe balance holds after the same events, counting its available, pending and reserved parts together. **The second rule:** when a payment's story has ended, its `payable`, `refunds_owed` and `split` accounts are zero.
+Each entry has a debit account and a credit account and one amount, so the ledger always sums to zero. **The first rule:** `provider_balance` holds exactly what the platform's Stripe balance holds after the same events, counting its available, pending and reserved parts together. **The second rule:** when a payment's story has ended, its `payable`, `fund`, `refunds_owed` and `split` accounts are zero.
 
 | Account | Holds |
 |---|---|
@@ -67,7 +67,8 @@ Each entry has a debit account and a credit account and one amount, so the ledge
 | `fees_platform` | Provider fees the platform bore |
 | `losses` | What the platform lost: failed reversals, chargebacks nobody else bears |
 | `platform_bank` | What the platform paid out to its own bank account |
-| `split:{charge_id}` | A clearing account for a charge with several recipients |
+| `split:{payment}` | A clearing account for a payment with several recipients |
+| `fund:{project}` | What the platform owes the owner of a project as its fund |
 
 `{payee}` is a random id that one table maps to the account. The ledger itself names no account of the hub, so a deletion removes the mapping and never touches an entry (section 9).
 
@@ -80,7 +81,7 @@ Each entry carries a UUIDv7 id, a kind, the Stripe object it follows from, the t
 | `transfer`, `reversal_failed` | The transfer |
 | `transfer_reversal` | The reversal |
 | `refund`, `refund_failed`, `refund_settled` | The refund |
-| `fee_retained`, `commission_reversal`, `split_reversal` | The refund or the lost dispute that caused it |
+| `fee_retained`, `commission_reversal`, `split_reversal` | The refund or the lost dispute that caused it. A `split_reversal` and the `split` that follows it can also name the intent of a member who could not receive their part |
 | `dispute`, `dispute_excess`, `dispute_won` | The dispute |
 | `undo` | The entry it undoes, by the hub's id |
 | `platform_payout`, `platform_payout_failed` | The payout |
@@ -206,7 +207,7 @@ The app reads the payment's state with a signed request. It can be "pending" for
 
 The plan's rules (docs/PLAN.md, "A project's money"): the owner sets each member's share and the fund's share; the platform pays each member straight; a share counts once the member accepted it, and until then goes to the fund; a change applies only to money that arrives after it; the fund is paid to the owner, marked as the fund.
 
-**How the split runs.** `N = charge - fee - commission`. `D` is the sum of all declared shares. Each accepted member with share `s` gets `floor(N * s / D)`. The fund gets the rest: its own share, every unaccepted share and the rounding. The payment keeps a copy of the shares as they were when the charge succeeded, so a later change never touches it. A share of zero cents makes no transfer.
+**How the split runs.** `N = charge - fee - commission`. `D` is the sum of all declared shares. Each accepted member with share `s` gets `floor(N * s / D)`. The fund gets the rest: its own share, every unaccepted share and the rounding. The payment keeps a copy of the shares as they were when the charge succeeded, by the provider's time of the charge, so a later change never touches it, also when the hub hears of the charge late. A share of zero cents makes no transfer.
 
 A member can accept a share only with a payout account the provider has enabled. Such an account can be disabled later; its intent then waits like any other.
 
@@ -215,7 +216,17 @@ A member can accept a share only with a payout account the provider has enabled.
 | A 30, B 20, fund 50, all accepted | 253 | 169 | 423 |
 | A 30, B 30 not accepted, fund 40 | 253 | 0 | 592 |
 
-**In the ledger.** `split:{charge_id}` stands in the place of `payable` for the charge, its fee, its commission, and a refund or dispute of it. One `split` entry per recipient moves their part from it to their `payable`. When the charge is given back, each recipient's transfer is reversed or cancelled on its own, and one `split_reversal` per recipient moves their part back from their `payable`. So one member's failed reversal is a loss of that part only.
+**Who agrees to what.** A member accepts the share they read, out of the sum they read. A later split keeps that agreement while the member's part of the whole is the same, and any other part has to be accepted again. Who left the project and came back accepts again too.
+
+**When somebody goes, or cannot receive.** Three answers, which question 15 asks the owner to confirm:
+
+- A member who leaves the project after the charge keeps their part of it. One who left before the hub first heard of the charge has none, since the hub asks then who belongs to the project.
+- A member whose account was deleted before their part was due, or who cannot receive it for 60 days, also because staff hold back their transfers, leaves it to the fund. After a refund or a dispute took money, that part waits, and `Finance` sees it. The parts of the others go out. Rejected: refunding the part, since refunds are of the whole charge.
+- The fund goes to whoever owns the project when it is sent. A project without an owner has nobody to pay: a charge that lands then goes back. If staff hold back the owner's transfers and the project gets another owner, the fund goes to that one. If the owner cannot receive the fund for 60 days, the charge goes back while nobody has a part of it, and otherwise the fund waits and `Finance` sees it. Rejected: the owner at the time of the charge, who may have left the project with its money.
+
+**A lost dispute below the charge** is borne by all: what is left is divided by the same shares. Rejected: the fund bears it first, which takes the project's money for the members, and which nobody agreed to.
+
+**In the ledger.** `split:{payment}` stands in the place of `payable` for the charge, its fee, its commission, and a refund or dispute of it. One `split` entry per recipient moves their part from it to their `payable`, or for the fund to `fund:{project}`. When the charge is given back, each recipient's transfer is reversed or cancelled on its own, and one `split_reversal` per recipient moves their part back from their `payable`. So one member's failed reversal is a loss of that part only. The fund has an account of its own because the owner can also have a share as a member.
 
 Rejected: a member who accepts without a payout account, whose money the platform would have to hold. Rejected: rounding up, which can pay out more than came in.
 
@@ -292,7 +303,7 @@ The plan: "a payment is final, except after fraud or a technical error. A charge
 - **Deletion.** In this order, each step safe to repeat:
   1. The hub expires the account's open Checkout sessions, as supporter and as recipient. A charge that still lands is refunded at once.
   2. It cancels every monthly support the account gives, which would otherwise be charged on, and every one it receives.
-  3. A `scheduled` intent to the account that is due is sent; one that is not due is refunded. A `held`, `sent` or `failed` intent keeps its connected account until it is paid or cancelled. So does a due one whose recipient cannot receive transfers, until question 12's rule ends it. For a member of a split, only their part of the charge follows these rules; step 22 builds that. Reversing a later loss needs only the transfer's id.
+  3. A `scheduled` intent to the account that is due is sent; one that is not due is refunded. A `held`, `sent` or `failed` intent keeps its connected account until it is paid or cancelled. So does a due one whose recipient cannot receive transfers, until question 12's rule ends it. For a member of a split only their part follows these rules, and it goes to the project's fund instead of back (section 4). Reversing a later loss needs only the transfer's id.
   4. The account goes from the row that maps it to its payee id, and its payments name only that id, so the records left name nobody. The row itself keeps the connected account and the statement until the questions on retention are answered. A hash of the account id would not do, since the hub keeps deleted account ids for good. Stripe keeps its own records.
 
 Whether erasure and the retention duty can both be met is a question for the lawyer.
@@ -341,8 +352,8 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 18 | One-off support live | Step 17 | Lawyer Q1, Q4 to Q10; Tax Q1 to Q5; owner (store rules) |
 | 19 | Monthly support | Step 16 | Nothing |
 | 20 | Goals | Step 16 | Nothing |
-| 21 | The split arithmetic and the fund | Step 4 | Nothing |
-| 22 | Support to organisations and projects | Steps 16, 21 | Nothing |
+| 21 | The split arithmetic and the fund (built, without what the owner says the fund is for and what it was spent on, and without the splits in the export) | Step 4 | Nothing |
+| 22 | Support to organisations and projects, and that staff can hold back the money of a project | Steps 16, 21 | Nothing |
 | 23 | Collaborations | Step 16 | Lawyer Q2 |
 | 24 | Partnerships | Step 23 | Lawyer Q3 |
 | 25 | Tax data per recipient, yearly download | Step 16 | Nothing |
@@ -389,6 +400,7 @@ All before step 18.
 12. **Money for a recipient who can no longer receive it.** Stripe wants funds paid out within 90 days. Recommended: the hub refunds the supporter 60 days after the charge, and tells both. Built this way: both read it in their lists. Alternative: `Finance` decides each case by day 90.
 13. **A lost dispute below the charge.** Recommended: the hub takes the disputed amount from the recipient by a partial reversal, up to what was transferred; the rest is a loss; the commission stays. Built this way. Alternative: `Finance` settles each case by hand, since version 1 sells nothing in parts and such disputes should be rare.
 14. **Stripe's fees per account and payout.** Answered: the hub pays a recipient out in the month their balance at Stripe reaches 25.00 euros, and otherwise before Stripe's 90 days end (docs.stripe.com/connect/manual-payouts). A recipient paid out in a month costs the platform about 2.10 euros plus 0.25 percent, more than the commission on 20 euros, so a person with small support costs it at most every third month. The platform bears the fee and shows it on the cost page. Rejected: monthly payouts to everyone, which cost the most; and taking the fee from the recipient's first transfer of a month, a quarter of a single gift of 10 euros and more than all of a gift of 2.
+15. **A project's money when somebody goes.** Confirm the answers of section 4: a part that its member cannot receive goes to the fund, the fund goes to whoever owns the project when it is sent, and all bear a lost dispute below the charge by their shares. Two things follow from it. An owner whom staff hold back can hand the project over, and the fund goes to the next owner. And an owner who removes a member after a supporter paid and before the hub hears of it, mostly within seconds, takes that member's part for the fund; to rule it out, the projects module would have to keep who belonged to a project when. Built this way.
 
 ## What this changes in the plan
 

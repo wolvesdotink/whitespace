@@ -119,7 +119,8 @@ pub(crate) struct Shares {
 /// is added later. So does what the platform has of a payment whose refund is
 /// asked for, was refused, is under way or failed with nothing given back. The
 /// platform's fees stay its own. What one payment has too little of takes
-/// nothing off what another is owed.
+/// nothing off what another is owed. What a dispute took of a project's payment
+/// stands in its `split` account, and its recipients are owed that much less.
 pub(crate) async fn shares(pool: &PgPool, now: UnixTime) -> Result<Shares, sqlx::Error> {
     let shares: Json<Shares> = sqlx::query_scalar(
         "WITH refunding AS ( \
@@ -127,8 +128,8 @@ pub(crate) async fn shares(pool: &PgPool, now: UnixTime) -> Result<Shares, sqlx:
                  OR (SELECT bool_or(stage = 'pending') \
                          OR bool_or(stage = 'failed') AND NOT bool_or(stage = 'taken') \
                      FROM payments.claims WHERE payment_id = p.id)), \
-         held AS ( \
-             SELECT account IN ('commission_earned', 'support_platform', 'fees_platform', \
+         accounts AS ( \
+             SELECT payment_id, account, account IN ('commission_earned', 'support_platform', 'fees_platform', \
                                 'losses', 'platform_bank') \
                  AND NOT (sum(change) > 0 \
                      AND EXISTS (SELECT FROM refunding WHERE id = payment_id)) AS own, \
@@ -136,10 +137,15 @@ pub(crate) async fn shares(pool: &PgPool, now: UnixTime) -> Result<Shares, sqlx:
              FROM payments.entries, LATERAL (VALUES \
                  (credit_account, amount), (debit_account, -amount)) AS side (account, change) \
              WHERE currency = $1 AND account <> 'provider_balance' \
-             GROUP BY account, payment_id) \
+             GROUP BY account, payment_id), \
+         held AS ( \
+             SELECT own, due, sum(amount) AS amount, \
+                 sum(CASE WHEN account LIKE 'split:%' THEN amount \
+                     ELSE greatest(amount, 0) END) AS owed \
+             FROM accounts GROUP BY payment_id, own, due) \
          SELECT jsonb_build_object('own', coalesce(sum(amount) FILTER (WHERE own), 0), \
-             'owed', coalesce(sum(greatest(amount, 0)) FILTER (WHERE NOT own), 0), \
-             'due', coalesce(sum(greatest(amount, 0)) FILTER (WHERE NOT own AND due), 0), \
+             'owed', coalesce(sum(greatest(owed, 0)) FILTER (WHERE NOT own), 0), \
+             'due', coalesce(sum(greatest(owed, 0)) FILTER (WHERE NOT own AND due), 0), \
              'whole', coalesce(sum(amount), 0)) \
          FROM held",
     )

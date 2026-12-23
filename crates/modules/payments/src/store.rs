@@ -15,15 +15,17 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tracing::warn;
 use uuid::Uuid;
 use ws_core::{
-    BalanceTransaction, BalanceTransactionKind, Charge, CommissionRate, Dispute, LookupError,
-    Money, Payout, PayoutStatus, ProviderError, Refund, SupportReceived, Transfer, WebhookEventId,
-    hex, loggable_database_error, publish,
+    BalanceTransaction, BalanceTransactionKind, Charge, Dispute, LookupError, Money, Payout,
+    PayoutStatus, ProviderError, Refund, SupportReceived, Transfer, WebhookEventId, hex,
+    loggable_database_error, publish,
 };
 use ws_protocol::{AccountId, UnixTime};
 
 use crate::book::{Book, Entry, GIVE_UP, REVERSE_FOR};
-use crate::log_word;
+use crate::payees::payees_of;
+use crate::split::in_force;
 use crate::words::{Account, Kind, State};
+use crate::{PaymentService, log_word};
 
 /// Why the module could not do its work. Nothing was written.
 #[derive(Debug, thiserror::Error)]
@@ -61,6 +63,8 @@ impl Error {
 pub enum Recipient {
     /// A person.
     Account(AccountId),
+    /// A project, whose members and fund share it. No route opens one yet.
+    Project([u8; 16]),
     /// The platform itself: no commission and no transfer.
     Platform,
 }
@@ -123,27 +127,29 @@ pub async fn open_payment(
     amount: Money,
     now: UnixTime,
 ) -> Result<bool, Error> {
+    let project = match recipient {
+        Recipient::Project(project) => Some(Uuid::from_bytes(project)),
+        Recipient::Account(_) | Recipient::Platform => None,
+    };
     let payee: Option<Uuid> = match recipient {
-        Recipient::Platform => None,
-        Recipient::Account(account) => sqlx::query_scalar(
-            "INSERT INTO payments.payees (account) VALUES ($1) \
-             ON CONFLICT (account) DO UPDATE SET account = EXCLUDED.account RETURNING payee",
-        )
-        .bind(&account.as_bytes()[..])
-        .fetch_one(&mut *conn)
-        .await
-        .map(Some)?,
+        Recipient::Project(_) | Recipient::Platform => None,
+        Recipient::Account(account) => {
+            let payees = payees_of(&mut *conn, &[account]).await?;
+            payees.first().map(|(_, payee)| *payee)
+        }
     };
     let same = sqlx::query_scalar(
-        "INSERT INTO payments.payments AS p (id, payee, amount, currency, opened_at) \
-         VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO UPDATE SET id = EXCLUDED.id \
-         RETURNING p.payee IS NOT DISTINCT FROM $2 AND p.amount = $3 AND p.currency = $4",
+        "INSERT INTO payments.payments AS p (id, payee, amount, currency, opened_at, project) \
+         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO UPDATE SET id = EXCLUDED.id \
+         RETURNING p.payee IS NOT DISTINCT FROM $2 AND p.amount = $3 AND p.currency = $4 \
+             AND p.project IS NOT DISTINCT FROM $6",
     )
     .bind(id)
     .bind(payee)
     .bind(minor(amount)?)
     .bind(amount.currency().code())
     .bind(seconds(now))
+    .bind(project)
     .fetch_one(conn)
     .await?;
     Ok(same)
@@ -161,11 +167,11 @@ pub async fn needs_staff(
     let cases = sqlx::query_as(
         "SELECT id, why FROM payments.payments JOIN ( \
              SELECT id, staff AS why FROM payments.payments WHERE staff IS NOT NULL \
-             UNION ALL SELECT payment_id, 'transfer_refused' \
+             UNION SELECT payment_id, 'transfer_refused' \
                  FROM payments.transfer_intents WHERE state = 'failed' \
-             UNION ALL SELECT payment_id, 'reversal_refused' \
+             UNION SELECT payment_id, 'reversal_refused' \
                  FROM payments.transfer_intents WHERE reverse_from <= $1 \
-             UNION ALL SELECT payment_id, 'waits_for_payee' FROM payments.transfer_intents \
+             UNION SELECT payment_id, 'waits_for_payee' FROM payments.transfer_intents \
                  WHERE state = 'scheduled' AND due_at <= $3) told USING (id) \
          WHERE $2 IS NULL OR id = $2 ORDER BY opened_at, id, why LIMIT 100",
     )
@@ -183,15 +189,16 @@ pub async fn needs_staff(
 ///
 /// `event` is the provider's event that led to the read, if one did: its id
 /// is stored in the same transaction. A charge that is entered now takes the
-/// commission rate from `rates`.
+/// commission rate from `service`, and one the hub first hears of the members of
+/// its project.
 pub async fn apply(
     pool: &PgPool,
-    rates: &dyn CommissionRate,
+    service: &PaymentService,
     event: Option<&WebhookEventId>,
     seen: &Seen,
     now: UnixTime,
 ) -> Result<Outcome, Error> {
-    enter(pool, rates, event, seen, now, false).await
+    enter(pool, service, event, seen, now, false).await
 }
 
 /// Does what [`apply`] does. `is_again` says that nothing led to the read but
@@ -199,7 +206,7 @@ pub async fn apply(
 /// closed: they know what it says.
 pub(crate) async fn enter(
     pool: &PgPool,
-    rates: &dyn CommissionRate,
+    service: &PaymentService,
     event: Option<&WebhookEventId>,
     seen: &Seen,
     now: UnixTime,
@@ -225,10 +232,16 @@ pub(crate) async fn enter(
     if !is_charge && !book.is_charged() {
         return Ok(Outcome::Waits);
     }
+    // Who belongs to the project when the hub first hears of the charge counts,
+    // also when the fee comes later.
+    let is_first = !book.is_charged() && book.split.is_none();
+    if let (Seen::Charge(charge), Some(project), true) = (seen, book.project, is_first) {
+        book.split = in_force(&mut tx, service, project, charge.created_at).await?;
+    }
     let entered = book.entries.len();
     let was_charged = book.is_charged();
     let before = is_again.then(|| book.state());
-    book.see(seen, rates.rate(&mut tx).await?, now);
+    book.see(seen, service.rates.rate(&mut tx).await?, now);
     if book.staff.is_some() && before == Some(book.state()) {
         let closed = "SELECT EXISTS (SELECT FROM payments.staff_actions \
                       WHERE payment = $1 AND action = 'close_case')";
@@ -291,6 +304,8 @@ pub(crate) struct Claimed {
     pub(crate) transfer_id: Option<String>,
     /// The payee's connected account.
     pub(crate) connected_account: Option<String>,
+    /// The project whose fund the intent pays, if it pays one.
+    pub(crate) fund_of: Option<Uuid>,
 }
 
 /// Claims the intent that has waited longest for the worker, and keeps every
@@ -304,12 +319,15 @@ pub(crate) async fn claim(
     let now = seconds(now);
     let claimed: Option<Json<Claimed>> = sqlx::query_scalar(
         "UPDATE payments.transfer_intents i SET next_try = $1 + $2 \
-         FROM payments.payments p LEFT JOIN payments.payees y ON y.payee = p.payee \
-         WHERE p.id = i.payment_id AND i.id = ( \
+         FROM payments.payments p, payments.transfer_intents mine \
+         LEFT JOIN payments.payees y USING (payee) \
+         WHERE p.id = i.payment_id AND mine.id = i.id AND i.id = ( \
              SELECT id FROM payments.transfer_intents \
              WHERE next_try <= $1 AND (state IN ('scheduled', 'sent') OR reverse_from > $3) \
              ORDER BY next_try LIMIT 1 FOR UPDATE SKIP LOCKED) \
-         RETURNING to_jsonb(i) || jsonb_build_object('connected_account', y.connected_account)",
+         RETURNING to_jsonb(i) || jsonb_build_object( \
+             'connected_account', y.connected_account, \
+             'fund_of', CASE WHEN i.fund THEN p.project END)",
     )
     .bind(now)
     .bind(lease)
@@ -479,8 +497,11 @@ pub(crate) async fn book(conn: &mut PgConnection, id: Uuid) -> Result<Book, sqlx
                  FROM payments.entries e WHERE e.payment_id = p.id), \
              'claims', (SELECT coalesce(jsonb_object_agg(c.id, c.stage), '{}') \
                  FROM payments.claims c WHERE c.payment_id = p.id), \
-             'intents', (SELECT coalesce(jsonb_agg(i ORDER BY i.id), '[]') \
-                 FROM payments.transfer_intents i WHERE i.payment_id = p.id), \
+             'intents', (SELECT coalesce(jsonb_agg(to_jsonb(i) || jsonb_build_object( \
+                     'left', r.deleted_at, 'suspended', coalesce(r.suspended, false)) \
+                     ORDER BY i.id), '[]') \
+                 FROM payments.transfer_intents i LEFT JOIN payments.payees r USING (payee) \
+                 WHERE i.payment_id = p.id), \
              'giver_left', (SELECT y.deleted_at FROM payments.support s \
                  JOIN payments.payees y ON y.payee = s.giver WHERE s.payment = p.id), \
              'payee_left', y.deleted_at, 'suspended', y.suspended, \
@@ -510,8 +531,8 @@ pub(crate) async fn save(
     // earlier reason is dealt with.
     sqlx::query(
         "UPDATE payments.payments SET charge_id = $2, staff = coalesce($3, $5), \
-             give_back = $4, no_refund = $6::jsonb #>> '{}', \
-             back_reason = $7::jsonb #>> '{}' \
+             give_back = $4, no_refund = $6::jsonb #>> '{}', split = $7, \
+             back_reason = $8::jsonb #>> '{}' \
          WHERE id = $1",
     )
     .bind(id)
@@ -520,6 +541,7 @@ pub(crate) async fn save(
     .bind(book.give_back)
     .bind(&book.case)
     .bind(Json(book.no_refund))
+    .bind(book.split.as_ref().map(Json))
     .bind(Json(book.back_reason))
     .execute(&mut *conn)
     .await?;
@@ -535,9 +557,9 @@ pub(crate) async fn save(
     sqlx::query(
         "INSERT INTO payments.transfer_intents \
              (id, payment_id, amount, state, attempt, sent_at, due_at, next_try, transfer_id, \
-              reverse_from, let_go) \
+              reverse_from, let_go, payee, fund) \
          SELECT id, $2, amount, state, attempt, sent_at, due_at, due_at, transfer_id, \
-              reverse_from, let_go \
+              reverse_from, let_go, payee, fund \
          FROM jsonb_populate_recordset(NULL::payments.transfer_intents, $1) \
          ON CONFLICT (id) DO UPDATE SET (state, attempt, sent_at, transfer_id, reverse_from, let_go) = \
              (EXCLUDED.state, EXCLUDED.attempt, EXCLUDED.sent_at, EXCLUDED.transfer_id, \

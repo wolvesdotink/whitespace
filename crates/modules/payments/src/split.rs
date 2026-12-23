@@ -1,0 +1,414 @@
+//! The split of a project's money: what its owner declares, what its members
+//! accept, and which of it counts for a charge. Section 4 of
+//! `docs/decisions/0006-money.md`. The book divides the money by it.
+
+use std::collections::BTreeMap;
+
+use axum::Json;
+use axum::extract::State;
+use serde::{Deserialize, Serialize};
+use sqlx::types::Json as Jsonb;
+use sqlx::{PgConnection, Postgres, Transaction};
+use utoipa::{IntoResponses, ToSchema};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+use ws_core::{
+    AppState, LimitClass, LookupError, PathId, Problem, ProjectMember, SignedRequest, Standing,
+    begin_read_as, begin_write_as, hex, limited, no_query, parse_hex, path_id,
+};
+use ws_protocol::AccountId;
+
+use crate::PaymentService;
+use crate::book;
+use crate::error::{Code, Failure};
+use crate::onboarding::{Refusals, service, standing};
+use crate::payees::payees_of;
+use crate::store::Error;
+
+/// The largest share, so that whole percents and finer ones fit.
+const LARGEST: i64 = 10_000;
+
+/// The first key of the advisory lock of a project's split, "splt" in ASCII.
+const LOCK_CLASS: i32 = 0x7370_6c74;
+
+pub(crate) fn routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::default()
+        .routes(limited(LimitClass::AccountRead, routes!(read_split)))
+        .routes(limited(LimitClass::PaymentSetup, routes!(set_split)))
+        .routes(limited(LimitClass::PaymentSetup, routes!(accept_share)))
+}
+
+/// What the owner declares.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SplitInput {
+    /// The share of the project's own purpose, 0 to 10000. It goes to the
+    /// owner, marked as the project's fund.
+    fund: i64,
+    /// The shares of members, each once.
+    shares: Vec<ShareInput>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct ShareInput {
+    /// The member's account, 32 lowercase hex digits.
+    member: String,
+    /// Their share, 1 to 10000. They get it out of the sum of all shares.
+    share: i64,
+}
+
+/// The share a member read and accepts.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct AcceptInput {
+    share: i64,
+    /// The sum of all shares, with the fund's.
+    of: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+struct SplitView {
+    /// The declared share of the project's fund. The fund also gets every
+    /// share that is not accepted, and the cents that rounding leaves.
+    fund: i64,
+    /// The sum of all shares, with the fund's.
+    of: i64,
+    shares: Vec<ShareView>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct ShareView {
+    /// The member's account, 32 lowercase hex digits, or `null` for who left.
+    member: Option<String>,
+    share: i64,
+    /// Whether the member accepted it, so that they get it.
+    accepted: bool,
+}
+
+/// What each of the three routes can refuse.
+#[derive(IntoResponses)]
+#[expect(dead_code, reason = "it only describes the answers")]
+enum NoSplit {
+    /// `project_not_found`: the caller is in no such project.
+    #[response(status = 404, content_type = "application/problem+json")]
+    Unknown(Problem),
+    /// `payments_off`: the hub has no payment provider.
+    #[response(status = 503, content_type = "application/problem+json")]
+    Off(Problem),
+}
+
+/// A split as the table holds it.
+#[derive(Default, Deserialize)]
+struct Declared {
+    fund: i64,
+    shares: BTreeMap<Uuid, Share>,
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct Share {
+    share: i64,
+    accepted_at: Option<i64>,
+}
+
+/// A member of a project, and the payee they are if they are one.
+type Member = (ProjectMember, Option<Uuid>);
+
+impl Declared {
+    fn of(&self) -> i64 {
+        let shares = self.shares.values();
+        shares.fold(self.fund, |of, s| of.saturating_add(s.share))
+    }
+
+    /// The members in `members` who get their share: they accepted it since
+    /// they belong to the project.
+    fn accepted(&self, members: &[Member]) -> BTreeMap<Uuid, i64> {
+        let counts = members.iter().filter_map(|(member, payee)| {
+            let (payee, share) = self.shares.get_key_value(payee.as_ref()?)?;
+            (share.accepted_at? >= member.since).then_some((*payee, share.share))
+        });
+        counts.collect()
+    }
+
+    fn view(&self, members: &[Member]) -> SplitView {
+        let accepted = self.accepted(members);
+        let mut left = self.shares.clone();
+        let shares = members.iter().filter_map(|(member, payee)| {
+            let payee = payee.as_ref()?;
+            Some(ShareView {
+                member: Some(hex(member.account.as_bytes())),
+                share: left.remove(payee)?.share,
+                accepted: accepted.contains_key(payee),
+            })
+        });
+        let mut shares: Vec<_> = shares.collect();
+        shares.extend(left.into_values().map(|share| ShareView {
+            member: None,
+            share: share.share,
+            accepted: false,
+        }));
+        SplitView {
+            fund: self.fund,
+            of: self.of(),
+            shares,
+        }
+    }
+}
+
+/// The split of `project` at `at`, or the newest one. A project without one
+/// has no shares, so all of its money is the fund's.
+async fn load(
+    conn: &mut PgConnection,
+    project: Uuid,
+    at: Option<i64>,
+) -> Result<Declared, sqlx::Error> {
+    let split: Option<Jsonb<Declared>> = sqlx::query_scalar(
+        "SELECT to_jsonb(s) FROM payments.splits s \
+         WHERE project = $1 AND ($2 IS NULL OR since <= $2) ORDER BY version DESC LIMIT 1",
+    )
+    .bind(project)
+    .bind(at)
+    .fetch_optional(conn)
+    .await?;
+    Ok(split.map(|Jsonb(split)| split).unwrap_or_default())
+}
+
+/// The shares that count for a charge made at `at`, or `None` if nobody owns
+/// the project, so nobody can get its fund.
+pub(crate) async fn in_force(
+    conn: &mut PgConnection,
+    service: &PaymentService,
+    project: Uuid,
+    at: i64,
+) -> Result<Option<book::Split>, Error> {
+    let members = members(conn, service, project).await?;
+    let split = load(conn, project, Some(at)).await?;
+    let has_owner = members.iter().any(|(member, _)| member.owner);
+    Ok(has_owner.then(|| book::Split {
+        declared: split.of(),
+        accepted: split.accepted(&members),
+    }))
+}
+
+async fn members(
+    conn: &mut PgConnection,
+    service: &PaymentService,
+    project: Uuid,
+) -> Result<Vec<Member>, LookupError> {
+    let members = service.projects.members(conn, project.as_bytes()).await?;
+    let ids: Vec<&[u8]> = members.iter().map(|m| &m.account.as_bytes()[..]).collect();
+    let rows = "SELECT account, payee FROM payments.payees WHERE account = ANY($1)";
+    let rows = sqlx::query_as(rows).bind(ids).fetch_all(conn).await?;
+    let payees: BTreeMap<[u8; 16], Uuid> = rows.into_iter().collect();
+    let payee = |m: &ProjectMember| (*m, payees.get(m.account.as_bytes()).copied());
+    Ok(members.iter().map(payee).collect())
+}
+
+/// Read a project's split.
+///
+/// Every member of the project sees the whole split at all times.
+#[utoipa::path(
+    get, path = "/projects/{id}/split", tag = "payments",
+    params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The split. `of` is 0 until the owner declared one.",
+            body = SplitView),
+        Refusals,
+        NoSplit,
+    ),
+)]
+async fn read_split(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<Json<SplitView>, Failure> {
+    let service = service(&state)?;
+    let (caller, project) = (signed.caller().account(), project_id(path, &signed)?);
+    let mut tx = begin_read_as::<Code>(state.pool(), standing(&state)?, &caller).await?;
+    let (_, members) = member(&mut tx, service, project, &caller).await?;
+    let split = load(&mut tx, project, None).await?;
+    Ok(Json(split.view(&members)))
+}
+
+/// Declare a project's split.
+///
+/// It holds for money that arrives from now on. A member who accepted the same
+/// part of the whole before need not accept it again, and until the others
+/// accept theirs, their shares go to the project's fund.
+#[utoipa::path(
+    put, path = "/projects/{id}/split", tag = "payments",
+    request_body = SplitInput,
+    params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The split as it is now.", body = SplitView),
+        (status = 403, description = "`not_the_owner`: only the project's owner declares it.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`not_a_member`: a share is for somebody else.",
+            body = Problem, content_type = "application/problem+json"),
+        Refusals,
+        NoSplit,
+    ),
+)]
+async fn set_split(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<Json<SplitView>, Failure> {
+    let service = service(&state)?;
+    let (caller, project) = (signed.caller().account(), project_id(path, &signed)?);
+    let input = serde_json::from_slice::<SplitInput>(signed.body()).ok();
+    let Some((fund, shares)) = input.and_then(checked) else {
+        return Err(Failure::refuse(Code::Malformed, "The body is no split."));
+    };
+    let standing = standing(&state)?;
+    let mut tx = begin_write_as::<Code>(state.pool(), standing, &caller).await?;
+    // The projects module may not have heard yet that an account is deleted.
+    let accounts: Vec<AccountId> = shares.keys().copied().collect();
+    let standings = standing.lock_standing(&mut tx, &accounts).await?;
+    lock(&mut tx, project).await?;
+    let (me, team) = member(&mut tx, service, project, &caller).await?;
+    if !me.0.owner {
+        return Err(Failure::refuse(Code::NotTheOwner, "The owner declares it."));
+    }
+    let belongs = |account: &AccountId| team.iter().any(|(member, _)| member.account == *account);
+    if standings.contains(&Standing::Deleted) || !accounts.iter().all(belongs) {
+        let detail = "Only a member can have a share.";
+        return Err(Failure::refuse(Code::NotAMember, detail));
+    }
+    let before = load(&mut tx, project, None).await?;
+    let of = shares
+        .values()
+        .fold(fund, |of, share| of.saturating_add(*share));
+    let payees = payees_of(&mut tx, &accounts).await?;
+    let shares = payees.iter().filter_map(|(account, payee)| {
+        let share = *shares.get(account)?;
+        let same = before.shares.get(payee).filter(|earlier| {
+            earlier.share.saturating_mul(of) == share.saturating_mul(before.of())
+        });
+        let accepted_at = same.and_then(|same| same.accepted_at);
+        Some((*payee, Share { share, accepted_at }))
+    });
+    let shares = shares.collect();
+    let split = Declared { fund, shares };
+    store(&mut tx, project, &split).await?;
+    let team = members(&mut tx, service, project).await?;
+    tx.commit().await?;
+    Ok(Json(split.view(&team)))
+}
+
+/// Accept the caller's share of a project's money.
+///
+/// It counts for money that arrives from now on. The caller names the share
+/// they read, so a change by the owner in between is not accepted unread.
+#[utoipa::path(
+    post, path = "/projects/{id}/split/acceptance", tag = "payments",
+    request_body = AcceptInput,
+    params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The split as it is now.", body = SplitView),
+        (status = 409, description = "`split_changed`: the caller has another share or none, read \
+            the split again. `cannot_receive`: they have to set up to receive money first.",
+            body = Problem, content_type = "application/problem+json"),
+        Refusals,
+        NoSplit,
+    ),
+)]
+async fn accept_share(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<Json<SplitView>, Failure> {
+    let service = service(&state)?;
+    let (caller, project) = (signed.caller().account(), project_id(path, &signed)?);
+    let Ok(input) = serde_json::from_slice::<AcceptInput>(signed.body()) else {
+        return Err(Failure::refuse(Code::Malformed, "The body names no share."));
+    };
+    let mut tx = begin_write_as::<Code>(state.pool(), standing(&state)?, &caller).await?;
+    lock(&mut tx, project).await?;
+    let ((_, payee), members) = member(&mut tx, service, project, &caller).await?;
+    let mut split = load(&mut tx, project, None).await?;
+    let of = split.of();
+    let mine = payee.and_then(|payee| split.shares.get_mut(&payee));
+    let Some(mine) = mine.filter(|mine| (mine.share, of) == (input.share, input.of)) else {
+        return Err(Failure::refuse(Code::SplitChanged, "Read the split again."));
+    };
+    let (enabled, now): (bool, i64) = sqlx::query_as(
+        "SELECT state = 'enabled', extract(epoch FROM clock_timestamp())::bigint \
+         FROM payments.payees WHERE account = $1",
+    )
+    .bind(&caller.as_bytes()[..])
+    .fetch_one(&mut *tx)
+    .await?;
+    if !enabled {
+        let detail = "Set up to receive money.";
+        return Err(Failure::refuse(Code::CannotReceive, detail));
+    }
+    mine.accepted_at = Some(now);
+    store(&mut tx, project, &split).await?;
+    tx.commit().await?;
+    Ok(Json(split.view(&members)))
+}
+
+fn project_id(path: PathId, signed: &SignedRequest) -> Result<Uuid, Failure> {
+    no_query::<Code>(signed)?;
+    let id = path_id(path, "A project id is 32 lowercase hex digits.")?;
+    Ok(Uuid::from_bytes(id))
+}
+
+/// What the owner declared, if each number and each member fits.
+fn checked(input: SplitInput) -> Option<(i64, BTreeMap<AccountId, i64>)> {
+    let mut shares = BTreeMap::new();
+    for ShareInput { member, share } in input.shares {
+        let member = AccountId::from_bytes(parse_hex(member.as_bytes())?);
+        if !(1..=LARGEST).contains(&share) || shares.insert(member, share).is_some() {
+            return None;
+        }
+    }
+    let least = i64::from(shares.is_empty());
+    let fits = (least..=LARGEST).contains(&input.fund);
+    fits.then_some((input.fund, shares))
+}
+
+/// The caller as a member of the project, and all of its members.
+async fn member(
+    conn: &mut PgConnection,
+    service: &PaymentService,
+    project: Uuid,
+    caller: &AccountId,
+) -> Result<(Member, Vec<Member>), Failure> {
+    let members = members(conn, service, project).await?;
+    let me = members.iter().find(|(member, _)| member.account == *caller);
+    let unknown = Failure::refuse(Code::ProjectNotFound, "The caller is in no such project.");
+    Ok((*me.ok_or(unknown)?, members))
+}
+
+/// Lets one change of a project's split happen at a time.
+async fn lock(tx: &mut Transaction<'_, Postgres>, project: Uuid) -> Result<(), sqlx::Error> {
+    let lock = "SELECT pg_advisory_xact_lock($1, hashtext($2::text))";
+    let lock = sqlx::query(lock).bind(LOCK_CLASS).bind(project);
+    lock.execute(&mut **tx).await.map(|_| ())
+}
+
+/// Adds a split, which holds from now on. A repeat adds the same again.
+async fn store(
+    conn: &mut PgConnection,
+    project: Uuid,
+    split: &Declared,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO payments.splits (project, version, since, fund, shares) \
+         SELECT $1, coalesce(max(version), 0) + 1, \
+             extract(epoch FROM clock_timestamp())::bigint, $2, $3 \
+         FROM payments.splits WHERE project = $1",
+    )
+    .bind(project)
+    .bind(split.fund)
+    .bind(Jsonb(&split.shares))
+    .execute(conn)
+    .await
+    .map(|_| ())
+}

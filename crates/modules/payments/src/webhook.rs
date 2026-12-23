@@ -163,7 +163,7 @@ pub(crate) async fn hear(
     changed: &WebhookEvent,
     now: UnixTime,
 ) -> Result<bool, Error> {
-    let (provider, rates) = (&*service.provider, &*service.rates);
+    let provider = &*service.provider;
     let is_again = event.is_none();
     let seen = match changed {
         WebhookEvent::CheckoutChanged(id) => {
@@ -181,7 +181,7 @@ pub(crate) async fn hear(
             if !settled {
                 // The ledger enters a charge with its fee. Until then it
                 // notes the charge, and the event has to come again.
-                enter(pool, rates, None, &seen, now, is_again).await?;
+                enter(pool, service, None, &seen, now, is_again).await?;
                 return Ok(false);
             }
             seen
@@ -191,7 +191,7 @@ pub(crate) async fn hear(
             // its id would keep a repeat from the rest.
             for transfer in ask(provider.list_transfers(group)).await? {
                 let seen = Seen::Transfer(transfer);
-                if enter(pool, rates, None, &seen, now, is_again).await? == Outcome::Waits {
+                if enter(pool, service, None, &seen, now, is_again).await? == Outcome::Waits {
                     return Ok(false);
                 }
             }
@@ -221,5 +221,5 @@ pub(crate) async fn hear(
         WebhookEvent::Other => return Ok(true),
     };
     // An object whose charge the hub has not entered comes too early.
-    Ok(enter(pool, rates, event, &seen, now, is_again).await? != Outcome::Waits)
+    Ok(enter(pool, service, event, &seen, now, is_again).await? != Outcome::Waits)
 }

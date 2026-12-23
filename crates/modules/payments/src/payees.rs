@@ -47,6 +47,32 @@ pub(crate) async fn find(
     Ok(row.fetch_optional(conn).await?.map(|Json(payee)| payee))
 }
 
+/// The payee of each account, who get a row if they have none. The caller has
+/// locked their standing, so none of them is deleted.
+pub(crate) async fn payees_of(
+    conn: &mut PgConnection,
+    accounts: &[AccountId],
+) -> Result<Vec<(AccountId, Uuid)>, Error> {
+    let rows: Vec<([u8; 16], Uuid)> = sqlx::query_as(
+        "INSERT INTO payments.payees AS p (account) \
+         SELECT account FROM unnest($1::bytea[]) AS account ORDER BY account \
+         ON CONFLICT (account) DO UPDATE SET account = EXCLUDED.account \
+         RETURNING account, payee",
+    )
+    .bind(
+        accounts
+            .iter()
+            .map(|a| a.as_bytes().to_vec())
+            .collect::<Vec<_>>(),
+    )
+    .fetch_all(conn)
+    .await?;
+    let rows = rows.into_iter();
+    Ok(rows
+        .map(|(account, payee)| (AccountId::from_bytes(account), payee))
+        .collect())
+}
+
 /// Stores the statement of `account`, of which the first one stays.
 pub(crate) async fn store_statement(
     conn: &mut PgConnection,

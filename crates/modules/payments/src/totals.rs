@@ -33,7 +33,7 @@ impl PaymentCosts for LedgerTotals {
             // commission tells, because a rate of zero leaves no commission.
             let totals: Vec<(String, Option<i64>, i64, bool)> = sqlx::query_as(
                 "WITH moved AS ( \
-                     SELECT e.*, p.payee, p.amount AS charged, undone.kind AS undone \
+                     SELECT e.*, coalesce(p.payee, p.project) AS payee, p.amount AS charged, undone.kind AS undone \
                      FROM payments.entries e \
                      LEFT JOIN payments.payments p ON p.id = e.payment_id \
                      LEFT JOIN payments.entries undone \

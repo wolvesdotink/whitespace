@@ -5,6 +5,8 @@ mod common;
 
 use std::sync::Arc;
 
+use common::{Team, member};
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 use ws_core::payment_double::InMemoryProvider;
@@ -74,8 +76,16 @@ enum Op {
     Deliver,
 }
 
+/// Who a payment is for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum To {
+    Person,
+    Project,
+    Platform,
+}
+
 /// Stories that chance seldom tells.
-const STORIES: [&[Op]; 7] = {
+const STORIES: [&[Op]; 10] = {
     use Op::{
         AskRefund, CloseCase, Deliver, Dispute, GiveUp, HearLater, Lose, PayOut, Refund,
         RefundFails, RefundSettled, Reverse, Transfer, TransferUnmarked, Win,
@@ -107,6 +117,19 @@ const STORIES: [&[Op]; 7] = {
         ],
         // Staff refund again, and the hub hears of the first failure last.
         &[Refund, Deliver, RefundFails, HearLater, Refund, Deliver],
+        // Of several recipients one cannot give their part back, and others have
+        // none of theirs yet.
+        &[
+            Deliver,
+            Transfer,
+            Deliver,
+            PayOut,
+            Dispute(400),
+            Lose,
+            Deliver,
+            Reverse,
+            Deliver,
+        ],
         // A dispute comes and is won after staff paid a failed refund.
         &[
             Refund,
@@ -155,6 +178,32 @@ const STORIES: [&[Op]; 7] = {
             Deliver,
             Win,
         ],
+        // Each of several recipients bears a part of a loss.
+        &[
+            Deliver,
+            Transfer,
+            Transfer,
+            Transfer,
+            Transfer,
+            Dispute(400),
+            Lose,
+            Deliver,
+            Reverse,
+            Deliver,
+        ],
+        // One of them does not give their part back.
+        &[
+            Deliver,
+            Transfer,
+            Transfer,
+            Deliver,
+            PayOut,
+            Dispute(1000),
+            Lose,
+            Deliver,
+            Reverse,
+            Deliver,
+        ],
     ]
 };
 
@@ -198,7 +247,10 @@ impl Dice {
 struct Site {
     pool: PgPool,
     provider: Arc<InMemoryProvider>,
-    account: ConnectedAccountId,
+    /// The first is the payee's, or the owner's for the fund of a project. The
+    /// others are those of its members.
+    accounts: Vec<ConnectedAccountId>,
+    team: Arc<Team>,
     now: i64,
     /// Until when the balance transactions were applied.
     synced: i64,
@@ -211,16 +263,19 @@ impl Site {
         modules.register(Payments::new()).unwrap();
         modules.migrate(&pool).await.unwrap();
         let provider = Arc::new(InMemoryProvider::new(b"secret"));
-        let account = provider
-            .create_connected_account("DE", "", "a")
-            .await
-            .unwrap();
-        let enabled = AccountStatus::Enabled;
-        provider.set_account_status(&account, enabled).unwrap();
+        let mut accounts = Vec::new();
+        for key in ["a", "b", "c", "d"] {
+            let account = provider.create_connected_account("DE", "", key);
+            let account = account.await.unwrap();
+            let enabled = AccountStatus::Enabled;
+            provider.set_account_status(&account, enabled).unwrap();
+            accounts.push(account);
+        }
         let mut site = Self {
             pool,
             provider,
-            account,
+            accounts,
+            team: Arc::default(),
             now: START,
             synced: START,
             keys: 0,
@@ -228,6 +283,19 @@ impl Site {
         site.tick();
         site.top_up();
         site
+    }
+
+    fn service(&self) -> PaymentService {
+        PaymentService {
+            provider: self.provider.clone(),
+            rates: Arc::new(RATE),
+            projects: self.team.clone(),
+            onboarding_page: String::new(),
+            support_page: String::new(),
+            giver_cap: 0,
+            recipient_cap: 0,
+            platform_reserve: 0,
+        }
     }
 
     fn tick(&mut self) {
@@ -258,7 +326,7 @@ impl Site {
     }
 
     async fn apply(&self, event: Option<&WebhookEventId>, seen: &Seen) -> Outcome {
-        let applied = apply(&self.pool, &RATE, event, seen, self.time()).await;
+        let applied = apply(&self.pool, &self.service(), event, seen, self.time()).await;
         applied.unwrap_or_else(|error| panic!("{seen:?}: {error}"))
     }
 
@@ -314,7 +382,14 @@ struct Story<'a> {
     site: &'a mut Site,
     dice: Dice,
     id: Uuid,
-    person: bool,
+    to: To,
+    /// The members of a project, the share of each that counts, and the sum of
+    /// all that were declared.
+    payees: Vec<Uuid>,
+    shares: [i64; 3],
+    of: i64,
+    /// Whether nobody owns the project, so its money goes back.
+    orphan: bool,
     charge: ChargeId,
     /// What the provider answered and the hub has not applied yet, each with
     /// the event that told of it.
@@ -336,16 +411,16 @@ struct Story<'a> {
 
 impl<'a> Story<'a> {
     /// A paid payment, whose charge the hub has not seen.
-    async fn begin(site: &'a mut Site, seed: u64, person: bool) -> Self {
-        Self::with_fee(site, seed, person, FEE).await
+    async fn begin(site: &'a mut Site, seed: u64, to: To) -> Self {
+        Self::with_fee(site, seed, to, FEE).await
     }
 
-    async fn with_fee(site: &'a mut Site, seed: u64, person: bool, fee: u64) -> Self {
+    async fn with_fee(site: &'a mut Site, seed: u64, to: To, fee: u64) -> Self {
         let id = Uuid::now_v7();
-        let recipient = if person {
-            Recipient::Account(AccountId::from_bytes([1; 16]))
-        } else {
-            Recipient::Platform
+        let recipient = match to {
+            To::Person => Recipient::Account(AccountId::from_bytes([1; 16])),
+            To::Project => Recipient::Project(*id.as_bytes()),
+            To::Platform => Recipient::Platform,
         };
         let mut conn = site.pool.acquire().await.unwrap();
         let opened = open_payment(&mut conn, id, recipient, eur(1000), site.time());
@@ -364,7 +439,11 @@ impl<'a> Story<'a> {
             site,
             dice: Dice(seed),
             id,
-            person,
+            to,
+            payees: Vec::new(),
+            shares: [0; 3],
+            of: 1,
+            orphan: false,
             charge,
             unseen: Vec::new(),
             later: Vec::new(),
@@ -377,11 +456,62 @@ impl<'a> Story<'a> {
             settled: 0,
             log: Vec::new(),
         };
+        if to == To::Project {
+            story.divide().await;
+        }
         story.read_charge().await;
         let settled = story.site.provider.settle_charge(&story.charge, eur(fee));
         settled.unwrap();
         story.read_charge().await;
         story
+    }
+
+    /// A random split of a project whose members come and go. Now and then
+    /// nobody owns it any more.
+    async fn divide(&mut self) {
+        let (mut team, mut declared) = (Vec::new(), serde_json::Map::new());
+        let fund = self.dice.below(3) * 20;
+        self.of = i64::try_from(fund).unwrap();
+        for n in 1..=3u8 {
+            let share = i64::try_from(1 + self.dice.below(50)).unwrap();
+            let [stays, accepts, stayed] = [8, 4, 8].map(|n| self.dice.below(n) > 0);
+            // Who came back after they accepted has to accept again.
+            let since = if stayed { 0 } else { START };
+            team.extend(stays.then_some(member(n, since)));
+            let payee = "INSERT INTO payments.payees (account) VALUES ($1) ON CONFLICT (account) \
+                         DO UPDATE SET account = EXCLUDED.account RETURNING payee";
+            let payee = sqlx::query_scalar(payee).bind(vec![n; 16]);
+            let payee: Uuid = payee.fetch_one(&self.site.pool).await.unwrap();
+            let entry = json!({"share": share, "accepted_at": accepts.then_some(1)});
+            declared.insert(payee.to_string(), entry);
+            self.of += share;
+            self.payees.push(payee);
+            let counts = stays && accepts && stayed;
+            self.shares[usize::from(n) - 1] = i64::from(counts) * share;
+        }
+        self.orphan = !team.iter().any(|member| member.owner);
+        self.site.team.set(*self.id.as_bytes(), team);
+        // The second one comes after the money, and gives all to the fund.
+        for (since, shares) in [(0, json!(declared)), (self.site.now + 1, json!({}))] {
+            let add = "INSERT INTO payments.splits (project, version, since, fund, shares) \
+                       VALUES ($1, ($2 > 0)::int, $2::bigint, $3, $4)";
+            let add = sqlx::query(add).bind(self.id).bind(since);
+            let add = add.bind(i64::try_from(fund).unwrap()).bind(shares);
+            add.execute(&self.site.pool).await.unwrap();
+        }
+    }
+
+    /// What each connected account is to have of `rest`: each member their
+    /// part, rounded down, and the first account what is left.
+    fn division(&self, rest: i64) -> [i64; 4] {
+        let [a, b, c] = self.shares.map(|share| rest * share / self.of);
+        [rest - a - b - c, a, b, c]
+    }
+
+    /// The connected account of whom a transfer or an intent pays.
+    fn account(&self, payee: Option<Uuid>) -> usize {
+        let at = self.payees.iter().position(|p| Some(*p) == payee);
+        at.map_or(0, |at| at + 1)
     }
 
     async fn read_charge(&mut self) {
@@ -493,12 +623,17 @@ impl<'a> Story<'a> {
     async fn run(&mut self, op: Op) {
         self.site.tick();
         self.log.push(op);
-        let connected = BalanceOwner::Connected(self.site.account.clone());
         match op {
             Op::Transfer => self.transfer(true).await,
             Op::TransferUnmarked => self.transfer(false).await,
             Op::Reverse => self.reverse().await,
             Op::PayOut => {
+                let made = self.transfers().await;
+                let to = match made.len() {
+                    0 => self.site.accounts[0].clone(),
+                    n => made[self.dice.below(n)].destination.clone(),
+                };
+                let connected = BalanceOwner::Connected(to);
                 let held = self.site.balance(&connected).await;
                 if held > 0 {
                     let key = self.site.key();
@@ -572,18 +707,6 @@ impl<'a> Story<'a> {
         told.unwrap().into_iter().map(|(_, why)| why).collect()
     }
 
-    fn service(&self) -> PaymentService {
-        PaymentService {
-            provider: self.site.provider.clone(),
-            rates: Arc::new(RATE),
-            onboarding_page: String::new(),
-            support_page: String::new(),
-            giver_cap: 0,
-            recipient_cap: 0,
-            platform_reserve: 0,
-        }
-    }
-
     /// The worker finds no account to send to, as if the payee were disabled
     /// or staff held back their transfers. Staff let the money go to them
     /// when the provider refuses the refund.
@@ -596,8 +719,17 @@ impl<'a> Story<'a> {
         let has: i64 = has.fetch_one(&self.site.pool).await.unwrap();
         self.site.now += 61 * 24 * 60 * 60;
         self.site.tick();
-        let (service, now) = (self.service(), self.site.time());
+        let (service, now) = (self.site.service(), self.site.time());
         while transfer_step(&self.site.pool, &service, now).await.unwrap() {}
+        // The part of a member who could not receive it is the fund's.
+        let shares = "SELECT split->'accepted' FROM payments.payments WHERE id = $1";
+        let shares = sqlx::query_scalar(shares).bind(self.id);
+        let shares: Option<Value> = shares.fetch_one(&self.site.pool).await.unwrap();
+        if let Some(shares) = shares {
+            for (share, payee) in self.shares.iter_mut().zip(&self.payees) {
+                *share = shares[payee.to_string()].as_i64().unwrap_or(0);
+            }
+        }
         let refunded = self.ask_for_refunds().await;
         assert!(
             !refunded || has == 0,
@@ -609,7 +741,7 @@ impl<'a> Story<'a> {
 
     /// The worker makes the refunds that are due. Answers whether it made one.
     async fn ask_for_refunds(&mut self) -> bool {
-        let (service, now) = (self.service(), self.site.time());
+        let (service, now) = (self.site.service(), self.site.time());
         while refund_step(&self.site.pool, &service, now).await.unwrap() {}
         let before = self.refunds.len();
         for refund in self.site.provider.list_refunds(0).await.unwrap() {
@@ -627,12 +759,26 @@ impl<'a> Story<'a> {
         if suspended.await.unwrap() {
             return;
         }
-        let Some((intent, amount, _)) = self.intent("scheduled").await else {
-            return;
+        let intents = "SELECT id, amount, CASE WHEN NOT fund THEN payee END \
+                       FROM payments.transfer_intents \
+                       WHERE payment_id = $1 AND state = 'scheduled' AND amount <= $2 ORDER BY id";
+        // The worker looks for a transfer before it makes one, and for what
+        // the charge has left.
+        let made = self.transfers().await;
+        let left = 1000 - self.lost().await - made.iter().map(kept).sum::<i64>();
+        let intents = sqlx::query_as(intents).bind(self.id).bind(left);
+        let mut intents: Vec<(Uuid, i64, Option<Uuid>)> =
+            intents.fetch_all(&self.site.pool).await.unwrap();
+        let is_made = |id: &Uuid| made.iter().any(|t| t.metadata[0].1 == id.to_string());
+        intents.retain(|(id, ..)| !is_made(id));
+        let (intent, amount, payee) = match intents[..] {
+            [] => return,
+            [only] => only,
+            _ => intents[self.dice.below(intents.len())],
         };
         let params = CreateTransfer {
             amount: eur(amount.unsigned_abs()),
-            destination: self.site.account.clone(),
+            destination: self.site.accounts[self.account(payee)].clone(),
             source_transaction: self.charge.clone(),
             transfer_group: self.id.to_string(),
             idempotency_key: self.site.key(),
@@ -663,7 +809,15 @@ impl<'a> Story<'a> {
             if due.iter().any(|id| id == transfer.id.as_str()) {
                 // A dispute below the charge takes its part, any other all.
                 let has = kept(&transfer);
+                let to = self
+                    .site
+                    .accounts
+                    .iter()
+                    .position(|a| *a == transfer.destination);
                 let part = match self.lost().await {
+                    part @ 1..1000 if self.to == To::Project => {
+                        has - self.division((845 - part).max(0))[to.unwrap()]
+                    }
                     part @ 1..1000 => part.min(has),
                     _ => has,
                 };
@@ -715,7 +869,7 @@ impl<'a> Story<'a> {
     /// Whether `op` leads to what the hub leaves to staff: a dispute below
     /// the charge beside a refund or another dispute.
     fn is_for_staff(&self, op: Op) -> bool {
-        if let Op::Refund | Op::RefundWaits | Op::AskRefund = op {
+        if let Op::Refund | Op::RefundWaits | Op::AskRefund | Op::GiveUp = op {
             // The hub may hear of the refund before the end of the dispute.
             return self.in_part && !self.unseen.is_empty();
         }
@@ -728,6 +882,11 @@ impl<'a> Story<'a> {
 
     async fn dispute(&mut self, op: Op) {
         use DisputeStatus::{Inquiry, InquiryClosed, Lost, Open, Unknown, Won};
+        if self.orphan && op == Op::Dispute(400) {
+            // Lost, it leaves a rest that has nobody and that the provider
+            // does not refund: it stays with staff.
+            return;
+        }
         let provider = &self.site.provider;
         let status = self.dispute_status().await;
         let id = match (status, op) {
@@ -788,18 +947,36 @@ impl<'a> Story<'a> {
         self.act("resume_transfers").await;
         if !self.reasons().await.is_empty() {
             self.act("send_transfer").await;
+            if self.orphan {
+                self.run(Op::AskRefund).await;
+                self.run(Op::Deliver).await;
+            }
         }
         let returns = [Op::PayOutReturns, Op::Deliver][self.dice.below(2)];
-        for op in [
-            Op::RefundSettled,
-            Op::Reverse,
-            returns,
-            Op::Reverse,
-            Op::Transfer,
-        ] {
+        for op in [Op::RefundSettled, Op::Reverse, returns, Op::Reverse] {
             self.run(op).await;
             self.run(Op::Deliver).await;
         }
+        self.send_the_rest().await;
+    }
+
+    /// The worker sends what is left. The owner of a project is its first
+    /// member, so their account gets the fund and their share.
+    async fn send_the_rest(&mut self) {
+        let connect = "UPDATE payments.payees SET connected_account = $2 WHERE account = $1";
+        let accounts = [0, 2, 3].map(|n: usize| self.site.accounts[n].clone());
+        for (n, account) in (1..=3u8).zip(&accounts) {
+            let connect = sqlx::query(connect).bind(vec![n; 16]);
+            let connect = connect.bind(account.as_str()).execute(&self.site.pool);
+            connect.await.unwrap();
+        }
+        self.site.now += SEVEN_DAYS;
+        self.site.tick();
+        let (service, now) = (self.site.service(), self.site.time());
+        while transfer_step(&self.site.pool, &service, now).await.unwrap() {}
+        let disconnect = "UPDATE payments.payees SET connected_account = NULL";
+        let disconnect = sqlx::query(disconnect).execute(&self.site.pool);
+        disconnect.await.unwrap();
     }
 
     /// The second rule, and that the losses are what the platform lost: what
@@ -819,18 +996,43 @@ impl<'a> Story<'a> {
             }
         }
         supporter += self.lost().await;
-        let payee: i64 = self.transfers().await.iter().map(kept).sum();
+        let mut has = [0; 4];
+        for transfer in self.transfers().await {
+            let mut accounts = self.site.accounts.iter();
+            let to = accounts.position(|a| *a == transfer.destination);
+            has[to.unwrap()] += kept(&transfer);
+        }
+        let payee: i64 = has.iter().sum();
         let paid = supporter < 0;
         // What a dispute below the charge took, and the payee has to bear.
         let part = if paid { supporter + 1000 } else { 0 };
-        let of_payee = if self.person { 845 - payee } else { part };
+        // Each cent has one owner: nobody is owed what another has. Only a part
+        // for which the charge has too little left waits for who keeps more
+        // than theirs.
+        let owed = "SELECT account, sum(change)::bigint FROM payments.entries, LATERAL (VALUES \
+                        (credit_account, amount), (debit_account, -amount)) AS side (account, change) \
+                    WHERE payment_id = $1 AND account ~ '^(payable|fund|split):' \
+                    GROUP BY account HAVING sum(change) <> 0";
+        let owed = sqlx::query_as(owed).bind(self.id);
+        let owed: Vec<(String, i64)> = owed.fetch_all(&self.site.pool).await.unwrap();
+        let left = 1000 - part - payee;
+        let waits = owed.iter().all(|(_, amount)| part > 0 && *amount > left);
+        assert!(waits, "{owed:?} of {left} after {:?}", self.log);
+        let waits: i64 = owed.iter().map(|(_, amount)| amount).sum();
+        let of_payee = if self.to != To::Platform {
+            845 - payee - waits
+        } else {
+            part
+        };
         let expected = [
-            ("payable:%", 0),
             ("refunds_owed", 0),
-            ("commission_earned", i64::from(paid && self.person) * 100),
+            (
+                "commission_earned",
+                i64::from(paid && self.to != To::Platform) * 100,
+            ),
             (
                 "support_platform",
-                i64::from(paid && !self.person) * (1000 - part),
+                i64::from(paid && self.to == To::Platform) * (1000 - part),
             ),
             (
                 "losses",
@@ -846,8 +1048,11 @@ impl<'a> Story<'a> {
             let sum = self.site.sum(account, Some(self.id)).await;
             assert_eq!(sum, amount, "{account} after {log:?}");
         }
-        if part == 0 && paid && self.person {
-            assert_eq!(payee, 845, "what the payee got after {log:?}");
+        if part == 0 && paid && self.to != To::Platform {
+            // The first two are of the owner, see `send_the_rest`.
+            let ([own, fund, ..], [a, b, ..]) = (has, self.division(845));
+            assert_eq!(own + fund, a + b, "what the owner got after {log:?}");
+            assert_eq!(has[2..], self.division(845)[2..], "after {log:?}");
         }
     }
 
@@ -875,7 +1080,15 @@ async fn every_order_of_events_leads_to_a_ledger_that_agrees_with_the_provider(p
     let mut site = Site::start(pool).await;
     site.platform_payout_fails().await;
     for seed in 0..150 {
-        let mut story = Story::begin(&mut site, seed, seed % 5 != 0).await;
+        let to = [
+            To::Platform,
+            To::Project,
+            To::Person,
+            To::Project,
+            To::Person,
+        ];
+        let to = to[usize::try_from(seed % 5).unwrap()];
+        let mut story = Story::begin(&mut site, seed, to).await;
         let told = STORIES.get(usize::try_from(seed % 23).unwrap());
         for op in told.copied().unwrap_or_default() {
             story.run(*op).await;
@@ -899,7 +1112,7 @@ async fn every_order_of_events_leads_to_a_ledger_that_agrees_with_the_provider(p
         .fetch_one(&site.pool)
         .await
         .unwrap();
-    assert_eq!(kinds, 21);
+    assert_eq!(kinds, 23);
     let apart: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT concat_ws(' ', kind, debit_account, credit_account) AS moved \
          FROM payments.entries WHERE payment_id IS NULL ORDER BY moved",
@@ -958,7 +1171,7 @@ async fn the_worked_example_adds_up(pool: PgPool) {
         (&[Transfer, Deliver], &above, [-1955, 2000, 55]),
     ];
     for (first, then, expected) in stories {
-        let mut story = Story::begin(&mut site, 1, true).await;
+        let mut story = Story::begin(&mut site, 1, To::Person).await;
         story.run(Deliver).await;
         let (_, amount, due_at) = story.intent("scheduled").await.unwrap();
         assert_eq!((amount, due_at), (845, story.site.now + SEVEN_DAYS));
@@ -992,7 +1205,7 @@ async fn what_only_staff_can_decide_holds_the_money(pool: PgPool) {
         &[Op::DisputeUnknown],
     ];
     for ops in stories {
-        let mut story = Story::begin(&mut site, 1, true).await;
+        let mut story = Story::begin(&mut site, 1, To::Person).await;
         for op in ops.iter().chain([&Op::Deliver]) {
             story.run(*op).await;
         }
@@ -1005,7 +1218,7 @@ async fn what_only_staff_can_decide_holds_the_money(pool: PgPool) {
 async fn a_payee_keeps_one_of_two_transfers(pool: PgPool) {
     let mut site = Site::start(pool).await;
     // The fee leaves 400, so the provider takes two transfers.
-    let mut story = Story::with_fee(&mut site, 1, true, 500).await;
+    let mut story = Story::with_fee(&mut site, 1, To::Person, 500).await;
     story.run(Op::Deliver).await;
     for op in STORIES[0].iter().chain([&Op::Transfer]) {
         story.run(*op).await;
@@ -1027,7 +1240,7 @@ async fn a_payee_keeps_one_of_two_transfers(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn an_object_that_does_not_fit_is_left_to_staff(pool: PgPool) {
     let mut site = Site::start(pool).await;
-    let mut story = Story::begin(&mut site, 1, true).await;
+    let mut story = Story::begin(&mut site, 1, To::Person).await;
     let mut conn = story.site.pool.acquire().await.unwrap();
     for (amount, same) in [(1000, true), (999, false)] {
         let recipient = Recipient::Account(AccountId::from_bytes([1; 16]));
@@ -1076,7 +1289,7 @@ async fn an_object_that_does_not_fit_is_left_to_staff(pool: PgPool) {
 
     // A refund and a dispute may have the money, so no transfer leaves.
     for case in 0..5 {
-        let mut story = Story::begin(&mut site, 1, true).await;
+        let mut story = Story::begin(&mut site, 1, To::Person).await;
         story.catch_up().await;
         let wrong = if case == 0 {
             assert!(story.refund().await);
@@ -1132,7 +1345,7 @@ async fn refused<const N: usize>(story: &Story<'_>, wrong: [Seen; N], state: Opt
 async fn calls_at_once_for_one_payment_run_one_after_the_other(pool: PgPool) {
     let mut site = Site::start(pool).await;
     for round in 0..10 {
-        let mut story = Story::begin(&mut site, round, true).await;
+        let mut story = Story::begin(&mut site, round, To::Person).await;
         let (event, charge) = story.unseen.pop().unwrap();
         let site = &story.site;
         let apply = || site.apply(Some(&event), &charge);
@@ -1158,7 +1371,7 @@ async fn calls_at_once_for_one_payment_run_one_after_the_other(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn the_database_refuses_to_change_or_remove_an_entry(pool: PgPool) {
     let mut site = Site::start(pool).await;
-    Story::begin(&mut site, 1, true)
+    Story::begin(&mut site, 1, To::Person)
         .await
         .run(Op::Deliver)
         .await;

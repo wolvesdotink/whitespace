@@ -2,7 +2,8 @@
 
 #![allow(dead_code, reason = "each test target uses part of these helpers")]
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -14,9 +15,9 @@ use ws_core::payment_double::InMemoryProvider;
 use ws_core::{
     AccountStatus, AppState, BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId,
     ConnectedAccountId, CreateCheckout, Currency, FixedRate, LookupFuture, Module, ModuleRegistry,
-    Money, PaymentProvider, Permission, Problem, StaffAction, StaffCaller, StaffId, StaffLog,
-    StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture, Transfer,
-    UnverifiedRequest, hex,
+    Money, PaymentProvider, Permission, Problem, ProjectMember, ProjectMembers, StaffAction,
+    StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier,
+    StaffVerifyFuture, Transfer, UnverifiedRequest, hex,
 };
 use ws_payments::{
     PaymentService, Payments, Recipient, Seen, apply, open_payment, refund_step, transfer_step,
@@ -30,10 +31,41 @@ pub const fn eur(amount: u64) -> Money {
     Money::new(amount, Currency::Eur)
 }
 
+/// Who belongs to each project.
+#[derive(Default)]
+pub struct Team(Mutex<BTreeMap<[u8; 16], Vec<ProjectMember>>>);
+
+impl Team {
+    pub fn set(&self, project: [u8; 16], members: Vec<ProjectMember>) {
+        self.0.lock().unwrap().insert(project, members);
+    }
+}
+
+impl ProjectMembers for Team {
+    fn members<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, Vec<ProjectMember>> {
+        let members = self.0.lock().unwrap().get(project).cloned();
+        Box::pin(async { Ok(members.unwrap_or_default()) })
+    }
+}
+
+/// The member `n` of a project, since `since`. The first one owns it.
+pub const fn member(n: u8, since: i64) -> ProjectMember {
+    ProjectMember {
+        account: AccountId::from_bytes([n; 16]),
+        owner: n == 1,
+        since,
+    }
+}
+
 pub struct Site {
     pub pool: PgPool,
     pub provider: Arc<InMemoryProvider>,
     pub service: PaymentService,
+    pub team: Arc<Team>,
     /// The connected account of [`PAYEE`].
     pub connected: ConnectedAccountId,
 }
@@ -59,9 +91,11 @@ impl Site {
             .unwrap();
         let enabled = AccountStatus::Enabled;
         provider.set_account_status(&connected, enabled).unwrap();
+        let team = Arc::new(Team::default());
         let service = PaymentService {
             provider: provider.clone(),
             rates: Arc::new(FixedRate::new(BasisPoints::new(1000).unwrap())),
+            projects: team.clone(),
             onboarding_page: String::new(),
             support_page: String::new(),
             giver_cap: 0,
@@ -72,6 +106,7 @@ impl Site {
             pool,
             provider,
             service,
+            team,
             connected,
         }
     }
@@ -153,8 +188,7 @@ impl Site {
     }
 
     pub async fn see(&self, seen: Seen, after: u64) {
-        let rates = &*self.service.rates;
-        let applied = apply(&self.pool, rates, None, &seen, self.at(after));
+        let applied = apply(&self.pool, &self.service, None, &seen, self.at(after));
         applied.await.unwrap();
     }
 

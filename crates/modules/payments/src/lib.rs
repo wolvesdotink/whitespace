@@ -43,6 +43,7 @@ mod payees;
 mod reconcile;
 mod refunds;
 mod share;
+mod split;
 mod store;
 mod support;
 mod terms;
@@ -55,8 +56,8 @@ use std::sync::Arc;
 
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AppState, CommissionRate, Migration, Module, PaymentProvider, ProviderError,
-    Subscription, Task,
+    AccountExport, AppState, CommissionRate, Migration, Module, PaymentProvider, ProjectMembers,
+    ProviderError, Subscription, Task,
 };
 
 pub use book::INTENT_METADATA;
@@ -84,6 +85,9 @@ pub struct PaymentService {
     /// What says which commission a charge carries: the costs module's
     /// `StoredRate`.
     pub rates: Arc<dyn CommissionRate>,
+    /// Who belongs to a project and who owns it: the projects module's
+    /// `MemberRecords`.
+    pub projects: Arc<dyn ProjectMembers>,
     /// Where the provider sends the browser back from setting up to receive
     /// money, the same for everybody.
     pub onboarding_page: String,
@@ -131,6 +135,7 @@ impl Module for Payments {
             Migration::new(8, "reconciliation", reconciliation),
             Migration::new(9, "lists", include_str!("../migrations/0009_lists.sql")),
             Migration::new(10, "terms", include_str!("../migrations/0010_terms.sql")),
+            Migration::new(11, "split", include_str!("../migrations/0011_split.sql")),
         ]
     }
 

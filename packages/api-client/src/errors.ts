@@ -826,6 +826,10 @@ export const paymentProblemCodes = [
   "payment_not_found",
   "action_id_taken",
   "action_not_possible",
+  "project_not_found",
+  "not_the_owner",
+  "not_a_member",
+  "split_changed",
 ] as const;
 
 /** A `code` of the payments module, for every route under `/payments` but the webhook. */

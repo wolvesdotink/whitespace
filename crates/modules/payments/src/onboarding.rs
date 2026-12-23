@@ -22,7 +22,7 @@ use crate::error::{Code, Failure};
 use crate::payees::{self, Payee};
 use crate::store::clock;
 use crate::transfers::ask;
-use crate::{PaymentService, cases, lists, log_word, support, terms};
+use crate::{PaymentService, cases, lists, log_word, split, support, terms};
 
 /// The version of the words a person states now. The README holds them.
 const WORDS: i32 = 1;
@@ -43,6 +43,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .merge(terms::routes())
         .merge(lists::routes())
         .merge(cases::routes())
+        .merge(split::routes())
         .layer(DefaultBodyLimit::max(4096)) // For a few members and a reason.
         .layer(map_response(no_store))
 }

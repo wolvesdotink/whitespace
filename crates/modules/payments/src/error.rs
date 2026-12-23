@@ -26,6 +26,10 @@ pub(crate) enum Code {
     PaymentNotFound,
     ActionIdTaken,
     ActionNotPossible,
+    ProjectNotFound,
+    NotTheOwner,
+    NotAMember,
+    SplitChanged,
 }
 
 impl From<crate::Error> for Failure {
@@ -66,6 +70,10 @@ impl RefusalCode for Code {
             Self::PaymentNotFound => "payment_not_found",
             Self::ActionIdTaken => "action_id_taken",
             Self::ActionNotPossible => "action_not_possible",
+            Self::ProjectNotFound => "project_not_found",
+            Self::NotTheOwner => "not_the_owner",
+            Self::NotAMember => "not_a_member",
+            Self::SplitChanged => "split_changed",
         }
     }
 
@@ -73,7 +81,8 @@ impl RefusalCode for Code {
         match self {
             Self::Malformed => StatusCode::BAD_REQUEST,
             Self::AccountDeleted => StatusCode::GONE,
-            Self::PaymentNotFound => StatusCode::NOT_FOUND,
+            Self::PaymentNotFound | Self::ProjectNotFound => StatusCode::NOT_FOUND,
+            Self::NotTheOwner => StatusCode::FORBIDDEN,
             Self::CountryNotSupported | Self::AmountTooSmall => StatusCode::UNPROCESSABLE_ENTITY,
             Self::WordsOutdated
             | Self::TermsNotCurrent
@@ -84,6 +93,8 @@ impl RefusalCode for Code {
             | Self::PaymentIdTaken
             | Self::ActionIdTaken
             | Self::ActionNotPossible
+            | Self::NotAMember
+            | Self::SplitChanged
             | Self::SupportClosed => StatusCode::CONFLICT,
             Self::PaymentsOff | Self::ProviderUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         }

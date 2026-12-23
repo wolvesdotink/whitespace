@@ -1,0 +1,416 @@
+//! The split of a project's money: who declares and accepts it, and whom the
+//! money reaches. `tests/ledger.rs` runs every order of events against it.
+
+#![allow(dead_code, reason = "these tests use part of the shared helpers")]
+
+mod common;
+#[path = "../../../ws-core/tests/support/site.rs"]
+mod site;
+
+use axum::http::StatusCode;
+use common::{START, eur, member};
+use serde_json::{Value, json};
+use site::{Reply, account};
+use sqlx::PgPool;
+use uuid::Uuid;
+use ws_core::{
+    AccountStatus, BalanceOwner, ChargeId, ConnectedAccountId, DisputeStatus, PaymentProvider,
+    ProjectMember, hex,
+};
+use ws_payments::{Payments, Recipient, Seen, needs_staff};
+
+const PROJECT: [u8; 16] = [9; 16];
+const DAY: u64 = 24 * 60 * 60;
+
+/// A project of the accounts 1, its owner, 2 and 3. Each can receive money,
+/// and so can the account 4.
+struct Hub {
+    site: site::Site,
+    money: common::Site,
+    accounts: Vec<ConnectedAccountId>,
+}
+
+impl Hub {
+    async fn start(pool: PgPool) -> Self {
+        let money = common::Site::start(pool.clone()).await;
+        let service = money.service.clone();
+        let with = |state: ws_core::AppState| state.with_extension(service);
+        let site = site::Site::with_state(pool, Payments::new(), with).await;
+        let mut accounts = vec![money.connected.clone()];
+        for key in ["b", "c", "d"] {
+            let connected = money.provider.create_connected_account("DE", "", key);
+            accounts.push(connected.await.unwrap());
+        }
+        for (seed, connected) in (1..).zip(&accounts) {
+            let enabled = AccountStatus::Enabled;
+            let set = money.provider.set_account_status(connected, enabled);
+            set.unwrap();
+            let person = site.person(seed).await;
+            let add = "INSERT INTO payments.payees (account, connected_account, state) \
+                       VALUES ($1, $2, 'enabled')";
+            let add = sqlx::query(add).bind(person.as_bytes().to_vec());
+            let add = add.bind(connected.as_str()).execute(&site.pool);
+            add.await.unwrap();
+        }
+        let hub = Self {
+            site,
+            money,
+            accounts,
+        };
+        hub.belong(vec![member(1, 0), member(2, 0), member(3, 0)]);
+        hub
+    }
+
+    fn belong(&self, members: Vec<ProjectMember>) {
+        self.money.team.set(PROJECT, members);
+    }
+
+    /// The provider pays nothing more to the account `n`.
+    fn disable(&self, n: usize) {
+        self.set_status(n, AccountStatus::Disabled);
+    }
+
+    fn set_status(&self, n: usize, status: AccountStatus) {
+        let provider = &self.money.provider;
+        let set = provider.set_account_status(&self.accounts[n], status);
+        set.unwrap();
+    }
+
+    async fn call(&self, method: &str, who: u8, path: &str, body: Value) -> Reply {
+        let path = format!("/projects/{}/split{path}", hex(&PROJECT));
+        self.site.tell(method, account(who), &path, body).await
+    }
+
+    async fn declare(&self, who: u8, fund: u32, shares: &[(u8, u32)]) -> Reply {
+        let share = |(n, share): &(u8, u32)| json!({"member": hex(&[*n; 16]), "share": share});
+        let shares: Vec<Value> = shares.iter().map(share).collect();
+        let body = json!({"fund": fund, "shares": shares});
+        self.call("PUT", who, "", body).await
+    }
+
+    async fn accept(&self, who: u8, share: i64, of: i64) -> Reply {
+        let body = json!({"share": share, "of": of});
+        self.call("POST", who, "/acceptance", body).await
+    }
+
+    async fn read(&self, who: u8) -> Value {
+        let path = format!("/projects/{}/split", hex(&PROJECT));
+        let reply = self.site.ask("GET", account(who), &path).await;
+        reply.assert_status(StatusCode::OK).clone()
+    }
+
+    /// Which members get their share, as `who` reads it.
+    async fn accepted(&self, who: u8) -> Vec<u8> {
+        let split = self.read(who).await;
+        let shares = split["shares"].as_array().unwrap().iter();
+        let accepted = shares.filter(|s| s["accepted"] == true);
+        let member = accepted.map(|s| s["member"].as_str().unwrap()[..2].parse().unwrap());
+        member.collect()
+    }
+
+    /// Lets the newest split hold from `after` seconds after the start, and
+    /// those before it from the start.
+    async fn newest_holds(&self, after: u64) {
+        let since = "UPDATE payments.splits SET since = $1 + CASE WHEN version = \
+                         (SELECT max(version) FROM payments.splits) THEN $2 ELSE 0 END";
+        let [start, after] = [START, after].map(|time| i64::try_from(time).unwrap());
+        let since = sqlx::query(since).bind(start).bind(after);
+        since.execute(&self.site.pool).await.unwrap();
+    }
+
+    /// The split of the decision's first example: 30, 20 and 50 for the fund.
+    async fn agree(&self) -> Reply {
+        self.declare(1, 50, &[(2, 30), (3, 20)]).await;
+        self.accept(2, 30, 100).await;
+        let agreed = self.accept(3, 20, 100).await;
+        self.newest_holds(0).await;
+        agreed
+    }
+
+    /// Somebody pays 10.00 euros to the project at the start. The hub has not
+    /// heard of it. The fee of 0.55 leaves 8.45.
+    async fn pay(&self) -> (Uuid, Seen) {
+        let paid = self.money.pay_to(Recipient::Project(PROJECT), eur(1000));
+        let paid = paid.await;
+        (paid.id, self.settle(&paid.charge).await)
+    }
+
+    async fn settle(&self, charge: &ChargeId) -> Seen {
+        let provider = &self.money.provider;
+        provider.settle_charge(charge, eur(55)).unwrap();
+        Seen::Charge(provider.read_charge(charge).await.unwrap())
+    }
+
+    /// The hub hears that a dispute over `amount` of a charge was lost.
+    async fn lose(&self, charge: &ChargeId, amount: u64, after: u64) {
+        let provider = &self.money.provider;
+        let dispute = provider.open_dispute(charge, amount, 2000).unwrap();
+        provider.end_dispute(&dispute, DisputeStatus::Lost).unwrap();
+        let dispute = provider.read_dispute(&dispute).await.unwrap();
+        self.money.see(Seen::Dispute(dispute), after).await;
+    }
+
+    /// The same, and the hub hears of it.
+    async fn paid(&self) -> Uuid {
+        let (payment, charge) = self.pay().await;
+        self.money.see(charge, 0).await;
+        payment
+    }
+
+    /// What the four accounts got of a payment.
+    async fn got(&self, payment: Uuid) -> [u64; 4] {
+        let transfers = self.money.transfers(payment).await;
+        let of = |a: &ConnectedAccountId| {
+            let theirs = transfers.iter().filter(|t| t.destination == *a);
+            theirs.map(|t| t.amount.amount()).sum()
+        };
+        [0, 1, 2, 3].map(|n: usize| of(&self.accounts[n]))
+    }
+}
+
+#[track_caller]
+fn is(reply: &Reply, status: u16, code: &str) {
+    reply.assert_refused(StatusCode::from_u16(status).unwrap(), code);
+}
+
+/// The two examples of the decision, and a change that comes after the money
+/// and before the hub hears of it.
+#[sqlx::test(migrations = false)]
+async fn each_member_gets_their_accepted_share_and_the_owner_the_fund(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let undeclared = hub.paid().await;
+    let agreed = hub.agree().await;
+    let share = |n: u8, share| json!({"member": hex(&[n; 16]), "share": share, "accepted": true});
+    let split = json!({"fund": 50, "of": 100, "shares": [share(2, 30), share(3, 20)]});
+    assert_eq!(*agreed.assert_status(StatusCode::OK), split);
+    let (first, charge) = hub.pay().await;
+    hub.declare(1, 40, &[(2, 30), (3, 30)]).await;
+    hub.newest_holds(1).await;
+    hub.money.see(charge, 2).await;
+    hub.newest_holds(0).await;
+    let second = hub.paid().await;
+
+    hub.money.work(7 * DAY - 1).await;
+    assert_eq!(hub.got(first).await, [0; 4]);
+    hub.money.work(7 * DAY + 2).await;
+    assert_eq!(hub.got(undeclared).await, [845, 0, 0, 0]);
+    assert_eq!(hub.got(first).await, [423, 253, 169, 0]);
+    assert_eq!(hub.got(second).await, [592, 253, 0, 0]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_share_counts_only_while_its_member_agrees_to_what_it_is(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    hub.declare(1, 50, &[(2, 30), (3, 20)]).await;
+    for (share, of) in [(31, 100), (30, 99)] {
+        is(&hub.accept(2, share, of).await, 409, "split_changed");
+    }
+    is(&hub.accept(1, 30, 100).await, 409, "split_changed");
+    let disable = "UPDATE payments.payees SET state = 'disabled' WHERE account = $1";
+    let disable = sqlx::query(disable).bind(vec![3u8; 16]);
+    disable.execute(&hub.site.pool).await.unwrap();
+    is(&hub.accept(3, 20, 100).await, 409, "cannot_receive");
+    assert_eq!(hub.accepted(3).await, [0; 0]);
+    for _ in 0..2 {
+        hub.accept(2, 30, 100).await;
+        assert_eq!(hub.accepted(3).await, [2]);
+    }
+    // The same part of the whole, then a smaller one.
+    hub.declare(1, 10, &[(2, 6), (3, 4)]).await;
+    assert_eq!(hub.accepted(1).await, [2]);
+    hub.declare(1, 11, &[(2, 6), (3, 4)]).await;
+    assert_eq!(hub.accepted(1).await, [0; 0]);
+
+    // Who left and came back has to accept again. Meanwhile their share is
+    // still a part of the sum.
+    hub.accept(2, 6, 21).await;
+    assert_eq!(hub.accepted(1).await, [2]);
+    hub.belong(vec![member(1, 0), member(3, 0)]);
+    let left = &hub.read(1).await["shares"][1];
+    assert_eq!(
+        *left,
+        json!({"member": null, "share": 6, "accepted": false})
+    );
+    hub.belong(vec![member(1, 0), member(2, i64::MAX), member(3, 0)]);
+    assert_eq!(hub.accepted(1).await, [0; 0]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_the_owner_declares_and_only_for_members(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    is(&hub.declare(2, 1, &[]).await, 403, "not_the_owner");
+    // The projects module has not heard yet that 3 is deleted.
+    hub.site.erase(3).await;
+    for nobody in [3, 4] {
+        let reply = hub.declare(1, 1, &[(nobody, 1)]).await;
+        is(&reply, 409, "not_a_member");
+    }
+    for (fund, shares) in [
+        (0, &[][..]),
+        (1, &[(2, 0)]),
+        (1, &[(2, 10_001)]),
+        (10_001, &[]),
+        (1, &[(2, 1), (2, 1)]),
+    ] {
+        is(&hub.declare(1, fund, shares).await, 400, "malformed");
+    }
+    let path = format!("/projects/{}/split", hex(&PROJECT));
+    for reply in [
+        hub.site.ask("GET", account(4), &path).await,
+        hub.declare(4, 1, &[]).await,
+        hub.accept(4, 1, 1).await,
+    ] {
+        is(&reply, 404, "project_not_found");
+    }
+    let stored = "SELECT count(*) FROM payments.splits";
+    assert_eq!(hub.site.count(stored).await, 0);
+}
+
+/// After the charge one member leaves the project, one deletes their account,
+/// and the owner, who cannot receive the fund, hands the project over. Once a
+/// dispute took money of a payment, the deleted member's part of it waits.
+#[sqlx::test(migrations = false)]
+async fn the_part_of_who_is_gone_is_the_funds_and_the_fund_the_new_owners(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    hub.agree().await;
+    let payment = hub.paid().await;
+    let (disputed, seen) = hub.pay().await;
+    let Seen::Charge(charge) = &seen else {
+        panic!("a charge");
+    };
+    let provider = &hub.money.provider;
+    let dispute = provider.open_dispute(&charge.id, 1000, 2000).unwrap();
+    provider.end_dispute(&dispute, DisputeStatus::Won).unwrap();
+    let dispute = provider.read_dispute(&dispute).await.unwrap();
+    hub.money.see(seen, 0).await;
+    hub.money.see(Seen::Dispute(dispute), 0).await;
+    hub.site.erase(3).await;
+    // The money was not due then.
+    let left = "UPDATE payments.payees SET deleted_at = 0 WHERE deleted_at IS NOT NULL";
+    hub.site.run(&[left]).await;
+    hub.disable(0);
+    hub.money.work(7 * DAY).await;
+    assert_eq!(hub.got(payment).await, [0, 253, 0, 0]);
+    let mut owner = member(4, 0);
+    owner.owner = true;
+    hub.belong(vec![owner]);
+    hub.money.work(8 * DAY).await;
+    assert_eq!(hub.got(payment).await, [0, 253, 0, 592]);
+    assert_eq!(hub.got(disputed).await, [0, 253, 0, 423]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_nobody_can_receive_for_60_days_is_not_left_without_an_owner(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    hub.agree().await;
+    let payment = hub.paid().await;
+    hub.disable(1);
+    let hold = "UPDATE payments.payees SET suspended = true WHERE account = $1";
+    let hold = sqlx::query(hold)
+        .bind(vec![3u8; 16])
+        .execute(&hub.site.pool);
+    hold.await.unwrap();
+    hub.money.work(59 * DAY).await;
+    assert_eq!(hub.got(payment).await, [423, 0, 0, 0]);
+    hub.money.work(61 * DAY).await;
+    assert_eq!(hub.got(payment).await, [845, 0, 0, 0]);
+    // For the giver nothing changed.
+    let back = "SELECT count(*) FROM payments.payments WHERE give_back OR back_reason IS NOT NULL";
+    assert_eq!(hub.site.count(back).await, 0);
+
+    // Nobody can receive the fund, and a member has their part already.
+    let resume = "UPDATE payments.payees SET suspended = false";
+    hub.site.run(&[resume]).await;
+    let payment = hub.paid().await;
+    hub.disable(0);
+    hub.money.work(7 * DAY).await;
+    hub.money.work(61 * DAY).await;
+    assert_eq!(hub.got(payment).await, [0, 0, 169, 0]);
+    let mut conn = hub.site.pool.acquire().await.unwrap();
+    let told = needs_staff(&mut conn, Some(payment), hub.money.at(61 * DAY))
+        .await
+        .unwrap();
+    assert_eq!(told, [(payment, "waits_for_payee".to_owned())]);
+    assert!(hub.money.provider.list_refunds(0).await.unwrap().is_empty());
+}
+
+/// The rounding gives the fund a cent it did not have before the loss. The
+/// charge holds it only once the members gave back their parts.
+#[sqlx::test(migrations = false)]
+async fn a_part_that_grows_with_a_loss_waits_for_what_the_others_give_back(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    hub.declare(1, 0, &[(2, 1), (3, 4)]).await;
+    hub.accept(2, 1, 5).await;
+    hub.accept(3, 4, 5).await;
+    hub.newest_holds(0).await;
+    let (payment, seen) = hub.pay().await;
+    let Seen::Charge(charge) = &seen else {
+        panic!("a charge");
+    };
+    let id = charge.id.clone();
+    hub.money.see(seen, 0).await;
+    hub.money.work(7 * DAY).await;
+    assert_eq!(hub.got(payment).await, [0, 169, 676, 0]);
+
+    hub.lose(&id, 401, 8 * DAY).await;
+    hub.money.work(8 * DAY).await;
+    hub.money.work(9 * DAY).await;
+    assert_eq!(hub.got(payment).await, [1, 169, 676, 0]);
+    let back = hub.money.transfers(payment).await;
+    let back = back.iter().flat_map(|t| &t.reversals);
+    assert_eq!(back.map(|r| r.amount.amount()).sum::<u64>(), 81 + 321);
+}
+
+/// 10.00 less the 4.00 a dispute took still cover the 0.89 of the account 3
+/// beside all that the others have.
+#[sqlx::test(migrations = false)]
+async fn who_cannot_give_a_part_back_does_not_keep_others_from_theirs(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    hub.agree().await;
+    let paid = hub.money.pay_to(Recipient::Project(PROJECT), eur(1000));
+    let paid = paid.await;
+    hub.money.see(hub.settle(&paid.charge).await, 0).await;
+    hub.disable(2);
+    hub.money.work(7 * DAY).await;
+    assert_eq!(hub.got(paid.id).await, [423, 253, 0, 0]);
+    let bank = BalanceOwner::Connected(hub.accounts[1].clone());
+    let provider = &hub.money.provider;
+    let payout = provider.create_payout(&bank, &eur(253), "payout").await;
+    payout.unwrap();
+    hub.lose(&paid.charge, 400, 8 * DAY).await;
+    hub.money.work(8 * DAY).await;
+    hub.set_status(2, AccountStatus::Enabled);
+    hub.money.work(9 * DAY).await;
+    assert_eq!(hub.got(paid.id).await, [423, 253, 89, 0]);
+}
+
+/// The provider tells the fee later than the charge, and the owner removes a
+/// member in between.
+#[sqlx::test(migrations = false)]
+async fn who_belongs_to_the_project_when_the_hub_hears_of_a_charge_keeps_their_part(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    hub.agree().await;
+    let paid = hub.money.pay_to(Recipient::Project(PROJECT), eur(1000));
+    let paid = paid.await;
+    let charge = hub.money.provider.read_charge(&paid.charge).await.unwrap();
+    hub.money.see(Seen::Charge(charge), 0).await;
+    hub.belong(vec![member(1, 0), member(3, 0)]);
+    hub.money.see(hub.settle(&paid.charge).await, 1).await;
+    hub.money.work(8 * DAY).await;
+    assert_eq!(hub.got(paid.id).await, [423, 253, 169, 0]);
+}
+
+/// A request that supports a person, and staff, lock the payee and then the
+/// payment. A charge has the payment, so it must not wait for the payee.
+#[sqlx::test(migrations = false)]
+async fn a_charge_waits_for_nobody_who_holds_its_payee(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let paid = hub.money.pay().await;
+    let charge = hub.settle(&paid.charge).await;
+    let mut other = hub.site.pool.begin().await.unwrap();
+    let hold = "SELECT FROM payments.payees FOR UPDATE";
+    sqlx::query(hold).execute(&mut *other).await.unwrap();
+    let see = hub.money.see(charge, 0);
+    let seen = tokio::time::timeout(std::time::Duration::from_secs(20), see).await;
+    seen.expect("the charge waits for the payee");
+}

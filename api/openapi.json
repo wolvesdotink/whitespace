@@ -10867,6 +10867,381 @@
         "x-whitespace-limit-class": "payment_setup"
       }
     },
+    "/payments/projects/{id}/split": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Read a project's split.",
+        "description": "Every member of the project sees the whole split at all times.",
+        "operationId": "read_split",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The split. `of` is 0 until the owner declared one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project_not_found`: the caller is in no such project.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "put": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Declare a project's split.",
+        "description": "It holds for money that arrives from now on. A member who accepted the same\npart of the whole before need not accept it again, and until the others\naccept theirs, their shares go to the project's fund.",
+        "operationId": "set_split",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The split as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_the_owner`: only the project's owner declares it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project_not_found`: the caller is in no such project.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_a_member`: a share is for somebody else.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `payment_setup`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "payment_setup"
+      }
+    },
+    "/payments/projects/{id}/split/acceptance": {
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Accept the caller's share of a project's money.",
+        "description": "It counts for money that arrives from now on. The caller names the share\nthey read, so a change by the owner in between is not accepted unread.",
+        "operationId": "accept_share",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The split as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project_not_found`: the caller is in no such project.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`split_changed`: the caller has another share or none, read the split again. `cannot_receive`: they have to set up to receive money first.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `payment_setup`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "payment_setup"
+      }
+    },
     "/payments/received": {
       "get": {
         "tags": [
@@ -18041,6 +18416,26 @@
         ],
         "description": "What a notification points to. `kind` names what happened, and the\nother members, which each kind names for itself, the ids to follow."
       },
+      "AcceptInput": {
+        "type": "object",
+        "description": "The share a member read and accepts.",
+        "required": [
+          "share",
+          "of"
+        ],
+        "properties": {
+          "of": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The sum of all shares, with the fund's."
+          },
+          "share": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
       "AcceptView": {
         "type": "object",
         "description": "The result of accepting an invitation.",
@@ -24665,6 +25060,49 @@
           }
         }
       },
+      "ShareInput": {
+        "type": "object",
+        "required": [
+          "member",
+          "share"
+        ],
+        "properties": {
+          "member": {
+            "type": "string",
+            "description": "The member's account, 32 lowercase hex digits."
+          },
+          "share": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Their share, 1 to 10000. They get it out of the sum of all shares."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ShareView": {
+        "type": "object",
+        "required": [
+          "share",
+          "accepted"
+        ],
+        "properties": {
+          "accepted": {
+            "type": "boolean",
+            "description": "Whether the member accepted it, so that they get it."
+          },
+          "member": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The member's account, 32 lowercase hex digits, or `null` for who left."
+          },
+          "share": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "SignUp": {
         "type": "string",
         "description": "Who can create an account at this hub, as an extension of its\n[`AppState`]. A hub without the extension opens to everybody. It never\nconcerns an account that exists: its next device enrols in every case.",
@@ -24684,6 +25122,55 @@
           "sign_up": {
             "$ref": "#/components/schemas/SignUp",
             "description": "Who can create an account."
+          }
+        }
+      },
+      "SplitInput": {
+        "type": "object",
+        "description": "What the owner declares.",
+        "required": [
+          "fund",
+          "shares"
+        ],
+        "properties": {
+          "fund": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The share of the project's own purpose, 0 to 10000. It goes to the\nowner, marked as the project's fund."
+          },
+          "shares": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShareInput"
+            },
+            "description": "The shares of members, each once."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SplitView": {
+        "type": "object",
+        "required": [
+          "fund",
+          "of",
+          "shares"
+        ],
+        "properties": {
+          "fund": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The declared share of the project's fund. The fund also gets every\nshare that is not accepted, and the cents that rounding leaves."
+          },
+          "of": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The sum of all shares, with the fund's."
+          },
+          "shares": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShareView"
+            }
           }
         }
       },

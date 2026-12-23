@@ -2533,6 +2533,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/payments/projects/{id}/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a project's split.
+         * @description Every member of the project sees the whole split at all times.
+         */
+        get: operations["read_split"];
+        /**
+         * Declare a project's split.
+         * @description It holds for money that arrives from now on. A member who accepted the same
+         *     part of the whole before need not accept it again, and until the others
+         *     accept theirs, their shares go to the project's fund.
+         */
+        put: operations["set_split"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/payments/projects/{id}/split/acceptance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept the caller's share of a project's money.
+         * @description It counts for money that arrives from now on. The caller names the share
+         *     they read, so a change by the owner in between is not accepted unread.
+         */
+        post: operations["accept_share"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/payments/received": {
         parameters: {
             query?: never;
@@ -3970,6 +4017,16 @@ export interface components {
             kind: "support_received";
             /** @description The payment's id, 32 lowercase hex digits. */
             payment: string;
+        };
+        /** @description The share a member read and accepts. */
+        AcceptInput: {
+            /**
+             * Format: int64
+             * @description The sum of all shares, with the fund's.
+             */
+            of: number;
+            /** Format: int64 */
+            share: number;
         };
         /** @description The result of accepting an invitation. */
         AcceptView: {
@@ -7673,6 +7730,23 @@ export interface components {
             /** @description The new role: `member`, `editor`, `admin` or `owner`. */
             role: string;
         };
+        ShareInput: {
+            /** @description The member's account, 32 lowercase hex digits. */
+            member: string;
+            /**
+             * Format: int64
+             * @description Their share, 1 to 10000. They get it out of the sum of all shares.
+             */
+            share: number;
+        };
+        ShareView: {
+            /** @description Whether the member accepted it, so that they get it. */
+            accepted: boolean;
+            /** @description The member's account, 32 lowercase hex digits, or `null` for who left. */
+            member?: string | null;
+            /** Format: int64 */
+            share: number;
+        };
         /**
          * @description Who can create an account at this hub, as an extension of its
          *     [`AppState`]. A hub without the extension opens to everybody. It never
@@ -7684,6 +7758,31 @@ export interface components {
         SignUpView: {
             /** @description Who can create an account. */
             sign_up: components["schemas"]["SignUp"];
+        };
+        /** @description What the owner declares. */
+        SplitInput: {
+            /**
+             * Format: int64
+             * @description The share of the project's own purpose, 0 to 10000. It goes to the
+             *     owner, marked as the project's fund.
+             */
+            fund: number;
+            /** @description The shares of members, each once. */
+            shares: components["schemas"]["ShareInput"][];
+        };
+        SplitView: {
+            /**
+             * Format: int64
+             * @description The declared share of the project's fund. The fund also gets every
+             *     share that is not accepted, and the cents that rounding leaves.
+             */
+            fund: number;
+            /**
+             * Format: int64
+             * @description The sum of all shares, with the fund's.
+             */
+            of: number;
+            shares: components["schemas"]["ShareView"][];
         };
         /**
          * @description What a staff action did: the closed set of action names of the staff
@@ -14491,6 +14590,218 @@ export interface operations {
              * @description `payments_off`: the hub has no payment provider. `provider_unavailable`:
              *     it answered no link. A statement is stored: ask for a link later.
              */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_split: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The split. `of` is 0 until the owner declared one. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["SplitView"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project_not_found`: the caller is in no such project. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_split: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SplitInput"];
+            };
+        };
+        responses: {
+            /** @description The split as it is now. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["SplitView"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_the_owner`: only the project's owner declares it. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project_not_found`: the caller is in no such project. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_a_member`: a share is for somebody else. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `payment_setup`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    accept_share: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptInput"];
+            };
+        };
+        responses: {
+            /** @description The split as it is now. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["SplitView"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project_not_found`: the caller is in no such project. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `split_changed`: the caller has another share or none, read the split again. `cannot_receive`: they have to set up to receive money first. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `payment_setup`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
