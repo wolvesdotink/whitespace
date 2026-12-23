@@ -1,8 +1,9 @@
 //! Whether what a notification says of a comment, a follow, an invitation or
-//! the ownership of a project still stands, from the modules that own them.
+//! a place in a project still stands, and what more there is to say of it,
+//! from the modules that own them.
 
 use sqlx::PgConnection;
-use ws_core::{AppState, DecidedComment, without_blocked};
+use ws_core::{AppState, DecidedComment, ProjectPlace, without_blocked};
 use ws_protocol::{AccountId, ContentId};
 
 use crate::error::Failure;
@@ -10,11 +11,20 @@ use crate::store::{Stored, Subject};
 
 const UNWIRED: Failure = Failure::Internal("the app lacks a source of what others did");
 
+/// What the modules that own them say now of what the notifications name.
+#[derive(Debug, Default)]
+pub(crate) struct Known {
+    /// What became of comments of the account.
+    pub(crate) comments: Vec<DecidedComment>,
+    /// Since when a project of the account is public, or will be.
+    pub(crate) public_at: Vec<([u8; 16], i64)>,
+}
+
 /// The `seq` of each of `rows`, the activity of `account`, that its list
-/// leaves out now, and what became of the comments of `account` that `rows`
-/// name. It leaves out a comment of `account` that is gone, a post without a
+/// leaves out now, and what is [`Known`] of the others. It leaves out a comment of `account` that is gone, a post without a
 /// published comment of another account, a follow that ended, an invitation
-/// that is no longer open, a project that `account` no longer owns, comments
+/// that is no longer open, a project that `account` no longer owns, one
+/// that does not go public any more or that `account` left, comments
 /// and a follow of accounts that are deleted or closed, and a follow and an
 /// invitation of an account that a block separates from `account`. No block
 /// is asked about for a comment: the comments module hides it when `account`
@@ -25,7 +35,7 @@ pub(crate) async fn ended(
     conn: &mut PgConnection,
     account: &AccountId,
     rows: &[Stored],
-) -> Result<(Vec<i64>, Vec<DecidedComment>), Failure> {
+) -> Result<(Vec<i64>, Known), Failure> {
     let (mut posts, mut followers, mut inviting) = (Vec::new(), Vec::new(), Vec::new());
     let (mut projects, mut own) = (Vec::new(), Vec::new());
     for row in rows {
@@ -34,7 +44,9 @@ pub(crate) async fn ended(
             Subject::CommentDecided(id) => own.extend(ContentId::from_bytes(&id).ok()),
             Subject::Followed(id) => followers.push(AccountId::from_bytes(id)),
             Subject::OrganisationInvited(id) => inviting.push(id),
-            Subject::ProjectInvited(id) | Subject::ProjectOwned(id) => projects.push(id),
+            Subject::ProjectInvited(id)
+            | Subject::ProjectOwned(id)
+            | Subject::ProjectAnnounced(id) => projects.push(id),
             // A decision always stands.
             _ => {}
         }
@@ -52,11 +64,14 @@ pub(crate) async fn ended(
             (post, Some(comment.writer))
         }));
     }
-    let mut decided = Vec::new();
+    let mut known = Known::default();
     if !own.is_empty() {
         let comments = state.published_comments().ok_or(UNWIRED)?;
-        decided = comments.decided_comments(conn, account, &own).await?;
-        let ids = decided.iter().map(|comment| comment.comment_id.to_bytes());
+        known.comments = comments.decided_comments(conn, account, &own).await?;
+        let ids = known
+            .comments
+            .iter()
+            .map(|comment| comment.comment_id.to_bytes());
         stands.extend(ids.map(|id| (Subject::CommentDecided(id), None)));
     }
     if !followers.is_empty() {
@@ -85,9 +100,13 @@ pub(crate) async fn ended(
     if !projects.is_empty() {
         let places = state.project_places().ok_or(UNWIRED)?;
         let places = places.project_places(conn, account, &projects).await?;
-        stands.extend(places.into_iter().map(|(id, owner, by)| match owner {
-            true => (Subject::ProjectOwned(id), None),
-            false => (Subject::ProjectInvited(id), by),
+        stands.extend(places.into_iter().map(|(id, place)| match place {
+            ProjectPlace::Owner => (Subject::ProjectOwned(id), None),
+            ProjectPlace::Invited(by) => (Subject::ProjectInvited(id), by),
+            ProjectPlace::Announced(at) => {
+                known.public_at.push((id, at));
+                (Subject::ProjectAnnounced(id), None)
+            }
         }));
     }
     if !stands.is_empty() {
@@ -103,5 +122,5 @@ pub(crate) async fn ended(
         .filter(|row| stands.iter().all(|(subject, _)| *subject != row.subject))
         .map(|row| row.seq)
         .collect();
-    Ok((ended, decided))
+    Ok((ended, known))
 }

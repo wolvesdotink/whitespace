@@ -17,8 +17,8 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
     AccountStanding, AppState, BlockCheck, LimitClass, OrganisationAccounts, PathId, Problem,
-    SignedRequest, created, hex, limited, no_query, open_to_suspended, page_query, parse_hex,
-    path_id,
+    ProjectsOpen, SignedRequest, created, hex, limited, no_query, open_to_closed,
+    open_to_suspended, page_query, parse_hex, path_id,
 };
 
 pub use bodies::*;
@@ -62,11 +62,16 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             LimitClass::InvitationWrite,
             routes!(members::remove_project_member),
         ))
-        .routes(open_to_suspended(limited(
+        .routes(open_to_closed(open_to_suspended(limited(
             LimitClass::InvitationWrite,
             routes!(members::leave_project),
-        )))
+        ))))
         .routes(limited(LimitClass::ProjectWrite, routes!(archive_project)))
+        .routes(limited(LimitClass::ProjectWrite, routes!(publish_project)))
+        .routes(open_to_suspended(limited(
+            LimitClass::ProjectWrite,
+            routes!(call_off_project),
+        )))
         .routes(limited(LimitClass::AccountRead, routes!(get_project)))
         .routes(limited(LimitClass::AccountRead, routes!(list_my_projects)))
         .routes(limited(
@@ -126,8 +131,9 @@ fn view(project: store::Project) -> ProjectViewResponse {
         description: project.description,
         created_at: project.created_at.unix_timestamp(),
         is_private: project.is_private,
+        public_at: project.public_at.map(OffsetDateTime::unix_timestamp),
         archived_at: project.archived_at.map(OffsetDateTime::unix_timestamp),
-        role: store::role_name(project.role).to_owned(),
+        role: project.role.map(|role| store::role_name(role).to_owned()),
     }
 }
 
@@ -233,9 +239,9 @@ async fn create_project(
 
 /// Read one project.
 ///
-/// Returns the project if the caller is a member. For anyone else,
-/// and for an id that does not exist, the same 404 with the same body
-/// and headers, so the route tells nobody whether a project exists.
+/// Returns the project if the caller is a member or the project is public.
+/// For anyone else, and for an id that does not exist, the same 404 with the
+/// same body and headers, so the route tells nobody whether a project exists.
 #[utoipa::path(
     get,
     path = "/{id}",
@@ -243,7 +249,7 @@ async fn create_project(
     params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
     security(("whitespace_signature" = [])),
     responses(
-        (status = 200, description = "The project, as the caller's membership sees it.", body = ProjectViewResponse),
+        (status = 200, description = "The project, as the caller sees it.", body = ProjectViewResponse),
         (
             status = 400,
             description = "`malformed`: the id is not 32 lowercase hex digits, \
@@ -259,8 +265,8 @@ async fn create_project(
         ),
         (
             status = 404,
-            description = "`not_found`: the project does not exist, or the caller \
-                           is not a member.",
+            description = "`not_found`: the project does not exist, or it is \
+                           private and the caller is not a member.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -341,7 +347,8 @@ async fn set_project_words(
 ///
 /// The owner archives the project for good. Whoever could read it still
 /// can. It takes no invitation and no change of its members, except that
-/// they may leave, and its open invitations go. A repeat answers 204.
+/// they may leave, and its open invitations go. One that was to go public
+/// stays private. A repeat answers 204.
 #[utoipa::path(
     post,
     path = "/{id}/archive",
@@ -352,7 +359,7 @@ async fn set_project_words(
         (status = 204, description = "The project is archived."),
         (status = 400, description = "`malformed`: the id does not parse, or the request has a query.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`: the caller is not the owner.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: the caller is not the owner. `device_too_new`: the owner signed in on this device less than 14 days ago.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
@@ -365,9 +372,84 @@ async fn archive_project(
 ) -> Result<StatusCode, Failure> {
     let id = project_id(path)?;
     no_query::<Code>(&signed)?;
-    let caller = signed.caller().account();
-    store::archive(state.pool(), standing(&state)?, &caller, &id).await?;
+    let (standing, accounts) = (standing(&state)?, accounts(&state)?);
+    store::archive(state.pool(), standing, accounts, &signed.caller(), &id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Announce that a project goes public.
+///
+/// Seven days later everyone may read its page and who its members are, with
+/// their roles, for good. Every member is told at once, so that whoever does
+/// not want to be named there can leave before, and the owner can call off
+/// what a stolen device announced. A repeat changes nothing.
+#[utoipa::path(
+    put,
+    path = "/{id}/publication",
+    tag = "projects",
+    params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The project, with the time it goes public or went public.", body = ProjectViewResponse),
+        (status = 400, description = "`malformed`: the id does not parse, or the request has a query.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`projects_closed`: no project of this hub goes public yet. `forbidden`: the caller is not the owner. `device_too_new`: the owner signed in on this device less than 14 days ago.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`project_archived`: also for one that is public.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn publish_project(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<Json<ProjectViewResponse>, Failure> {
+    let id = project_id(path)?;
+    no_query::<Code>(&signed)?;
+    if state.extension::<ProjectsOpen>().is_none() {
+        return Err(Failure::refuse(
+            Code::ProjectsClosed,
+            "No project of this hub goes public yet.",
+        ));
+    }
+    let (standing, accounts) = (standing(&state)?, accounts(&state)?);
+    let found = store::publish(state.pool(), standing, accounts, &signed.caller(), &id).await?;
+    Ok(Json(view(found)))
+}
+
+/// Call off that a project goes public.
+///
+/// The owner may do so until the project is public, also from a device they
+/// just signed in on and while their account is suspended. A repeat changes
+/// nothing.
+#[utoipa::path(
+    delete,
+    path = "/{id}/publication",
+    tag = "projects",
+    params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The project, which stays private.", body = ProjectViewResponse),
+        (status = 400, description = "`malformed`: the id does not parse, or the request has a query.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: the caller is not the owner.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`project_public`: the project is public already, and stays so.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn call_off_project(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<Json<ProjectViewResponse>, Failure> {
+    let id = project_id(path)?;
+    no_query::<Code>(&signed)?;
+    let caller = signed.caller().account();
+    let found = store::call_off(state.pool(), standing(&state)?, &caller, &id).await?;
+    Ok(Json(view(found)))
 }
 
 /// Your projects.

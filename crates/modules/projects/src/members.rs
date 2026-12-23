@@ -13,7 +13,7 @@ use ws_protocol::AccountId;
 use crate::error::{Code, Failure};
 use crate::store::{
     ROLE_ADMIN, ROLE_OWNER, below_admin, delete_without_members, id, lock_for_member,
-    lock_to_change, membership, not_a_member, require_member, tell,
+    lock_to_change, membership, not_a_member, read, tell,
 };
 
 /// The cursor prefix of a project's members.
@@ -22,7 +22,9 @@ pub(crate) const CURSOR: char = 'm';
 /// One member of a project: the account, the role and when they joined.
 pub(crate) type Member = ([u8; 16], i16, OffsetDateTime);
 
-/// The people who are members of a project, newest first, for every member.
+/// The people who are members of a project, newest first, for every member,
+/// and once it is public for everyone. Nobody else is shown an account that
+/// the hub deleted or a moderator closed.
 pub(crate) async fn list(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -32,7 +34,8 @@ pub(crate) async fn list(
     limit: usize,
 ) -> Result<Page<Member>, Failure> {
     let mut tx = begin_read_as::<Code>(pool, standing, caller).await?;
-    require_member(&mut tx, project, caller).await?;
+    let found = read(&mut tx, caller, project).await?;
+    let found = found.ok_or_else(not_a_member)?;
     let rows: Vec<Member> = sqlx::query_as(
         "SELECT member, role, joined_at FROM projects.members
          WHERE project = $1 AND member_kind = 0
@@ -46,9 +49,14 @@ pub(crate) async fn list(
     .bind(one_more(limit))
     .fetch_all(&mut *tx)
     .await?;
-    Ok(Page::new(rows, limit, CURSOR, |&(account, _, at)| {
-        (at, account)
-    }))
+    let mut page = Page::new(rows, limit, CURSOR, |&(account, _, at)| (at, account));
+    if found.role.is_none() {
+        let account = |m: &Member| AccountId::from_bytes(m.0);
+        let accounts: Vec<AccountId> = page.items.iter().map(account).collect();
+        let hidden = standing.hidden(&mut tx, &accounts).await?;
+        page.items.retain(|m| !hidden.contains(&account(m)));
+    }
+    Ok(page)
 }
 
 fn owner_stays() -> Failure {
@@ -180,20 +188,27 @@ pub(crate) async fn remove(
 }
 
 /// The caller ends their own membership. The owner does so only once the
-/// project is archived. Succeeds for a caller who is not a member, whatever
+/// project is archived, and from no new device, because the last one takes the
+/// project along. Succeeds for a caller who is not a member, whatever
 /// exists. A project that its last member leaves goes.
 pub(crate) async fn leave(
     pool: &PgPool,
     standing: &dyn AccountStanding,
-    caller: &AccountId,
+    accounts: &dyn OrganisationAccounts,
+    signer: &Caller,
     project: &[u8; 16],
 ) -> Result<(), Failure> {
+    let caller = &signer.account();
     let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
     let Some(locked) = lock_for_member(&mut tx, project, caller).await? else {
         return Ok(());
     };
-    if locked.role == ROLE_OWNER && !locked.archived {
-        return Err(owner_stays());
+    if locked.role == ROLE_OWNER {
+        if !locked.archived {
+            return Err(owner_stays());
+        }
+        let device = signer.key_id();
+        accounts.refuse_new_device(&mut tx, device).await?;
     }
     delete(&mut tx, project, caller).await?;
     delete_without_members(&mut tx, &[project]).await?;

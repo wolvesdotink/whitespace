@@ -22,6 +22,13 @@ pub enum PageKind {
     Project,
 }
 
+/// In the [`AppState`](crate::AppState) of a hub whose projects can go public
+/// ([`with_extension`](crate::AppState::with_extension)). No hub installs it
+/// before step 16 of `docs/decisions/0007-organisation-voice.md`. Without it,
+/// no route publishes a project.
+#[derive(Debug, Clone, Copy)]
+pub struct ProjectsOpen;
+
 /// The pages of one kind other than people's.
 ///
 /// The modules of organisations and of projects each implement it, on the

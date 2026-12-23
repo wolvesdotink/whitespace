@@ -1988,15 +1988,16 @@ export interface paths {
         };
         /**
          * The caller's notifications.
-         * @description Newest first, 75 a page: what was done to the caller or decided about
+         * @description Newest first, 90 a page: what was done to the caller or decided about
          *     them, each a pointer to where they read it. The kinds are
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
          *     `organisation_removed`, `account_suspended`, `account_closed`,
          *     `suspension_ended`, `comment_not_published`, `appeal_decided`,
-         *     `post_commented`, `followed`, `organisation_invited`, `project_invited` and
-         *     `project_owned`. The last seven are left out while the comments, the
-         *     follow, the invitation or the ownership do not stand, a follow and an
+         *     `post_commented`, `followed`, `organisation_invited`, `project_invited`,
+         *     `project_owned` and `project_announced`. The last eight are left out while
+         *     the comments, the follow, the invitation, the ownership or the announcement
+         *     do not stand, a follow and an
          *     invitation also while a block stands between the caller and the other
          *     account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get
          *     only the newer ones. The hub keeps no record of what the caller read,
@@ -2977,9 +2978,9 @@ export interface paths {
         };
         /**
          * Read one project.
-         * @description Returns the project if the caller is a member. For anyone else,
-         *     and for an id that does not exist, the same 404 with the same body
-         *     and headers, so the route tells nobody whether a project exists.
+         * @description Returns the project if the caller is a member or the project is public.
+         *     For anyone else, and for an id that does not exist, the same 404 with the
+         *     same body and headers, so the route tells nobody whether a project exists.
          */
         get: operations["get_project"];
         /**
@@ -3009,7 +3010,8 @@ export interface paths {
          * Archive a project.
          * @description The owner archives the project for good. Whoever could read it still
          *     can. It takes no invitation and no change of its members, except that
-         *     they may leave, and its open invitations go. A repeat answers 204.
+         *     they may leave, and its open invitations go. One that was to go public
+         *     stays private. A repeat answers 204.
          */
         post: operations["archive_project"];
         delete?: never;
@@ -3118,7 +3120,10 @@ export interface paths {
         };
         /**
          * The members of a project.
-         * @description For every member, newest first, in pages, with no count.
+         * @description For every member, and once the project is public for everyone, newest
+         *     first, in pages, with no count. Who is not a member may get a page with
+         *     fewer entries than `limit` before the last one: accounts that are deleted
+         *     or closed are left out for them.
          */
         get: operations["list_project_members"];
         put?: never;
@@ -3152,6 +3157,35 @@ export interface paths {
          *     who is not a member gets 204 whatever exists, and so does a repeat.
          */
         delete: operations["remove_project_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/publication": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Announce that a project goes public.
+         * @description Seven days later everyone may read its page and who its members are, with
+         *     their roles, for good. Every member is told at once, so that whoever does
+         *     not want to be named there can leave before, and the owner can call off
+         *     what a stolen device announced. A repeat changes nothing.
+         */
+        put: operations["publish_project"];
+        post?: never;
+        /**
+         * Call off that a project goes public.
+         * @description The owner may do so until the project is public, also from a device they
+         *     just signed in on and while their account is suspended. A repeat changes
+         *     nothing.
+         */
+        delete: operations["call_off_project"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3858,6 +3892,17 @@ export interface components {
             kind: "project_owned";
             /** @description The project's id, 32 lowercase hex digits. */
             project: string;
+        } | {
+            /** @enum {string} */
+            kind: "project_announced";
+            /** @description The project's id, 32 lowercase hex digits. */
+            project: string;
+            /**
+             * Format: int64
+             * @description Since when it is public, or when it goes public, in seconds since
+             *     the Unix epoch. Absent in the account export.
+             */
+            public_at?: number | null;
         };
         /** @description The result of accepting an invitation. */
         AcceptView: {
@@ -6940,6 +6985,13 @@ export interface components {
             name: string;
             /** @description The project, 32 lowercase hex digits. */
             project: string;
+            /**
+             * Format: int64
+             * @description Since when everyone may read the project and who its members are, or
+             *     from when on, in seconds since the Unix epoch. Null unless its owner
+             *     announced it.
+             */
+            public_at?: number | null;
             /** @description The offered role. */
             role: string;
         };
@@ -6995,7 +7047,7 @@ export interface components {
             /** @description The new role: `contributor`, `admin` or `owner`. */
             role: string;
         };
-        /** @description One project as a member sees it. */
+        /** @description One project as the caller sees it. */
         ProjectViewResponse: {
             /**
              * Format: int64
@@ -7015,12 +7067,21 @@ export interface components {
              * @example 8f14e45fceea167a5a36dedd4bea2543
              */
             id: string;
-            /** @description Whether the project is private. */
+            /** @description Whether only the members may read the project now. */
             is_private: boolean;
             /** @description The name. */
             name: string;
-            /** @description The caller's role: `owner`, `admin` or `contributor`. */
-            role: string;
+            /**
+             * Format: int64
+             * @description Since when everyone may read it, or from when on, in seconds since the
+             *     Unix epoch. Null unless its owner announced it.
+             */
+            public_at?: number | null;
+            /**
+             * @description The caller's role: `owner`, `admin` or `contributor`. Only for a
+             *     member.
+             */
+            role?: string;
         };
         /** @description The body of `PUT /projects/{id}`. */
         ProjectWordsInput: {
@@ -15371,7 +15432,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The project, as the caller's membership sees it. */
+            /** @description The project, as the caller sees it. */
             200: {
                 content: {
                     "application/json": components["schemas"]["ProjectViewResponse"];
@@ -15389,7 +15450,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_found`: the project does not exist, or the caller is not a member. */
+            /** @description `not_found`: the project does not exist, or it is private and the caller is not a member. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -15515,7 +15576,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `forbidden`: the caller is not the owner. */
+            /** @description `forbidden`: the caller is not the owner. `device_too_new`: the owner signed in on this device less than 14 days ago. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -15845,6 +15906,12 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `device_too_new`: the owner signed in on this device less than 14 days ago. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `last_owner`: the caller is the owner of a project that is not archived. */
             409: {
                 content: {
@@ -15906,7 +15973,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_found`: the project does not exist, or the caller is not a member. */
+            /** @description `not_found`: the project does not exist, or it is private and the caller is not a member. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -16067,6 +16134,142 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    publish_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project, with the time it goes public or went public. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["ProjectViewResponse"];
+                };
+            };
+            /** @description `malformed`: the id does not parse, or the request has a query. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `projects_closed`: no project of this hub goes public yet. `forbidden`: the caller is not the owner. `device_too_new`: the owner signed in on this device less than 14 days ago. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: the project does not exist, or the caller is not a member. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project_archived`: also for one that is public. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `project_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    call_off_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project, which stays private. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["ProjectViewResponse"];
+                };
+            };
+            /** @description `malformed`: the id does not parse, or the request has a query. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`: the caller is not the owner. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: the project does not exist, or the caller is not a member. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project_public`: the project is public already, and stays so. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `project_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

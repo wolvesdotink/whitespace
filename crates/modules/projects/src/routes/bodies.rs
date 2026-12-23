@@ -39,7 +39,7 @@ pub struct ProjectReplacedWords {
     pub description: String,
 }
 
-/// One project as a member sees it.
+/// One project as the caller sees it.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ProjectViewResponse {
     /// The id, 32 lowercase hex digits.
@@ -51,13 +51,19 @@ pub struct ProjectViewResponse {
     pub description: String,
     /// Seconds since the Unix epoch.
     pub created_at: i64,
-    /// Whether the project is private.
+    /// Whether only the members may read the project now.
     pub is_private: bool,
+    /// Since when everyone may read it, or from when on, in seconds since the
+    /// Unix epoch. Null unless its owner announced it.
+    pub public_at: Option<i64>,
     /// When the project was archived, in seconds since the Unix epoch, or
     /// null.
     pub archived_at: Option<i64>,
-    /// The caller's role: `owner`, `admin` or `contributor`.
-    pub role: String,
+    /// The caller's role: `owner`, `admin` or `contributor`. Only for a
+    /// member.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub role: Option<String>,
 }
 
 /// One project in a list.
@@ -117,6 +123,10 @@ pub struct ProjectInvitation {
     pub invited_by: Option<String>,
     /// Seconds since the Unix epoch.
     pub invited_at: i64,
+    /// Since when everyone may read the project and who its members are, or
+    /// from when on, in seconds since the Unix epoch. Null unless its owner
+    /// announced it.
+    pub public_at: Option<i64>,
 }
 
 /// One page of open invitations.

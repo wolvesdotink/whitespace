@@ -7633,7 +7633,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications.",
-        "description": "Newest first, 75 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited` and\n`project_owned`. The last seven are left out while the comments, the\nfollow, the invitation or the ownership do not stand, a follow and an\ninvitation also while a block stands between the caller and the other\naccount. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
+        "description": "Newest first, 90 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned` and `project_announced`. The last eight are left out while\nthe comments, the follow, the invitation, the ownership or the announcement\ndo not stand, a follow and an\ninvitation also while a block stands between the caller and the other\naccount. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -12888,7 +12888,7 @@
           "projects"
         ],
         "summary": "Read one project.",
-        "description": "Returns the project if the caller is a member. For anyone else,\nand for an id that does not exist, the same 404 with the same body\nand headers, so the route tells nobody whether a project exists.",
+        "description": "Returns the project if the caller is a member or the project is public.\nFor anyone else, and for an id that does not exist, the same 404 with the\nsame body and headers, so the route tells nobody whether a project exists.",
         "operationId": "get_project",
         "parameters": [
           {
@@ -12903,7 +12903,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The project, as the caller's membership sees it.",
+            "description": "The project, as the caller sees it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12933,7 +12933,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: the project does not exist, or the caller is not a member.",
+            "description": "`not_found`: the project does not exist, or it is private and the caller is not a member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13114,7 +13114,7 @@
           "projects"
         ],
         "summary": "Archive a project.",
-        "description": "The owner archives the project for good. Whoever could read it still\ncan. It takes no invitation and no change of its members, except that\nthey may leave, and its open invitations go. A repeat answers 204.",
+        "description": "The owner archives the project for good. Whoever could read it still\ncan. It takes no invitation and no change of its members, except that\nthey may leave, and its open invitations go. One that was to go public\nstays private. A repeat answers 204.",
         "operationId": "archive_project",
         "parameters": [
           {
@@ -13152,7 +13152,7 @@
             }
           },
           "403": {
-            "description": "`forbidden`: the caller is not the owner.",
+            "description": "`forbidden`: the caller is not the owner. `device_too_new`: the owner signed in on this device less than 14 days ago.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13747,6 +13747,16 @@
               }
             }
           },
+          "403": {
+            "description": "`device_too_new`: the owner signed in on this device less than 14 days ago.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "409": {
             "description": "`last_owner`: the caller is the owner of a project that is not archived.",
             "content": {
@@ -13802,7 +13812,7 @@
           "projects"
         ],
         "summary": "The members of a project.",
-        "description": "For every member, newest first, in pages, with no count.",
+        "description": "For every member, and once the project is public for everyone, newest\nfirst, in pages, with no count. Who is not a member may get a page with\nfewer entries than `limit` before the last one: accounts that are deleted\nor closed are left out for them.",
         "operationId": "list_project_members",
         "parameters": [
           {
@@ -13868,7 +13878,7 @@
             }
           },
           "404": {
-            "description": "`not_found`: the project does not exist, or the caller is not a member.",
+            "description": "`not_found`: the project does not exist, or it is private and the caller is not a member.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14171,6 +14181,242 @@
           }
         ],
         "x-whitespace-limit-class": "invitation_write"
+      }
+    },
+    "/projects/{id}/publication": {
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Announce that a project goes public.",
+        "description": "Seven days later everyone may read its page and who its members are, with\ntheir roles, for good. Every member is told at once, so that whoever does\nnot want to be named there can leave before, and the owner can call off\nwhat a stolen device announced. A repeat changes nothing.",
+        "operationId": "publish_project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project, with the time it goes public or went public.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectViewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the id does not parse, or the request has a query.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`projects_closed`: no project of this hub goes public yet. `forbidden`: the caller is not the owner. `device_too_new`: the owner signed in on this device less than 14 days ago.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: the project does not exist, or the caller is not a member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`project_archived`: also for one that is public.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `project_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "project_write"
+      },
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Call off that a project goes public.",
+        "description": "The owner may do so until the project is public, also from a device they\njust signed in on and while their account is suspended. A repeat changes\nnothing.",
+        "operationId": "call_off_project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project, which stays private.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectViewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the id does not parse, or the request has a query.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller is not the owner.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: the project does not exist, or the caller is not a member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`project_public`: the project is public already, and stays so.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted this account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `project_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "project_write"
       }
     },
     "/readyz": {
@@ -17366,6 +17612,34 @@
               "project": {
                 "type": "string",
                 "description": "The project's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A project of which the caller is a member is public, or goes public\nunless its owner calls it off, with the names and roles of all members.",
+            "required": [
+              "project",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "project_announced"
+                ]
+              },
+              "project": {
+                "type": "string",
+                "description": "The project's id, 32 lowercase hex digits."
+              },
+              "public_at": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "Since when it is public, or when it goes public, in seconds since\nthe Unix epoch. Absent in the account export."
               }
             }
           }
@@ -22856,6 +23130,14 @@
             "type": "string",
             "description": "The project, 32 lowercase hex digits."
           },
+          "public_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Since when everyone may read the project and who its members are, or\nfrom when on, in seconds since the Unix epoch. Null unless its owner\nannounced it."
+          },
           "role": {
             "type": "string",
             "description": "The offered role."
@@ -23006,14 +23288,13 @@
       },
       "ProjectViewResponse": {
         "type": "object",
-        "description": "One project as a member sees it.",
+        "description": "One project as the caller sees it.",
         "required": [
           "id",
           "name",
           "description",
           "created_at",
-          "is_private",
-          "role"
+          "is_private"
         ],
         "properties": {
           "archived_at": {
@@ -23040,15 +23321,23 @@
           },
           "is_private": {
             "type": "boolean",
-            "description": "Whether the project is private."
+            "description": "Whether only the members may read the project now."
           },
           "name": {
             "type": "string",
             "description": "The name."
           },
+          "public_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Since when everyone may read it, or from when on, in seconds since the\nUnix epoch. Null unless its owner announced it."
+          },
           "role": {
             "type": "string",
-            "description": "The caller's role: `owner`, `admin` or `contributor`."
+            "description": "The caller's role: `owner`, `admin` or `contributor`. Only for a\nmember."
           }
         }
       },

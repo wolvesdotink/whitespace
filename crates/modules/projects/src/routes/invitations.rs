@@ -26,6 +26,7 @@ fn invitation_view(inv: invitations::Invitation) -> ProjectInvitation {
         role: store::role_name(inv.role).to_owned(),
         invited_by: inv.invited_by.map(|by| hex(&by)),
         invited_at: inv.created_at.unix_timestamp(),
+        public_at: inv.public_at.map(time::OffsetDateTime::unix_timestamp),
     }
 }
 

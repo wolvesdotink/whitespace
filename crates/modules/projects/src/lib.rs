@@ -21,14 +21,16 @@
 //! | Route | What it does |
 //! |---|---|
 //! | `POST /projects` | The caller creates a project and becomes its owner |
-//! | `GET /projects/{id}` | One project the caller is a member of |
+//! | `GET /projects/{id}` | One project the caller is a member of, or one that is public |
 //! | `PUT /projects/{id}` | The owner or an admin changes the name and the description |
 //! | `GET /projects` | The projects the caller is a member of, in pages |
-//! | `GET /projects/{id}/members` | The members, for every member, in pages |
+//! | `GET /projects/{id}/members` | The members, for every member, and for everyone once the project is public, in pages |
 //! | `PUT /projects/{id}/members/{account}` | The owner or an admin sets a role, a member steps down, or the owner hands the project over |
 //! | `DELETE /projects/{id}/members/{account}` | The owner or an admin removes a member |
 //! | `POST /projects/{id}/leave` | The caller ends their own membership |
 //! | `POST /projects/{id}/archive` | The owner archives the project |
+//! | `PUT /projects/{id}/publication` | The owner announces that the project goes public in 7 days |
+//! | `DELETE /projects/{id}/publication` | The owner calls that off before it is public |
 //! | `POST /projects/{id}/invitations` | The owner or an admin invites a person as contributor or admin |
 //! | `GET /projects/{id}/invitations` | The open invitations, for the owner and admins, in pages |
 //! | `DELETE /projects/{id}/invitations/{invitation_id}` | The invited person declines, or the owner or an admin withdraws |
@@ -37,11 +39,21 @@
 //!
 //! # Who sees what
 //!
-//! A member sees the projects it belongs to. For anyone else, and
-//! for an id that does not exist, the same 404, so the route tells
-//! nobody whether a project exists. No count of members anywhere.
-//! An invited person sees the project's name and id, the role and who
-//! invited, and nothing more until they accept.
+//! A member sees the projects it belongs to, and everyone with an account
+//! one that is public: its page, and all its members with their roles. For
+//! anyone else, and for an id that does not exist, the same 404, so the
+//! route tells nobody whether a project exists. No count of members
+//! anywhere. An invited person sees the project's name and id, the role, who
+//! invited and whether it is or goes public, and nothing more until they
+//! accept.
+//!
+//! # Going public
+//!
+//! The owner announces it, and 7 days later the project is public, for good.
+//! The other members are told at once, and whoever joins meanwhile when they
+//! join, so that somebody who does not want to be named there can leave
+//! before. The owner may call it off until then, and archiving does. No
+//! project goes public on a hub without [`ws_core::ProjectsOpen`].
 //!
 //! # Answers
 //!
@@ -62,7 +74,8 @@
 //! The owner archives a project, for good. It keeps its members and who
 //! can read it, and takes no invitation, no removal and no change of
 //! roles or of its words. Its members may leave, the owner too. A project
-//! that is not archived has an owner.
+//! that is not archived has an owner. Archiving, announcing and leaving as
+//! the owner are refused to a device that is new, as a hand-over is.
 //!
 //! # Deleted accounts
 //!
@@ -99,6 +112,7 @@ mod error;
 mod export;
 mod invitations;
 mod members;
+mod pages;
 mod routes;
 mod store;
 mod text;
@@ -153,6 +167,11 @@ impl Module for Projects {
                 4,
                 "archiving",
                 include_str!("../migrations/0004_archiving.sql"),
+            ),
+            Migration::new(
+                5,
+                "going public",
+                include_str!("../migrations/0005_public.sql"),
             ),
         ]
     }

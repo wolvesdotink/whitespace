@@ -750,6 +750,8 @@ export const projectProblemCodes = [
   "last_owner",
   "project_archived",
   "words_changed",
+  "project_public",
+  "projects_closed",
 ] as const;
 
 /** A `code` of the projects module, for `/projects/...`. */
