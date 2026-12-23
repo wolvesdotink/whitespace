@@ -7,6 +7,7 @@ import {
   pagesApi,
   type SentEntry,
   type SentPage,
+  type Words,
 } from "../members/api";
 import type { Outcome } from "../session/controller";
 import { type Problem, problemOf } from "../session/problems";
@@ -48,6 +49,10 @@ export type PublicPage = {
 export interface OrganisationsApi extends PagesApi<Role, OrganisationEntry, Organisation> {
   /** Reads the public page. One that is not public is gone, also for a member. */
   readPublicPage(id: string): Promise<Outcome<PublicPage>>;
+  /** Sets the name and the description, unless others than `replaced` stand. A public page stays public. */
+  setWords(id: string, words: Words, replaced: Words): Promise<Outcome<Organisation>>;
+  /** Ends the organisation for everyone. Doing it twice is safe. */
+  delete(id: string): Promise<Outcome<null>>;
   setLegalNotice(id: string, notice: LegalNotice): Promise<Outcome<Organisation>>;
   /** Names the website. The one it has keeps its code; another one ends the verification. */
   setWebsite(id: string, website: string): Promise<Outcome<WebsiteCode>>;
@@ -59,6 +64,8 @@ export interface OrganisationsApi extends PagesApi<Role, OrganisationEntry, Orga
 const WEBSITE = /^https:\/\/([a-z0-9-]+\.)+[a-z][a-z0-9-]*$/;
 
 const failed = (problem: Problem) => ({ ok: false, problem }) as const;
+
+const wordsOf = ({ name, description }: Words): Words => ({ name, description });
 
 const pageOf = (sent: SentPage & SentEntry, role: Role): Organisation => ({
   id: sent.id,
@@ -92,6 +99,19 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
         legalNotice: legal_notice,
       };
       return { ok: true, value: page };
+    },
+    setWords: async (id, words, replaced) =>
+      changed(
+        await hub.put("/organisations/{id}", {
+          path: { id },
+          body: { ...wordsOf(words), replaces: wordsOf(replaced) },
+        }),
+      ),
+    delete: async (id) => {
+      const answer = await hub.delete("/organisations/{id}", { path: { id } });
+      return answer.ok
+        ? { ok: true, value: null }
+        : failed(problemOf(answer.error, "organisation"));
     },
     setLegalNotice: async (id, notice) =>
       changed(await hub.put("/organisations/{id}/legal-notice", { path: { id }, body: notice })),
