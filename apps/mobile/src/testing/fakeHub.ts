@@ -355,6 +355,8 @@ export function fakeHub(
           status: 200,
           headers: { "Content-Type": "application/vnd.whitespace.sealed-export" },
         });
+      case "GET /notifications/push":
+        return answer(200, { kinds: [], application_server_key: "key" });
       case "GET /costs/usage":
         return answer(200, { days: [], next_before: null });
     }

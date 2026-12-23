@@ -5,15 +5,16 @@
 import { loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
-import { act, screen, waitFor } from "expo-router/testing-library";
-import { Linking } from "react-native";
+import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { Linking, StyleSheet } from "react-native";
+import { NO_PUSH, type PushPlatform } from "../push/push";
 import type { SessionChannel } from "../session/environment-types";
 import { createAccount, fillProfile, openAppAt, press } from "../testing/app";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
 import { confirmSignOut, putPhraseOff, typePhrase } from "../testing/phrase";
+import { PHONE } from "../testing/screens";
 import {
-  type EnvironmentExtras,
   environmentFor,
   memoryChannels,
   newDevice,
@@ -68,21 +69,16 @@ function open(
   hub = hubWithAuthor(),
   device = newDevice(),
   channel: SessionChannel = memoryChannels().open(),
-  extras: EnvironmentExtras = {},
+  push: PushPlatform = NO_PUSH,
 ) {
-  return openAppAt(url, environmentOf(hub, device, channel, extras));
+  return openAppAt(url, environmentOf(hub, device, channel, push));
 }
 
-const environmentOf = (
-  hub: FakeHub,
-  device: TestDevice,
-  channel: SessionChannel,
-  extras: EnvironmentExtras = {},
-) =>
+const environmentOf = (hub: FakeHub, device: TestDevice, channel: SessionChannel, push = NO_PUSH) =>
   environmentFor(
     device,
     { fetch: hub.fetch, hubRootKey: HUB_ROOT_KEY },
-    { now: () => SIGNED_AT * 1000, channel, ...extras },
+    { now: () => SIGNED_AT * 1000, channel, push },
   );
 
 it.each([
@@ -225,7 +221,7 @@ it("keeps a link that reaches the running app while the 24 words are still to co
 
 describe("on a device with an account", () => {
   /** Makes an account that kept its words, then starts the app again at `url`. */
-  async function reload(url: string, extras: EnvironmentExtras = {}) {
+  async function reload(url: string, push?: PushPlatform) {
     const hub = hubWithAuthor();
     const device = newDevice();
     const first = await open("/", hub, device);
@@ -235,7 +231,7 @@ describe("on a device with an account", () => {
     await fillProfile(en, "quill", "Quill");
     await screen.findByText(en["feed.emptyTitle"]);
     await first.unmount();
-    await open(url, hub, device, undefined, extras);
+    await open(url, hub, device, undefined, push);
   }
 
   it.each([
@@ -254,5 +250,22 @@ describe("on a device with an account", () => {
     await reload("/delete-account");
     expect(await screen.findByText(en["feed.emptyTitle"])).toBeOnTheScreen();
     expect(screen).toHavePathname("/");
+  });
+
+  it("leaves the top edge of the phone free once, with a notice above the screen and without", async () => {
+    await reload("/export-data", { ...NO_PUSH, permission: async () => "default" });
+    await screen.findByTestId("push-offer");
+    const [edges] = screen.container.queryAll((view) => "onInsetsChange" in view.props);
+    if (edges === undefined) throw new Error("nothing reads the edges");
+    await fireEvent(edges, "insetsChange", { nativeEvent: PHONE });
+    const top = () => {
+      const [list] = screen
+        .getByTestId("export-data")
+        .queryAll((view) => "contentContainerStyle" in view.props);
+      return StyleSheet.flatten(list?.props["contentContainerStyle"]).paddingTop;
+    };
+    const below = top();
+    await press("button", en["push.later"]);
+    expect(top()).toBe(PHONE.insets.top + below);
   });
 });
