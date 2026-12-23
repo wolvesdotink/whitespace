@@ -50,6 +50,7 @@ export function RecordingPlayer({
   const frameRef = useRef<FocusTarget>(null);
   /** Why the image store let the last play ask no node, if that ended it. */
   const [refused, setRefused] = useState<ImageState | null>(null);
+  const [peaks, setPeaks] = useState<Uint8Array | null>(null);
   const question =
     typeof open !== "string" && refused?.kind === "asks"
       ? { account: open.account, provider: refused.provider }
@@ -68,6 +69,7 @@ export function RecordingPlayer({
       ratio={ratio}
       maxHeight={maxHeight}
       seconds={recording.seconds}
+      peaks={peaks}
       removed={recording.removed}
       near={near}
       attach={(element, from, begins, failed) => {
@@ -83,7 +85,11 @@ export function RecordingPlayer({
         };
         return attach(
           element,
-          (signal) => open.read(signal, gate),
+          async (signal) => {
+            const read = await open.read(signal, gate);
+            if (read.kind === "ready") setPeaks(read.peaks);
+            return read;
+          },
           from,
           begins,
           (reason) => heard(reason, reason === "unreachable" ? last : null),

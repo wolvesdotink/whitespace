@@ -25,7 +25,8 @@ use ws_video::{Limit, Object, ObjectKind, POST_MAX_DURATION_SECS, Refusal, Video
 use crate::derivation::{DerivationError, hub, store_derived};
 use crate::error::{Code, Failure};
 use crate::hosted::{HostedMedia, StorageFuture};
-use crate::store::{CLAIM_SECS, Job, MAX_ATTEMPTS, claim, settle, storage};
+use crate::peaks::peaks_of;
+use crate::store::{CLAIM_SECS, Job, MAX_ATTEMPTS, claim, keep_peaks, settle, storage};
 
 /// How many tasks of a hub process should call [`scan_next_video`], which is
 /// how many scans it runs at once. One holds at most 36 MiB of its original.
@@ -120,8 +121,12 @@ impl End {
 }
 
 /// Takes the scan that waits longest and runs it to its end on a blocking
-/// thread. Answers `false` if none waits. No two calls, in any process, work
-/// on one scan or on two files of one account.
+/// thread. Answers `None` if none waits. No two calls, in any process, work on
+/// one scan or on two files of one account.
+///
+/// The answer is the task that then finds the peaks of an accepted file of
+/// sound. It goes on when its handle is dropped, and nothing has to wait for
+/// it: it holds up no other scan.
 ///
 /// A dropped call stops its thread at the next read, and another call takes
 /// the scan a minute later, as it does when the process ends.
@@ -130,9 +135,9 @@ impl End {
 ///
 /// [`DerivationError::Failed`] if the database fails before or after the scan.
 /// How a scan ends is no error.
-pub async fn scan_next_video(state: &AppState) -> Result<bool, DerivationError> {
+pub async fn scan_next_video(state: &AppState) -> Result<Option<JoinHandle<()>>, DerivationError> {
     let Some(job) = claim(state.pool()).await? else {
-        return Ok(false);
+        return Ok(None);
     };
     let stop = CancellationToken::new();
     // Also when this call is dropped.
@@ -159,8 +164,21 @@ pub async fn scan_next_video(state: &AppState) -> Result<bool, DerivationError> 
         }
     };
     let pause = job.attempt.saturating_mul(PAUSE_SECS);
-    settle(state.pool(), &job, pause, outcome).await?;
-    Ok(true)
+    let sound = outcome.2.is_some() && job.media_type == MediaType::AudioMp4;
+    let settled = settle(state.pool(), &job, pause, outcome).await?;
+    let state = state.clone();
+    Ok(Some(tokio::spawn(async move {
+        if settled
+            && sound
+            && let Some(peaks) = peaks_of(&state, &job).await
+            && let Err(failure) = keep_peaks(state.pool(), &job, &peaks).await
+        {
+            warn!(
+                ?failure,
+                "media: the peaks of a file of sound were not kept"
+            );
+        }
+    })))
 }
 
 /// Waits for the job that runs on the thread of `work`, and says every [`BEAT`]

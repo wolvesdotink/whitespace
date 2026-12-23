@@ -108,7 +108,7 @@ What the hub makes from an original of a manifest, such as the segments and play
 
 Both converge, so a scan that was cut off starts again from its first object. An object that no derivation names goes with its upload hold, after six hours. The account that posts pays for derived objects as for its own, first by that hold and then by the lease, so its storage limit covers them.
 
-From then on the manifest's leases, renewals, lost objects and end cover them: they stay while a live manifest names them, and go with a deleted manifest, an expired story or a deleted account. The read answers them as `derivations`: `[{"source", "derivation", "locations", "lost", "delisted"}]`, one for each original with a derivation, where `derivation` is the signed envelope that lists the objects, and `lost` and `delisted` name those a viewer cannot fetch. `ManifestRecords::derivations` answers the same to the posts module for whoever may read a post, and to the moderation module for a case.
+From then on the manifest's leases, renewals, lost objects and end cover them: they stay while a live manifest names them, and go with a deleted manifest, an expired story or a deleted account. The read answers them as `derivations`: `[{"source", "derivation", "locations", "lost", "delisted", "peaks"}]`, one for each original with a derivation, where `derivation` is the signed envelope that lists the objects, `peaks` says how loud a sound is ("The peaks" below), and `lost` and `delisted` name those a viewer cannot fetch. `ManifestRecords::derivations` answers the same to the posts module for whoever may read a post, and to the moderation module for a case.
 
 Decisions:
 
@@ -132,7 +132,11 @@ A manifest can therefore be there for a moment without its derivation. `Manifest
 
 **What is bounded.** `ws-api` runs two scans at once in each process, and never two of one account. A scan runs on a blocking thread, holds at most 36 MiB of the original, and ends after ten minutes. The process that has a job says every 15 seconds that it still works, so a job whose process stopped is free again after a minute. The hub tries a failed one again after 30 seconds and longer each time, five times in all.
 
-**What the row keeps.** For an accepted file, once, the duration, the size as shown with rotation and pixel shape, whether it has sound, and the derived objects in order. A row with a verdict names no account and stays. A waiting or stopped one names the account that reported it, goes with that account, and is removed a day after its report.
+**What the row keeps.** For an accepted file, once, the duration, the size as shown with rotation and pixel shape, whether it has sound, and the derived objects in order. A row with a verdict names no account and stays, but its peaks do not ("The peaks" below). A waiting or stopped one names the account that reported it, goes with that account, and is removed a day after its report.
+
+**The peaks.** After the verdict on a file of sound, `src/peaks.rs` decodes it with `symphonia` and keeps 200 values of one byte in the same row: the loudest sample of each two hundredth, which a player draws as a waveform. The answers with a derivation carry them as `peaks`, unless the hub delisted the sound. They are the hub's own data like the display hints: no part of a signed record, and no viewer can check them. They depend on the bytes alone and say nothing about who listens. The decoder reads what strangers encoded, so it runs on a thread of its own, at most two at once in each process, and a sound waits and runs for at most a minute in all. The scan has freed its slot by then, so a flood of sounds costs peaks and holds up no scan. A sound stays without peaks if the decoder fails, panics or takes longer, but also if the storage cannot be read, the machine is too busy, the process ends in that minute, or the sound was scanned before migration 15. A thread that never ends keeps its place until the process ends; after two of them no sound gets peaks until then.
+
+The peaks say something of the voice in the sound, so they go with the last live manifest that names it, in the next pass of `renew_leases`. Those of a sound that no manifest names, also because its account was deleted, go at the latest in the first pass six hours after its report. The verdict stays, so the same sound posted again may have a plain bar.
 
 Decisions:
 
@@ -140,6 +144,9 @@ Decisions:
 - A task takes the next job from the database every two seconds. Rejected: starting the scan from the request, which would lose it with the process, and `ws-worker`, which has neither the hub media key nor hosted storage.
 - A process keeps its job by saying that it still works. Rejected: a claim as long as the longest scan, which would leave a video unchecked for ten minutes after each restart of the hub.
 - Media type 17 (QuickTime) stays refused: the clean copy is an MP4. Rejected: taking the clean copy under the type of the recording it came from, which would tell a viewer the wrong container.
+- The peaks are found once the verdict is settled, and by a thread. Rejected: a process of its own, as the conversion of videos has: that decoder is C, and this one is Rust without `unsafe`, which can panic or loop but not write past its memory.
+- A sound without peaks is not tried again. Rejected: another try as for a scan. It would find the peaks a restart or a busy machine cost, but a plain bar is no fault worth a job.
+- The peaks go with the last live manifest. Rejected: keeping them with the verdict, a trace of a voice its owner took away.
 - One `video_` code for each thing a person can do about a file. Rejected: a code for each refusal of `ws-video`, of which most end in the same advice.
 
 ## Smaller versions of videos

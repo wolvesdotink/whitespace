@@ -574,6 +574,12 @@ pub struct DerivationView {
     /// all of them once it delisted the original. A viewer does not show
     /// them and deletes its cached copies.
     pub delisted: Vec<String>,
+    /// How loud each two hundredth of a file of sound is, for a waveform:
+    /// 200 bytes in base64url without padding, each the loudest sample of its
+    /// part, from 0 for silence to 255. The hub's own data, which nobody
+    /// signed. Absent for a video, and for a sound the hub has none of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peaks: Option<String>,
 }
 
 /// The media manifests the hub accepted, for modules that name a manifest,

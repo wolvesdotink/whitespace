@@ -87,6 +87,11 @@ sqlx = { version = "0.9.1", default-features = false, features = [
     "uuid",
 ] }
 subtle = "2.6.1"
+# ws-media decodes AAC-LC with them for the peaks of a sound. Pure Rust, no
+# unsafe code of their own. ws-video reads the MP4, so no other part of
+# symphonia is here.
+symphonia-codec-aac = { version = "0.6.1", default-features = false }
+symphonia-core = { version = "0.6.1", default-features = false }
 thiserror = "2.0.21"
 time = "0.3.55"
 tokio = "1.54.1"

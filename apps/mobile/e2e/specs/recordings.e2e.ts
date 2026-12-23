@@ -8,6 +8,7 @@ import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks"
 import { tabTo, walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 import { openRecordings } from "../support/recordings";
+import { showScheme } from "../support/scheme";
 
 /** The video of a second, the recording and the video of a minute. */
 const playersOf = (page: Page) => {
@@ -124,6 +125,38 @@ test("they play to the end by keyboard, one at a time @desktop", async ({ page, 
   await button(sound, "recording.play").click();
   await expect.poll(async () => (await media(sound)).ended).toBe(true);
   expect((await media(long)).paused).toBe(true);
+});
+
+test("a sound shows its peaks behind its slider, and a video a plain bar @desktop", async ({
+  page,
+  stack,
+  shoot,
+}) => {
+  await openRecordings(page, stack);
+  const [video, sound] = playersOf(page);
+  await playFirst(video);
+  await expect.poll(async () => (await media(video)).ended).toBe(true);
+  const peaksOf = (player: Locator) =>
+    player.locator("div:has(> input[type=range])").locator("svg");
+  await expect(peaksOf(video)).toHaveCount(0);
+
+  await button(sound, "recording.play").click();
+  await expect.poll(async () => (await media(sound)).ended).toBe(true);
+  await expect(peaksOf(sound)).toBeVisible();
+  await expect(peaksOf(sound)).toHaveAttribute("aria-hidden", "true");
+  const slider = sound.getByRole("slider", { name: text("recording.position"), exact: true });
+  const now = await at(sound);
+  await page.keyboard.press("Tab");
+  await expect(slider).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(() => at(sound)).toBeCloseTo(now - 0.1, 1);
+  const said = text("recording.at", { at: "0:00", length: "0:01" });
+  await expect(slider).toHaveAttribute("aria-valuetext", said);
+  await shoot(page, "recording-peaks");
+  await walkScreen(page, "a sound with peaks");
+  await expectAccessible(page, "a sound with peaks");
+  await showScheme(page, "dark");
+  await expectAccessible(page, "a sound with peaks, dark");
 });
 
 test("a jump loads what plays there, a broken network stops with a way on, and leaving stops all", async ({

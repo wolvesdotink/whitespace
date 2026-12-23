@@ -15,7 +15,7 @@ The crate answers a description of the file or a refusal with a code. It decodes
 
 All share one reader.
 
-The module `audio` has the same four for a file of sound alone, such as an `.m4a`, without a limit on the duration. The caller says which of the two a file is meant to be. As audio, a track of pictures is one of another kind: `audio::clean_copy` leaves it out, as it does covers, chapters and names, and `audio::inspect` refuses it. So the sound of a video can become an audio file, and the hub never takes a video for one. What follows holds for both where it does not name one.
+The module `audio` has the same four for a file of sound alone, such as an `.m4a`, without a limit on the duration. The caller says which of the two a file is meant to be. As audio, a track of pictures is one of another kind: `audio::clean_copy` leaves it out, as it does covers, chapters and names, and `audio::inspect` refuses it. So the sound of a video can become an audio file, and the hub never takes a video for one. `audio::frames` says where each frame of an accepted file lies, for a decoder. What follows holds for both where it does not name one.
 
 ## The clean copy
 
@@ -280,7 +280,7 @@ The test fixtures under `tests/fixtures/` are committed. The script `make_fixtur
 
 37. **An audio file has functions of its own.** The caller knows from the signed media type what a file must be, and gets a description without the fields of a picture. Rejected: one `inspect` that answers either, where a caller who forgets to look publishes a video as sound.
 
-38. **What stands before the sound of a frame is blanked, and what follows stays.** That removes the name the most used encoder writes, by reading a few bits. Rejected: decoding the Huffman codes to reach the end of each frame, a large parser on hostile bytes that would still leave room to hide data in the sound itself; the step that brings a decoder for the waveform can filter the rest. Rejected too: refusing such a file, which refuses what ffmpeg writes; and cutting the elements out, which moves the bits of all that follows and breaks elements that start at a whole byte.
+38. **What stands before the sound of a frame is blanked, and what follows stays.** That removes the name the most used encoder writes, by reading a few bits. Rejected: decoding the Huffman codes to reach the end of each frame, a large parser on hostile bytes that would still leave room to hide data in the sound itself. The hub decodes sound for its peaks, but apart from the verdict, so that decoder filters nothing. Rejected too: refusing such a file, which refuses what ffmpeg writes; and cutting the elements out, which moves the bits of all that follows and breaks elements that start at a whole byte.
 
 39. **A segment of sound lasts 30 seconds.** Its size is that of a few seconds of video. Rejected: 6 seconds, five times the requests, uploads and leases for the same sound.
 
@@ -339,7 +339,6 @@ These rules come from memory of ISO/IEC 14496-12, 14496-15, 14496-3 and the H.26
 - What the units that stay hold: a kept SEI payload, a delimiter and a slice can carry any bytes, and only the type and the length are read
 - What follows the sound in an AAC frame, see "Inside the frames of sound"
 - The fields that go into the copy without being judged: the content of picture parameter sets, of a sequence parameter set after its cropping, of `pasp`, the timescales, and whether the length before a unit has a size the standard allows
-- A waveform
 - Changing between the versions while a video plays, in AVPlayer, ExoPlayer and hls.js: step 1 of decision record 0008. ffmpeg read each version, in step with the original, for sources of 10, 25, 29.97 and 60 pictures a second and one of varying rate
 - Real phone recordings: the fixtures are synthetic. Short, impersonal clips from current iOS and Android stock cameras must be tested before this is used in production. For audio nobody has tried yet: a voice memo of an iPhone and of a Samsung and a Pixel phone, a song bought or encoded with Apple Music, exports of GarageBand and Audacity, a file of an encoder based on fdk-aac, and an audiobook with chapters
 - Playing the segments of sound in AVPlayer and ExoPlayer: ffmpeg and Media Source Extensions in Chrome were tried

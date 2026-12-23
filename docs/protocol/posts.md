@@ -670,12 +670,15 @@ For each original a supported block names, the viewer MUST apply the display pro
 | pixel width and height | hub, from the image | no |
 | blurhash | hub | no |
 | dominant colour and luminance | hub | no |
+| peaks of a recording, for a waveform | hub | no |
 | preview | hub, or the creator as a manifest entry with role preview | only if in the manifest |
 | renditions and HLS | hub, in a derivation (storage section 9) | no, signed by the hub media key |
 
 The aspect ratio and the alt text are signed because they say what the creator shows: the frame of the image and its meaning for people who cannot see it. The hub could otherwise crop a photo differently or describe it wrongly to screen reader users. The poster and the title are signed for the same reason: they are what a person sees before they decide to play.
 
 The display hints are hub data, outside the signature. Those of a poster or a cover are the hints of that image. A viewer uses them only to draw a placeholder until the verified image is there, and to choose a scrim and text colour over the image. It MUST replace the placeholder with the verified image, and MUST NOT treat any hint as a statement about the image's content. The plan has the server extract dominant colour and luminance, which keeps that work and its fixes on the hub.
+
+The peaks of a recording are hub data of the same kind: a viewer uses them only to decorate the control that shows the position, MUST NOT treat them as a statement about the sound, and MUST play a recording without them, or with ones it cannot read.
 
 Rejected alternatives:
 

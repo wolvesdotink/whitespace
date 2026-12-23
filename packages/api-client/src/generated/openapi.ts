@@ -5312,6 +5312,13 @@ export interface components {
              *     acknowledgement reported absent.
              */
             lost: string[];
+            /**
+             * @description How loud each two hundredth of a file of sound is, for a waveform:
+             *     200 bytes in base64url without padding, each the loudest sample of its
+             *     part, from 0 for silence to 255. The hub's own data, which nobody
+             *     signed. Absent for a video, and for a sound the hub has none of.
+             */
+            peaks?: string | null;
             /** @description The content id of the original, 66 lowercase hex digits. */
             source: string;
         };

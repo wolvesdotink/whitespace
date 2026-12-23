@@ -720,7 +720,7 @@ Tab is unchanged and still stops at every control of every entry. On iOS and And
 - On projects: publishing one, posts in it, organisations as members, support and notifications.
 - On organisations: posts in an organisation's voice, following, a link to a public page from a post, verification by DNS, and a picture.
 - Videos and recordings on the phones: playing them, and choosing one in the composer. In the composer of the web: a cover for a sound, and turning a file the hub does not take into one it does.
-- Captions, playing speed and a waveform.
+- Captions, playing speed, and a waveform on the phones and in the composer.
 - Resuming a download that failed part way with `Range`.
 - A cache of images that outlives the tab.
 - Likes of stories and of comments, notifications of likes and view counts. The hub has none of them yet either.

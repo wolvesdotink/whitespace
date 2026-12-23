@@ -12,6 +12,7 @@
 //! account reads it.
 
 use ws_core::{DerivationSigner, Recording};
+use ws_protocol::limits::UPLOAD_HOLD_SECS;
 
 use super::*;
 use crate::video::{Facts, PARSER, ScanState, VIDEO_TYPES};
@@ -128,13 +129,50 @@ pub(crate) async fn settle(
     Ok(done.rows_affected() == 1)
 }
 
+/// Keeps the peaks of the file of sound that `job` scanned.
+pub(crate) async fn keep_peaks(pool: &PgPool, job: &Job, peaks: &[u8]) -> Result<(), Failure> {
+    sqlx::query(
+        "UPDATE media.video_scans SET peaks = $4
+         WHERE content_id = $1 AND media_type = $2 AND parser = $3",
+    )
+    .bind(&job.id.to_bytes()[..])
+    .bind(i32::from(job.media_type.code()))
+    .bind(PARSER)
+    .bind(peaks)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Removes what a job left that nobody asked for again within a day, also
-/// one of an earlier parser. Verdicts stay.
-pub(crate) async fn reclaim_scans(pool: &PgPool) -> Result<(), Failure> {
+/// one of an earlier parser. Verdicts stay, without the peaks of a sound that
+/// no live manifest names any more. Those of a sound that no manifest ever
+/// named wait for one as long as its upload does.
+pub(crate) async fn reclaim_scans(
+    pool: &PgPool,
+    directory: &dyn KeyDirectory,
+) -> Result<(), Failure> {
     sqlx::query(
         "DELETE FROM media.video_scans
          WHERE account IS NOT NULL AND queued_at < now() - interval '1 day'",
     )
+    .execute(pool)
+    .await?;
+    let now = directory
+        .peek_hub_clock(&mut *pool.acquire().await?)
+        .await?;
+    sqlx::query(
+        "UPDATE media.video_scans s SET peaks = NULL
+         WHERE peaks IS NOT NULL
+           AND (queued_at < now() - make_interval(secs => $2) OR EXISTS (
+               SELECT 1 FROM media.manifest_objects o WHERE o.content_id = s.content_id))
+           AND NOT EXISTS (
+               SELECT 1 FROM media.manifest_objects o JOIN media.manifests m USING (manifest_id)
+               WHERE o.content_id = s.content_id AND m.envelope IS NOT NULL
+                 AND coalesce(m.expires_at > $1, true))",
+    )
+    .bind(db_time(now)?)
+    .bind(UPLOAD_HOLD_SECS as f64)
     .execute(pool)
     .await?;
     Ok(())
