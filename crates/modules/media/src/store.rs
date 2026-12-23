@@ -2699,29 +2699,32 @@ pub(crate) async fn record_failure(
         return Ok(());
     };
     let now = directory.hub_clock(&mut tx).await?;
-    write_failure(&mut tx, manifest_id, failures, now).await?;
+    write_failure(&mut tx, manifest_id, failures, now, false).await?;
     tx.commit().await?;
     Ok(())
 }
 
 /// Counts one more failed or incomplete attempt on the lease of
 /// `manifest_id`, moves its next attempt a backoff after `now`, and counts
-/// the attempt. The caller holds the manifest's exclusive lock and the hub
-/// clock lock.
+/// the attempt. With `refused` it notes that the node refuses the account. The
+/// caller holds the manifest's exclusive lock and the hub clock lock.
 async fn write_failure(
     tx: &mut Transaction<'static, Postgres>,
     manifest_id: &ContentId,
     failures: i32,
     now: UnixTime,
+    refused: bool,
 ) -> Result<(), Failure> {
     let failures = u32::try_from(failures).unwrap_or(0).saturating_add(1);
     sqlx::query(
-        "UPDATE media.leases SET failures = $2, next_attempt_at = $3, attempt = attempt + 1
+        "UPDATE media.leases SET failures = $2, next_attempt_at = $3, attempt = attempt + 1,
+             refused = refused OR $4
          WHERE manifest_id = $1",
     )
     .bind(&manifest_id.to_bytes()[..])
     .bind(i32::try_from(failures).unwrap_or(i32::MAX))
     .bind(db_time(now.saturating_add(backoff(failures)))?)
+    .bind(refused)
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -2910,13 +2913,15 @@ async fn renew_one(
             // The attempt records its own failure before it releases the
             // manifest's lock, so the next attempt sees it.
             warn!(manifest_id = %manifest_id, ?failure, "media: renewing a lease failed");
-            write_failure(&mut tx, manifest_id, failures, now).await?;
+            let code = match failure {
+                Failure::Refused { code, .. } => Some(code),
+                _ => None,
+            };
+            let refused = code == Some(Code::NodeRefused);
+            write_failure(&mut tx, manifest_id, failures, now, refused).await?;
             tx.commit().await?;
-            return Ok(match failure {
-                Failure::Refused {
-                    code: Code::NodeUnreachable,
-                    ..
-                } => Renewal::Silent,
+            return Ok(match code {
+                Some(Code::NodeUnreachable) => Renewal::Silent,
                 _ => Renewal::Failed,
             });
         }
@@ -2940,7 +2945,8 @@ async fn renew_one(
          SET issued_at = CASE WHEN retain_until <= $3 THEN $2 ELSE issued_at END,
              envelope = CASE WHEN retain_until <= $3 THEN $4 ELSE envelope END,
              retain_until = GREATEST(retain_until, $3),
-             next_attempt_at = $5, failures = $6, attempt = attempt + 1, renew = $7
+             next_attempt_at = $5, failures = $6, attempt = attempt + 1, renew = $7,
+             refused = false
          WHERE manifest_id = $1",
     )
     .bind(id)

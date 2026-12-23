@@ -215,6 +215,15 @@ async function read(reader: Person, author: Person, postId: string) {
   return got.ok ? Buffer.from(got.bytes) : "placeholder";
 }
 
+/** The hub's record of the computer, once it says that it refuses `owner`, or no longer does. */
+async function told(owner: Person, refuses: boolean) {
+  for (;;) {
+    const record = await owner.client.get("/media/nodes");
+    if (!record.ok || record.data.node === null) throw new Error("no computer is connected");
+    if ((record.data.node.refused_until !== null) === refuses) return record.data.node;
+  }
+}
+
 /** Whether the computer serves the photo to whoever knows its content id. */
 async function held(image: Uint8Array): Promise<boolean> {
   const url = `${ADDRESS}/v1/objects/${crypto.contentIdText(image)}`;
@@ -283,12 +292,12 @@ test("a computer that stops serving a person refuses new photos and keeps the ol
   command("--disconnect", author.session.accountText);
   await expect(publish(author, refused)).rejects.toThrow("node_refused");
   expect(await held(old)).toBe(true);
-  // The hub's record stays, and it is true: the computer answers.
-  const record = await author.client.get("/media/nodes");
-  expect(record).toMatchObject({ ok: true, data: { node: { answering: true } } });
+  // The hub hears it at the next renewal, and the computer still answers.
+  expect((await told(author, true)).answering).toBe(true);
 
   // The hub needs no new code.
   serve(author);
+  await told(author, false);
   await publish(author, refused);
   expect(await held(refused)).toBe(true);
 });

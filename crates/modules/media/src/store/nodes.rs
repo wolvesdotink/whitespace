@@ -42,6 +42,9 @@ pub(crate) struct ConnectedNode {
     /// Whether the last check passed. It does not say why one failed: that
     /// would tell whether a name leads into the hub's network.
     pub(crate) answering: bool,
+    /// When the last photo of the account there ends, if the node refused to
+    /// keep one at its last renewal.
+    pub(crate) refused_until: Option<UnixTime>,
 }
 
 /// A connect attempt that passed every check that asks nobody.
@@ -280,6 +283,20 @@ pub(crate) async fn finish_connect(
     .bind(db_time(now)?)
     .execute(&mut *tx)
     .await?;
+    // The node just served the account, so what it refused is due again now,
+    // and the answer to an attempt from before counts no more.
+    sqlx::query(
+        "UPDATE media.leases l SET refused = false, attempt = attempt + 1,
+             next_attempt_at = least(next_attempt_at, $3)
+         FROM media.manifests m
+         WHERE l.refused AND l.provider_id = $2
+           AND m.manifest_id = l.manifest_id AND m.account = $1",
+    )
+    .bind(id)
+    .bind(provider)
+    .bind(db_time(now)?)
+    .execute(&mut *tx)
+    .await?;
     release(&mut tx, attempt, false).await?;
     let node = connected(&mut tx, &attempt.account).await?;
     tx.commit().await?;
@@ -333,21 +350,27 @@ pub(crate) async fn connected(
     conn: &mut PgConnection,
     account: &AccountId,
 ) -> Result<Option<ConnectedNode>, Failure> {
-    let row: Option<(Vec<u8>, String, i64, i64, bool)> = sqlx::query_as(
-        "SELECT provider_id, base_url, connected_at, answered_at, failures = 0
-         FROM media.node_accounts JOIN media.nodes USING (provider_id) WHERE account = $1",
+    type Row = (Vec<u8>, String, i64, i64, bool, Option<i64>);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT provider_id, base_url, connected_at, answered_at, failures = 0,
+             (SELECT max(l.retain_until)
+              FROM media.leases l JOIN media.manifests m USING (manifest_id)
+              WHERE l.renew AND l.provider_id = n.provider_id AND m.account = a.account
+              HAVING bool_or(l.refused))
+         FROM media.node_accounts a JOIN media.nodes n USING (provider_id) WHERE account = $1",
     )
     .bind(&account.as_bytes()[..])
     .fetch_optional(&mut *conn)
     .await?;
     row.map(
-        |(provider, base_url, connected_at, answered_at, answering)| {
+        |(provider, base_url, connected_at, answered_at, answering, refused_until)| {
             Ok(ConnectedNode {
                 provider: text::provider_from_db(&provider)?,
                 base_url,
                 connected_at: time(connected_at)?,
                 answered_at: time(answered_at)?,
                 answering,
+                refused_until: refused_until.map(time).transpose()?,
             })
         },
     )

@@ -185,6 +185,7 @@ async fn a_person_connects_a_node_and_only_they_see_it(pool: PgPool) {
     let expected = json!({
         "provider_id": id, "base_url": URL,
         "connected_at": START, "answered_at": START, "answering": true,
+        "refused_until": null,
     });
     assert_eq!(node, expected);
     assert_eq!(world.own(account(1)).await, expected);
