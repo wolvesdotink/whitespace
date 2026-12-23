@@ -302,6 +302,7 @@ pub(super) async fn get_case_post(
             PostStanding::Published => CasePostState::Published,
             PostStanding::Withheld => CasePostState::Withheld,
             PostStanding::WithheldDeleted => CasePostState::WithheldDeleted,
+            PostStanding::Deleted => CasePostState::Deleted,
         };
         post.post = Some(base64(&held.envelope));
         post.record = Some(base64(&held.record));

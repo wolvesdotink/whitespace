@@ -27,8 +27,8 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AnsweredStanding, AppState, FollowGraph, HubDirectory, ImageHints,
-    KeyDirectory, LimitClass, ManifestRecords, Problem, Reader, SignedRequest, limited,
+    AccountStanding, AnsweredStanding, AppState, ContentCases, FollowGraph, HubDirectory,
+    ImageHints, KeyDirectory, LimitClass, ManifestRecords, Problem, Reader, SignedRequest, limited,
     open_to_closed,
 };
 use ws_protocol::identity::CanonicalQuery;
@@ -596,6 +596,12 @@ fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
         .ok_or(Failure::Internal("the app has no account standing"))
 }
 
+fn cases(state: &AppState) -> Result<&dyn ContentCases, Failure> {
+    state.content_cases().ok_or(Failure::Internal(
+        "the app cannot tell which posts a case needs",
+    ))
+}
+
 fn hub(state: &AppState) -> Result<&dyn HubDirectory, Failure> {
     state
         .hub_directory()
@@ -1077,6 +1083,7 @@ async fn delete_post(
     store::delete(
         state.pool(),
         standing(&state)?,
+        cases(&state)?,
         &signed.caller().account(),
         &post_id,
         &shared.env,

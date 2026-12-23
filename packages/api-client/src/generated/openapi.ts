@@ -3957,7 +3957,7 @@ export interface components {
          * @description What moderation decisions left of the post a case names.
          * @enum {string}
          */
-        CasePostState: "published" | "withheld" | "withheld_deleted" | "gone";
+        CasePostState: "published" | "withheld" | "withheld_deleted" | "deleted" | "gone";
         /**
          * @description The profile a case names: the words the case is about, beside what the
          *     profile says now. A profile is not signed, so the hub vouches for both.

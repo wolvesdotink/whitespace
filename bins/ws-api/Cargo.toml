@@ -30,6 +30,7 @@ ws-crypto.workspace = true
 ws-directory.workspace = true
 ws-identity.workspace = true
 ws-media.workspace = true
+ws-moderation.workspace = true
 ws-organisations.workspace = true
 ws-payments.workspace = true
 ws-posts.workspace = true
@@ -59,7 +60,6 @@ ws-ffi.workspace = true
 # serves in tests/media.rs.
 ws-imaging.workspace = true
 ws-messaging.workspace = true
-ws-moderation.workspace = true
 
 [lints]
 workspace = true

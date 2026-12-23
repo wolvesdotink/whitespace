@@ -464,33 +464,38 @@ pub(crate) async fn read_case_organisation(
 pub(crate) const COMPLAINT_DAYS: u32 = 184;
 pub(super) const COMPLAINT_SECS: i64 = COMPLAINT_DAYS as i64 * 86_400;
 
-/// Those of `story_ids` that a case needs: an open one, one decided within
-/// [`COMPLAINT_SECS`], or one with an open complaint.
-pub(crate) async fn needed_stories(
+/// For [`ws_core::ContentCases::needed`].
+pub(crate) async fn needed(
     conn: &mut PgConnection,
-    story_ids: &[ContentId],
-) -> Result<Vec<ContentId>, LookupError> {
-    let ids: Vec<Vec<u8>> = story_ids.iter().map(|id| id.to_bytes().to_vec()).collect();
-    let needed: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT DISTINCT c.content_id
+    content_ids: &[ContentId],
+    deleted: bool,
+) -> Result<Vec<(ContentId, [u8; 16])>, LookupError> {
+    let ids: Vec<Vec<u8>> = content_ids
+        .iter()
+        .map(|id| id.to_bytes().to_vec())
+        .collect();
+    let needed: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT DISTINCT ON (c.content_id) c.content_id, c.case_id
          FROM moderation.cases c LEFT JOIN moderation.decisions d USING (case_id)
-         WHERE c.kind = 'story' AND c.content_id = ANY($1)
+         WHERE c.kind IN ('post', 'story') AND c.content_id = ANY($1)
            AND (d.case_id IS NULL
                 OR d.decided_at > floor(extract(epoch FROM now()))::bigint - $2
+                   AND (NOT $3 OR d.outcome = 'removed'
+                        AND NOT EXISTS (SELECT FROM moderation.complaints k
+                                        WHERE k.case_id = c.case_id AND k.outcome = 'reversed'))
                 OR EXISTS (SELECT FROM moderation.complaints k
                            WHERE k.case_id = c.case_id AND k.state = 'open'))",
     )
     .bind(&ids)
     .bind(COMPLAINT_SECS)
+    .bind(deleted)
     .fetch_all(conn)
     .await?;
     needed
-        .iter()
-        .map(|id| {
-            ContentId::from_bytes(id)
-                .map_err(|_| LookupError::Internal("a stored id does not parse"))
-        })
-        .collect()
+        .into_iter()
+        .map(|(content, case)| Some((ContentId::from_bytes(&content).ok()?, case.try_into().ok()?)))
+        .collect::<Option<_>>()
+        .ok_or(LookupError::Internal("a stored id does not parse"))
 }
 
 /// The complaints against the decision of `case_id`, in the order

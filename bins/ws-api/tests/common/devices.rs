@@ -329,7 +329,7 @@ impl Setup {
             .with_published_organisations(ws_organisations::OrganisationRecords(Box::new(
                 ws_identity::IdentityDirectory::with_clock(clock.clone()),
             )))
-            .with_story_cases(ws_moderation::Cases)
+            .with_content_cases(ws_moderation::Cases)
             .with_staff_verifier(ws_staff::StaffVerifier::new(audience))
             .with_staff_log(ws_staff::Log)
             .with_media_delisting(ws_media::Delister(ws_stories::ChainedManifestUsers::new(

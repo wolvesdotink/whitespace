@@ -279,9 +279,13 @@ pub enum CasePostState {
     /// A moderator's removal withholds it: its author alone reads it, and
     /// staff through its case.
     Withheld,
-    /// A removal withholds it, and its author deleted it since. The hub
+    /// A removal withholds it, and its author deleted it. The hub
     /// keeps it for a complaint, and a reversal of the removal deletes it.
     WithheldDeleted,
+    /// Its author deleted it, and no removal withholds it. The hub keeps it
+    /// for its case alone, while the case or a complaint against its decision
+    /// is open.
+    Deleted,
     /// The author or the account deletion removed it. The hub holds nothing
     /// of it, and neither does the answer.
     Gone,

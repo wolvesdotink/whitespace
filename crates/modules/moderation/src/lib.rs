@@ -105,7 +105,7 @@ use tracing::warn;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AppState, CancellationToken, LookupFuture, Migration, Module, StoryCases,
+    AccountExport, AppState, CancellationToken, ContentCases, LookupFuture, Migration, Module,
     Subscription, Task, TaskExit,
 };
 use ws_protocol::ContentId;
@@ -363,17 +363,18 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The module's answer to the stories module: which stories its cases need.
+/// The module's answer to the modules that own content: what its cases need.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Cases;
 
-impl StoryCases for Cases {
+impl ContentCases for Cases {
     fn needed<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        story_ids: &'a [ContentId],
-    ) -> LookupFuture<'a, Vec<ContentId>> {
-        Box::pin(store::needed_stories(conn, story_ids))
+        content_ids: &'a [ContentId],
+        deleted: bool,
+    ) -> LookupFuture<'a, Vec<(ContentId, [u8; 16])>> {
+        Box::pin(store::needed(conn, content_ids, deleted))
     }
 }
 

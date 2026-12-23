@@ -66,7 +66,7 @@
 //! meet at the contested case's row, also when the comment is gone. A
 //! report holds a story's row shared from its look at the story on, so it
 //! looks once, and the stories module's removal of ended stories, which
-//! asks [`needed_stories`] with the row locked, sees the case. Two reversals
+//! asks [`needed`] with the row locked, sees the case. Two reversals
 //! meet as a comment's do. A report holds the profile's words shared from its
 //! look at them on, and those of an organisation's page, so the case it opens
 //! or joins is about the words that stand until the report commits.
@@ -97,7 +97,7 @@ pub(crate) use accounts::{
 };
 pub(crate) use appeals::appeal;
 pub(crate) use cases::{
-    AFTER_URGENT, COMPLAINT_DAYS, Position, needed_stories, queue, read_case, read_case_comment,
+    AFTER_URGENT, COMPLAINT_DAYS, Position, needed, queue, read_case, read_case_comment,
     read_case_organisation, read_case_post, read_case_profile, read_case_story,
 };
 pub(crate) use complaints::{

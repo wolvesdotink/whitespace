@@ -42,9 +42,9 @@
 //!   decision through it and lifts that again on a reversal.
 //! - [`PublishedOrganisations`]: the words of an organisation's page, from
 //!   the organisations module.
-//! - [`StoryCases`]: which stories a moderation case still needs, from the
-//!   moderation module, so that the stories module keeps them past their
-//!   end.
+//! - [`ContentCases`]: which content a moderation case still needs, from the
+//!   moderation module, so that its owner keeps it past its end or its
+//!   deletion.
 //! - [`HubDirectory`]: the signed answers of the key directory
 //!   (`docs/protocol/directory.md`), from the directory module. Unlike the
 //!   others it runs its own transactions, see its docs.
@@ -755,10 +755,12 @@ pub enum PostStanding {
     Published,
     /// A moderator's removal withholds it.
     Withheld,
-    /// A removal withholds it, and its author deleted it since: the hub
+    /// A removal withholds it, and its author deleted it: the hub
     /// keeps it for a complaint, and
     /// [`lift`](PublishedPosts::lift) deletes it.
     WithheldDeleted,
+    /// Its author deleted it before a removal: the hub keeps it for its case.
+    Deleted,
 }
 
 /// A published comment as [`PublishedComments`] answers it.
@@ -1247,21 +1249,27 @@ pub trait PublishedProfiles: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, ()>;
 }
 
-/// Which stories a moderation case still needs, for the stories module,
-/// which removes a story when it ends unless a case needs it.
+/// Which posts and stories a moderation case still needs, for the modules
+/// that own them: they keep a post its author deleted, and a story that
+/// ended, for moderators alone while a case needs it.
 ///
 /// The moderation module implements it. It runs on the caller's
 /// connection, inside the caller's transaction.
-pub trait StoryCases: Any + Send + Sync + 'static {
-    /// Those of `story_ids` that a person may still decide on or complain
-    /// about, in no particular order. Locks nothing. A caller at `READ
-    /// COMMITTED` that holds a story's row exclusively sees every report
-    /// that [`PublishedStories::lock_live`] let through.
+pub trait ContentCases: Any + Send + Sync + 'static {
+    /// Those of `content_ids` that a case needs, each with that case, in no
+    /// particular order: one whose case is open or whose decision an open
+    /// complaint contests, and one a moderator decided about in the last 184
+    /// days, in which a person may still complain. Of content its author
+    /// `deleted`, only a removal that stands counts among those decisions.
+    ///
+    /// Locks nothing. A caller at `READ COMMITTED` that holds the lock under
+    /// which a report finds the content sees every report that found it.
     fn needed<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        story_ids: &'a [ContentId],
-    ) -> LookupFuture<'a, Vec<ContentId>>;
+        content_ids: &'a [ContentId],
+        deleted: bool,
+    ) -> LookupFuture<'a, Vec<(ContentId, [u8; 16])>>;
 }
 
 /// What revoked a device key, exactly as received, and R, when the hub

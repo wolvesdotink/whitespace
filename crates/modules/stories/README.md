@@ -105,7 +105,7 @@ A story id that ended or was deleted is never published again, also after its ro
 
 `StoryRecords` implements `PublishedStories` of ws-core for the moderation module, on that module's transaction. `lock_live` finds a live story for a report and locks its row shared. `withhold` records the case in `withheld_by` for a story that has not ended: from the commit on no read serves it, a retry gets `story_deleted`, and its author still finds it in their export and can delete it. `lift` clears the mark of that case, and the story is served again until E. `held_story` gives a moderator the story in any state.
 
-Before the worker removes ended stories it asks `StoryCases`, which the moderation module implements, which of them a case needs, and marks those `kept`. They stay with envelope, record and manifest id, and the next rounds ask again. The author reads a kept story nowhere, unless a removal withheld it: their export leaves it out and `DELETE` answers `story_not_found`. An account deletion removes it with the account's other rows. The moderation module's README says how long a case needs a story, and why the row stays here.
+Before the worker removes ended stories it asks `ContentCases`, which the moderation module implements, which of them a case needs, and marks those `kept`. They stay with envelope, record and manifest id, and the next rounds ask again. The author reads a kept story nowhere, unless a removal withheld it: their export leaves it out and `DELETE` answers `story_not_found`. An account deletion removes it with the account's other rows. The moderation module's README says how long a case needs a story, and why the row stays here.
 
 ## The story row
 

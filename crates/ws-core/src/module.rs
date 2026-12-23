@@ -19,9 +19,9 @@ use crate::push::{PushKind, PushProvider};
 use crate::reading::ReadingAccess;
 use crate::record_signer::{DerivationSigner, HubRecordSigner};
 use crate::records::{
-    AccountStanding, AccountSuspension, BlockCheck, FollowGraph, HubDirectory, KeyDirectory,
-    KeyRecords, ManifestRecords, ManifestUsers, MediaDelisting, PublishedComments,
-    PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories, StoryCases,
+    AccountStanding, AccountSuspension, BlockCheck, ContentCases, FollowGraph, HubDirectory,
+    KeyDirectory, KeyRecords, ManifestRecords, ManifestUsers, MediaDelisting, PublishedComments,
+    PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories,
 };
 use crate::review::CommentReviewer;
 use crate::staff::{StaffLog, StaffRequestVerifier};
@@ -64,7 +64,7 @@ pub struct AppState {
     published_stories: Option<Arc<dyn PublishedStories>>,
     published_profiles: Option<Arc<dyn PublishedProfiles>>,
     published_organisations: Option<Arc<dyn PublishedOrganisations>>,
-    story_cases: Option<Arc<dyn StoryCases>>,
+    content_cases: Option<Arc<dyn ContentCases>>,
     media_delisting: Option<Arc<dyn MediaDelisting>>,
     hub_directory: Option<Arc<dyn HubDirectory>>,
     comment_reviewer: Option<Arc<dyn CommentReviewer>>,
@@ -101,7 +101,7 @@ impl AppState {
             published_stories: None,
             published_profiles: None,
             published_organisations: None,
-            story_cases: None,
+            content_cases: None,
             media_delisting: None,
             hub_directory: None,
             comment_reviewer: None,
@@ -257,9 +257,9 @@ impl AppState {
         self
     }
 
-    /// Sets the source of which stories a moderation case still needs.
-    pub fn with_story_cases(mut self, cases: impl StoryCases) -> Self {
-        self.story_cases = Some(Arc::new(cases));
+    /// Sets the source of which content a moderation case still needs.
+    pub fn with_content_cases(mut self, cases: impl ContentCases) -> Self {
+        self.content_cases = Some(Arc::new(cases));
         self
     }
 
@@ -416,9 +416,9 @@ impl AppState {
         self.published_organisations.as_deref()
     }
 
-    /// The source of which stories a moderation case needs, if one is set.
-    pub fn story_cases(&self) -> Option<&dyn StoryCases> {
-        self.story_cases.as_deref()
+    /// The source of which content a moderation case needs, if one is set.
+    pub fn content_cases(&self) -> Option<&dyn ContentCases> {
+        self.content_cases.as_deref()
     }
 
     /// The hub's delist list, if it is set.
@@ -475,7 +475,7 @@ impl fmt::Debug for AppState {
                 "published_organisations",
                 &self.published_organisations.is_some(),
             )
-            .field("story_cases", &self.story_cases.is_some())
+            .field("content_cases", &self.content_cases.is_some())
             .field("media_delisting", &self.media_delisting.is_some())
             .field("hub_directory", &self.hub_directory.is_some())
             .field("comment_reviewer", &self.comment_reviewer.is_some())

@@ -16845,6 +16845,7 @@
           "published",
           "withheld",
           "withheld_deleted",
+          "deleted",
           "gone"
         ]
       },
