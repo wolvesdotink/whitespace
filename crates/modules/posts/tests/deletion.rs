@@ -105,9 +105,10 @@ async fn every_read_leaves_out_a_deleted_author_by_its_standing(pool: sqlx::PgPo
     site.publish(&fern, &kept)
         .await
         .assert_status(StatusCode::CREATED);
-    site.follow(fern.account, quill.account).await;
-    site.follow(fern.account, fern.account).await;
-    let before = site.walk_feed(fern.account, 10).await;
+    let reader = account(3);
+    site.follow(reader, quill.account).await;
+    site.follow(reader, fern.account).await;
+    let before = site.walk_feed(reader, 10).await;
     assert_eq!(before.len(), 3);
 
     // Only the standing changes: no key goes, no edge goes.
@@ -123,7 +124,7 @@ async fn every_read_leaves_out_a_deleted_author_by_its_standing(pool: sqlx::PgPo
             .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
     }
     assert!(site.walk_account(quill.account, 10).await.is_empty());
-    assert_eq!(site.walk_feed(fern.account, 10).await, [post_id(&kept)]);
+    assert_eq!(site.walk_feed(reader, 10).await, [post_id(&kept)]);
     site.read(&post_id(&kept))
         .await
         .assert_status(StatusCode::OK);

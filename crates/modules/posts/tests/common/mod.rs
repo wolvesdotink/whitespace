@@ -51,10 +51,10 @@ use sqlx::{PgConnection, PgPool};
 use tower::ServiceExt;
 use utoipa::openapi::OpenApi;
 use ws_core::{
-    AnsweredStanding, AppState, Caller, DerivationView, DeviceKeyRecord, FollowGraph, HubDirectory,
-    HubRecordSigner, ImageHints, KeyDirectory, LookupError, LookupFuture, ManifestReceipt,
-    ManifestRecords, ManifestUsers, ModuleRegistry, ObjectHints, Problem, Recording,
-    RequestVerifier, SignedAnswers, UnverifiedRequest, VerifyFuture,
+    AnsweredStanding, AppState, BlockCheck, Caller, DerivationView, DeviceKeyRecord, FollowGraph,
+    HubDirectory, HubRecordSigner, ImageHints, KeyDirectory, LookupError, LookupFuture,
+    ManifestReceipt, ManifestRecords, ManifestUsers, ModuleRegistry, ObjectHints, Problem,
+    Recording, RequestVerifier, SignedAnswers, UnverifiedRequest, VerifyFuture,
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_posts::{Posts, PostsManifests};
@@ -764,6 +764,27 @@ impl FollowGraph for TestGraph {
     }
 }
 
+/// Nobody blocks anybody.
+impl BlockCheck for TestGraph {
+    fn blocked_among<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _account: &'a AccountId,
+        _others: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn lock_blocked_between<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _a: &'a AccountId,
+        _b: &'a AccountId,
+    ) -> LookupFuture<'a, [bool; 2]> {
+        Box::pin(async { Ok([false; 2]) })
+    }
+}
+
 /// A creator: an account and one of its device keys.
 pub struct Creator {
     pub account: AccountId,
@@ -1065,6 +1086,7 @@ impl Site {
             .with_request_verifier(TestVerifier)
             .with_key_directory(TestDirectory)
             .with_follow_graph(TestGraph)
+            .with_block_check(TestGraph)
             .with_account_standing(TestStanding)
             .with_reading_access(ws_core::ReadableByAll)
             .with_account_exports(registry.account_exports())
