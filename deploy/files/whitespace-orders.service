@@ -1,0 +1,12 @@
+[Unit]
+Description=Rings the people on call while an authority's mail waits
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+EnvironmentFile=/etc/whitespace/site.env
+LoadCredential=orders.curl:/etc/whitespace/orders.curl
+StateDirectory=whitespace-orders
+StateDirectoryMode=0700
+ExecStart=/opt/whitespace/orders.sh
