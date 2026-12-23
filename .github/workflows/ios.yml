@@ -73,7 +73,6 @@ on:
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml
-      # They write the licence notices of the libraries in the build.
       - scripts/notices.mjs
       - scripts/phone-notices.mjs
       - .github/workflows/ios.yml
