@@ -36,7 +36,7 @@ pub const INTENT_METADATA: &str = "intent";
 
 /// How many seconds after its charge a payment's first transfer waits: seven
 /// days to stop it on an early fraud (section 8 of the decision).
-const TRANSFER_DELAY: i64 = 7 * 24 * 60 * 60;
+pub(crate) const TRANSFER_DELAY: i64 = 7 * 24 * 60 * 60;
 
 /// How many seconds after its transfer was due a payment goes back whose payee
 /// still cannot receive it: 60 days after the charge, before the 90 days in
@@ -96,7 +96,7 @@ impl Entry {
 }
 
 /// An intent to transfer the payment's rest to its payee.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Intent {
     id: Uuid,
     amount: i64,
@@ -182,6 +182,15 @@ impl Book {
         if self.is_charged() {
             self.settle(now);
         }
+    }
+
+    /// What a read can change. Entries are only added.
+    pub(crate) fn state(&self) -> (usize, BTreeMap<String, Stage>, Vec<Intent>) {
+        (
+            self.entries.len(),
+            self.claims.clone(),
+            self.intents.clone(),
+        )
     }
 
     // What staff do. The worker makes the calls that follow.

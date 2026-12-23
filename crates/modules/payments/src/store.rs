@@ -191,6 +191,20 @@ pub async fn apply(
     seen: &Seen,
     now: UnixTime,
 ) -> Result<Outcome, Error> {
+    enter(pool, rates, event, seen, now, false).await
+}
+
+/// Does what [`apply`] does. `is_again` says that nothing led to the read but
+/// the time. Then one that changes nothing does not reopen a case that staff
+/// closed: they know what it says.
+pub(crate) async fn enter(
+    pool: &PgPool,
+    rates: &dyn CommissionRate,
+    event: Option<&WebhookEventId>,
+    seen: &Seen,
+    now: UnixTime,
+    is_again: bool,
+) -> Result<Outcome, Error> {
     let now = seconds(now);
     let mut tx = begin(pool).await?;
     if !is_new(&mut tx, event, now).await? {
@@ -212,7 +226,16 @@ pub async fn apply(
         return Ok(Outcome::Waits);
     }
     let entered = book.entries.len();
+    let before = is_again.then(|| book.state());
     book.see(seen, rates.rate(&mut tx).await?, now);
+    if book.staff.is_some() && before == Some(book.state()) {
+        let closed = "SELECT EXISTS (SELECT FROM payments.staff_actions \
+                      WHERE payment = $1 AND action = 'close_case')";
+        let closed = sqlx::query_scalar(closed).bind(id).fetch_one(&mut *tx);
+        if closed.await? {
+            book.staff = None;
+        }
+    }
     save(&mut tx, id, &book, entered, now).await?;
     tx.commit().await?;
     if let Some(why) = book.staff {

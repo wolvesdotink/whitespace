@@ -1,6 +1,6 @@
 # 0006: How money flows through the platform
 
-Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, of step 9 the requests that open a payment to a person and read its state, step 10, the webhooks, step 11, the transfers and the platform's share, step 12, refunds and disputes, without a screen, and step 15 but for what the questions leave open. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
+Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, of step 9 the requests that open a payment to a person and read its state, step 10, the webhooks, step 11, the transfers and the platform's share, step 12, refunds and disputes, without a screen, step 13, the reconciliation, and step 15 but for what the questions leave open. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
 
 ## Decision
 
@@ -104,7 +104,7 @@ The worker picks a `scheduled` intent that is due and whose recipient can receiv
 
 - **No answer, or a server error.** The outcome is unknown. After five minutes the worker lists the transfers of the `transfer_group` (the list filters by it: docs.stripe.com/api/transfers/list) and looks for the intent's id. If the transfer exists, the intent is `confirmed`. If not, the worker calls again under the same key, for the first 30 minutes of the attempt. Then it only looks, and once the list has shown for an hour that nothing was made, the intent is `scheduled` again and the next attempt has a key of its own. While a refund or a dispute stops the payment, the worker looks and does not call.
 - **A refusal** makes the intent `failed`, which staff see. `Finance` sets it back to `scheduled` through the staff log, which raises the attempt: under the old key Stripe would repeat the old refusal for 24 hours.
-- **The platform's balance is too low.** `source_transaction` guarantees a transfer only while the charge has not settled. After seven days it draws on the available balance, which other payments' refunds and disputes lower. The hub raises an alert before the available balance falls below what it owes, and the owner tops it up: `top_up`, debit `provider_balance`, credit `platform_bank`.
+- **The platform's balance is too low.** `source_transaction` guarantees a transfer only while the charge has not settled. After seven days it draws on the available balance, which other payments' refunds and disputes lower. The hub raises an alert once the available balance is below what it has owed for seven days, or the whole balance is below all it owes, and the owner tops it up: `top_up`, debit `provider_balance`, credit `platform_bank`.
 
 **What gives a charge back.** Two things do: a refund, and a lost dispute over all of it that debited the recipient. One below the charge takes only its part, see "The rarer paths". Each then writes `fee_retained` and `commission_reversal`, sets a `scheduled`, `held` or `failed` intent to `cancelled`, and reverses a `confirmed` transfer. A `sent` intent is resolved first. A charge is given back once.
 
@@ -114,12 +114,12 @@ The worker picks a `scheduled` intent that is due and whose recipient can receiv
 
 **Commission rounding.** `floor(charge * rate)`, and never more than `charge - fee`. The recipient gets the rest. A rest of zero makes no transfer.
 
-**Reconciliation.** A job in `ws-worker` compares the ledger with the provider in two ways, through the same code as the webhooks:
+**Reconciliation.** A job in `ws-worker` compares the ledger with the provider every hour in two ways, through the same code as the webhooks:
 
 1. It lists the balance transactions since the last run, with a day of overlap. Each must have its entry. This proves the first rule and finds the fees and corrections no webhook names.
-2. It reads again every object whose story is open, whatever its age: unsettled charges, `sent` intents, pending refunds, open disputes, payouts on their way. A look at recent objects only would miss a dispute that ends 75 days after it opened, or a refund that fails after 45, and an intent would stay `held` for good.
+2. It reads again every object whose story is open, whatever its age: `sent` intents, pending refunds, open disputes and inquiries, checkouts past their time. An unsettled charge and a payout on its way it reads once a movement of them has no entry, since each of their next steps moves the balance. A look at recent objects only would miss a dispute that ends 75 days after it opened, or a refund that fails after 45, and an intent would stay `held` for good.
 
-What it cannot match raises `payments.reconciliation_mismatch` for staff. Stripe itself repeats a webhook for up to three days.
+What it cannot match after an hour, the operator hears through `deploy/watch.sh`, with the object and the amount. Rejected: a list for staff, who have no action that settles it. Stripe itself repeats a webhook for up to three days.
 
 Rejected: a table of payments with mutable states instead of a ledger.
 
@@ -331,9 +331,9 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 8 | The revenue, support, platform-borne costs and difference lines on the cost page, and the rate with its numbers (built) | Steps 6, 7 | Nothing |
 | 9 | The support page on the web build and the signed-request flow for the phone (built: the requests that open a payment and read its state; missing: every screen to give) | Steps 4, 5 | The owner's answer on the amount (section 3) |
 | 10 | Webhooks: signature, repeats, the charge into the ledger (built) | Step 4 | Nothing |
-| 11 | The transfer worker, with the reversals, and the job that pays the platform's share to its bank (built, but for the alert before the available balance falls below what is owed) | Steps 4, 10 | Nothing |
+| 11 | The transfer worker, with the reversals, and the job that pays the platform's share to its bank (built) | Steps 4, 10 | Nothing |
 | 12 | Refunds and disputes: the staff actions, failed refunds, the rarer paths of section 2 (built, without a screen in the admin app) | Steps 4, 10, 11 | Nothing |
-| 13 | Reconciliation | Steps 4, 10, 11 | Nothing |
+| 13 | Reconciliation (built) | Steps 4, 10, 11 | Nothing |
 | 14 | Receipts, supporter and recipient lists, the terms a supporter agrees to | Steps 4, 10 | Nothing |
 | 15 | Export and deletion (built for people and one-off support; what was not due at a deletion is refunded) | Steps 4, 10, 11 | Nothing |
 | 16 | One-off support end to end against the double, with refund and dispute | Steps 9 to 15 | Nothing |
@@ -348,7 +348,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 25 | Tax data per recipient, yearly download | Step 16 | Nothing |
 | 26 | The creator directory with audience bands (needs a trait of the social module for follow counts) | Step 5 | Nothing |
 
-**What step 17 must show**, because Stripe's pages leave it open: that a reversal can take a connected account below zero when the platform answers for negative balances (one page says a reversal needs enough balance or connected reserves); how a transfer behaves with `source_transaction` after the charge settled; which fees reach the platform's balance outside a charge; whether the total `fee` is enough on interchange-plus pricing; whether a reversed transfer frees its charge for a new one, which a late win needs; whether Stripe refuses a transfer while a dispute is open; and whether a charge with a lost dispute below it takes a transfer of the rest.
+**What step 17 must show**, because Stripe's pages leave it open: that a reversal can take a connected account below zero when the platform answers for negative balances (one page says a reversal needs enough balance or connected reserves); how a transfer behaves with `source_transaction` after the charge settled; which fees reach the platform's balance outside a charge; whether the total `fee` is enough on interchange-plus pricing; whether a reversed transfer frees its charge for a new one, which a late win needs; whether Stripe refuses a transfer while a dispute is open; whether a charge with a lost dispute below it takes a transfer of the rest; and whether the list of balance transactions fits into the 30 seconds that one call may take with all its pages. After a long gap it may not, and then the reconciliation never catches up.
 
 ## Questions for the lawyer
 

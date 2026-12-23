@@ -220,7 +220,7 @@ You can go back a step at any time, for example to `nobody` while spam comes in.
 | At once | systemd starts a service again that failed |
 | Every minute at the latest | The database's log goes to the backups |
 | Every four minutes, day and night | The database server posts one line when a new case or complaint waits for a moderator: how many wait, and whether one was reported as against the law. Again when a waiting case is first reported so, and a day after the last alert if anything still waits. An alert that did not arrive is tried again |
-| Every five minutes | `watch.sh` on each server looks whether its services and background steps run, whether the hub answers at its public address with something from the database, and, on the database server, whether a comment waits for its review for more than an hour. A fault that is still there a minute later is posted once when it begins and once, with `over:` before it, when it ends. A line that did not arrive is tried again |
+| Every five minutes | `watch.sh` on each server looks whether its services and background steps run, whether the hub answers at its public address with something from the database, and, on the database server, whether a comment waits for its review for more than an hour and whether the payments add up. A fault that is still there a minute later is posted once when it begins and once, with `over:` before it, when it ends. A line that did not arrive is tried again |
 | Every hour | New files go to the backups |
 | Every night | A full backup of the database |
 | Every day | `check.sh` posts what is overdue: a step of the hub that stopped for good, a disk or volume more than 80 percent full, a volume that is not mounted, a backup older than a day, a key or TLS certificate with less than ten days left |
@@ -258,6 +258,19 @@ ssh root@<server> 'resize2fs "$(findmnt -nro SOURCE /srv/whitespace)"'
 ```
 
 A volume never shrinks again. How many accounts fill one depends on `WS_STORAGE_MAX_ACCOUNT_BYTES`: the site file has the arithmetic.
+
+## When the payments do not add up
+
+Every hour the hub compares its own record of money with the payment provider, and `watch.sh` posts what stays wrong. No hub takes payments yet, so none of these lines can come before one does.
+
+| Line | What to do |
+| --- | --- |
+| `the provider and the ledger differ by ... at ...` | Look the object up at the provider. The hub reads a charge, a refund, a dispute or a payout again by itself, so one of these it could not enter, or the provider does not have it. It does not read a transfer again, nor one that was taken back: send the provider's event of it again first, and the line is over within two hours. If it stays, or if nobody knows the movement, write down who did what at the provider. The hub changes nothing: the correction is a new entry, which needs a developer |
+| `the provider and the ledger differ at more than 20 objects` | The 20 oldest have a line each. So many at once have one cause: look at the worker's journal before you look at each object |
+| `up to ... are missing at the provider to pay what is owed to others` | Add the amount to the balance at the provider, from the platform's bank account. Without it, transfers and refunds are refused |
+| `the bank returned the payout ...` | Check the platform's bank account at the provider. The money is on the balance again and goes out with the next month's payout |
+| `the ledger was not compared with the provider for more than a day` | Look at the worker's journal: `journalctl -u ws@worker`. The provider does not answer, or refuses the hub's key. The key also needs the right to list balance transactions |
+| `nobody can tell whether the payments add up` | The database does not answer the script. Lines posted before stay until it does |
 
 ## Change the franking key
 
@@ -404,6 +417,7 @@ So reboot both servers once after step 6, and read `systemctl --failed` and the 
 - **One alert for all that waits, and the day counts from the last one.** Rejected: a clock for each case, which sends several lines a day about the same queue.
 - **A fault is told when it begins and when it ends.** `watch.sh` keeps on each server the lines it has told. Rejected: a line at each look, which teaches people to ignore them; and a monitoring system, one more service to run, which would be lost with the servers it watches.
 - **Without a reviewer in the site file, waiting comments are no fault.** `pack` and the start of `ws-worker` say so already. A comment the review puts off, because comments are closed or somebody blocks somebody, does not count either: the script repeats the queue's conditions, and `deploy/prove/run.sh` notices when the tables change. Rejected: an alert from the worker, which cannot speak when it is down.
+- **The database server says that the payments do not add up**, with the words the payments module wrote. A line names an object at the provider and an amount, and no person. Rejected: a line that only says that something differs, which a second fault would not change.
 - **An alert is one line to an address you name.** Rejected: mail from the servers, which providers block and nobody notices when it stops.
 - **Invitations come from a command on the hub's server.** Whoever runs the hub has that access already. Rejected: a page in the admin app, which needs a role, log entries and a route that makes accounts possible, for something one person does a few times. It is the next step once somebody without access to the server invites people.
 

@@ -8,15 +8,18 @@ use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use sqlx::PgPool;
 use tracing::{error, warn};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
     AccountStatus, AppState, BalanceOwner, CheckoutState, LimitClass, Problem, ProviderError,
-    VerifiedWebhook, WebhookEvent, limited,
+    WebhookEvent, WebhookEventId, limited,
 };
+use ws_protocol::UnixTime;
 
-use crate::store::{self, Error, Outcome, Seen, apply, apply_platform_payout};
+use crate::store::{self, Error, Outcome, Seen, apply_platform_payout, enter};
+use crate::transfers::ask;
 use crate::{PaymentService, log_word, payees, support};
 
 /// The largest event the hub reads. An event names one object and takes a
@@ -46,21 +49,12 @@ enum Failure {
     Store(Error),
 }
 
-impl From<ProviderError> for Failure {
-    fn from(error: ProviderError) -> Self {
-        Self::Provider(error)
-    }
-}
-
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
-        Self::Store(error)
-    }
-}
-
-impl From<sqlx::Error> for Failure {
-    fn from(error: sqlx::Error) -> Self {
-        Self::Store(error.into())
+        match error {
+            Error::Provider(error) => Self::Provider(error),
+            error => Self::Store(error),
+        }
     }
 }
 
@@ -151,76 +145,81 @@ async fn receive_event(
         ProviderError::Refused(_) => Failure::Signature,
         error => Failure::Provider(error),
     })?;
-    hear(&state, service, &webhook).await?;
-    Ok(StatusCode::NO_CONTENT)
+    let pool = state.pool();
+    let now = store::clock(pool).await.map_err(Error::from)?;
+    let is_done = hear(pool, service, Some(&webhook.id), &webhook.event, now).await?;
+    is_done
+        .then_some(StatusCode::NO_CONTENT)
+        .ok_or(Failure::Early)
 }
 
-/// Reads what the event is about and applies it.
-async fn hear(
-    state: &AppState,
+/// Reads what `changed` and applies it. Answers `false` if the hub cannot act
+/// on it yet. `event` is as for [`apply`](crate::apply), and without one this is a
+/// read that only the time led to.
+pub(crate) async fn hear(
+    pool: &PgPool,
     service: &PaymentService,
-    webhook: &VerifiedWebhook,
-) -> Result<(), Failure> {
-    let (pool, provider, rates) = (state.pool(), &*service.provider, &*service.rates);
-    let event = Some(&webhook.id);
-    let now = store::clock(pool).await?;
-    let seen = match &webhook.event {
+    event: Option<&WebhookEventId>,
+    changed: &WebhookEvent,
+    now: UnixTime,
+) -> Result<bool, Error> {
+    let (provider, rates) = (&*service.provider, &*service.rates);
+    let is_again = event.is_none();
+    let seen = match changed {
         WebhookEvent::CheckoutChanged(id) => {
-            let checkout = provider.read_checkout(id).await?;
+            let checkout = ask(provider.read_checkout(id)).await?;
             let charge = match checkout.state {
-                CheckoutState::Paid { charge_id } => provider.read_charge(&charge_id).await?,
-                CheckoutState::Expired => return Ok(support::end(pool, id).await?),
-                CheckoutState::Open { .. } | CheckoutState::Unpaid => return Ok(()),
+                CheckoutState::Paid { charge_id } => ask(provider.read_charge(&charge_id)).await?,
+                CheckoutState::Expired => {
+                    support::end(pool, id).await?;
+                    return Ok(true);
+                }
+                CheckoutState::Open { .. } | CheckoutState::Unpaid => return Ok(true),
             };
             let settled = charge.settled.is_some();
             let seen = Seen::Charge(charge);
             if !settled {
                 // The ledger enters a charge with its fee. Until then it
                 // notes the charge, and the event has to come again.
-                apply(pool, rates, None, &seen, now).await?;
-                return Err(Failure::Early);
+                enter(pool, rates, None, &seen, now, is_again).await?;
+                return Ok(false);
             }
             seen
         }
         WebhookEvent::TransferChanged(group) => {
             // One event, several transfers: stored with the first of them,
             // its id would keep a repeat from the rest.
-            for transfer in provider.list_transfers(group).await? {
+            for transfer in ask(provider.list_transfers(group)).await? {
                 let seen = Seen::Transfer(transfer);
-                done(&apply(pool, rates, None, &seen, now).await?)?;
+                if enter(pool, rates, None, &seen, now, is_again).await? == Outcome::Waits {
+                    return Ok(false);
+                }
             }
-            return Ok(());
+            return Ok(true);
         }
-        WebhookEvent::RefundChanged(id) => Seen::Refund(provider.read_refund(id).await?),
-        WebhookEvent::DisputeChanged(id) => Seen::Dispute(provider.read_dispute(id).await?),
+        WebhookEvent::RefundChanged(id) => Seen::Refund(ask(provider.read_refund(id)).await?),
+        WebhookEvent::DisputeChanged(id) => Seen::Dispute(ask(provider.read_dispute(id)).await?),
         WebhookEvent::PayoutChanged { owner, payout_id } => {
             // The ledger holds the platform's balance, not a recipient's.
             if *owner == BalanceOwner::Platform {
-                let payout = provider.read_payout(owner, payout_id).await?;
+                let payout = ask(provider.read_payout(owner, payout_id)).await?;
                 apply_platform_payout(pool, event, &payout, now).await?;
             }
-            return Ok(());
+            return Ok(true);
         }
         WebhookEvent::AccountChanged(id) => {
             if let Some(number) = payees::begin_read(pool, id).await? {
-                let state = match provider.read_connected_account(id).await {
+                let state = match ask(provider.read_connected_account(id)).await {
                     // It left the platform.
                     Err(ProviderError::NotFound) => AccountStatus::Disabled,
                     read => read?.status,
                 };
                 payees::end_read(pool, id, number, state).await?;
             }
-            return Ok(());
+            return Ok(true);
         }
-        WebhookEvent::Other => return Ok(()),
+        WebhookEvent::Other => return Ok(true),
     };
-    done(&apply(pool, rates, event, &seen, now).await?)
-}
-
-/// An object whose charge the hub has not entered comes too early.
-fn done(outcome: &Outcome) -> Result<(), Failure> {
-    match outcome {
-        Outcome::Applied { .. } | Outcome::Repeated => Ok(()),
-        Outcome::Waits => Err(Failure::Early),
-    }
+    // An object whose charge the hub has not entered comes too early.
+    Ok(enter(pool, rates, event, &seen, now, is_again).await? != Outcome::Waits)
 }

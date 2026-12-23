@@ -66,6 +66,12 @@ async fn amounts(site: &Site) -> Vec<u64> {
     payouts.map(|payout| payout.amount.amount()).collect()
 }
 
+/// What the operator has to know.
+async fn told(site: &Site) -> Vec<String> {
+    let lines = sqlx::query_scalar("SELECT line FROM payments.faults");
+    lines.fetch_all(&site.pool).await.unwrap()
+}
+
 async fn balance(site: &Site, owner: &BalanceOwner) -> i64 {
     let balance = site.provider.read_available_balance(owner, Currency::Eur);
     balance.await.unwrap()
@@ -222,10 +228,55 @@ async fn a_month_has_one_payout_whatever_becomes_of_the_call(pool: PgPool) {
     // The bank returns it: it goes out again with the next month's.
     let failed = PayoutStatus::Failed;
     site.provider.move_payout(&lost.id, failed).unwrap();
-    for (after, count) in [(first + 2 * DAY, 6), (first + 31 * DAY, 7)] {
+    let read = site.provider.read_payout(&BalanceOwner::Platform, &lost.id);
+    let read = read.await.unwrap();
+    let heard = apply_platform_payout(&site.pool, None, &read, site.at(first + 2 * DAY));
+    heard.await.unwrap();
+    let returned = format!(
+        "payments: the bank returned the payout {} of 5.00 EUR of the platform's share: it goes \
+         out again next month",
+        lost.id
+    );
+    for (after, count, alert) in [
+        (first + 2 * DAY, 6, Some(returned)),
+        (first + 31 * DAY, 7, None),
+    ] {
         pay(&site, after).await;
         assert_eq!(payouts(&site).await.len(), count);
+        assert_eq!(told(&site).await, Vec::from_iter(alert));
     }
     let last = payouts(&site).await.pop().unwrap();
     assert_eq!(last.amount, eur(lost.amount.amount() + 200));
+
+    // The step that finds a return pays again at once.
+    site.provider.move_payout(&last.id, failed).unwrap();
+    pay(&site, first + 62 * DAY).await;
+    assert_eq!(payouts(&site).await.len(), 8);
+    assert_eq!(told(&site).await, [""; 0]);
+    // The hub first hears of this one when it is back.
+    let mut back = last;
+    back.id = ws_core::PayoutId::new("po_back".to_owned());
+    back.status = failed;
+    let heard = apply_platform_payout(&site.pool, None, &back, site.at(first + 63 * DAY));
+    heard.await.unwrap();
+    assert_eq!(told(&site).await.len(), 1);
+}
+
+/// A step that sleeps for a day would call when the provider has forgotten
+/// the month's key.
+#[sqlx::test(migrations = false)]
+async fn a_step_that_lost_its_turn_pays_nothing(pool: PgPool) {
+    let site = start(pool, 0).await;
+    charged(&site, Recipient::Platform, 500, 0).await;
+    let mut asleep = site.pool.begin().await.unwrap();
+    let lock = "LOCK TABLE payments.entries";
+    sqlx::query(lock).execute(&mut *asleep).await.unwrap();
+    let other = async {
+        let take = "UPDATE payments.platform_share SET next_try = next_try + 1 WHERE next_try > 0";
+        let take = || sqlx::query(take).execute(&site.pool);
+        while take().await.unwrap().rows_affected() == 0 {}
+        asleep.commit().await.unwrap();
+    };
+    tokio::join!(pay(&site, FEBRUARY), other);
+    assert_eq!(amounts(&site).await, [0; 0]);
 }

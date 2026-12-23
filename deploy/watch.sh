@@ -1,7 +1,8 @@
 #!/bin/bash
 # Tells ALERT_URL once when a fault begins and once when it is over: a
 # service or a background step that failed, a hub that does not answer at its
-# public address, a comment that waits for its review for more than an hour.
+# public address, a comment that waits for its review for more than an hour,
+# payments that do not add up.
 # Runs as root from whitespace-watch.timer, on every server. check.sh says
 # once a day what is slow to look at.
 set -uo pipefail
@@ -24,8 +25,22 @@ look() {
   } | grep -vx whitespace-check | sort -u | sed 's/$/ failed or does not run/'
   # The answer comes from the database, so this asks for both.
   curl -fsS --max-time 30 -o /dev/null "https://$HUB_HOST/costs/months?limit=1" || echo "https://$HUB_HOST does not answer"
+  [ -d /etc/pgbackrest ] || return 0
+  # The payments module writes a line for each fault it found. Those it told
+  # are not over because nobody can read them.
+  (cd / && runuser -u postgres -- psql -qAt -v ON_ERROR_STOP=1 whitespace <<'SQL'
+SELECT pg_is_in_recovery() OR to_regclass('payments.reconciled') IS NULL AS early \gset
+\if :early
+\quit
+\endif
+SELECT unnest(alerts) FROM payments.reconciled
+UNION ALL SELECT 'payments: the ledger was not compared with the provider for more than a day'
+  FROM payments.reconciled
+  WHERE coalesce(read_at, (SELECT min(opened_at) FROM payments.payments)) < extract(epoch FROM now()) - 86400;
+SQL
+  ) || { echo "nobody can tell whether the payments add up" && grep '^payments: ' told; }
   # Without a reviewer every comment waits, and ws-worker says so at its start.
-  [ -n "${WS_REVIEWER_URL:-}" ] && [ -d /etc/pgbackrest ] || return 0
+  [ -n "${WS_REVIEWER_URL:-}" ] || return 0
   # The last conditions are those of the comments' queue (`may_publish`): the
   # review puts such a comment off, however well it works.
   waits=$(cd / && runuser -u postgres -- psql -qAt -v ON_ERROR_STOP=1 whitespace <<'SQL'

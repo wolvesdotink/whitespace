@@ -1,6 +1,6 @@
 # ws-payments
 
-The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the export and deletion of step 15, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
+The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the reconciliation of step 13, the export and deletion of step 15, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
 
 No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app; the page after a payment does not exist yet), the two caps on support, and the reserve that stays of the platform's share.
 
@@ -101,7 +101,7 @@ A refusal of a transfer makes the intent `failed`. The worker needs a `PaymentSe
 
 **A refund or a dispute while the intent is `sent`.** The intent stays `sent`, because the transfer may exist, and the worker makes no further call for it. If the transfer turns up, it is entered, and goes back if the charge did. If it does not, the intent becomes `cancelled` or `held` after the 90 minutes. Rejected: cancelling at once, which would lose sight of a transfer that was made.
 
-**Refunds, and what a deletion or a closing leaves open,** are work of the same task, see "The refunds the hub asks for", "Accounts and deletion" and "Closed accounts". So is the payout of "The platform's share".
+**Refunds, and what a deletion or a closing leaves open,** are work of the same task, see "The refunds the hub asks for", "Accounts and deletion" and "Closed accounts". So are the payout of "The platform's share" and "The reconciliation".
 
 **What the logs say.** The payment's id, why staff must look, and what kind of error the provider answered. Never an account of the hub or the provider, an amount, or the provider's own text, which can hold both. The payment's id is also the `transfer_group`, so staff find the text at the provider. Rejected: logging the text, since logs outlive a deletion.
 
@@ -153,7 +153,25 @@ Once a month, on the first day in UTC or as soon as a worker runs after it, the 
 
 The first number keeps out money the hub does not know yet. The second keeps out money that is pending, or that a dispute took before the hub heard of it, so no payout uses what belongs to a payee or a supporter.
 
-**One payout a month.** The ledger says whether the month has one, whoever made it. A payout counts for the month in which the hub enters it, so one of January that the hub finds in February takes February's turn. Each step first enters the payouts the provider lists and the ledger lacks, so a lost answer is found. The call goes out under the month's key, so two workers make one payout even if the first outlives its claim. After a refusal the worker asks again a day and five minutes later, when the provider has forgotten the key. If there is nothing to pay, the turn is over until the next month. A payout the bank returns goes out again with the next month's; the hub tells nobody of the return.
+**One payout a month.** The ledger says whether the month has one, whoever made it. A payout counts for the month in which the hub enters it, so one of January that the hub finds in February takes February's turn. Each step first enters the payouts the provider lists and the ledger lacks, so a lost answer is found. The call goes out under the month's key, so two workers make one payout even if the first outlives its claim. After a refusal the worker asks again a day and five minutes later, when the provider has forgotten the key. Right before the call it looks whether the turn is still its own, so a process that slept before that look pays nothing. One that sleeps for a day between the look and the call could still pay a second time. If there is nothing to pay, the turn is over until the next month. A payout the bank returns goes out again with the next month's, and the operator hears of the return.
+
+## The reconciliation
+
+Every hour a step compares the ledger with the provider:
+
+1. It writes down each movement of the platform's balance that the provider lists since the last look, with a day of overlap, in `payments.movements`. It enters fees, negative balances and top-ups.
+2. The view `payments.differences` adds up both sides for each object of the provider: a charge, a refund, a transfer, a reversal, a dispute, a payout. It shows every object at which they differ, whichever side lacks it.
+3. The step reads again each charge, refund, dispute and payout that differs, and each pending refund, open dispute, inquiry and checkout past its time, and applies it as the webhook does. It stops reading at the first call without an answer, so that the transfers do not wait, and the next look reads in another order. The transfer worker looks for the transfers of `sent` intents itself.
+4. It applies the refunds and disputes the provider lists since the last look, since one that moved no money yet is in no movement.
+
+A read that changes nothing does not reopen a case that staff closed.
+
+It repairs nothing else. What still differs after an hour is a line of the view `payments.faults`, with the object and the amount. The view has a line for two more faults:
+
+- **The balance is too low for what others are owed.** Either the whole balance is below all that is owed, or the available one is below what has been owed for seven days, since the money of a newer charge can be pending. Two looks in a row must see it, because a transfer whose answer got lost is still owed. The amount is rounded up to whole 100 euros and stays until the shortage is over or grows beyond it, so the operator is not told of each small change.
+- **The bank returned a payout of the platform's share.** The line stays until the next payout leaves.
+
+The step stores the lines, because the view adds up the whole ledger. `deploy/watch.sh` posts each line once when it begins and once when it is over, and says when the last look is more than a day old. [What to do then](../../../docs/deploy.md#when-the-payments-do-not-add-up) is in the operator's guide. A line names an object of the provider and an amount, and no account of the hub.
 
 ## Use
 
@@ -166,6 +184,7 @@ The first number keeps out money the hub does not know yet. The second keeps out
 | `refund_step` | One refund the hub has to ask for |
 | `closing_step` | One step that closes a payment of a deleted or closed account |
 | `share_step` | Pays the platform's share if the month's turn has come |
+| `reconcile_step` | Compares the ledger with the provider if an hour has passed |
 | `apply_platform_payout` | Enters a payout of the platform's own balance, and its return when it failed |
 | `apply_balance_transaction` | Enters a movement that names no other object: a `provider_fee`, a `negative_balance` or a `top_up` |
 
@@ -237,7 +256,7 @@ A reversal needs no step here: the next request finds the account open. A sessio
 | Rules and tables | The rules work on a payment loaded whole, without a database or a clock | Rules in SQL, one statement per case, where no single place shows what a payment adds up to |
 | A hub without a provider | The route exists and answers `payments_off`, as the media routes do without hosted storage. The API document is the same for every hub | A route that exists only with a provider, which the document could not describe |
 | The provider in the `AppState` | A `PaymentService` extension, a type no other module can name, which holds the provider and the rate together | An accessor of `AppState` that every module can call, with a test that forbids it |
-| A charge without its fee | The provider repeats the event until the fee is there | A job of its own that reads the charge again, which the reconciliation will do anyway |
+| A charge without its fee | The provider repeats the event until the fee is there | A job of its own that reads the charge again, which the reconciliation does anyway |
 | An event about several transfers | Each is applied, and the event's id is not stored | Storing the id with the first, which would keep a repeat from the others after a crash |
 | Whether a payee can receive | The person reads the stored state. The worker reads the provider again before each first call | The stored state for both: an event can be late, and then money leaves for an account that cannot take it. The provider for both: each look at the page would be a call |
 | Whether a recipient can receive, when somebody gives | The stored state, read under the lock that stores the payment. The money of one who was disabled a moment ago waits as `scheduled` | A read at the provider for each request: one more call, whose answer can be outdated a moment later all the same |
@@ -266,4 +285,7 @@ A reversal needs no step here: the next request finds the account open. A sessio
 | A reversal without a refund | Not offered: the payee is owed the money, so the ledger would send it again | An action that takes a transfer back and leaves the debt |
 | When the platform's share is paid | On the first turn of a month, or not that month | On the first day the share is above zero: a few cents would use up the month |
 | A top-up from the platform's bank | Counts as the platform's, so what is not needed goes back with a later payout | Leaving it on the balance for good, which needs a second amount beside the reserve |
+| What the provider says moved the balance | Stored line by line, so an object that moved twice, months apart, is compared as a whole | Asking again for each object of the ledger, or comparing only the window of the last look, which misses an entry the provider does not have |
+| Who hears of a difference | The operator, through the alerts of `deploy/watch.sh` | A route for staff: no screen would show it, and no action of staff can settle it |
+| A difference nobody can explain | It stays, and is told once | An entry that makes the sums fit, which hides the fault |
 | Unclear cases | The money waits as `held` and staff are told: a dispute below the charge beside a refund or another dispute, a dispute in another currency, a status the hub does not know, a refund of a part of the charge, a refund that failed before it took money | A guess that moves money |

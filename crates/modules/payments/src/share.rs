@@ -7,17 +7,20 @@
 //! to the next, which looks for a payout the ledger lacks before it makes one
 //! under the month's key.
 
+use serde::Deserialize;
 use sqlx::PgPool;
+use sqlx::types::Json;
 use tracing::warn;
 use ws_core::{BalanceOwner, Currency, Money, ProviderError};
 use ws_protocol::UnixTime;
 
+use crate::book::TRANSFER_DELAY;
 use crate::store::{Error, apply_platform_payout, seconds};
 use crate::transfers::{DAY, LEASE, ask};
 use crate::{PaymentService, log_word};
 
 /// The currency of every payment so far.
-const CURRENCY: Currency = Currency::Eur;
+pub(crate) const CURRENCY: Currency = Currency::Eur;
 
 /// For how many seconds back a step looks for payouts the ledger lacks:
 /// longer than the worker can plausibly stand still.
@@ -50,12 +53,27 @@ pub async fn share_step(
         apply_platform_payout(pool, None, &payout, now).await?;
     }
 
-    let (own, owed, is_paid) = shares(pool, start).await?;
+    let shares = shares(pool, now).await?;
     // The balance is read after the ledger. The other way round, a transfer
     // in between would be neither owed any more nor off the balance yet.
     let available = ask(provider.read_available_balance(owner, CURRENCY)).await?;
-    let share = own.min(available.saturating_sub(owed));
+    let share = shares.own.min(available.saturating_sub(shares.owed));
     let share = share.saturating_sub(service.platform_reserve.into());
+    // Read last. A process can sleep after its look until the provider has
+    // forgotten the month's key. If another step took the turn meanwhile, that
+    // one pays.
+    let (is_ours, is_paid): (bool, bool) = sqlx::query_as(
+        "SELECT next_try = $1, EXISTS (SELECT 1 FROM payments.entries \
+             WHERE kind = 'platform_payout' AND entered_at >= $2) \
+         FROM payments.platform_share",
+    )
+    .bind(seconds(now).saturating_add(LEASE))
+    .bind(start)
+    .fetch_one(pool)
+    .await?;
+    if !is_ours {
+        return Ok(true);
+    }
     let mut next_try = next_month;
     if let Ok(share @ 1..) = u64::try_from(share)
         && !is_paid
@@ -82,16 +100,28 @@ pub async fn share_step(
     Ok(true)
 }
 
-/// What the ledger says is the platform's, what it says the platform owes
-/// others, and whether it has a platform payout entered since `month`.
+/// What the ledger says of the balance at the provider.
+#[derive(Deserialize)]
+pub(crate) struct Shares {
+    /// What is the platform's. Below zero, others lack it.
+    pub(crate) own: i64,
+    /// What the platform owes others.
+    pub(crate) owed: i64,
+    /// The part of `owed` whose charge had the time to become available.
+    pub(crate) due: i64,
+    /// All of it, pending and reserved money included.
+    pub(crate) whole: i64,
+}
+
+/// Adds the ledger up.
 ///
 /// Every account that is not the platform's own counts as owed, also one that
 /// is added later. So does what the platform has of a payment whose refund is
 /// asked for, was refused, is under way or failed with nothing given back. The
 /// platform's fees stay its own. What one payment has too little of takes
 /// nothing off what another is owed.
-async fn shares(pool: &PgPool, month: i64) -> Result<(i64, i64, bool), sqlx::Error> {
-    sqlx::query_as(
+pub(crate) async fn shares(pool: &PgPool, now: UnixTime) -> Result<Shares, sqlx::Error> {
+    let shares: Json<Shares> = sqlx::query_scalar(
         "WITH refunding AS ( \
              SELECT id FROM payments.payments p WHERE give_back OR no_refund = 'refused' \
                  OR (SELECT bool_or(stage = 'pending') \
@@ -102,19 +132,20 @@ async fn shares(pool: &PgPool, month: i64) -> Result<(i64, i64, bool), sqlx::Err
                                 'losses', 'platform_bank') \
                  AND NOT (sum(change) > 0 \
                      AND EXISTS (SELECT FROM refunding WHERE id = payment_id)) AS own, \
-                 sum(change) AS amount \
+                 sum(change) AS amount, min(entered_at) <= $2 AS due \
              FROM payments.entries, LATERAL (VALUES \
                  (credit_account, amount), (debit_account, -amount)) AS side (account, change) \
              WHERE currency = $1 AND account <> 'provider_balance' \
              GROUP BY account, payment_id) \
-         SELECT coalesce(sum(amount) FILTER (WHERE own), 0)::bigint, \
-             coalesce(sum(greatest(amount, 0)) FILTER (WHERE NOT own), 0)::bigint, \
-             EXISTS (SELECT 1 FROM payments.entries \
-                 WHERE kind = 'platform_payout' AND entered_at >= $2) \
+         SELECT jsonb_build_object('own', coalesce(sum(amount) FILTER (WHERE own), 0), \
+             'owed', coalesce(sum(greatest(amount, 0)) FILTER (WHERE NOT own), 0), \
+             'due', coalesce(sum(greatest(amount, 0)) FILTER (WHERE NOT own AND due), 0), \
+             'whole', coalesce(sum(amount), 0)) \
          FROM held",
     )
     .bind(CURRENCY.code())
-    .bind(month)
+    .bind(seconds(now).saturating_sub(TRANSFER_DELAY))
     .fetch_one(pool)
-    .await
+    .await?;
+    Ok(shares.0)
 }
