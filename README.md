@@ -317,7 +317,7 @@ Both processes read their settings from environment variables:
 
 ### Changing the franking key
 
-Put the old key into `WS_HUB_RETIRED_FRANKING_KEYS`, beside those already there, a new one into `WS_HUB_FRANKING_KEY`, and start the hub again.
+Put the old key into `WS_HUB_RETIRED_FRANKING_KEYS`, beside those already there, a new one into `WS_HUB_FRANKING_KEY`, and start the hub again. On servers that `deploy/` set up, [the commands in docs/deploy.md](docs/deploy.md#change-the-franking-key) do it.
 
 With several API processes that restart one after the other, do it in two rounds, or a process that has not restarted yet refuses the tags of one that has:
 
@@ -361,7 +361,7 @@ The hosted storage routes under `/hosted-storage` are mounted outside these laye
 Whatever an account chose about who may read it, the hub and the app ask that nothing published here is used to train AI models. This asks and does not enforce: a program that ignores it reads whatever is open. What keeps content from programs without an account is the setting [who may read what an account publishes](crates/modules/identity/README.md#who-may-read-what-an-account-publishes). Search engines stay allowed: no rule names one, and there is no `User-agent: *`.
 
 - `/robots.txt`, one file for both, `apps/mobile/public/robots.txt`, in the form of [RFC 9309](https://www.rfc-editor.org/rfc/rfc9309). A crawler reads it on each host, so the hub answers it too.
-- A reservation of text and data mining, as [article 4(3) of Directive (EU) 2019/790](https://eur-lex.europa.eu/eli/dir/2019/790/oj) provides for: the header `tdm-reservation: 1` on every answer of the API, and the same in a `meta` element of the app's page. The form is the [TDM Reservation Protocol](https://w3c-cg.github.io/tdm-reservation-protocol/spec/) of a W3C community group. The routes under `/hosted-storage` and the storage nodes of other people do not send it.
+- A reservation of text and data mining, as [article 4(3) of Directive (EU) 2019/790](https://eur-lex.europa.eu/eli/dir/2019/790/oj) provides for: the header `tdm-reservation: 1` on every answer of the API and on every photo and other object that the hub's storage or a node run with `ws-node` serves, and the same in a `meta` element of the app's page. The form is the [TDM Reservation Protocol](https://w3c-cg.github.io/tdm-reservation-protocol/spec/) of a W3C community group. A storage node with other software may leave it out: the storage protocol does not ask for it.
 
 The names in `robots.txt`, each from the page that says it is about training, and for `CCBot` from a paper that says so, read in December 2026:
 
@@ -429,7 +429,7 @@ The numbers are chosen for two cases. A carrier address can carry thousands of u
 | `comment_hide` | `PUT` and `DELETE /comments/{comment_id}/hidden`, `PUT` and `DELETE /comments/by-post/{post_id}/closed` | 6000/60 | 120/600 | A post's author hiding a comment, showing it again, or toggling the comments switch changes one row and costs no review. 120, then one every 5 seconds, lets an author clear a pile of comments under a post without spending the budget for writing comments |
 | `staff` | every `GET`, `POST`, `PUT` and `DELETE /staff/...`, `GET /moderation/cases`, `GET /moderation/cases/{case_id}`, `GET /moderation/cases/{case_id}/post`, `GET /moderation/cases/{case_id}/comment`, `GET /moderation/cases/{case_id}/story`, `GET /moderation/cases/{case_id}/profile`, `GET /moderation/cases/{case_id}/organisation`, `POST /moderation/cases/{case_id}/decision`, `GET /moderation/complaints`, `POST /moderation/complaints/{complaint_id}/decision`, `POST /costs/entries` | 600/60 | | Staff requests, signed by staff keys. Staff are not accounts, so the budget is spent against the client address alone. A handful of staff make few requests, so 10 a second per address leaves room for an office behind one address and bounds the signature checks one address can cause |
 | `report` | `POST /moderation/reports`, `POST /moderation/appeals`, `POST /moderation/complaints` | 6000/60 | 10/3600 | Each report, appeal or complaint is a row a moderator reads. A person reports a few posts a day at most; 10, then one every 6 minutes per account, leaves room for a bad day and stops one account from flooding the queue. A repeated report of the same post spends the budget too |
-| `open_report` | `POST /moderation/open-reports` | 10/3600 | | A report without an account has no account to count against, so the client address gets the budget an account has. People behind one carrier address share it |
+| `open_report` | `POST /moderation/open-reports`, `POST /moderation/open-reports/complaint` | 10/3600 | | A report without an account and a complaint with its code have no account to count against, so the client address gets the budget an account has for both. People behind one carrier address share it |
 | `organisation_write` | `POST /organisations`, `PUT` and `DELETE /organisations/{id}`, `PUT /organisations/{id}/legal-notice`, `PUT /organisations/{id}/website` | 6000/60 | 10/600 | Creating an organisation inserts rows and locks the caller's standing, and its name, legal notice and website change rarely, as does its end. 10, then one a minute, is enough for anyone and bounds the rows one account adds. A class of its own so creating organisations does not stop the person from editing their profile |
 | `website_check` | `POST /organisations/{id}/website/check` | 6000/60 | 10/600 | Each check makes the hub fetch a file from a website the caller named. 10, then one a minute, is enough to correct a file and bounds the requests one account sends to others through the hub. The organisations module also starts at most one check a minute for one organisation |
 | `project_write` | `POST /projects`, `POST /projects/{id}/archive` | 6000/60 | 10/600 | Creating a project inserts rows and locks the caller's standing, the same cost as creating an organisation, and archiving one happens once. A class of its own so creating projects does not stop the person from creating organisations |
@@ -709,6 +709,7 @@ The moderation module in `crates/modules/moderation` holds reports and the cases
 | `POST /moderation/reports` | yes | Report a post, a comment, a live story, a profile or an organisation. The answer is the reporter's confirmation; the same report again answers the first |
 | `POST /moderation/open-reports` | no | The same report without an account. The answer gives the code that reads what became of it |
 | `POST /moderation/open-reports/state` | no | The report a code stands for, with the decision of its case |
+| `POST /moderation/open-reports/complaint` | no | Complain about that decision with the code |
 | `POST /moderation/appeals` | yes | Appeal a held or rephrase comment. The appeal opens a case a moderator decides |
 | `GET /moderation/cases` | by a moderator | The open cases, those with an `illegal` report first, then oldest first, in pages |
 | `GET /moderation/cases/{case_id}` | by a moderator | One case with its reports, and an entry in the staff log |
@@ -728,7 +729,7 @@ No route tells anyone but a moderator that a post or a comment was reported, by 
 
 ## Notifications
 
-The notifications module in `crates/modules/notifications` keeps, for each account, a list of things that happened which the account should know of, in the Postgres schema `notifications`. One kind says that a moderator's decision removed one of the account's posts and points to the case, whose statement of reasons the author reads at `GET /moderation/statements`; the other says that a moderator decided the case of one of the account's reports and points to the report, whose decision the reporter reads at `GET /moderation/reports`. Three kinds say what other accounts did: others commented under a post, one notification for a post however many comments it gets, somebody follows the account, and an organisation invited it. The list leaves them out once that no longer stands.
+The notifications module in `crates/modules/notifications` keeps, for each account, a list of things that happened which the account should know of, in the Postgres schema `notifications`. One kind says that a moderator's decision removed one of the account's posts and points to the case, whose statement of reasons the author reads at `GET /moderation/statements`; the other says that a moderator decided the case of one of the account's reports and points to the report, whose decision the reporter reads at `GET /moderation/reports`. Three kinds say what other accounts did: others commented under a post, one notification for a post however many comments it gets, somebody follows the account, and an organisation invited it. Two say what became of a comment of the account: the review did not publish it, or a moderator decided the appeal. The list leaves these out once that no longer stands.
 
 | Route | Signed | Does |
 |---|---|---|
@@ -737,7 +738,7 @@ The notifications module in `crates/modules/notifications` keeps, for each accou
 | `PUT /notifications/push` | yes | Register where the hub wakes the device that signed |
 | `DELETE /notifications/push` | yes | Turn that off |
 
-A notification holds no content of its own, only what it points to. The hub keeps the newest 500 decisions about an account and the newest 15 of each kind that other accounts cause, and keeps no record of what a person has read. When a device is added to an account or paused, the hub wakes the account's other devices by a push that carries nothing, so its owner can notice a sign-in that was not theirs, and it wakes a revoked device a last time. `crates/modules/notifications/README.md` lists each decision and why.
+A notification holds no content of its own, only what it points to. The hub keeps the newest 500 decisions about an account and the newest 12 of each kind that other accounts cause, the newest 12 about the account's own comments, and keeps no record of what a person has read. When a device is added to an account or paused, the hub wakes the account's other devices by a push that carries nothing, so its owner can notice a sign-in that was not theirs, and it wakes a revoked device a last time. `crates/modules/notifications/README.md` lists each decision and why.
 
 ## Organisations
 

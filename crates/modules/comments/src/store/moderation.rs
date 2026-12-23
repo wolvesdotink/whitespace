@@ -1,10 +1,10 @@
 //! The calls of the moderation module, behind [`ws_core::PublishedComments`].
 
 use sqlx::{PgConnection, Postgres, Transaction};
-use ws_core::{CommentOf, CommentStanding, HeldComment, KeyDirectory};
+use ws_core::{CommentOf, CommentStanding, DecidedComment, HeldComment, KeyDirectory};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
-use super::{State, is_closed, lock_switch_shared, publish_comment};
+use super::{State, is_closed, lock_switch_shared, publish_comment, publish_decided};
 use crate::error::Failure;
 use crate::text;
 
@@ -53,6 +53,36 @@ pub(crate) async fn recent_writers(
             Ok(CommentOf {
                 writer: text::account_from_db(&account)?,
                 post_id: text::id_from_db(&post_id)?,
+            })
+        })
+        .collect()
+}
+
+/// For [`ws_core::PublishedComments::decided_comments`]. Only an upheld
+/// appeal publishes a comment that a review did not. Locks nothing.
+pub(crate) async fn decided(
+    conn: &mut PgConnection,
+    writer: &AccountId,
+    ids: &[ContentId],
+) -> Result<Vec<DecidedComment>, Failure> {
+    let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_bytes().to_vec()).collect();
+    let rows: Vec<(Vec<u8>, Vec<u8>, bool)> = sqlx::query_as(
+        "SELECT comment_id, post_id,
+                state IN ('published', 'hidden') OR COALESCE(appeal = 'rejected', false)
+         FROM comments.comments
+         WHERE comment_id = ANY($1) AND account = $2
+           AND state IN ('rephrase', 'held', 'unreviewable', 'published', 'hidden')",
+    )
+    .bind(&ids)
+    .bind(&writer.as_bytes()[..])
+    .fetch_all(conn)
+    .await?;
+    rows.into_iter()
+        .map(|(comment_id, post_id, on_appeal)| {
+            Ok(DecidedComment {
+                comment_id: text::id_from_db(&comment_id)?,
+                post_id: text::id_from_db(&post_id)?,
+                on_appeal,
             })
         })
         .collect()
@@ -176,6 +206,7 @@ pub(crate) async fn appealable(
 /// a pass of the review would: takes the switch lock shared, checks that
 /// comments are not closed, locks the comment row, then calls
 /// [`publish_comment`]. The caller checked the post and standings.
+/// Publishes `comments.comment_decided`.
 /// See [`ws_core::PublishedComments::publish_on_appeal`].
 pub(crate) async fn publish_appealed(
     conn: &mut Transaction<'static, Postgres>,
@@ -187,14 +218,14 @@ pub(crate) async fn publish_appealed(
     if is_closed(&mut *conn, post_id).await? {
         return Ok(false);
     }
-    let row: Option<(String, i64)> = sqlx::query_as(
-        "SELECT state, received_at FROM comments.comments
+    let row: Option<(String, i64, Vec<u8>)> = sqlx::query_as(
+        "SELECT state, received_at, account FROM comments.comments
          WHERE comment_id = $1 FOR UPDATE",
     )
     .bind(&id.to_bytes()[..])
     .fetch_optional(&mut **conn)
     .await?;
-    let Some((state, received_at)) = row else {
+    let Some((state, received_at, writer)) = row else {
         return Ok(false);
     };
     let state = State::from_db(&state)?;
@@ -203,24 +234,29 @@ pub(crate) async fn publish_appealed(
     }
     let received_at = UnixTime::from_secs(text::u64_from_db(received_at)?);
     publish_comment(&mut *conn, directory, id, received_at).await?;
+    publish_decided(conn, id, &writer).await?;
     Ok(true)
 }
 
 /// Marks the comment `id` as having the appeal state `appeal`, which the
 /// writer's view shows. Changes only a comment in `held` or `rephrase`,
-/// since the migration's check forbids `appeal` on other states.
+/// since the migration's check forbids `appeal` on other states. Publishes
+/// `comments.comment_decided` for a rejection.
 pub(crate) async fn set_appeal(
-    conn: &mut PgConnection,
+    tx: &mut Transaction<'static, Postgres>,
     id: &ContentId,
     appeal: &str,
 ) -> Result<(), Failure> {
-    sqlx::query(
+    let writer: Option<Vec<u8>> = sqlx::query_scalar(
         "UPDATE comments.comments SET appeal = $2
-         WHERE comment_id = $1 AND state IN ('held', 'rephrase')",
+         WHERE comment_id = $1 AND state IN ('held', 'rephrase') RETURNING account",
     )
     .bind(&id.to_bytes()[..])
     .bind(appeal)
-    .execute(conn)
+    .fetch_optional(&mut **tx)
     .await?;
-    Ok(())
+    match writer {
+        Some(writer) if appeal == "rejected" => publish_decided(tx, id, &writer).await,
+        _ => Ok(()),
+    }
 }

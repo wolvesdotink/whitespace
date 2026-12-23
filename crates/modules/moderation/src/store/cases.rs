@@ -14,6 +14,7 @@ use ws_protocol::{AccountId, ContentId};
 
 use super::complaints::{ComplaintDecided, complaint_decided};
 use super::decisions::{Decided, decision_of};
+use super::earlier::{Earlier, earlier};
 use super::{
     Content, Named, PAGE, begin, case_content, content, content_columns, id16, started_by,
 };
@@ -135,6 +136,9 @@ pub(crate) struct Case {
     /// The other moderator who read the case last, and when, if within
     /// [`RECENT_SECS`] and since the decision of a closed case.
     pub(crate) read_by_other: Option<(StaffId, i64)>,
+    /// What earlier decisions about the author count for: `None` unless a
+    /// decision of this case can still act on their account.
+    pub(crate) earlier: Option<Earlier>,
 }
 
 /// How long a read by another moderator is worth telling: about as long as
@@ -149,6 +153,8 @@ pub(crate) struct CaseComplaint {
     pub(crate) party: Party,
     pub(crate) received_at: i64,
     pub(crate) explanation: String,
+    /// Whether it came with the code of a report without an account.
+    pub(crate) without_account: bool,
     pub(crate) decided: Option<ComplaintDecided>,
 }
 
@@ -222,7 +228,14 @@ pub(crate) async fn read_case(
         decision: decision_of(&mut tx, case_id).await?,
         complaints: complaints_of(&mut tx, case_id).await?,
         read_by_other: None,
+        earlier: None,
     };
+    if case.state == CaseState::Open
+        && case.started_by == StartedBy::Report
+        && case.content.author.is_some()
+    {
+        case.earlier = Some(earlier(&mut tx, case_id).await?);
+    }
     log.append(&mut tx, caller, entry).await?;
     let reader = caller.staff();
     case.read_by_other = log
@@ -449,7 +462,7 @@ pub(crate) async fn read_case_organisation(
 /// complainant at least six months, and no six months are longer than 184
 /// days.
 pub(crate) const COMPLAINT_DAYS: u32 = 184;
-const COMPLAINT_SECS: i64 = COMPLAINT_DAYS as i64 * 86_400;
+pub(super) const COMPLAINT_SECS: i64 = COMPLAINT_DAYS as i64 * 86_400;
 
 /// Those of `story_ids` that a case needs: an open one, one decided within
 /// [`COMPLAINT_SECS`], or one with an open complaint.
@@ -489,7 +502,7 @@ async fn complaints_of(
     let rows = sqlx::query(
         "SELECT k.complaint_id, k.party, k.received_at, k.explanation, k.outcome, k.reasons,
                 k.staff, k.same_moderator, k.decided_at,
-                r.case_id AS removal_case
+                k.code_digest IS NOT NULL AS without_account, r.case_id AS removal_case
          FROM moderation.complaints k
               LEFT JOIN moderation.cases r ON r.complaint_id = k.complaint_id
          WHERE k.case_id = $1 ORDER BY k.seq",
@@ -505,6 +518,7 @@ async fn complaints_of(
                     .ok_or(Failure::Internal("a stored party is unknown"))?,
                 received_at: row.try_get("received_at")?,
                 explanation: row.try_get("explanation")?,
+                without_account: row.try_get("without_account")?,
                 decided: complaint_decided(row)?,
             })
         })

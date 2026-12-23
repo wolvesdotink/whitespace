@@ -9,21 +9,25 @@ import { useState } from "react";
 import { View } from "react-native";
 import { useText } from "../i18n";
 import {
+  type AuthorRecord,
   bodyOf,
-  CLOSINGS,
+  type Closing,
   caseOutcomesFor,
   type Draft,
   EMPTY_DRAFT,
   FIELD_ERRORS,
   type Field,
   GROUNDS,
+  type Ground,
   offeredFields,
+  offeredSanctions,
   offersDelisting,
   outcomeHintOf,
   questionOf,
   RULES,
   SUSPENSION_DAYS,
   sentOf,
+  suspensionBasisOf,
   suspensionEnd,
   unseenImagesOf,
   unseenOf,
@@ -36,7 +40,7 @@ export function DecisionForm({
   caseId,
   content,
   startedBy,
-  hasAuthor,
+  record,
   onDecided,
   onClosedFirst,
 }: {
@@ -46,8 +50,8 @@ export function DecisionForm({
   content: Shown;
   /** What started the case: `report` or `appeal`. */
   startedBy: string;
-  /** Whether the author's account still exists: without it there is nobody to suspend and nothing to close. */
-  hasAuthor: boolean;
+  /** What counts against the author, or `null` without an account to suspend or close. */
+  record: AuthorRecord | null;
   onDecided: (decision: Decision) => void;
   /** Another moderator decided first (`case_closed`). */
   onClosedFirst: () => void;
@@ -81,7 +85,12 @@ export function DecisionForm({
     errors.includes(field) ? t(FIELD_ERRORS[field], { kind }) : undefined;
   const unseen = unseenOf(t, content);
   const { outcome } = draft;
-  const suspends = outcome === "removed" && draft.ground === "illegal" && hasAuthor;
+  const removes = outcome === "removed";
+  const { suspend, closings } = offeredSanctions(
+    removes ? draft.ground : null,
+    record,
+    draft.fields,
+  );
   const wayOut = (refusal: AdminMessageId) => {
     const label = WITHOUT_SANCTION.get(refusal);
     if (label === undefined) return null;
@@ -104,23 +113,34 @@ export function DecisionForm({
             options={outcomes.map((value) => ({
               value,
               label: t(`decide.outcome_${value}`, { kind }),
-              hint: outcomeHintOf(t, value, content, suspends),
+              hint: outcomeHintOf(t, value, content, suspend || closings.length > 0),
             }))}
             chosen={outcome}
             onChoose={(value) => change({ outcome: value }, "outcome")}
             error={errorOf("outcome")}
             disabled={locked}
           />
-          {outcome === "removed" && (
+          {removes && (
             <RemovalFields
               content={content}
               draft={draft}
-              change={change}
+              change={(next, field) =>
+                // What another ground or field offers is chosen anew.
+                change(
+                  field === "ground" || field === "fields"
+                    ? { ...next, sanction: null, closing: null }
+                    : next,
+                  field,
+                )
+              }
               errorOf={errorOf}
               locked={locked}
             />
           )}
-          {suspends && draft.sanction !== "close" && (
+          {removes && draft.ground !== null && record !== null && (
+            <EarlierDecisions record={record} ground={draft.ground} fields={draft.fields} />
+          )}
+          {suspend && draft.sanction !== "close" && (
             <Suspension
               kind={kind}
               draft={draft}
@@ -129,9 +149,10 @@ export function DecisionForm({
               locked={locked}
             />
           )}
-          {suspends && draft.sanction !== "suspend" && (
+          {closings.length > 0 && draft.sanction !== "suspend" && (
             <AccountClosing
               kind={kind}
+              closings={closings}
               draft={draft}
               change={(next) => change(next, "close_account")}
               error={errorOf("close_account")}
@@ -154,7 +175,7 @@ export function DecisionForm({
             words={{
               submit: "decide.submit",
               confirm:
-                suspends && draft.sanction === "close" ? "decide.confirm_close" : "decide.confirm",
+                removes && draft.sanction === "close" ? "decide.confirm_close" : "decide.confirm",
               sending: "decide.sending",
               lost: "decide.lost",
             }}
@@ -171,8 +192,46 @@ export function DecisionForm({
 /** The way on from each refusal of what a removal does to the account: the same removal alone. */
 const WITHOUT_SANCTION: ReadonlyMap<AdminMessageId, AdminMessageId> = new Map([
   ["decide.no_prior_warning", "decide.without_suspension"],
+  ["decide.no_repeated_breaches", "decide.without_suspension"],
   ["decide.no_prior_suspension", "decide.without_closing"],
 ]);
+
+/**
+ * What counts against the author for a removal on `ground`: how many earlier
+ * removals, the ground and the day of each, what a suspension would rest on
+ * or why the form offers none, and whether the content came after one that
+ * stands. It stands beside the measures, after the ground is chosen, so that
+ * it does not colour the judgement of the content.
+ */
+function EarlierDecisions({
+  record,
+  ground,
+  fields,
+}: {
+  record: AuthorRecord;
+  ground: Ground;
+  fields: Draft["fields"];
+}) {
+  const t = useText();
+  const theme = useTheme();
+  const closes = offeredSanctions(ground, record, fields).closings.includes("after_suspension");
+  return (
+    <View testID="author-record" style={{ gap: theme.space.xs }}>
+      <Text>{t("decide.record", { count: record.removals.length })}</Text>
+      {record.removals.length > 0 && (
+        <Text variant="caption">
+          {record.removals
+            .map(({ ground, decided_at }) =>
+              t("decide.record_removal", { ground, decided: decided_at * 1000 }),
+            )
+            .join("\n")}
+        </Text>
+      )}
+      <Text>{t(suspensionBasisOf(ground, record, fields), { count: record.removals.length })}</Text>
+      <Text>{t(closes ? "decide.record_suspended" : "decide.record_unsuspended")}</Text>
+    </View>
+  );
+}
 
 /**
  * Whether the author is suspended with the removal, off at the start, and
@@ -248,12 +307,14 @@ function Suspension({
  */
 function AccountClosing({
   kind,
+  closings,
   draft,
   change,
   error,
   locked,
 }: {
   kind: Kind;
+  closings: readonly Closing[];
   draft: Draft;
   change: (next: Partial<Draft>) => void;
   error: string | undefined;
@@ -276,7 +337,7 @@ function AccountClosing({
       {closes && (
         <Choice
           label={t("decide.closing")}
-          options={CLOSINGS.map((value) => ({
+          options={closings.map((value) => ({
             value,
             label: t(`decide.closing_${value}`),
             hint: t(`decide.closing_${value}_hint`),

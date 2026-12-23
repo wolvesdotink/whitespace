@@ -28,6 +28,8 @@ export type Outcome = components["schemas"]["Outcome"];
 /** What closing an account rests on. */
 export type Closing = components["schemas"]["Closing"];
 export type Ground = components["schemas"]["Ground"];
+/** The earlier decisions about the author that count for a measure, as the hub says them. */
+export type AuthorRecord = components["schemas"]["AuthorRecord"];
 export type Rule = components["schemas"]["ReportCategory"];
 
 /** The outcomes a report case offers. */
@@ -37,8 +39,8 @@ export const APPEAL_OUTCOMES = [
   "appeal_upheld",
   "appeal_rejected",
 ] as const satisfies readonly Outcome[];
-/** The ways to close an account the form offers. */
-export const CLOSINGS = ["after_suspension", "grave"] as const satisfies readonly Closing[];
+/** The ways to close an account. */
+const CLOSINGS = ["after_suspension", "grave"] as const satisfies readonly Closing[];
 /** The grounds and rules the form offers, in the protocol's order. */
 export const GROUNDS = ["illegal", "guideline"] as const satisfies readonly Ground[];
 export const RULES = [
@@ -151,14 +153,59 @@ export function caseOutcomesFor(startedBy: string, kind: string | null = null): 
 }
 
 /**
+ * What a removal on `ground` can do to the account of the author with
+ * `record`: whether it can suspend it, and the ways it can close it. Of a
+ * profile, `fields`, those chosen, must hold one sent after what the measure
+ * rests on. The hub says what the earlier decisions allow, and `grave` goes
+ * with illegal content alone. Nothing without a ground or without an author.
+ */
+export function offeredSanctions(
+  ground: Ground | null,
+  record: AuthorRecord | null,
+  fields: readonly ProfileField[] = [],
+): { readonly suspend: boolean; readonly closings: readonly Closing[] } {
+  if (ground === null || record === null) return { suspend: false, closings: [] };
+  return {
+    suspend: restsOnIllegal(ground, record, fields) || follows(record.after_removals, fields),
+    closings: CLOSINGS.filter((closing) =>
+      closing === "grave" ? ground === "illegal" : follows(record.after_suspension, fields),
+    ),
+  };
+}
+
+/** Whether content of which `fields` are chosen came after a measure, as the hub says in `after`. */
+function follows(
+  after: readonly ProfileField[] | null | undefined,
+  fields: readonly ProfileField[],
+): boolean {
+  if (after === null || after === undefined) return false;
+  return fields.length === 0 || fields.some((field) => after.includes(field));
+}
+
+const restsOnIllegal = (ground: Ground, record: AuthorRecord, fields: readonly ProfileField[]) =>
+  ground === "illegal" && follows(record.after_illegal, fields);
+
+/** What a suspension with a removal on `ground` would rest on, or why the form offers none. */
+export function suspensionBasisOf(
+  ground: Ground,
+  record: AuthorRecord,
+  fields: readonly ProfileField[] = [],
+): AdminMessageId {
+  if (!offeredSanctions(ground, record, fields).suspend) return `decide.no_suspension_${ground}`;
+  return restsOnIllegal(ground, record, fields)
+    ? "decide.suspends_after_illegal"
+    : "decide.suspends_after_repeated";
+}
+
+/**
  * What an outcome does, where its name does not say it: for an appeal's
  * outcomes, for the removal of a post that is gone, for that of a story,
  * which takes nothing down once the story ended, for the removal of a
  * profile, which hides the parts chosen and leaves the account, and for that
  * of an organisation's page, which touches no account. Where the
  * removal of a post or a story leaves its author without a statement,
- * `suspends`, whether the form offers the suspension and the closing now,
- * adds that either brings a statement.
+ * `suspends`, whether the form offers a suspension or a closing now, adds
+ * that either brings a statement.
  */
 export function outcomeHintOf(
   t: Format,
@@ -266,7 +313,7 @@ export function bodyOf(
   // The page of an organisation names nobody the hub could suspend.
   const sanction = content.kind === "organisation" ? null : draft.sanction;
   const until = sanction === "suspend" ? suspensionEnd(draft.days, now) : null;
-  if (outcome === "removed" && ground === "illegal") {
+  if (outcome === "removed") {
     if (sanction === "suspend" && until === null) fields.push("suspend_until");
     if (sanction === "close" && closing === null) fields.push("close_account");
   }
@@ -274,16 +321,19 @@ export function bodyOf(
   if (fields.length > 0 || outcome === null) return { ok: false, fields };
   if (outcome !== "removed") return { ok: true, body: { outcome, explanation } };
   const named = offered.length > 0 ? { fields: atFault } : {};
+  const suspend = until === null ? {} : { suspend_until: until };
+  const close = sanction === "close" && closing !== null ? { close_account: closing } : {};
   if (ground === "illegal") {
     const delist = offersDelisting(content) ? { delist_media: draft.delist } : {};
-    const suspend = until === null ? {} : { suspend_until: until };
-    const close = sanction === "close" && closing !== null ? { close_account: closing } : {};
     return {
       ok: true,
       body: { outcome, ...named, ground, law, ...delist, ...suspend, ...close, explanation },
     };
   }
-  return { ok: true, body: { outcome, ...named, ground, rule, explanation } };
+  return {
+    ok: true,
+    body: { outcome, ...named, ground, rule, ...suspend, ...close, explanation },
+  };
 }
 
 /**
@@ -395,9 +445,11 @@ export function sentOf(error: ApiError): Sent<Field> {
     if (problem.is("cannot_publish"))
       return { kind: "refused", refusal: "decide.cannot_publish", certain: true };
     // The hub gives a decision that stands back before it looks for the
-    // warning or the suspension, so this says that none does, on a retry too.
+    // warnings or the suspension, so this says that none does, on a retry too.
     if (problem.is("no_prior_warning"))
       return { kind: "refused", refusal: "decide.no_prior_warning", certain: true };
+    if (problem.is("no_repeated_breaches"))
+      return { kind: "refused", refusal: "decide.no_repeated_breaches", certain: true };
     if (problem.is("no_prior_suspension"))
       return { kind: "refused", refusal: "decide.no_prior_suspension", certain: true };
     if (!problem.is("invalid_decision")) return null;

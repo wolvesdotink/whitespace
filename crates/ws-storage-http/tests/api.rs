@@ -84,6 +84,7 @@ async fn an_upload_then_a_download(pool: PgPool) {
             "Content-Range, Accept-Ranges, ETag, Retry-After",
         ),
         ("cross-origin-resource-policy", "cross-origin"),
+        ("tdm-reservation", "1"),
     ] {
         assert_eq!(answer.header(name), Some(value), "{name}");
     }

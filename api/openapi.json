@@ -5795,7 +5795,7 @@
           "moderation"
         ],
         "summary": "One case with its reports. Requires `moderate`.",
-        "description": "Each report shows its category, ground, explanation and the time the\nhub received it, and for an `illegal` report the name and email address\nthe reporter gave, until the hub clears them some time after the last\ndecision. No report names the reporter's account. The case names the\ncontent; the routes below this one read it. Every read writes an entry\n`case_read` to the staff log, and the answer says who else read the\ncase lately.",
+        "description": "Each report shows its category, ground, explanation and the time the\nhub received it, and for an `illegal` report the name and email address\nthe reporter gave, until the hub clears them some time after the last\ndecision. No report names the reporter's account. The case names the\ncontent; the routes below this one read it. Every read writes an entry\n`case_read` to the staff log, and the answer says who else read the\ncase lately, and which earlier removals count against the author.",
         "operationId": "get_case",
         "parameters": [
           {
@@ -5983,7 +5983,7 @@
           "moderation"
         ],
         "summary": "Decide a case. Requires `moderate`.",
-        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname or bio is shown to its owner alone, with the handle in place of the\nname, and with a removed handle the whole profile is, until its owner saves\nanother value. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted.\n\nA removal of illegal content with `suspend_until` also suspends the\ncontent's author until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. A removal with `close_account`\ncloses the author's account instead: nobody is shown its profile, posts,\ncomments and stories, and the account only signs in, reads and contests its\ndecisions, exports its data and is deleted, until a complaint reverses the\ndecision, which shows everything again. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, one that closes an account\n`account_close` or, as grave, `account_close_grave`, and one\nof a profile `handle_remove`, `display_name_remove` or `bio_remove` for each\nfield it withheld. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
+        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname or bio is shown to its owner alone, with the handle in place of the\nname, and with a removed handle the whole profile is, until its owner saves\nanother value. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted.\n\nA removal with `suspend_until` also suspends the content's author, once\nearlier removals warned them, until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. A removal with `close_account`\ncloses the author's account instead: nobody is shown its profile, posts,\ncomments and stories, and the account only signs in, reads and contests its\ndecisions, exports its data and is deleted, until a complaint reverses the\ndecision, which shows everything again. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, one that closes an account\n`account_close` or, as grave, `account_close_grave`, and one\nof a profile `handle_remove`, `display_name_remove` or `bio_remove` for each\nfield it withheld. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
         "operationId": "decide_case",
         "parameters": [
           {
@@ -6068,7 +6068,7 @@
             }
           },
           "409": {
-            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and was decided at or before the opening of this case; the case stays open.",
+            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands, decided the same way; the case stays open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6078,7 +6078,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal of illegal content, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6899,13 +6899,106 @@
         "x-whitespace-limit-class": "open_report"
       }
     },
+    "/moderation/open-reports/complaint": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Complain about the decision on a report without an account.",
+        "description": "Whoever holds the code of a decided report contests its decision, by the\nrules of a reporter's complaint at `POST /moderation/complaints`, and\nreads what became of it with the code. A code has one complaint:\ncomplaining again answers the first and changes nothing. The hub learns\nnothing of who sent it but that they have the code.",
+        "operationId": "post_open_complaint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewOpenComplaint"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The hub took a complaint with this code before: the first complaint, unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplaintReceived"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The hub took the complaint now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplaintReceived"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body is not JSON of this shape, or the code does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`decision_not_found`: no report has this code, or its report is not decided. The answer does not say which.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any valid complaint.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_complaint`, as for `POST /moderation/complaints`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `open_report`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "open_report"
+      }
+    },
     "/moderation/open-reports/state": {
       "post": {
         "tags": [
           "moderation"
         ],
         "summary": "Read what became of a report without an account.",
-        "description": "The one report the code stands for, as `GET /moderation/reports` gives an\naccount its own, with `complaint` `by_contact` once decided. A `POST`, so\nthat the code stands in no address.",
+        "description": "The one report the code stands for, as `GET /moderation/reports` gives an\naccount its own. A `POST`, so that the code stands in no address.",
         "operationId": "read_open_report",
         "requestBody": {
           "content": {
@@ -7222,7 +7315,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications.",
-        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `account_suspended`, `account_closed`,\n`post_commented`, `followed` and `organisation_invited`. The last three\nare left out while the comments, the follow or the invitation do not\nstand, a follow and an invitation also while a block stands between the\ncaller and the other account. Pass `cursor` from the last page for the\nnext. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
+        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `account_suspended`, `account_closed`,\n`comment_not_published`, `appeal_decided`, `post_commented`, `followed`\nand `organisation_invited`. The last five are left out while the\ncomments, the follow or the invitation do not stand, a follow and an\ninvitation also while a block stands between the\ncaller and the other account. Pass `cursor` from the last page for the\nnext. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -16022,6 +16115,66 @@
           },
           {
             "type": "object",
+            "description": "The review sent one of the caller's comments back, held it or could\nnot review it. The comment is the one of this post at\n`GET /comments/mine`, with its reason.",
+            "required": [
+              "post_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "comment_not_published"
+                ]
+              },
+              "post_id": {
+                "type": "string",
+                "description": "The post id, 66 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A moderator decided the caller's appeal for one of their comments\nunder this post, whatever the outcome.",
+            "required": [
+              "post_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "appeal_decided"
+                ]
+              },
+              "post_id": {
+                "type": "string",
+                "description": "The post id, 66 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "In the account export alone, in place of the two before: the comment,\nwhose post and state the export's section `comments` holds, unless the\ncomment went with its post.",
+            "required": [
+              "comment_id",
+              "kind"
+            ],
+            "properties": {
+              "comment_id": {
+                "type": "string",
+                "description": "The comment id, 66 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "comment_decided"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "Another account follows the caller.",
             "required": [
               "account",
@@ -16229,6 +16382,52 @@
             "type": "integer",
             "format": "int64",
             "description": "When the hub received the appeal, in seconds since the Unix epoch."
+          }
+        }
+      },
+      "AuthorRecord": {
+        "type": "object",
+        "description": "The earlier decisions about the author of a case that stand and were made\nat or before its opening, as far as they count now. It names no other\ncase, nothing of the content, and no report that led to no removal.",
+        "required": [
+          "removals"
+        ],
+        "properties": {
+          "after_illegal": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ProfileField"
+            },
+            "description": "Not null if the author sent this content after a removal of illegal\ncontent that stands, however long ago. A suspension on the ground\n`illegal` then rests on it. For a profile it holds the fields sent\nafter it, of which the removal must name one, and else nothing."
+          },
+          "after_removals": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ProfileField"
+            },
+            "description": "The same for the last of `removals`, if they are enough to suspend.\nEvery other suspension rests on them."
+          },
+          "after_suspension": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ProfileField"
+            },
+            "description": "The same for an earlier suspension that stands, also one that is over,\nso that `close_account` can rest on `after_suspension`."
+          },
+          "removals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CountedRemoval"
+            },
+            "description": "The removals of the last 184 days that count as a warning, oldest\nfirst. Of several whose content was all sent before the first of them\nwas decided, only that first one counts."
           }
         }
       },
@@ -16709,6 +16908,17 @@
           "complaints"
         ],
         "properties": {
+          "author_record": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuthorRecord",
+                "description": "What earlier decisions about the content's author allow a decision of\nthis case to do to their account. Null for a closed case, for an\nappeal and once the author's account is deleted."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "case_id": {
             "type": "string",
             "description": "The case id, 32 lowercase hex digits."
@@ -16958,7 +17168,7 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "The reader can lodge a complaint at `POST /moderation/complaints`.\nThe hub takes it at any time.",
+            "description": "The reader can lodge a complaint at `POST /moderation/complaints`, or\nwith the code of a report without an account at\n`POST /moderation/open-reports/complaint`. The hub takes it at any\ntime.",
             "required": [
               "state"
             ],
@@ -16967,21 +17177,6 @@
                 "type": "string",
                 "enum": [
                   "possible"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "The reader reported without an account and complains to the\noperator's contact point, naming the report's id: no route takes a\ncomplaint with a code.",
-            "required": [
-              "state"
-            ],
-            "properties": {
-              "state": {
-                "type": "string",
-                "enum": [
-                  "by_contact"
                 ]
               }
             }
@@ -17204,7 +17399,8 @@
           "complaint_id",
           "party",
           "received_at",
-          "explanation"
+          "explanation",
+          "without_account"
         ],
         "properties": {
           "complaint_id": {
@@ -17234,6 +17430,10 @@
             "type": "integer",
             "format": "int64",
             "description": "When the hub received it, in seconds since the Unix epoch."
+          },
+          "without_account": {
+            "type": "boolean",
+            "description": "Whether it came with the code of a report without an account."
           }
         }
       },
@@ -17559,6 +17759,25 @@
           }
         }
       },
+      "CountedRemoval": {
+        "type": "object",
+        "description": "An earlier removal that counts.",
+        "required": [
+          "ground",
+          "decided_at"
+        ],
+        "properties": {
+          "decided_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was decided, in seconds since the Unix epoch."
+          },
+          "ground": {
+            "$ref": "#/components/schemas/Ground",
+            "description": "Illegal or against the guideline."
+          }
+        }
+      },
       "CountsView": {
         "type": "object",
         "description": "The caller's own counts. Nobody else can read them.",
@@ -17687,6 +17906,14 @@
           "automated": {
             "type": "boolean",
             "description": "Whether automated means decided. Always false: a person decides."
+          },
+          "counted_removals": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "For a suspension that rests on repeated breaches: how many earlier\nremovals of the author's content counted when it was decided. Absent\nfor every other decision, also for a suspension that rests on an\nearlier removal of illegal content."
           },
           "decided_at": {
             "type": "integer",
@@ -19348,7 +19575,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Closing",
-                "description": "For the ground `illegal` only, and not beside `suspend_until`: also\nclose the account of the content's author, which does not end by\nitself. `after_suspension` takes an earlier suspension of the author\nthat stands and was decided at or before the opening of this case.\n`grave` is the moderator's word that the content is so grave that no\nwarning is due, which the author reads. Absent or null means the\naccount stays open."
+                "description": "For `removed` only, and not beside `suspend_until`: also\nclose the account of the content's author, which does not end by\nitself. `after_suspension` takes an earlier suspension of the author\nthat stands and was decided before they sent this content. `grave`, for\nthe ground `illegal` only, is the moderator's word that the content is\nso grave that no warning is due, which the author reads. Absent or null means the\naccount stays open."
               },
               {
                 "type": "null"
@@ -19409,7 +19636,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "For the ground `illegal` only: also suspend the content's author\nuntil this time, in seconds since the Unix epoch, 1 to 184 days from\nnow. Only an author with an earlier removal of illegal content that\nstands and was decided at or before the opening of this case can be suspended.\nAbsent or null means no suspension."
+            "description": "For `removed` only: also suspend the content's author until this\ntime, in seconds since the Unix epoch, 1 to 184 days from now. On the\nground `illegal` it takes an earlier removal of illegal content of the\nauthor, and on either ground two earlier removals that count do, each\ndecided before the author sent this content, see `AuthorRecord`.\nAbsent or null means no suspension."
           }
         },
         "additionalProperties": false
@@ -19542,6 +19769,25 @@
               "$ref": "#/components/schemas/Role"
             },
             "description": "The roles they get."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewOpenComplaint": {
+        "type": "object",
+        "description": "A complaint about the decision on a report without an account.",
+        "required": [
+          "code",
+          "explanation"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The code of the report, 32 lowercase hex digits, as the confirmation\ngave it."
+          },
+          "explanation": {
+            "type": "string",
+            "description": "Why, in plain text: 1 to 2000 characters, not only white space, no\ncontrol characters but line feed and tab."
           }
         },
         "additionalProperties": false
@@ -22167,6 +22413,14 @@
           "content": {
             "$ref": "#/components/schemas/ContentRef",
             "description": "The content the decision is about."
+          },
+          "counted_removals": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "For a suspension that rests on repeated breaches: how many earlier\nremovals of the author's content counted when it was decided. Absent\nfor every other decision, also for a suspension that rests on an\nearlier removal of illegal content."
           },
           "decided_at": {
             "type": "integer",

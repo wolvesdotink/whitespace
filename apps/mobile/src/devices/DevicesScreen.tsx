@@ -2,6 +2,7 @@ import { Panel, PillButton, Text } from "@whitespace/ui";
 import { useEffect, useState } from "react";
 import { useIntl } from "react-intl";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { PhraseField } from "../onboarding/PhraseField";
 import type { AccountApi, Outcome } from "../session/controller";
@@ -10,6 +11,7 @@ import { storesFor, useSnapshot } from "../state/accountStores";
 import { DecisionsPage, type DecisionsWords } from "../statements/DecisionsPage";
 import { dateOf } from "../statements/sentences";
 import { blockableFrom, blockedId, type Device } from "./devices";
+import { REPLACE_PATH } from "./replacement";
 
 const WORDS: DecisionsWords = {
   title: "devices.title",
@@ -26,10 +28,19 @@ const WORDS: DecisionsWords = {
  * that ended. `block` is the id of one whose block the page asks about.
  */
 export function DevicesScreen({ api, block }: { api: AccountApi; block?: string }) {
+  const intl = useIntl();
+  const linkTo = useLinkTo();
   const { devices } = storesFor(api);
   const own = useSnapshot(devices).meta?.find((device) => device.own);
   return (
-    <DecisionsPage list={devices} words={WORDS} testID="devices">
+    <DecisionsPage
+      list={devices}
+      words={WORDS}
+      testID="devices"
+      action={
+        <PillButton label={intl.formatMessage({ id: "replace.title" })} {...linkTo(REPLACE_PATH)} />
+      }
+    >
       {(device) => (
         <DevicePanel
           key={device.id}

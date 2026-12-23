@@ -143,7 +143,7 @@ interface Seen {
 
 /**
  * Reads what a person needs to see before they replace the phrase: steps 1
- * and 4 of section 6.5. It signs and changes nothing, except that it takes
+ * and 3 of section 6.5. It signs and changes nothing, except that it takes
  * over a root key that the directory shows as the account's new one.
  */
 export async function prepareReplacement(

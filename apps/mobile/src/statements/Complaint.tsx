@@ -6,11 +6,14 @@ import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COMPLAINT_MAX, complaintRoomOf } from "../compose/rules";
 import { NAMED_LABELS } from "../i18n/namedLabels";
-import type { AccountApi, ComplaintAbout } from "../session/controller";
 import { mayHaveArrived, messageOf, type Problem } from "../session/problems";
-import { storesFor } from "../state/accountStores";
 import { say, UNKNOWN_LANGUAGE } from "./DecisionsPage";
-import { type ComplaintState, type LodgedComplaint, lodgeComplaint } from "./lodgeComplaint";
+import {
+  type ComplaintState,
+  type Lodge,
+  type LodgedComplaint,
+  lodgeComplaint,
+} from "./lodgeComplaint";
 import type { ComplaintText } from "./sentences";
 
 /** Where the form stands. The decision's complaint state is its list's, not the form's. */
@@ -18,7 +21,7 @@ type Form =
   | { readonly kind: "closed" }
   | { readonly kind: "open"; readonly problem: Problem | null }
   | { readonly kind: "sending" }
-  /** The hub takes no complaint about this decision from this account. */
+  /** The hub takes no complaint about this decision from this person. */
   | { readonly kind: "gone" };
 
 /** Where focus goes once the form's state changed. */
@@ -32,30 +35,26 @@ type Landing = "button" | "field" | "send" | "sentence" | "gone";
  * sent.
  */
 export function Complaint({
-  api,
-  about,
+  lodge,
   complaint,
   name,
   onLodged,
   text: said,
 }: {
-  api: AccountApi;
-  /** The decision, as the complaint names it to the hub. */
-  about: ComplaintAbout;
+  lodge: Lodge;
   complaint: ComplaintState;
   /**
    * The button's name for screen readers and speech input: its label and
    * what tells this decision apart from the others on the page.
    */
   name: string;
-  /** Puts the confirmed complaint into the list that shows the decision. */
+  /** Puts the confirmed complaint where the page keeps the decision. */
   onLodged: (complaint: LodgedComplaint) => void;
   /** Where the complaint stands in words, or null for a state without words. */
   text: ComplaintText | null;
 }) {
   const intl = useIntl();
   const theme = useTheme();
-  const { announcer } = storesFor(api);
   const [text, setText] = useState("");
   const [form, setForm] = useState<Form>({ kind: "closed" });
   const views = useRef<Partial<Record<Landing, FocusTarget | null>>>({});
@@ -82,11 +81,10 @@ export function Complaint({
   const send = async () => {
     if (form.kind !== "open") return;
     setForm({ kind: "sending" });
-    const answer = await lodgeComplaint(api, about, text, onLodged);
+    const answer = await lodgeComplaint(lodge, text, onLodged);
     if (answer.ok) {
       setText("");
       move("sentence", { kind: "closed" });
-      announcer.say("complaint.received");
       return;
     }
     const { problem } = answer;
@@ -196,7 +194,8 @@ function ComplaintForm({
       ? intl.formatMessage({ id: "compose.left" }, { left: room.left })
       : intl.formatMessage({ id: "complaint.hint" }, { max: COMPLAINT_MAX });
   return (
-    <View style={{ gap }} testID="complaint-form">
+    // Off, so that a page that reads a report out as it arrives does not read out each key typed.
+    <View style={{ gap }} testID="complaint-form" aria-live="off">
       <Text>{intl.formatMessage({ id: "complaint.intro" })}</Text>
       <Text>{intl.formatMessage({ id: "complaint.waits" })}</Text>
       <TextField

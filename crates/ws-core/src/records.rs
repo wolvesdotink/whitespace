@@ -643,6 +643,16 @@ pub trait MediaDelisting: Any + Send + Sync + 'static {
 /// [`AccountStanding`]: the posts module removes a deleted account's posts
 /// in its own handler, later.
 pub trait PublishedPosts: Any + Send + Sync + 'static {
+    /// When the hub received `post_id`, in seconds since the Unix epoch,
+    /// whatever became of it, or `None` for an unknown one. Locks nothing.
+    fn sent_at<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _post_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<i64>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// The account of `post_id`, if the hub published it, did not delete
     /// it and does not withhold it for a moderation decision, or `None`.
     ///
@@ -787,6 +797,19 @@ pub struct HeldComment {
     pub reason: Option<String>,
 }
 
+/// What became of a comment that a [`CommentDecided`](crate::CommentDecided)
+/// names, for its writer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecidedComment {
+    /// The comment.
+    pub comment_id: ContentId,
+    /// The post it answers.
+    pub post_id: ContentId,
+    /// Whether a moderator decided the writer's appeal. Otherwise the
+    /// review's answer stands: sent back, held or not reviewable.
+    pub on_appeal: bool,
+}
+
 /// The comments the hub published, for modules that keep records about a
 /// comment, such as the reports of the moderation module: whether a
 /// comment id names a comment in the state `published`, who wrote it and
@@ -802,6 +825,17 @@ pub struct HeldComment {
 /// [`AccountStanding`]: the comments module removes their comments in its
 /// own handlers, later.
 pub trait PublishedComments: Any + Send + Sync + 'static {
+    /// When the hub received `comment_id`, before any review of it, in seconds
+    /// since the Unix epoch, whatever became of it, or `None` for an unknown
+    /// one. Locks nothing.
+    fn sent_at<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _comment_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<i64>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// The writer and the post of `comment_id`, if it is published, or
     /// `None`: a comment the hub never received, one that waits, was sent
     /// back, held, found unreviewable, hidden by the post's author or
@@ -821,6 +855,18 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
         author: &'a AccountId,
         post_ids: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<CommentOf>>;
+
+    /// What became of the comments `ids` of `writer`, each named by a
+    /// [`CommentDecided`](crate::CommentDecided). Leaves out one that is gone,
+    /// deleted, replaced or removed by a moderator. Locks nothing.
+    fn decided_comments<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _writer: &'a AccountId,
+        _ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<DecidedComment>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 
     /// `comment_id` as the hub holds it now, for a moderator who reads the
     /// case that names it: published, hidden, withheld, held or sent back,
@@ -915,9 +961,10 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
     /// `"rejected"` on `appeal_rejected`. Changes only a comment in
     /// `held` or `rephrase`. The caller holds the comment's row locked
     /// from [`appealable_comment`](Self::appealable_comment) for `"open"`.
+    /// It takes the transaction, since a rejection publishes an event.
     fn set_appeal<'a>(
         &'a self,
-        conn: &'a mut PgConnection,
+        tx: &'a mut Transaction<'static, Postgres>,
         comment_id: &'a ContentId,
         appeal: &'a str,
     ) -> LookupFuture<'a, ()>;
@@ -1000,6 +1047,16 @@ pub struct HeldContent<S> {
 /// The stories module implements it. Every method runs on the caller's
 /// connection, inside the caller's transaction, at `READ COMMITTED`.
 pub trait PublishedStories: Any + Send + Sync + 'static {
+    /// When the hub received `story_id`, in seconds since the Unix epoch,
+    /// whatever became of it, or `None` for an unknown one. Locks nothing.
+    fn sent_at<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _story_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<i64>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// The account of `story_id`, if it is live, or `None`, with the story's
     /// row locked shared until the caller's transaction ends, so its
     /// deletion, its withholding and its removal after its end wait, and the
@@ -1124,6 +1181,16 @@ pub struct HeldProfile {
 /// methods that lock come after [`AccountStanding::lock_standing`] of the
 /// account and before any lock of the caller's own schema.
 pub trait PublishedProfiles: Any + Send + Sync + 'static {
+    /// When the owner last changed the profile of `account`, in any field, in
+    /// seconds since the Unix epoch, or `None` without one. Locks nothing.
+    fn sent_at<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<i64>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// The words of the profile of `account` as the public routes show
     /// them, or `None` when they show none. Every change of the profile
     /// waits until the caller's transaction ends.
@@ -1428,7 +1495,7 @@ pub struct OrganisationWords {
 /// Who reads the page of an organisation now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OrganisationStanding {
-    /// Everyone with an account.
+    /// Everyone with an account, while the account of an owner is open.
     Shown,
     /// Its members alone: it is not verified, or no longer.
     Unverified,
@@ -1457,9 +1524,10 @@ pub struct HeldOrganisation {
 /// any lock of the caller's own schema.
 pub trait PublishedOrganisations: Any + Send + Sync + 'static {
     /// The words of the public page of `organisation`, or `None` when it has
-    /// none or does not exist. Every change of the page waits until the
-    /// caller's transaction ends. Without a public page the call never waits
-    /// for a lock, so its time tells nobody that the organisation exists.
+    /// none, no account of an owner is open or it does not exist. Every
+    /// change of the page waits until the caller's transaction ends. Without a
+    /// public page the call never waits for a lock, so its time tells nobody
+    /// that the organisation exists.
     fn lock_shown<'a>(
         &'a self,
         conn: &'a mut PgConnection,

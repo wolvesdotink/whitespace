@@ -119,6 +119,11 @@ it("a blocked device shows that in place of the app, until the block is lifted o
   expect(await screen.findByText(en["stopped.blocked"])).toBeOnTheScreen();
   // Nothing of the app is left for a screen reader.
   expect(screen.queryByRole("heading", { name: en["account.title"] })).toBeNull();
+  // It created the account, so it is not new and can replace the words.
+  await fireEvent.press(await button(en["replace.title"]));
+  await heading(en["replace.title"]);
+  await fireEvent.press(await button(en["common.back"]));
+  expect(await screen.findByText(en["stopped.blocked"])).toBeOnTheScreen();
   hub.pause(null);
   await toFront();
   expect(await heading(en["account.title"])).toBeOnTheScreen();

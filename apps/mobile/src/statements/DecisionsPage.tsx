@@ -38,11 +38,14 @@ export function DecisionsPage<T extends { readonly id: string }>({
   list,
   words,
   testID,
+  action,
   children,
 }: {
   list: PagedList<T, unknown>;
   words: DecisionsWords;
   testID: string;
+  /** What the person can do about the whole list, above it. */
+  action?: ReactNode;
   /** One panel for each entry. */
   children: (entry: T) => ReactNode;
 }) {
@@ -58,6 +61,7 @@ export function DecisionsPage<T extends { readonly id: string }>({
       </Text>
       <Text>{intl.formatMessage({ id: words.intro })}</Text>
       {words.note !== undefined && <Text>{intl.formatMessage({ id: words.note })}</Text>}
+      {action}
       <PagedEntries list={list} words={words} testID={testID}>
         {children}
       </PagedEntries>

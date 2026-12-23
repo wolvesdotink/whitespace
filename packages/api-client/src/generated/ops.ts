@@ -296,36 +296,24 @@ export interface operations {
         responses: {
             /** @description The project's servers, by rising id, as the provider answered at most 60 seconds ago. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ServerList"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`: the signer does not hold `operate_infrastructure`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The provider gave no list. `token_refused`: an owner must replace the token. `provider_rate_limited`, `provider_unavailable`, `servers_changed`: try again after `Retry-After`. `provider_answer_unusable`: the answer cannot be used. `Retry-After` says when the service asks the provider again, or when the provider's budget is full again if later. */
             502: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -346,54 +334,36 @@ export interface operations {
         responses: {
             /** @description The provider accepted a graceful reboot: an ACPI request that the server's operating system must act on. The action runs on; the list's status shows the server stopping and starting. Each accepted request writes an entry `server_reboot` to the staff log before the provider is asked. Asking again within five minutes of an accepted reboot answers the same action, asks the provider nothing and writes no entry. One operator's request is enough: no second operator confirms. */
             202: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["RebootAccepted"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `operate_infrastructure` or was revoked before the log entry. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`: the signer does not hold `operate_infrastructure`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `server_not_found`: the list, or the provider, has no server with this id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `server_not_declared`: the server carries no label `service`, so nobody declared it in `infra/`. `server_busy`: the provider takes no action on the server now, because one already runs or the server is protected or unavailable; `Retry-After` says when the service asks again. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The provider gave no list, or accepted no reboot, with the codes of `GET /ops/servers` and `token_read_only`: an owner must replace the token with one that may write. After a failure the provider answered late or unclearly to, it may still have accepted the reboot; the list's status shows it. `Retry-After` says when the service asks the provider again. */
             502: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -416,54 +386,36 @@ export interface operations {
         responses: {
             /** @description How the reboot stands at the provider, as it answered at most 60 seconds ago: `running`, or how it ended, `success` or `error` with the provider's code if it has the form of one. Reads nothing but the action and changes nothing; writes no staff log entry. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["RebootRead"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`: the signer does not hold `operate_infrastructure`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `action_not_found`: the list shows no server with this id and a label `service`, or the provider has no action with this id that is a reboot of that server alone. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `read_too_soon`: the service read another action of this server less than 60 seconds ago; `Retry-After` says when it asks the provider again. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The provider gave no list, or no answer to the read, with the codes of `GET /ops/servers` but `servers_changed` for the read. `Retry-After` says when the service asks the provider again, or when the provider's budget is full again if later. */
             502: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -481,36 +433,24 @@ export interface operations {
         responses: {
             /** @description The project's volumes, by rising id, as the provider answered at most 60 seconds ago. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["VolumeList"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`: the signer does not hold `operate_infrastructure`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The provider gave no list. `token_refused`: an owner must replace the token. `provider_rate_limited`, `provider_unavailable`, `servers_changed`: try again after `Retry-After`. `provider_answer_unusable`: the answer cannot be used. `Retry-After` says when the service asks the provider again, or when the provider's budget is full again if later. */
             502: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

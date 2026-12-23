@@ -5,7 +5,7 @@ mod common;
 
 use axum::http::StatusCode;
 use common::Reply;
-use common::devices::{Device, request};
+use common::devices::{Device, hex, request};
 use common::reports::{Site, removal, removed, text};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -198,6 +198,22 @@ async fn a_report_answers_alike_for_every_organisation_without_a_public_page(poo
     let refused = site.setup.send(send()).await;
     assert_eq!(refused.assert_problem(StatusCode::NOT_FOUND), unknown);
     site.verify(&org).await;
+    // While the only owner's account is closed nobody reads the page, until
+    // the closing is reversed.
+    let close = "INSERT INTO identity.suspensions SELECT account, account, NULL
+                 FROM organisations.members";
+    for (sql, shown) in [(close, false), ("DELETE FROM identity.suspensions", true)] {
+        let done = sqlx::query(sql).execute(site.setup.state.pool()).await;
+        done.unwrap();
+        assert_eq!(site.shown(&org).await, shown);
+        if !shown {
+            let mut changing = site.setup.state.pool().begin().await.unwrap();
+            let lock = sqlx::query("SELECT 1 FROM organisations.organisations FOR UPDATE");
+            lock.execute(&mut *changing).await.unwrap();
+            let refused = site.setup.send(send()).await;
+            assert_eq!(refused.assert_problem(StatusCode::NOT_FOUND), unknown);
+        }
+    }
     let taken = site.setup.send(send()).await;
     assert_eq!(taken.status, StatusCode::CREATED, "{:?}", taken.body);
 }
@@ -246,6 +262,20 @@ async fn a_removed_page_is_its_members_alone_until_every_removal_is_reversed(poo
         site.decide(&second_case, removed()).await["withheld"],
         json!(true)
     );
+
+    // It is a breach of the page's, and no warning to an owner.
+    let words = json!({"handle": "moss.eater", "display_name": "Moss", "bio": ""});
+    let owner = &site.owner;
+    site.send(owner, "PUT", "/profiles/me", &words).await;
+    let named = json!({"account": hex(owner.account.as_bytes())});
+    assert_eq!(
+        site.report_of(&site.reporter, named).await.status,
+        StatusCode::CREATED
+    );
+    let cases = site.staff("GET", "/moderation/cases", None).await;
+    let path = format!("/moderation/cases/{}", text(&cases["cases"][0]["case_id"]));
+    let read = site.staff("GET", &path, None).await;
+    assert_eq!(read["author_record"]["removals"], json!([]), "{read}");
 
     // Neither other words nor a new proof show it again.
     let old = site.own(&admin, &format!("/organisations/{org}")).await;

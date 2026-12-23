@@ -25,14 +25,15 @@ use crate::hex;
 use crate::store::{self, Named, Written};
 
 pub use bodies::{
-    AppealReceived, CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseOrganisation,
-    CaseOrganisationState, CasePost, CasePostState, CaseProfile, CaseProfileState,
-    CaseProfileWords, CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView,
-    ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView, Contact, ContentRef,
-    DecisionView, NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewRemoval,
-    NewReport, OtherRead, OwnOrganisationReport, OwnProfileReport, OwnReport, OwnReportDecision,
-    OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView,
-    Statement, StatementList, StatementOrganisation,
+    AppealReceived, AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList,
+    CaseOrganisation, CaseOrganisationState, CasePost, CasePostState, CaseProfile,
+    CaseProfileState, CaseProfileWords, CaseStory, CaseStoryState, CaseSummary, CaseView,
+    ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView,
+    Contact, ContentRef, CountedRemoval, DecisionView, NewAppeal, NewComplaint,
+    NewComplaintDecision, NewDecision, NewOpenComplaint, NewRemoval, NewReport, OtherRead,
+    OwnOrganisationReport, OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList,
+    OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement,
+    StatementList, StatementOrganisation,
 };
 pub use parse::EXPLANATION_MAX_CHARS;
 
@@ -42,8 +43,9 @@ pub use parse::EXPLANATION_MAX_CHARS;
 /// client address as every staff route; the author's statements and the
 /// reporter's reports are `account_read`, as every signed read of the
 /// caller's own records. A report without an account is `open_report`, spent
-/// against the client address; the read by its code is `post_read`, as
-/// other unsigned reads by an id.
+/// against the client address, and so is a complaint with its code, which a
+/// moderator reads too; the read by the code is `post_read`, as other
+/// unsigned reads by an id.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(limited(LimitClass::Report, routes!(people::post_report)))
@@ -52,6 +54,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
                 .routes(limited(
                     LimitClass::OpenReport,
                     routes!(open::post_open_report),
+                ))
+                .routes(limited(
+                    LimitClass::OpenReport,
+                    routes!(open::post_open_complaint),
                 ))
                 .layer(DefaultBodyLimit::max(open::REPORT_BODY_LIMIT)),
         )

@@ -41,8 +41,8 @@ use std::sync::Arc;
 use sqlx::{PgConnection, Postgres, Transaction};
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AppState, CommentOf, HeldComment, KeyDirectory, LookupError, LookupFuture,
-    Migration, Module, PublishedComments, Subscription, Task,
+    AccountExport, AppState, CommentOf, DecidedComment, HeldComment, KeyDirectory, LookupError,
+    LookupFuture, Migration, Module, PublishedComments, Subscription, Task,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -130,6 +130,17 @@ impl Module for Comments {
 pub struct CommentRecords;
 
 impl PublishedComments for CommentRecords {
+    fn sent_at<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        comment_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<i64>> {
+        let sent =
+            sqlx::query_scalar("SELECT received_at FROM comments.comments WHERE comment_id = $1");
+        let id = comment_id.to_bytes();
+        Box::pin(async move { Ok(sent.bind(id.to_vec()).fetch_optional(conn).await?) })
+    }
+
     fn published_comment<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -151,6 +162,19 @@ impl PublishedComments for CommentRecords {
     ) -> LookupFuture<'a, Vec<CommentOf>> {
         Box::pin(async move {
             store::recent_writers(conn, author, post_ids)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn decided_comments<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        writer: &'a AccountId,
+        ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<DecidedComment>> {
+        Box::pin(async move {
+            store::decided(conn, writer, ids)
                 .await
                 .map_err(lookup_error)
         })
@@ -219,12 +243,12 @@ impl PublishedComments for CommentRecords {
 
     fn set_appeal<'a>(
         &'a self,
-        conn: &'a mut PgConnection,
+        tx: &'a mut Transaction<'static, Postgres>,
         comment_id: &'a ContentId,
         appeal: &'a str,
     ) -> LookupFuture<'a, ()> {
         Box::pin(async move {
-            store::set_appeal(conn, comment_id, appeal)
+            store::set_appeal(tx, comment_id, appeal)
                 .await
                 .map_err(lookup_error)
         })

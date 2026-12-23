@@ -54,7 +54,7 @@ pub(crate) async fn statements(
                 d.case_id, d.outcome, d.ground, d.law, d.rule, d.explanation, d.started_by,
                 d.automated, d.reach, d.ends_at,
                 d.staff, d.decided_at, d.delist_media, d.withheld, d.suspended_until, d.closed,
-                d.fields, d.withheld_fields
+                d.counted_removals, d.fields, d.withheld_fields
          FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
          WHERE (c.author = $1 OR c.organisation = ANY($5))
            AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL
@@ -72,7 +72,7 @@ pub(crate) async fn statements(
     .await?;
     let case_ids = case_ids(&rows)?;
     let reversed = reversals(pool, &case_ids).await?;
-    let lodged = lodged(pool, Party::Author, Some(author), &case_ids).await?;
+    let lodged = lodged(pool, Party::Author, &Person::Account(*author), &case_ids).await?;
     rows.iter()
         .zip(&case_ids)
         .map(|(row, case_id)| {
@@ -194,7 +194,7 @@ pub(crate) async fn own_reports(
     let case_ids = case_ids(&rows)?;
     let reversed = reversals(pool, &case_ids).await?;
     let replaced = replacements(pool, &case_ids).await?;
-    let lodged = lodged(pool, Party::Reporter, reporter.account(), &case_ids).await?;
+    let lodged = lodged(pool, Party::Reporter, reporter, &case_ids).await?;
     rows.iter()
         .zip(&case_ids)
         .map(|(row, case_id)| {
@@ -204,10 +204,7 @@ pub(crate) async fn own_reports(
                     verdict: Verdict::parse(outcome, row.try_get("ground")?)?,
                     automated: row.try_get("automated")?,
                     decided_at: row.try_get("decided_at")?,
-                    complaint: match reporter {
-                        Person::Account(_) => complaint(lodged.get(case_id).cloned()),
-                        Person::Code(_) => Complaint::ByContact,
-                    },
+                    complaint: complaint(lodged.get(case_id).cloned()),
                     reversed_at: reversed.get(case_id).copied(),
                     replaced_by: replaced.get(case_id).copied(),
                 }),
@@ -280,18 +277,20 @@ pub(crate) fn complaint(lodged: Option<(Lodged, Option<ComplaintDecided>)>) -> C
 async fn lodged(
     pool: &PgPool,
     party: Party,
-    complainant: Option<&AccountId>,
+    complainant: &Person,
     case_ids: &[Vec<u8>],
 ) -> Result<HashMap<Vec<u8>, (Lodged, Option<ComplaintDecided>)>, Failure> {
+    let (account, digest) = complainant.columns();
     let rows = sqlx::query(
         "SELECT case_id, complaint_id, received_at, outcome, reasons, staff, same_moderator,
                 decided_at, NULL::bytea AS removal_case
          FROM moderation.complaints
-         WHERE party = $1 AND complainant = $2 AND case_id = ANY($3)",
+         WHERE party = $1 AND (complainant = $2 OR code_digest = $4) AND case_id = ANY($3)",
     )
     .bind(party.as_str())
-    .bind(complainant.map(|account| &account.as_bytes()[..]))
+    .bind(account)
     .bind(case_ids)
+    .bind(digest)
     .fetch_all(pool)
     .await?;
     rows.iter()

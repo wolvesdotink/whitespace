@@ -1,17 +1,15 @@
 import type { MessageId } from "@whitespace/i18n";
-import { Panel, PillButton, Text } from "@whitespace/ui";
+import { Panel, Text } from "@whitespace/ui";
 import { useIntl } from "react-intl";
 import { NAMED_LABELS } from "../i18n/namedLabels";
-import { legalHref } from "../legal/routes";
-import { useLinkTo } from "../navigation/useLinkTo";
 import type { Subject } from "../report/report";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
-import type { PagedList } from "../state/pagedList";
 import { Complaint } from "../statements/Complaint";
 import { DecisionsPage, type DecisionsWords, say } from "../statements/DecisionsPage";
+import type { Lodge, LodgedComplaint } from "../statements/lodgeComplaint";
 import { dateOf, type Line } from "../statements/sentences";
-import { type ReportEntry, reportText, subjectOf } from "./reports";
+import { type ReportEntry, reportText, subjectOf, withComplaint } from "./reports";
 
 const WORDS: DecisionsWords = {
   title: "reports.title",
@@ -53,30 +51,41 @@ function namedBy(subject: Subject): readonly Line[] {
 
 /** The account's reports, newest first, each with where it stands and, once decided, the redress. */
 export function ReportsScreen({ api }: { api: AccountApi }) {
-  const list = storesFor(api).reports;
+  const { reports: list, announcer } = storesFor(api);
   return (
     <DecisionsPage list={list} words={WORDS} testID="reports">
-      {(entry) => <ReportPanel key={entry.id} own={{ api, list }} entry={entry} />}
+      {(entry) => (
+        <ReportPanel
+          key={entry.id}
+          entry={entry}
+          lodge={(explanation) => api.lodgeComplaint({ report_id: entry.id }, explanation)}
+          onLodged={(complaint) => {
+            list.update(entry.id, (current) => withComplaint(current, complaint));
+            announcer.say("complaint.received");
+          }}
+        />
+      )}
     </DecisionsPage>
   );
 }
 
 /**
- * One report, once decided with the form to complain about the decision on
- * one of the account's `own`, or with the way to the contact page. It names
- * what was reported by id and reads nothing of it: the hub sends no more,
+ * One report, once decided with the form to complain about the decision. It
+ * names what was reported by id and reads nothing of it: the hub sends no more,
  * the app has no page for one post, and the person reported it as harmful
  * (app README, "Decisions").
  */
 export function ReportPanel({
-  own,
   entry,
+  lodge,
+  onLodged,
 }: {
-  own?: { api: AccountApi; list: PagedList<ReportEntry> };
   entry: ReportEntry;
+  lodge: Lodge;
+  /** Puts the confirmed complaint where the page keeps the report. */
+  onLodged: (complaint: LodgedComplaint) => void;
 }) {
   const intl = useIntl();
-  const linkTo = useLinkTo();
   const { report } = entry;
   const text = reportText(report);
   const decision = report.decision ?? null;
@@ -95,40 +104,16 @@ export function ReportPanel({
           <Text variant="label" level={3}>
             {intl.formatMessage({ id: "statements.redressTitle" })}
           </Text>
-          {decision.complaint.state === "by_contact" && (
-            <>
-              {text.complaint?.lines.map((line) => (
-                <Text key={line.id}>{say(intl, line)}</Text>
-              ))}
-              <PillButton
-                label={intl.formatMessage({ id: "legal.contact" })}
-                {...linkTo(legalHref("contact"))}
-              />
-            </>
-          )}
-          {own !== undefined && (
-            <Complaint
-              api={own.api}
-              about={{ report_id: entry.id }}
-              complaint={decision.complaint}
-              name={intl.formatMessage(
-                { id: NAMED_LABELS.complainReport.name },
-                { date: dateOf(report.received_at) },
-              )}
-              onLodged={(complaint) =>
-                own.list.update(entry.id, (current) => ({
-                  ...current,
-                  report: {
-                    ...current.report,
-                    decision: current.report.decision
-                      ? { ...current.report.decision, complaint }
-                      : null,
-                  },
-                }))
-              }
-              text={text.complaint}
-            />
-          )}
+          <Complaint
+            lodge={lodge}
+            complaint={decision.complaint}
+            name={intl.formatMessage(
+              { id: NAMED_LABELS.complainReport.name },
+              { date: dateOf(report.received_at) },
+            )}
+            onLodged={onLodged}
+            text={text.complaint}
+          />
           {text.redress.map((line) => (
             <Text key={line.id}>{say(intl, line)}</Text>
           ))}

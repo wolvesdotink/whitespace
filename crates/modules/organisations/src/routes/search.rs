@@ -6,6 +6,7 @@ use axum::response::{IntoResponse, Response};
 use ws_core::{AppState, Problem, Reader, hex, search_page_query, sign_in_required};
 
 use super::bodies::{FoundOrganisation, FoundPage};
+use super::standing;
 use crate::error::Failure;
 use crate::search;
 use crate::text::refused_search;
@@ -46,7 +47,7 @@ pub(super) async fn search_organisations(
         return Ok(sign_in_required());
     }
     let (text, after, limit) = search_page_query(query.as_deref(), search::CURSOR, refused_search)?;
-    let page = search::search(state.pool(), &text, after, limit).await?;
+    let page = search::search(state.pool(), standing(&state)?, &text, after, limit).await?;
     let organisations = page.items.into_iter();
     Ok(Json(FoundPage {
         organisations: organisations

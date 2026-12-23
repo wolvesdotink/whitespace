@@ -15,8 +15,8 @@ use site::{Reply, Site, TestBlockCheck, TestStanding, account, hex};
 use sqlx::PgPool;
 use ws_core::payment_double::{Fault, InMemoryProvider};
 use ws_core::{
-    BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId, CheckoutState, Currency,
-    DisputeStatus, FixedRate, Money, PaymentProvider, Refund, RefundStatus, WebhookEvent,
+    AccountSuspended, BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId, CheckoutState,
+    Currency, DisputeStatus, FixedRate, Money, PaymentProvider, Refund, RefundStatus, WebhookEvent,
 };
 use ws_payments::{PaymentService, Payments, closing_step};
 use ws_protocol::{AccountId, UnixTime};
@@ -476,6 +476,74 @@ async fn a_deletion_ends_the_open_sessions_and_a_late_charge_goes_back_once(pool
     // Only the money that came before its recipient left waits for the owner.
     let intents = "SELECT count(*) FROM payments.transfer_intents WHERE state <> 'cancelled'";
     assert_eq!(hub.site.count(intents).await, 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_closed_account_gets_no_money_until_the_closing_is_reversed(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let pool = &hub.site.pool;
+    let small = |id: u8| with(gift(id), "amount", json!(200));
+    let decided = async || {
+        let account = hex(BEN.as_bytes());
+        let (case_id, closed) = (account.clone(), true);
+        let event = AccountSuspended {
+            case_id,
+            account,
+            closed,
+        };
+        let mut tx = pool.begin().await.unwrap();
+        ws_core::publish(&mut tx, &event).await.unwrap();
+        tx.commit().await.unwrap();
+        hub.site.run_outbox().await;
+    };
+    let paid = hub.open(&small(1)).await;
+    hub.pay(&paid);
+    hub.hear(&paid).await;
+    let open = hub.open(&small(2)).await;
+    // Of a payment without a session a request could still store one.
+    hub.provider.fail_next(Fault::NotBegun);
+    let failed = hub.give(ADA, &small(3)).await;
+    is(&failed, 503, "provider_unavailable");
+    // The event of a decision that was reversed since.
+    decided().await;
+    hub.work(0).await;
+    assert!(hub.is_open(&open).await);
+
+    TestStanding::close(pool, BEN).await;
+    decided().await;
+    for id in [2, 4] {
+        is(&hub.give(ADA, &small(id)).await, 409, "cannot_receive");
+    }
+    hub.work(0).await;
+    assert!(!hub.is_open(&open).await);
+    hub.work(40 * 60).await;
+    assert_eq!(hub.state(1).await, "paid");
+    assert_eq!(hub.state(3).await, "ended");
+
+    TestStanding::reopen(pool).await;
+    hub.work(0).await;
+    for id in [3, 4] {
+        session(&hub.give(ADA, &small(id)).await);
+        assert_eq!(hub.state(id).await, "open", "{id}");
+    }
+
+    // A repeat gets its session between a step's claim and its result, which
+    // is then not about that session.
+    hub.provider.fail_next(Fault::NotBegun);
+    hub.give(ADA, &small(5)).await;
+    sqlx::raw_sql(
+        "UPDATE payments.support SET next_try = 0 WHERE checkout_id IS NULL;
+         CREATE FUNCTION repeat() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+             UPDATE payments.support SET next_try = NULL, checkout_id = 'new'
+             WHERE payment = NEW.payment; RETURN NULL; END $$;
+         CREATE TRIGGER repeat AFTER UPDATE ON payments.support FOR EACH ROW
+             WHEN (OLD.next_try = 0) EXECUTE FUNCTION repeat()",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    hub.work(40 * 60).await;
+    assert_eq!(hub.state(5).await, "open");
 }
 
 #[sqlx::test(migrations = false)]

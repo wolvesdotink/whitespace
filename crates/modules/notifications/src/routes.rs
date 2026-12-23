@@ -8,7 +8,8 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AppState, LimitClass, PROBLEM_JSON, Problem, SignedRequest, limited, open_to_closed,
+    AppState, DecidedComment, LimitClass, PROBLEM_JSON, Problem, SignedRequest, limited,
+    open_to_closed,
 };
 
 use crate::activity;
@@ -106,6 +107,26 @@ pub enum About {
         /// The post id, 66 lowercase hex digits.
         post_id: String,
     },
+    /// The review sent one of the caller's comments back, held it or could
+    /// not review it. The comment is the one of this post at
+    /// `GET /comments/mine`, with its reason.
+    CommentNotPublished {
+        /// The post id, 66 lowercase hex digits.
+        post_id: String,
+    },
+    /// A moderator decided the caller's appeal for one of their comments
+    /// under this post, whatever the outcome.
+    AppealDecided {
+        /// The post id, 66 lowercase hex digits.
+        post_id: String,
+    },
+    /// In the account export alone, in place of the two before: the comment,
+    /// whose post and state the export's section `comments` holds, unless the
+    /// comment went with its post.
+    CommentDecided {
+        /// The comment id, 66 lowercase hex digits.
+        comment_id: String,
+    },
     /// Another account follows the caller.
     Followed {
         /// The follower, 32 lowercase hex digits.
@@ -146,7 +167,8 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub(crate) fn view(stored: Stored) -> Notification {
+/// The answer for `stored`, with what `decided` says of a comment.
+pub(crate) fn view(stored: Stored, decided: &[DecidedComment]) -> Notification {
     let about = match stored.subject {
         Subject::PostRemoved(case) => About::PostRemoved {
             case_id: hex(&case),
@@ -178,6 +200,16 @@ pub(crate) fn view(stored: Stored) -> Notification {
         Subject::PostCommented(post) => About::PostCommented {
             post_id: hex(&post),
         },
+        Subject::CommentDecided(id) => {
+            let own = decided.iter().find(|c| c.comment_id.to_bytes() == id);
+            match own.map(|c| (c.on_appeal, c.post_id.to_text())) {
+                Some((true, post_id)) => About::AppealDecided { post_id },
+                Some((false, post_id)) => About::CommentNotPublished { post_id },
+                None => About::CommentDecided {
+                    comment_id: hex(&id),
+                },
+            }
+        }
         Subject::Followed(follower) => About::Followed {
             account: hex(&follower),
         },
@@ -226,9 +258,10 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `post_removed`, `report_decided`, `comment_removed`,
 /// `complaint_decided`, `story_removed`, `profile_removed`,
 /// `organisation_removed`, `account_suspended`, `account_closed`,
-/// `post_commented`, `followed` and `organisation_invited`. The last three
-/// are left out while the comments, the follow or the invitation do not
-/// stand, a follow and an invitation also while a block stands between the
+/// `comment_not_published`, `appeal_decided`, `post_commented`, `followed`
+/// and `organisation_invited`. The last five are left out while the
+/// comments, the follow or the invitation do not stand, a follow and an
+/// invitation also while a block stands between the
 /// caller and the other account. Pass `cursor` from the last page for the
 /// next. Pass `newer_than`, the highest `id` the device has shown, to get
 /// only the newer ones. The hub keeps no record of what the caller read,
@@ -261,7 +294,7 @@ async fn list_own(
         .execute(&mut *tx)
         .await?;
     let done = store::activity(&mut tx, &account, newer_than, older_than).await?;
-    let ended = activity::ended(&state, &mut tx, &account, &done).await?;
+    let (ended, decided) = activity::ended(&state, &mut tx, &account, &done).await?;
     let page = store::page(&mut tx, &account, newer_than, older_than, &ended).await?;
     tx.commit().await?;
     let next_cursor = match page.last() {
@@ -269,7 +302,7 @@ async fn list_own(
         _ => None,
     };
     Ok(Json(NotificationList {
-        notifications: page.into_iter().map(view).collect(),
+        notifications: page.into_iter().map(|row| view(row, &decided)).collect(),
         next_cursor,
     }))
 }

@@ -389,7 +389,7 @@ impl PublishedComments for Comments {
 
     fn set_appeal<'a>(
         &'a self,
-        _conn: &'a mut PgConnection,
+        _tx: &'a mut sqlx::Transaction<'static, sqlx::Postgres>,
         _comment_id: &'a ContentId,
         _appeal: &'a str,
     ) -> LookupFuture<'a, ()> {
@@ -646,7 +646,7 @@ impl ws_core::KeyDirectory for KeyDir {
         &'a self,
         _: &'a mut PgConnection,
     ) -> LookupFuture<'a, ws_protocol::UnixTime> {
-        unimplemented!()
+        Box::pin(async { Ok(ws_protocol::UnixTime::from_secs(0)) })
     }
     fn hub_clock_at_least<'a>(
         &'a self,

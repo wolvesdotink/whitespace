@@ -9,13 +9,9 @@ import { PushControl, usePushWords } from "../push/PushControl";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
-import {
-  type AccountNotice,
-  DEVICES_PATH,
-  noticesOf,
-  type Replacements,
-  someoneElse,
-} from "./devices";
+import { type AccountNotice, DEVICES_PATH, noticesOf, someoneElse } from "./devices";
+import { ReplacementOutcome } from "./ReplacementOutcome";
+import { REPLACE_PATH } from "./replacement";
 import type { Stopped } from "./StoppedDevice";
 
 /** Section 6.5 of the identity protocol asks for a look once a day in an app that stays open. */
@@ -23,9 +19,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Above every screen: what happened to the account's keys, until the person
- * dismisses it, and otherwise the offer of a push. It reads the devices and
- * the replacements of the words, and checks the push, when the app starts,
- * when it comes to the front, once a day and when the worker says so.
+ * dismisses it, and otherwise the offer of a push. It sends a waiting
+ * replacement of the words again, reads the devices and the replacements,
+ * and checks the push, when the app starts, when it comes to the front, once
+ * a day and when the worker says so.
  * `onStopped` hears whether the hub still takes this device's requests.
  */
 export function AccountNotices({
@@ -42,19 +39,24 @@ export function AccountNotices({
   const router = useRouter();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
-  const { devices, push } = storesFor(api);
+  const { devices, push, replacement } = storesFor(api);
   const { meta: all, first } = useSnapshot(devices);
-  const [replacements, setReplacements] = useState<Replacements | null>(null);
+  const { said, seen: replacements } = useSnapshot(replacement);
   const { offered } = useSnapshot(push);
   const { title, body } = usePushWords();
   const storage = api.dismissedStorage();
   // Kept here too, for a storage that keeps nothing.
   const [here, setHere] = useState<readonly string[]>([]);
   const dismissed = [...here, ...(storage.read() ?? [])];
-  const notices = noticesOf(all ?? [], replacements, dismissed);
+  // What the person reads about their own replacement says it all.
+  const untold = said === null ? replacements : null;
+  const notices = noticesOf(all ?? [], untold, dismissed);
   const someone = replacements === null ? null : someoneElse(replacements);
 
-  const pausedUntil = all?.find(({ own }) => own)?.pausedUntil ?? null;
+  const own = all?.find((device) => device.own);
+  const pausedUntil = own?.pausedUntil ?? null;
+  const newUntil = own?.newUntil;
+  const replaces = newUntil === null;
   // A look that failed says nothing, so it does not bring the app back.
   const [ended, setEnded] = useState(false);
   const refused = first.kind === "error" && first.problem.kind === "device_not_accepted";
@@ -65,21 +67,14 @@ export function AccountNotices({
     // What it was last holds until the next answer.
     if (loading) return;
     if (ended) onStopped({ kind: "ended", replaced });
-    else onStopped(pausedUntil === null ? null : { kind: "paused", until: pausedUntil });
-  }, [onStopped, loading, pausedUntil, ended, replaced]);
+    else onStopped(pausedUntil === null ? null : { kind: "paused", until: pausedUntil, replaces });
+  }, [onStopped, loading, pausedUntil, ended, replaced, replaces]);
   useEffect(() => () => onStopped(null), [onStopped]);
 
   useEffect(() => {
-    let live = true;
     const look = () => {
       void devices.refresh();
-      // Without an answer the next look asks again.
-      api.readReplacements().then(
-        (read) => {
-          if (live && read.ok) setReplacements(read.value);
-        },
-        () => {},
-      );
+      void replacement.look();
     };
     const check = () => void push.check({ title, body });
     look();
@@ -101,16 +96,23 @@ export function AccountNotices({
       look();
     });
     return () => {
-      live = false;
       front.remove();
       clearInterval(daily);
       stop();
     };
-  }, [api, devices, push, router, title, body]);
+  }, [api, devices, push, replacement, router, title, body]);
   // The list of devices says the same, with the way to block one.
-  const reminder = someone !== null && dismissed.includes(someone) && pathname !== DEVICES_PATH;
+  const reminder =
+    someone !== null &&
+    dismissed.includes(someone) &&
+    // Until the devices are read, nobody knows what this one can do about it.
+    newUntil !== undefined &&
+    pathname !== DEVICES_PATH;
   const stopped = ended || pausedUntil !== null;
-  const shown = !stopped && (notices.length > 0 || reminder || offered);
+  const shown =
+    !stopped &&
+    pathname !== REPLACE_PATH &&
+    (said !== null || notices.length > 0 || reminder || offered);
   // Before paint, or the screen below would jump.
   useLayoutEffect(() => {
     onShown(shown);
@@ -134,7 +136,16 @@ export function AccountNotices({
         <View
           style={{ width: "100%", maxWidth: theme.layout.maxContentWidth, alignSelf: "center" }}
         >
-          {reminder && <Reminder />}
+          {said !== null && (
+            <Panel testID="replacement-outcome">
+              <ReplacementOutcome
+                said={said}
+                store={replacement}
+                start={() => router.navigate(REPLACE_PATH)}
+              />
+            </Panel>
+          )}
+          {reminder && <Reminder newUntil={newUntil} />}
           {notices.map((notice) => (
             <Notice
               key={notice.kind}
@@ -143,13 +154,14 @@ export function AccountNotices({
               wasSomeoneElse={() => {
                 // Which words they have is not read yet, so the notice stays.
                 if (someone !== null) dismiss([...notice.ids, someone]);
+                if (replaces) return router.navigate(REPLACE_PATH);
                 const [device] = notice.ids;
                 const one = notice.kind === "signed_in" && notice.ids.length === 1;
                 router.navigate(one ? `${DEVICES_PATH}?block=${device}` : DEVICES_PATH);
               }}
             />
           ))}
-          {notices.length === 0 && !reminder && (
+          {said === null && notices.length === 0 && !reminder && (
             <Panel testID="push-offer">
               <PushControl push={push} offer />
             </Panel>
@@ -198,13 +210,20 @@ function Notice({
 }
 
 /** At each start, after "It was someone else", until the words are replaced. */
-function Reminder() {
+function Reminder({ newUntil }: { newUntil: number | null }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   return (
     <Panel testID="someone-else">
-      <Text>{intl.formatMessage({ id: "devices.reminder" })}</Text>
-      <PillButton label={intl.formatMessage({ id: "devices.title" })} {...linkTo(DEVICES_PATH)} />
+      <Text>
+        {newUntil === null
+          ? intl.formatMessage({ id: "devices.reminder" })
+          : intl.formatMessage({ id: "devices.reminderNew" }, { date: dateOf(newUntil) })}
+      </Text>
+      <PillButton
+        label={intl.formatMessage({ id: newUntil === null ? "replace.title" : "devices.title" })}
+        {...linkTo(newUntil === null ? REPLACE_PATH : DEVICES_PATH)}
+      />
     </Panel>
   );
 }

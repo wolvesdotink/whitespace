@@ -141,6 +141,7 @@ fn statement_view(statement: store::Statement) -> Statement {
         reach: decided.reach,
         ends_at: decided.ends_at,
         suspended_until,
+        counted_removals: decided.counted_removals,
         account_closed,
         decided_at: decided.decided_at,
         started_by: decided.started_by,
@@ -387,8 +388,13 @@ pub(super) async fn post_complaint(
         &explanation,
     )
     .await?;
-    Ok(answer(written, |lodged| ComplaintReceived {
+    Ok(answer(written, complaint_received))
+}
+
+/// The confirmation of a complaint.
+pub(super) fn complaint_received(lodged: store::Lodged) -> ComplaintReceived {
+    ComplaintReceived {
         complaint_id: hex(&lodged.complaint_id),
         received_at: lodged.received_at,
-    }))
+    }
 }

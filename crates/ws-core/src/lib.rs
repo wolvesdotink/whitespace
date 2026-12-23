@@ -39,7 +39,8 @@
 //!   [`AccountBlocked`] tells the comments module that an account blocked
 //!   another.
 //!   [`PostDeleted`] tells the modules that keep records about
-//!   a post that its account deleted it, [`PostRemoved`] tells the
+//!   a post that its account deleted it, [`ManifestReleased`] the media
+//!   module that a deleted post or story named a manifest, [`PostRemoved`] tells the
 //!   media module that a moderator withheld a post, [`CommentRemoved`],
 //!   [`ProfileRemoved`] and [`OrganisationRemoved`] tell the notifications
 //!   module that a moderator withheld a comment, a profile or an
@@ -179,7 +180,7 @@ pub mod text;
 mod transaction;
 mod usage;
 
-pub use activity::{AccountInvited, CommentPublished, Followed, OpenInvitations};
+pub use activity::{AccountInvited, CommentDecided, CommentPublished, Followed, OpenInvitations};
 pub use auth::{
     Caller, RequestVerifier, SIGNATURE_AUTH_SCHEME, SIGNATURE_SECURITY_SCHEME,
     SIGNED_REQUEST_HEADERS, SignableRequest, SignedParts, SignedRequest, Suspended,
@@ -212,7 +213,7 @@ pub use name::{validate_handler_name, validate_module_name, validate_topic};
 pub use page::{
     DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, page_query, search_page_query,
 };
-pub use posts::PostDeleted;
+pub use posts::{ManifestReleased, PostDeleted};
 pub use problem::{PROBLEM_JSON, Problem};
 pub use push::{PushError, PushKind, PushProvider, Wake, WakeFuture};
 pub use reading::{
@@ -222,11 +223,11 @@ pub use reading::{
 pub use record_signer::{DerivationSigner, HubRecordSigner};
 pub use records::{
     AccountBlocked, AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY,
-    BlockCheck, CommentOf, CommentStanding, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE,
-    HeldComment, HeldContent, HeldManifest, HeldOrganisation, HeldPost, HeldProfile, HeldStory,
-    HubDirectory, ImageHints, KeyDirectory, KeyRecords, LegalNotice, LookupError, LookupFuture,
-    ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting, ObjectHints,
-    OrganisationStanding, OrganisationWords, PostStanding, ProfileField, ProfileWords,
+    BlockCheck, CommentOf, CommentStanding, DecidedComment, DeviceKeyRecord, FollowGraph,
+    HUB_KEY_UNUSABLE, HeldComment, HeldContent, HeldManifest, HeldOrganisation, HeldPost,
+    HeldProfile, HeldStory, HubDirectory, ImageHints, KeyDirectory, KeyRecords, LegalNotice,
+    LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting,
+    ObjectHints, OrganisationStanding, OrganisationWords, PostStanding, ProfileField, ProfileWords,
     PublishedComments, PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories,
     RecordedDevice, RecordedRevocation, RecordedRootKey, SignedAnswers, Standing, StoryCases,
     StoryStanding, without_blocked,
