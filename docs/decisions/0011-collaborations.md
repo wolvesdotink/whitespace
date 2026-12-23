@@ -1,0 +1,253 @@
+# 0011: Collaborations, partnerships and the directory
+
+Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md). It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
+
+Marks: **[code]** read in this repository on 2026-12-23, **[?]** not checked. Everything else is a decision or follows from the plan and 0006. This is not legal advice.
+
+## Decision
+
+A request leads to terms, both sides sign the terms, and the second signature creates the project. The terms list up to ten parts. A part is one post or one story with its own day and, if it is paid, its own price.
+
+**Each paid part is one payment.** Its money goes out whole or goes back whole. So nothing has to be divided, which 0006 rules out, and a long collaboration stays inside the 90 days for which Stripe lets us keep a charge.
+
+The other side approves a draft by its id. The hub lets exactly that draft go live. Seven days later the money leaves. Staff decide only when a side objects.
+
+Collaborations without a price need nothing from the lawyer and open first. Everything with a price stays behind a switch.
+
+## 1. Who owns what
+
+| State | Owner |
+|---|---|
+| Requests, terms, signatures, parts, drafts, partnerships, entries in the directory | `collaborations`, a new module and schema |
+| Charges, transfers, refunds, the monthly subscription | `payments`, which learns only a payment's payer, recipient, amount and when it may leave |
+| The project, its members, whether it is public | `projects` |
+| The post or story that went live, and its views | `posts`, `stories` |
+| Followers | `social` |
+| The thread | `messaging` and the devices |
+
+They meet through traits in `ws-core`, as today. Rejected: all of it in `payments`, as 0006 says. Requests and work without a price must run on a hub without a payment provider, and the module that keeps the ledger should not grow by drafts and briefs.
+
+**Who acts.** A person for themselves. For an organisation its admins and owners send, answer, negotiate, submit and approve, as the plan gives admins the requests. Only an owner signs terms with a price or pays, since money belongs to owners. A device that is new to its account signs no such terms for an organisation, the rule of its onboarding.
+
+## 2. Requests
+
+**Who may send.** Each person and each organisation chooses one: everyone, verified organisations, accounts they follow, or nobody. It starts at "verified organisations", which have shown a legal notice (question 1 for the owner). A refusal is always `not_reachable`: the setting, a block in either direction, and an account that is closed or unknown answer alike. The page of an account offers the button only if the reader may send.
+
+**What it holds.** A title of up to 100 characters, a brief of up to 2000, whether it is a collaboration or a partnership, and which side would pay, if any. A sender can attach figures: their follower count and the counts of up to three of their own posts, as they are at that moment. The hub writes them, not the sender, and they go with the request.
+
+| State | How it gets there | What follows |
+|---|---|---|
+| `open` | Sent | The other side is notified once |
+| `accepted` | The other side takes it | Terms can be written |
+| `declined` | The other side declines | The sender reads that, without a reason. No new request from them to this account for 30 days |
+| `withdrawn` | The sender takes it back | It leaves both lists |
+| `expired` | 30 days without an answer | It leaves both lists |
+
+**Limits.** One open request between the same two sides, 20 open ones that a side has sent, 10 new ones a day. Whoever takes a request back asks the same side again after 7 days. An organisation counts as one side, whoever acts.
+
+**Reports.** The recipient can report a request, also after its sender withdrew it. That opens a case of a new kind with the title and the brief as they were. The brief is plain text on the hub, and the form says so. Rejected: the brief as the first message of an encrypted thread. An admin who joins later could not read it, and a recipient without a device that takes messages could not get it. Until reports are built, the hub refuses the settings "everyone" and "accounts they follow", so nobody receives what they cannot report.
+
+## 3. The thread
+
+The plan asks for an encrypted thread, an MLS group. The hub tells the people of both sides who belongs to it: each person, and for an organisation its owners, its admins and the members they name. The device of whoever accepts creates the group and tells the hub its id.
+
+**Somebody who stops belonging to it**, such as an admin who leaves, is treated as the messaging module treats a deleted account [code]: the hub ends the queues of their devices for this group at once and sends the others a notice, and the next device that is online removes them. Rejected: leaving it to the members to notice.
+
+**The hub reads nothing in it.** Staff who decide about money see it only as far as a side reports messages, by the tag the hub put on each.
+
+**Two parts of messaging are missing** [code]: groups of three or more, and the reporting of messages (steps 8 and 12 of [the messaging protocol](../protocol/messaging.md)). Without them no thread exists for an organisation. So negotiating does not depend on it: every version of the terms can carry a note of up to 500 characters that both sides read. The thread is added when messaging has both.
+
+## 4. Terms
+
+| Field | Rule |
+|---|---|
+| The two sides | Two account ids |
+| Title | Becomes the name of the project |
+| Owner of the project | One of the two sides. The app proposes the one that delivers |
+| Parts | 1 to 10. Each has a kind (post or story), who delivers it, what it shows (up to 500 characters), the last day on which it goes live, and a price or none |
+| Payer | One side for all paid parts. It never delivers a paid part |
+| Days to answer a draft | 3 to 14, by default 7 |
+| Rounds of changes | 0 to 5, by default 2 |
+| Stays up | How many days a part stays public at least, 0 to 365 |
+| Figures | Whether the side that delivers shares each part's figures, see section 7 |
+| Anything else | Up to 2000 characters, such as whether the payer may use the pictures elsewhere |
+
+**Versions.** Either side writes a new version, and the hub shows what changed. A version has a number and never changes. Signing names the version, so nobody signs words that were replaced a moment before: a signature under an old one answers `terms_changed`.
+
+**The signature.** The device key of the person signs the bytes of the version, as a new structure type in `ws-protocol`. For an organisation the statement also names it. Each app verifies the other side's signature against the directory before it shows "signed". Rejected: relying on the signed request. The hub would then be the only witness of what was agreed, and it is not a party.
+
+**Changing signed terms** takes a new version that both sign. Until then the old one holds. What is paid already cannot change its price, its kind or who delivers it.
+
+**A price** is in whole euro cents, from 10 to 2000 euros for a part. If a charge goes back, the provider keeps its fee, about 1.5 percent and 25 cents, and the platform bears it, as for support. The upper limit keeps one failed part at about 30 euros (question 4 for the owner).
+
+## 5. The project
+
+The second signature creates the project in the same transaction, with both sides as members and the owner that the terms name. Rejected: at the acceptance of the request, which leaves an empty project behind every negotiation that fails.
+
+- While a part is open, neither side can leave or be removed, and the project is not archived. Everything else is a normal project, so others can be invited.
+- Without a price, the owner publishes it or not, with the 7 days of [decision 0007](0007-organisation-voice.md).
+- **With a price it goes public in the transaction in which its first paid part goes live.** Both sides agreed to that by their signature, and the terms say it above the button. This is the second of the two ways that 0007 leaves open. Whoever is invited later reads it in the invitation, and so knows that a post they place there goes public too. Rejected: announcing it 7 days ahead, which delays every post by a week or shows a project whose post never comes.
+- If a moderator removed the page, the part goes live and the page stays away.
+- It needs `ProjectsOpen`, the switch of step 16 of 0007, and organisations as members, its step 13b.
+
+## 6. A part, from the draft to the money
+
+| State | What happened | Who can do what |
+|---|---|---|
+| `agreed` | The terms are signed | The payer pays a paid part, from 45 days before its last day. The other side sees "not paid yet" and need not begin |
+| `ready` | It is paid, or has no price | The delivering side submits a draft |
+| `submitted` | A draft waits | The other side approves, or asks for changes with a note |
+| `changes` | Changes are asked for | The delivering side submits again. After the last agreed round only "approve" or "object" remains |
+| `approved` | This draft may go live | The delivering side presses "Publish" |
+| `live` | It is public | Either side can object for 7 days |
+| `done` | The 7 days passed | The money leaves |
+| `objected` | A side objected, with a reason | Staff decide, for a paid part. See section 8 |
+| `ended` | Both agreed to end it, or it ran out | Money that is there goes back |
+
+**A draft is the signed post.** Its id covers the text, the pictures and the label ([posts protocol](../protocol/posts.md), section 13). The other side approves that id, and the posts module asks through a trait, in the transaction of the publication, whether the id is approved. A post under another id is a normal post and not the part. A paid part without the paid-partnership label is refused when it is submitted, so nobody approves something that cannot go live. The media of a draft need a lease that names it, since an upload is otherwise held for 6 hours ([storage protocol](../protocol/storage.md), section 10).
+
+**A story** is signed when it runs, so its id differs from the draft's. The other side approves its text, its label and the content ids of its originals, and the hub compares these. The mention is not signed and is compared as the hub stores it. The published version stays in the record for both sides for 184 days after the part is done, the time for which other modules keep what a case needs. The protocol cannot yet keep former viewers from fetching those bytes (storage, section 17.3), and the app says so before the creator signs terms with a story.
+
+**The delivering side publishes, never the hub by itself.** Rejected: publishing on the day in the terms. Nobody wants an advertisement to go out by itself on a day of bad news.
+
+**Silence counts as approval.** If the other side does not answer in the agreed days, after a reminder on the day before, the draft is approved. The terms say so. Rejected: staff decide, as 0006 has it. Then every payer who forgets makes work for staff and holds back money for work that is done. This is question 2 for the owner, and question 3 of section 12 for the lawyer.
+
+**Nothing came.** On the day after the last day the payer can take the money of the part back, without staff, unless a draft waits for their own answer or was approved in the last 3 days. If the part is not live 62 days after the charge, the hub gives it back by itself.
+
+**Beside the label** readers see who paid: "Advertisement with Studio North". The name comes from the hub, not from the signed post, and leads to the page of the side that paid. If that page is not public, only the label shows. For a part without a price there is no name and no label. The creator can still set the label, because the law may ask for it when somebody gets a product.
+
+**Deleted early.** If the post goes within the 7 days, the payer can object. After that the money has left, and "stays up" is a promise between the two. The record shows when the post went.
+
+## 7. What each side reads
+
+| | Both sides | Staff with a case | Everybody |
+|---|---|---|---|
+| The request and the figures in it | yes | the title and the brief, after a report | no |
+| Terms, notes, signatures | yes | yes, after an objection | no |
+| Drafts and what was said about them | yes | yes, after an objection | no |
+| The thread | the people in it | reported messages only | no |
+| Price, and whether it is paid | yes | yes | never |
+| Commission, fee and payout | the side that is paid | yes | no |
+| Likes and views of a part | its author. The other side only what was shared | no | no |
+| That the two work together | yes | yes | once the project is public |
+
+**Shared figures.** The author presses "Share the figures", or agreed to it in the terms. The hub then writes likes, views and the time into a report, signs it, and the other side can keep and verify it. A story's number is final when the story ends, so its report is written then, and only if the terms asked for it: afterwards the hub has no number any more [code]. The report is a new kind of record, and the test that lists who may ask for the hub's signer gets a row. Rejected: letting the other side read the live number, which gives them a view into the account that nobody ends.
+
+## 8. When a side objects
+
+The hub holds the payment, and both sides have 7 days to write up to 2000 characters. Then somebody with the role `Finance` reads the terms, the drafts with their times, what went live and both texts, and decides: **the money goes out, or it goes back.** Both sides read the decision with its reason. The staff log has it before the provider is called, as for every action on money [code].
+
+- The days, counted from the charge, at their longest: the last day of the part is day 45, a draft sent on it is answered by day 59, and it goes live by day 62. An objection comes by day 69, and both sides have written by day 76. Staff decide by day 83, or the hub gives the money back. That leaves a week before Stripe's 90 days end. The operator hears of every objection that is older than 10 days.
+- Giving it back is the way out when nobody decided, because the payer can still pay directly, while a payout to a bank cannot be fetched back. The cost: a creator can lose money because staff were slow. So open objections stand first in the list of `Finance`.
+- The decision is about the money we hold and nothing else. Both can still go to court, and the app says so.
+- **The payer's bank** can take the money back for months by a dispute, whatever staff decided. The rules of 0006 hold then, and the record of terms, approval and publication is what we send the bank.
+
+Rejected: letting staff divide the money. It needs partial refunds with a rule for the commission and the fee, and makes staff judge what half a post is worth. Two sides who want that write two parts. Rejected: a second instance, which does not fit into the 90 days.
+
+## 9. Partnerships
+
+The terms name a monthly fee, up to 10 posts or stories a month, and an end or none. Only a verified organisation pays, and a person delivers, as the plan says.
+
+1. The organisation pays each month in advance. This uses the monthly support of 0006: one month at a time, ended by the first failed charge, never paused.
+2. When the creator writes a post or story, they can choose the running partnership. That sets the label, names the partner and counts it for the month. No draft has to be approved, since the plan does not ask for it.
+3. At the end of the month the organisation confirms the work or objects. After 7 days without an answer it is confirmed. Section 8 decides an objection. The money is then at most 45 days old, so the 90 days hold.
+4. Either side ends it, to the end of the paid month. A new version of the terms holds from the next month.
+
+**On the pages.** Each side chooses whether its own page shows the partnership while it runs. It starts hidden. A page names the other side even if that one hides it, because each speaks only for its own page and every marked post names the partner anyway. The fee is never shown.
+
+**A missing label.** Reports get a category "Advertising without a label", for any post or story. If a moderator agrees, the hub adds the platform's mark that the posts protocol allows, and the creator gets the reasons. Rejected: removing the post at the first time.
+
+## 10. The directory
+
+A person joins it and leaves it at any time. An entry holds up to three topics from a fixed list, the languages they work in, a sentence of up to 200 characters, whether they want paid work, unpaid work or both, and the **band**: under 1,000 followers, 1,000 to 10,000, up to 100,000, up to 1 million, or above.
+
+- **The band is taken once a month**, on the same day for everybody, and stored as a band. Rejected: working it out at each read. Whoever looks every hour would see the moment of the thousandth follower and know the exact number.
+- The form shows the band before the person joins and says that this is the one place where others learn something about their followers.
+- **Who reads it:** signed-in people, and nobody finds an account with a block between them. A closed or suspended account is not in it.
+- **Order:** shuffled anew each day, the same for everybody. Filters are topic, language, kind of work and band. Rejected: the largest first, which is a ranking by reach.
+- Organisations are found through their search, which exists [code]. The directory lists people only, as the plan says "creator".
+
+It needs one trait of the social module that answers a band for an account, never a number. `no_counts.rs` and the table in `AGENTS.md` get the exception.
+
+## 11. When somebody goes
+
+| What happens | What follows |
+|---|---|
+| An account is deleted before a part is paid | The part ends. The other side reads "deleted account" |
+| The delivering side is deleted, the part is not live | The money goes back at once |
+| The payer is deleted, or the part is live | It runs on by its days: silence is approval, and 7 days after going live the money leaves |
+| A moderator closes a side | It can do nothing. The days run on, so a part that is not live goes back |
+| A block between the two | No new request and no messages. A part that is paid runs on, because a block must not decide about money |
+| Staff hold back the recipient's transfers | They wait, as for support |
+
+**Kept and deleted.** Requests that led to nothing go after 184 days. Terms, signatures and drafts of work without a price go when both accounts are gone, and one side's text goes with its account. For paid parts the terms stay with the payment for as long as the payment does (questions of 0006 on retention). Each side's export has its requests, terms, notes, drafts and reports.
+
+## 12. What stays switched off
+
+One switch in `ws-core`, `PaidWorkOpen`, which no hub sets. Without it, terms with a price and partnerships answer 403 `paid_work_closed`, and the app shows neither. Requests, work without a price and the directory do not ask it.
+
+| | Before it opens | From whom |
+|---|---|---|
+| 1 | May the platform's balance hold a collaboration's money until the approval, up to 90 days (question 2 of 0006)? Without a yes, paid collaborations fall away: every other way to charge moves the money at once | Lawyer |
+| 2 | The same for a month of a partnership (question 3 of 0006) | Lawyer |
+| 3 | Is silence after an agreed time a valid approval between businesses, and if the creator is a private person? | Lawyer |
+| 4 | Is our decision about held money an arbitration or a payment service of its own, and what must the terms say about it? | Lawyer |
+| 5 | Who is the payer's contract partner, when the platform is the merchant of record at Stripe? | Lawyer |
+| 6 | Is a signature by a device key enough for such a contract? | Lawyer |
+| 7 | Who writes which invoice: the creator to the payer, we for the commission? Must the terms carry a tax number? | Tax adviser |
+| 8 | Work through us is probably reportable under the PStTG [?]. Then step 25 of 0006 comes before the first payout | Tax adviser |
+| 9 | Do organisations owe the Künstlersozialabgabe on such prices, and must we tell them [?]? | Tax adviser |
+
+## 13. Building it
+
+Each step is one change, or several where it is above 500 lines. Sizes are lines of source without tests, with comments and route descriptions. The first estimate was 9,150 lines in all. Step 1 came to 1,450 instead of 500, because nine routes, two tables, the export and the deletion need more than was counted. The other steps that add routes or tables, and the protocol step, which every client has to learn, are corrected by that. The app steps stay as estimated. All steps together come to about 14,800 lines, so 13,350 remain.
+
+| Step | What | Needs | Lines |
+|---|---|---|---|
+| 1 | The module with requests between people: the setting, limits, states, export, deletion. Built | Nothing | 1,450 |
+| 2 | Requests of and to organisations, figures attached, reports of a request, also of a withdrawn one. Then the hub takes the settings "everyone" and "accounts they follow", and no app offers them before | 1 | 900 |
+| 3 | App: the setting, the button on pages, the lists, answering | 2 | 500 |
+| 4 | Protocol: the signed terms, with test vectors and the client core | Nothing | 1,000 |
+| 5 | Terms: versions, notes, signing, and the project that the second signature creates | 1, 4, step 13b of 0007 | 1,000 |
+| 6 | App: writing terms, what changed, signing, verifying the other signature | 3, 5 | 500 |
+| 7 | Parts that are posts: drafts, their leases, approval, silence, publishing only what was approved | 5, step 14 of 0007 | 1,000 |
+| 8 | App: submitting, reading a draft, approving, publishing | 6, 7 | 500 |
+| 9 | Stories as parts, and the kept version | 7 | 600 |
+| 10 | Shared figures: the signed report, for posts and stories, with the app | 7, 9, view counts | 800 |
+| | **Work without a price is complete and can open** | step 16 of 0007 | |
+| 11 | The directory in the hub, with the monthly band | 1 | 900 |
+| 12 | The directory in the app | 3, 11 | 400 |
+| 13 | The thread | 2, steps 8 and 12 of messaging | 700 |
+| 14 | Payments: a charge that waits for its part, its release and its return, the project that goes public | 7 | 1,000 |
+| 15 | App: paying a part, who paid beside the label | 8, 14 | 400 |
+| 16 | Objections: both texts, the case for `Finance`, the days | 14 | 900 |
+| 17 | Admin app and app: the screens of step 16 | 15, 16 | 450 |
+| 18 | Partnerships in the hub, on the monthly support | 14, 16 | 1,000 |
+| 19 | Partnerships in the app, on both pages and in the composer | 17, 18 | 500 |
+| 20 | The report category for a missing label, and the platform's mark | Nothing | 300 |
+| 21 | One paid part and one month from the request to the payout, in both apps against the double | 17, 19 | tests |
+| | **`PaidWorkOpen` can be set** | the answers of section 12, step 17 of 0006 | |
+
+## 14. Questions for the owner
+
+1. **Who may send a request to somebody who never touched the setting?** Recommendation: verified organisations. "Everyone" invites spam on the first day, and with "nobody" the feature seems broken.
+2. **Does silence count as a yes to a draft and to a partnership's month?** Recommendation: yes, after the agreed days and one reminder. Otherwise staff look at every payer who forgets.
+3. **Who may pay for work?** The plan says any side. Recommendation: at first only verified organisations, whose legal entity Stripe checks. A private person who pays has the rights of a consumer, such as withdrawal and a special order button, which we would have to build and the lawyer to check. Work without a price stays open to everybody. A person who wants to pay can set up an organisation, if they have a website.
+4. **Who bears the provider's fee when paid work does not happen?** Recommendation: the platform, with 2000 euros as the limit for a part. The payer then gets back all they paid, and it costs us at most about 30 euros each time. The alternative is to keep it from what goes back, which needs partial refunds.
+5. **What happens to the money if staff have not decided in time?** Recommendation: back to the payer.
+6. **Is it right that the project of a paid collaboration goes public at once with the first part, without the 7 days?** Recommendation: yes, because both sides signed it.
+7. **Does a creator's page name an organisation that hides the partnership on its own page?** Recommendation: yes. The posts name it anyway.
+8. **May the directory show the band at all?** The plan says so. It is the one exception to "nobody else sees your numbers". Recommendation: yes, monthly and in these five steps.
+9. **Shall work without a price open before paid work?** Recommendation: yes. It waits for no lawyer and shows whether the flow is right before money depends on it.
+
+## What this changes elsewhere
+
+- Decision 0006, section 1: the agreements move from `payments` to `collaborations`. Section 5: a payment for each part, silence counts as approval, and the states of section 6 here.
+- The plan: who pays (question 3), and one price for each deliverable in place of one for all.
+- The posts protocol speaks of a "brand", which step 7 corrects where it touches it.
+
+## Revisit when
+
+- The lawyer says no to holding the money: sections 6, 8 and 9 fall for paid work.
+- Sides ask for one price over many parts, or staff often wish they could divide.
+- Real requests show that the limits of section 2 are too tight or too wide.

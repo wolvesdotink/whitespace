@@ -128,7 +128,7 @@ classes! {
     /// Following, unfollowing and removing followers.
     Follow = "follow",
     /// Blocking an account and taking the block back, and setting who may
-    /// read what the account publishes.
+    /// read what the account publishes and who may ask it to work together.
     Block = "block",
     /// Liking a post and taking a like back.
     Like = "like",
@@ -170,7 +170,8 @@ classes! {
     WebsiteCheck = "website_check",
     /// Creating and later writing projects.
     ProjectWrite = "project_write",
-    /// Inviting, accepting, declining and withdrawing invitations.
+    /// Inviting, accepting, declining and withdrawing invitations, and the
+    /// same with requests to work together.
     InvitationWrite = "invitation_write",
     /// Publishing and deleting MLS key packages.
     KeyPackagePublish = "key_package_publish",
