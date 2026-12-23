@@ -16,7 +16,7 @@ use support::{NOW, account, serialize};
 use ws_crypto::{SignatureAlgorithm, SigningKey, SymmetricKey};
 use ws_mls::{
     Basis, Content, Device, DeviceKeyAnswer, DeviceState, DirectoryAnswer, Error, HubError,
-    HubGroup, Messenger, MessengerError, Outcome, Request, StateError, Unsaved,
+    HubGroup, MOST_PACKAGES, Messenger, MessengerError, Outcome, Request, StateError, Unsaved,
 };
 use ws_protocol::message::{Message, MessageContent, MessageId, frank};
 use ws_protocol::{Error as Invalid, KeyId, UnixTime, post::KeyStatus};
@@ -80,13 +80,19 @@ impl World {
     /// Starts the process of a phone and runs something in it.
     fn run<T>(&self, n: usize, run: impl FnOnce(&Messenger<Disk>, Basis<'_, '_>) -> T) -> T {
         let phone = &self.0[n];
-        let opened = Messenger::open(state(&phone.disk), phone.me.account, &phone.key, NOW);
+        let account = phone.me.account;
+        let identity = || ws_mls::new_mls_identity(&phone.key, account, NOW);
+        let opened = Messenger::open(state(&phone.disk), account, identity);
         let (messenger, unsaved) = opened.expect("open");
         phone.disk.write(unsaved.changes());
         messenger.saved(unsaved);
-        let directory = &|id: &KeyId| match self.answer(id) {
+        let directory = &|device: &Device| match self.answer(&device.key_id) {
             Some(answer) => DirectoryAnswer::Listed(answer),
-            None if self.0.iter().any(|p| p.unlisted && p.me.key_id == *id) => {
+            None if self
+                .0
+                .iter()
+                .any(|p| p.unlisted && p.me.key_id == device.key_id) =>
+            {
                 DirectoryAnswer::NotListed
             }
             None => DirectoryAnswer::Unasked,
@@ -816,11 +822,32 @@ fn a_key_package_opens_a_welcome_until_its_time_is_over() {
     for (last_resort, last_day) in [(false, 37), (true, 35)] {
         for (now, opens) in [(last_day, true), (last_day + 1, false)] {
             let mut world = World::new([1, 2]);
+            let published = |world: &World, now| {
+                let done = world.save(1, |m, _| m.last_resort_published(now));
+                assert_eq!(done, Ok(()));
+            };
             let welcome = world.start(&[world.package(1, last_resort, NOW)]);
-            world.package(1, last_resort, day(5));
+            published(&world, NOW);
+            // The hub has the next one a day after it was made.
+            world.package(1, last_resort, day(4));
+            published(&world, day(5));
             world.package(1, false, day(now));
             let joined = world.get(1, &welcome) == Outcome::Joined(account(1));
             assert_eq!(joined, opens, "last resort: {last_resort}, day {now}");
         }
     }
+}
+
+#[test]
+fn a_device_keeps_the_keys_of_so_many_packages_and_has_room_for_the_last_resort() {
+    let world = World::new([1, 2]);
+    let make = |last, now| world.save(1, |m, _| m.key_package(last, now)).err();
+    let made = (0..MOST_PACKAGES).take_while(|_| make(false, NOW).is_none());
+    assert_eq!(made.count(), MOST_PACKAGES - 10);
+    assert_eq!(make(false, NOW), Some(MessengerError::TooManyPackages));
+    assert_eq!(make(true, NOW), None);
+    assert_eq!(
+        make(false, UnixTime::from_secs(NOW.as_secs() + 38 * 86_400)),
+        None
+    );
 }

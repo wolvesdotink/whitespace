@@ -116,6 +116,17 @@ export {
 } from "./download.ts";
 export { CryptoError, type ErrorCode, errorCodes, isErrorCode } from "./errors.ts";
 export { loadCrypto } from "./load.ts";
+export { MemoryMessageStore, type MessageStore, type RowChanges } from "./messageStore.ts";
+export {
+  type Conversation,
+  type ConversationState,
+  type MessageDevice,
+  type MessageLine,
+  type MessageRef,
+  Messages,
+  type MessagesOptions,
+  type StartResult,
+} from "./messages.ts";
 export {
   type BlockDeviceOptions,
   type BlockDeviceResult,

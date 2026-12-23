@@ -84,8 +84,14 @@ pub struct MlsIdentity {
 }
 
 impl MlsIdentity {
-    /// Joins an MLS key, the account id and the signed certificate for both.
-    pub(crate) fn from_parts(
+    /// Joins an MLS key, the account id and the signed certificate for both, for
+    /// a caller whose device key is elsewhere. It does not check the
+    /// certificate: members and the hub refuse a leaf with a wrong one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::WrongSignatureAlgorithm`] if `key` is not ML-DSA-87.
+    pub fn from_parts(
         key: SigningKey,
         account: Vec<u8>,
         certificate: Vec<u8>,

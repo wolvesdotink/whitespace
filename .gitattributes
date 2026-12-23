@@ -5,3 +5,6 @@ packages/crypto/src/generated/ws_ffi.js linguist-generated
 packages/crypto/src/generated/ws_ffi.d.ts linguist-generated
 # Written by scripts/*notices.mjs; CI checks that they are current.
 packages/ui/licenses/generated/*.json -diff linguist-generated
+packages/crypto/src/generated/messengerWasm.ts -diff linguist-generated
+packages/crypto/src/generated/messenger.js linguist-generated
+packages/crypto/src/generated/messenger.d.ts linguist-generated

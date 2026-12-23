@@ -4775,6 +4775,7 @@ dependencies = [
  "uniffi",
  "wasm-bindgen",
  "ws-crypto",
+ "ws-mls",
  "ws-protocol",
  "ws-video",
  "zeroize",

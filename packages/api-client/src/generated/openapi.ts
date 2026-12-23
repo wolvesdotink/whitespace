@@ -7216,7 +7216,7 @@ export interface components {
             /** @description The group it belongs to, 64 hex digits. */
             group_id: string;
             /** @description What the entry holds. */
-            kind: components["schemas"]["EntryKind"];
+            kind: components["schemas"]["QueueEntryKind"];
             /**
              * Format: int64
              * @description The number of the entry. It rises along the queue.
@@ -7237,6 +7237,11 @@ export interface components {
              */
             tag?: string | null;
         };
+        /**
+         * @description What an entry holds.
+         * @enum {string}
+         */
+        QueueEntryKind: "message" | "commit" | "leave" | "welcome" | "device_revoked" | "account_deleted";
         /** @description The response of `GET /messaging/queue`. */
         QueuePage: {
             /** @description The oldest entries, in order. Empty when nothing waits. */

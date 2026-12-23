@@ -26,6 +26,7 @@
 //! rustc does not apply the lint to what another crate's macro expands to.
 
 mod entry;
+mod rows;
 
 use std::fmt;
 use std::fs::{self, File};

@@ -607,6 +607,38 @@ Decisions:
 - The wrapper withholds a delisted image story and counts it in `delisted` apart from `failed`. Rejected: counting it as failed (the app's sentence for failed stories says they could not be checked, which is false for a story that was taken down) and returning it with the list for the app to withhold (a story is nothing but its image, so every caller would have to repeat the check).
 - Only `unsupported_block` counts as `unsupported`: the core gives that code after the author's signature verified. `unknown_critical_extension` stays in `failed`, since the hub's record can cause it too. Rejected: counting both, which would tell a person to update the app for a story nobody proved to be the author's.
 
+## Conversations
+
+`Messages` in `src/messages.ts` holds the conversations of this device ([docs/protocol/messaging.md](../../docs/protocol/messaging.md)). No app code opens one yet, so no person can write or get a message: the screens come next (section 19 there, step 7).
+
+- `Messages.open` takes the session, its client, a viewer state and a `MessageStore`. A device that opens for the first time makes its MLS identity. On the web the first call loads the messenger, a script of 5.5 MB, 1.7 MB with gzip. It fails if that does not arrive, and the next call tries again.
+- `sync()` reads the queue to its end, sends what waits, and gives the first error, or `null`. A refusal of the hub for one conversation does not stop the others. Call it after `open`, `start` and `send`, and every so often. Once an hour, and at the first call, it also publishes key packages where they run short and compares the devices of each conversation with the directory. A hub that refuses the key packages does not stop it; the device tries again a day later.
+- `start(account)` gives the newest conversation with an account that is not over, and makes one if there is none. `not_reachable` gives no reason, because the hub gives none.
+- `send(id, text, replyTo)` writes the message down, and the next `sync` sends it. `conversations` lists them, and `lines(id, from, to)` reads their lines, among which are changes of the devices.
+- Any call can fail or end with the page. Open again over the same store and call `sync`: nothing is lost and nothing shows twice. A request goes out only after the state it came from is stored, an entry of the queue is acknowledged only after what it led to is stored, and a message sent again keeps its id, by which the other device drops the second copy.
+
+A `MessageStore` keeps rows of bytes under names and writes several of them in one step (`src/messageStore.ts` states what one must do). A row holds a record of the MLS state, the list of the conversations, or one line of one. Each is sealed with XChaCha20-Poly1305 and bound to its name, except `head`, random bytes that change with every write. Each device key has rows of its own. A line is stored under a keyed hash of its place. Without the key a store shows how many records and lines there are in all, their sizes and when they change (`crates/ws-mls/src/state.rs`, "What the store shows and does not show"). That tells how many conversations there are, since each has the same kinds of record, but not whose they are or which lines belong together.
+
+| | Key | Rows |
+|---|---|---|
+| Phone | Comes from the device key, which is sealed under the storage key of the phone. It never reaches JavaScript. | A file for each, in the folder that no backup takes (see "Storage on a phone"). |
+| Web | Comes from the device key, which is in the account record. It stays in WebAssembly memory. | Not built: `MemoryMessageStore` ends with the page. A store in IndexedDB comes with the screens, as a database of its own beside the account record. |
+
+- **A device away for 30 days.** The hub drops what waited for it, and the conversation is `behind`: over for this device, which starts a new one. Known limit: the other account is not told. A message to a device that is behind shows as `sent`, which says that the hub took it, not that a device got it.
+- **Two tabs.** Every tab can read and send. A write counts only if `head` is still the one the tab last saw, so of two operations on one state the first counts, and the other tab reads again and repeats its own. No key is used for two messages.
+- **Sign-out and account deletion.** The app calls `erase()` of the store beside deleting the session. A tab that is still open then fails with `signed_out` and writes nothing. If the erasing was interrupted, the rows that are left open for nobody, since their key went with the device key, and the next `erase()` removes them. At a sign-out the hub deletes the device's queue and hands out none of its key packages any more; it deletes those at the account's next publish. With an account it deletes both.
+
+Decisions:
+
+- Each device key has rows of its own. Rejected: one set of rows that a new session clears, with which a tab of the old session and one of the new erase each other's.
+- The keys that seal the rows come from the device key. Rejected: a random key beside it in the secret store, a second secret that could outlive the sign-out or be lost without it.
+- The first write counts. Rejected: one tab that holds a lock and works for the others, which stops every tab while the browser has that one asleep.
+- A line is a row of its own and is read when it shows. Rejected: a row for each conversation, which every message would write again as a whole.
+- A device that the directory lists and for which the hub gave no key package is asked for once a day. The hub does not say which it left out, or why. Rejected: asking at each comparison, which uses up the two packages a day that it gives of a device.
+- On the web the messenger is a WebAssembly module of its own, which loads with the first `Messages.open`: nobody loads it who writes no message. Rejected: one module, which every visit would load at three times the size. Both come from `ws-ffi`, the second with the feature `messenger`. Rejected: a crate of its own, since the phone's library needs the types of both, and UniFFI would then split its bindings in two.
+- The device key never leaves the first module. `Session.messengerKeys` makes there what the messenger needs of it: the two keys that seal the rows, and for a new store an MLS key with its certificate. The second module copies them from the memory of the first straight into its own, and both wipe their copy of the buffer. What changes is that these keys, which open the conversations and write in them as this device, but sign no request to the hub, are now in the memory of two modules. A script on the page could read either before. Rejected: opening the session in the second module too, which would hold the device key in both; and a JavaScript array between them, which nothing wipes for certain.
+- The first module verifies the directory's answers, since it has the viewer state, and the second takes its word. Rejected: a second viewer state, whose pins could differ from the first.
+
 ## Staff
 
 A staff key is what a staff member of the hub signs staff requests with (`docs/protocol/staff.md`). It is an ML-DSA-65 key like a device key, but a type of its own: `crypto.generateStaffKey()` makes one on the member's device, `verifyingKeyText` is the public key an owner sends to `POST /staff/members` or puts into `WS_STAFF_FIRST_OWNER_KEY`, and `exportForDeviceStorage` and `crypto.restoreStaffKey` store and load it in a stored form with its own kind tag, so it never loads as a session or a root key. The key names no staff id: the hub assigns one at enrolment, and the owner hands it to the member. `crypto.staffKeyIdText(text)` gives the key id of a staff key's text, as `GET /staff/members` lists it.
@@ -650,9 +682,10 @@ Keys, nonces and hedged signatures draw from `ws-crypto`, which reads `getrandom
 `scripts/build-wasm.sh` (also `pnpm --filter @whitespace/crypto build:wasm`) builds `ws-ffi` for `wasm32-unknown-unknown` in release mode and runs `wasm-bindgen` 0.2.130 with `--target web`. It writes:
 
 - `src/generated/ws_ffi.js` and `ws_ffi.d.ts`, the glue `wasm-bindgen` generates;
-- `src/generated/wasm.ts`, the module as one base64 string with its SHA-256.
+- `src/generated/wasm.ts`, the module as one base64 string with its SHA-256;
+- `src/generated/messenger.js`, `messenger.d.ts` and `messengerWasm.ts`, the same of a second build with the feature `messenger`, which holds `Messenger` and nothing else.
 
-The module is embedded so that loading fetches nothing and works the same in Node, Jest, a browser and Metro's web bundle. `--omit-default-module-path` keeps `import.meta` out of the glue, so CommonJS tools load it too.
+Each module is embedded so that loading fetches nothing and works the same in Node, Jest, a browser and Metro's web bundle. `--omit-default-module-path` keeps `import.meta` out of the glue, so CommonJS tools load it too.
 
 CI compares the generated files byte for byte using the pinned Rust toolchain and wasm-bindgen CLI. What the script controls:
 
@@ -696,7 +729,9 @@ The Rust side is tested in `crates/ws-ffi`: against the protocol's test vectors 
 
 ## The interface of ws-ffi
 
-`crates/ws-ffi` is written for binding generators. The binding interface uses byte slices, strings, integers, options, booleans, collections, handles and plain records; there is no async, no I/O and no global state. The Rust handles expose synchronous instance methods taking `&self`, with the platform's secure random source used by cryptographic operations. `RootKey` and `StaffKey` are immutable, `Session`, `ViewerState`, `ObjectCheck` and `ExportRequest` protect mutable state with a `Mutex`, and all six are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock, the storage and, behind the trait `CopyHost`, the two files of a clean copy, whose refusals are a set of their own (`CopyRefusal`). So are the faults of a recovery phrase (`PhraseFault`), one of which carries a position.
+`crates/ws-ffi` is written for binding generators. The binding interface uses byte slices, strings, integers, options, booleans, collections, handles and plain records; there is no async, no I/O and no global state. The Rust handles expose synchronous instance methods taking `&self`, with the platform's secure random source used by cryptographic operations. `RootKey` and `StaffKey` are immutable, `Session`, `ViewerState`, `ObjectCheck`, `ExportRequest` and `Messenger` protect mutable state with a `Mutex`, and all of them are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock, the storage and, behind the trait `CopyHost`, the two files of a clean copy, whose refusals are a set of their own (`CopyRefusal`). So are the faults of a recovery phrase (`PhraseFault`), one of which carries a position.
+
+`Messenger` runs `ws_mls::Messenger` for `src/messages.ts`. Its methods take and return strings, some of them JSON, so `wasm-bindgen` and UniFFI are on the same methods. Rejected: a type for each answer with an adapter for each binding, which would repeat the interface twice.
 
 The crate refuses the unsafe-by-accident cases itself:
 
@@ -713,9 +748,9 @@ The crate refuses the unsafe-by-accident cases itself:
 
 `crates/ws-native` is the library the phone app loads. It carries the interface that [UniFFI](https://mozilla.github.io/uniffi-rs/) makes of `ws-ffi` under the feature `uniffi`, and the storage below. `src/generated/native` is the TypeScript that `uniffi-bindgen-react-native` generates from the built library, and `src/nativeModule.ts` gives it the shape of the WebAssembly module. `@ubjs/react-native`, which the app must list itself, opens the library on a phone. The bindings compare a checksum of each function with the library when they load, and throw if the two do not fit.
 
-Metro takes `src/load.native.ts` for `src/load.ts` on iOS and Android, by the field `react-native` of `package.json`, so a phone's bundle has no WebAssembly in it. The phone builds have no staff key and no clean copy of a video yet: a staff call fails with `unexpected`, and a clean copy with `not_written`.
+Metro takes `src/load.native.ts` for `src/load.ts` and `src/loadMessenger.native.ts` for `src/loadMessenger.ts` on iOS and Android, by the field `react-native` of `package.json`, so a phone's bundle has no WebAssembly in it. The phone builds have no staff key and no clean copy of a video yet: a staff call fails with `unexpected`, and a clean copy with `not_written`.
 
-`apps/mobile/scripts/build-native.sh ios` or `android` builds the library, before `pod install` or Gradle. `pnpm --filter @whitespace/crypto test:native` builds it for this machine and runs the unit tests against it, with the bindings of the phone app over `@ubjs/node`.
+`apps/mobile/scripts/build-native.sh ios` or `android` builds the library, before `pod install` or Gradle. `pnpm --filter @whitespace/crypto test:native` builds it for this machine and runs the unit tests and the hub test of the conversations against it, with the bindings of the phone app over `@ubjs/node`. It needs `DATABASE_URL`, as the hub tests do.
 
 After a change of the interface of `ws-ffi` or `ws-native`, generate the bindings again with the release of `uniffi-bindgen-react-native` that `package.json` names for `@ubjs/core`, built from the tag of its repository, whose lock file the npm package lacks:
 
@@ -731,6 +766,7 @@ Two storage keys live in the Keychain, or in the app's folder wrapped by the And
 
 - `forgetRootKey` of the account helpers also ends the storage key of the root key: once the record is written without the root key, it calls `forgetRootKey` of the store, which has `vault.forgetRootKey()` delete that storage key and make a new one. After it no copy of the sealed root key opens, also none that the flash still holds, and the device key works on. If the app ends between the two, `readAccountRecord`, which a start calls first, has the store do it then. A small file marks that it is due, so a start with nothing to do makes no key. The store acts only if the record is still the one that was read, so it never ends the root key of an account made meanwhile, and says if it did not, so the helper reads again. An empty slot is caught up in the same way before a new account is made. A store on the web has no such call.
 - The iOS Keychain keeps items after the app is deleted. The files go with the app, so what stays are two random keys that open nothing, and the next installation replaces them. The next person on that phone finds no account.
+- The conversations are files of their own in the folder `messages`, one inside it for each device key, sealed under keys that come from the device key. A write of several is one step: the new files go beside the old ones, then a list of them, whose rename makes the write count, and the next call carries out a list that is still there. `erase()` renames the folder before it deletes it, so a stop in between leaves no part of the rows to open. Rejected: one file to which each write appends, which keeps the old message keys; and a list that holds all bytes, which writes everything twice.
 - A locked iPhone makes the store reject, and nothing is then taken for missing or damaged. On Android the store works on a locked phone too. Before Android 12 a Keystore whose service fails says that it has no key, so there a wrapped key without its Keystore key makes the store reject too, and nothing is deleted. Rejected: starting anew, which lost the account after one failure. If the key never comes, as after a tool copied the app's folder to another phone, each start says that the storage could not be read, until the person deletes the app or its data.
 
 ### What a script in the app reaches
@@ -747,6 +783,7 @@ A script that runs in the app, such as a hostile npm package, can sign and seal 
 
 ## Next steps for the app
 
+- Make the messenger's module smaller. About 1.4 of its 4.1 MB are curves and parameter sizes that our suite does not use. OpenMLS's provider has no feature that leaves them out. A provider that names our suite alone saves 0.6 MB, and one that also calls ML-KEM-1024 without `hpke-rs` about 0.8 MB more.
 - In a debug build each reload of the JavaScript ends the phone app: `@ubjs/react-native` 0.31.0-8 asserts that its root is freed on the JavaScript thread, and Hermes frees it on another. A release build has no such assertion. Start the app again, until a release of the player drops the assertion.
 - On the web, decide whether a session may outlive the page at all. Persisting a key in IndexedDB gives it to any script on the origin.
 - The composer publishes every post, with or without photos, through `preparePost`, `publishPost` and `abandonPost`, and gives a pending post up before a sign-out (`apps/mobile/README.md`). Next: a native picker and encoder behind the app's `pickPhotos` and `encodePhoto`, and a `SavePending` store in IndexedDB if a draft is to outlive the tab, which needs the conformance test below. A manifest registered by a tab that then closed stays registered: a hub route that lists an account's manifests no post names would let the app find and delete it.

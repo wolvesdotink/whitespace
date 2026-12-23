@@ -6,21 +6,18 @@
 
 import { type ApiClient, createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
-  createAccount,
   deleteComment,
   fromBase64,
   fromHex,
   loadCrypto,
-  loadRootKey,
-  MemorySecretStore,
   readOwnComments,
   readPostComments,
-  type Session,
   sendComment,
   systemClock,
   toBase64Url,
   type WhitespaceCrypto,
 } from "../src/index.ts";
+import { type Account, newAccount, withSecondDevice } from "./accounts.ts";
 import { startHub, stopAllHubs, type TestHub } from "./hub.ts";
 
 let crypto: WhitespaceCrypto;
@@ -33,50 +30,9 @@ afterAll(async () => {
   await stopAllHubs();
 });
 
-interface Account {
-  session: Session;
-  client: ApiClient;
-}
-
-/** A new account, and a second device of it that its root key certified. */
-async function withSecondDevice(hub: TestHub) {
-  const store = new MemorySecretStore();
-  const first = await newAccount(hub, store);
-  const { account, accountText } = first.session;
-  const root = await loadRootKey(crypto, store);
-  if (root === null) throw new Error("no root key");
-  const session = crypto.generateSession(account, hub.rootKey);
-  const now = systemClock();
-  const certificate = root.certifyDevice(account, session.deviceKey, now);
-  const client = createApiClient({
-    baseUrl: hub.url,
-    signer: session.signer(),
-    allowCleartextSigning: true,
-  });
-  const added = await client.post("/identity/accounts/{account}/certificates", {
-    path: { account: accountText },
-    body: session.addDeviceBody(certificate, root.verifyingKey, now),
-  });
-  if (!added.ok) throw new Error(added.error.message);
-  const viewer = crypto.createViewerState(hub.rootKey);
-  viewer.pinOwnRootKey(account, root.verifyingKey);
-  return { first, second: { session, client }, viewer };
-}
-
-async function newAccount(hub: TestHub, store = new MemorySecretStore()): Promise<Account> {
-  const created = await createAccount(crypto, {
-    baseUrl: hub.url,
-    hubRootKey: hub.rootKey,
-    store,
-    allowCleartextSigning: true,
-  });
-  if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
-  return { session: created.session, client: created.client };
-}
-
 /** A published text post of a new account: its id, hex. */
 async function postOf(hub: TestHub): Promise<string> {
-  const author = await newAccount(hub);
+  const author = await newAccount(crypto, hub);
   const post = author.session.signPost(
     { blocks: [{ kind: "text", text: "A post to answer." }], language: "en" },
     { createdAt: systemClock() },
@@ -122,7 +78,7 @@ function reader(hub: TestHub, edit: (list: Listed) => void): ApiClient {
 test("a comment is published and another account reads it back verified, and not a tampered copy", async () => {
   const hub = await startHub({ env: { WS_TEST_HUB_REVIEWER: "pass" } });
   const postId = await postOf(hub);
-  const writer = await newAccount(hub);
+  const writer = await newAccount(crypto, hub);
   const comment = sign(writer, postId, "The light is lovely.");
   expect(await sendComment({ client: writer.client, comment })).toEqual({
     ok: true,
@@ -216,7 +172,7 @@ test("a page of 20 comments of 20 writers shows them all to readers who come at 
   const hub = await startHub({ env: { WS_TEST_HUB_REVIEWER: "pass" } });
   const postId = await postOf(hub);
   const send = async () => {
-    const writer = await newAccount(hub);
+    const writer = await newAccount(crypto, hub);
     const comment = sign(writer, postId, "Me too.");
     expect(await sendComment({ client: writer.client, comment })).toMatchObject({ ok: true });
     return comment.commentIdText;
@@ -259,7 +215,7 @@ test("a page of 20 comments of 20 writers shows them all to readers who come at 
 test("a comment sent back shows with its reason on another device of its writer, which replaces it", async () => {
   const hub = await startHub({ env: { WS_TEST_HUB_REVIEWER: "rephrase" } });
   const postId = await postOf(hub);
-  const { first: phone, second: writer, viewer } = await withSecondDevice(hub);
+  const { first: phone, second: writer, viewer } = await withSecondDevice(crypto, hub);
   const first = sign(phone, postId, "Nobody asked.");
   expect(await sendComment({ client: phone.client, comment: first })).toMatchObject({ ok: true });
   const mine = { client: writer.client, viewer, account: writer.session.accountText };

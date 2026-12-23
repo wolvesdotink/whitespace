@@ -326,6 +326,40 @@ export class ExportRequest {
 if (Symbol.dispose) ExportRequest.prototype[Symbol.dispose] = ExportRequest.prototype.free;
 
 /**
+ * The keys of the messenger. They stay in the memory of this module until
+ * `free` wipes them.
+ */
+export class MessengerKeys {
+    static __wrap(ptr) {
+        const obj = Object.create(MessengerKeys.prototype);
+        obj.__wbg_ptr = ptr;
+        MessengerKeysFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        MessengerKeysFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_messengerkeys_free(ptr, 0);
+    }
+    /**
+     * A view of the keys, not a copy: the other module copies them from here
+     * straight into its own memory. It is good until the next call into this
+     * module.
+     * @returns {Uint8Array}
+     */
+    view() {
+        const ret = wasm.messengerkeys_view(this.__wbg_ptr);
+        return ret;
+    }
+}
+if (Symbol.dispose) MessengerKeys.prototype[Symbol.dispose] = MessengerKeys.prototype.free;
+
+/**
  * Checks downloaded bytes against a content id and size.
  */
 export class ObjectCheck {
@@ -1170,6 +1204,19 @@ export class Session {
     isSignedOut() {
         const ret = wasm.session_isSignedOut(this.__wbg_ptr);
         return ret !== 0;
+    }
+    /**
+     * The keys of the messenger, with a new MLS identity for a `new` state.
+     * @param {boolean} _new
+     * @param {bigint} now
+     * @returns {MessengerKeys}
+     */
+    messengerKeys(_new, now) {
+        const ret = wasm.session_messengerKeys(this.__wbg_ptr, _new, now);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return MessengerKeys.__wrap(ret[0]);
     }
     /**
      * Loads a session from its stored form. The buffer is wiped.
@@ -2472,6 +2519,43 @@ export class ViewerState {
         return v1;
     }
     /**
+     * The verified standings of the device keys of `account`, in JSON.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array[]} standings
+     * @param {bigint} now
+     * @returns {string}
+     */
+    keyStandings(account, standings, now) {
+        let deferred5_0;
+        let deferred5_1;
+        try {
+            const val3 = BigInt.asIntN(64, now);
+            let ptr0, len0, ptr1, len1;
+            try {
+                ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passArrayJsValueToWasm0(standings, wasm.__wbindgen_malloc);
+                len1 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr1) { wasm.__externref_drop_slice(ptr1, len1); wasm.__wbindgen_free(ptr1, len1 * 4, 4); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.viewerstate_keyStandings(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3);
+            var ptr4 = ret[0];
+            var len4 = ret[1];
+            if (ret[3]) {
+                ptr4 = 0; len4 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred5_0 = ptr4;
+            deferred5_1 = len4;
+            return getStringFromWasm0(ptr4, len4);
+        } finally {
+            wasm.__wbindgen_free(deferred5_0, deferred5_1, 1);
+        }
+    }
+    /**
      * Whether the state knows a revocation of the device key.
      * @param {Uint8Array | number[]} account
      * @param {Uint8Array | number[]} device_key_id
@@ -3176,8 +3260,16 @@ function __wbg_get_imports() {
             const ret = Error(getStringFromWasm0(arg0, arg1));
             return ret;
         },
+        __wbg___wbindgen_memory_17a1178bc3328ea3: function() {
+            const ret = wasm.memory;
+            return ret;
+        },
         __wbg___wbindgen_throw_4c88d8bf264fd984: function(arg0, arg1) {
             throw new Error(getStringFromWasm0(arg0, arg1));
+        },
+        __wbg_buffer_0eaa216bac6b8749: function(arg0) {
+            const ret = arg0.buffer;
+            return ret;
         },
         __wbg_derivedobject_new: function(arg0) {
             const ret = DerivedObject.__wrap(arg0);
@@ -3192,6 +3284,10 @@ function __wbg_get_imports() {
         },
         __wbg_new_from_slice_b8daf545a41c6aa0: function(arg0, arg1) {
             const ret = new Uint8Array(getArrayU8FromWasm0(arg0, arg1));
+            return ret;
+        },
+        __wbg_new_with_byte_offset_and_length_3cd32055a417f095: function(arg0, arg1, arg2) {
+            const ret = new Uint8Array(arg0, arg1 >>> 0, arg2 >>> 0);
             return ret;
         },
         __wbg_phrasefault_new: function(arg0) {
@@ -3251,6 +3347,9 @@ const DraftFaultFinalization = (typeof FinalizationRegistry === 'undefined')
 const ExportRequestFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_exportrequest_free(ptr, 1));
+const MessengerKeysFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_messengerkeys_free(ptr, 1));
 const ObjectCheckFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_objectcheck_free(ptr, 1));

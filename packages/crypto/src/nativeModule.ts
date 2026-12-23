@@ -6,11 +6,12 @@
 // stored form is no JavaScript value here. And what the phone app does not
 // use is missing: staff keys and the clean copy of a video.
 
-import { type Given, type Module, unixSeconds } from "./core.ts";
+import { type Given, type Messenger, type Module, unixSeconds } from "./core.ts";
 import { errorCodes } from "./errors.ts";
 // Also checks that the bindings fit the library, and throws if they do not.
 import * as native from "./generated/native/index";
 import type * as wasm from "./generated/ws_ffi.js";
+import { messenger } from "./nativeMessenger.ts";
 
 /** Runs a native call. An error of the client core becomes an `Error` whose message is its code. */
 function run<T>(use: () => T): T {
@@ -174,8 +175,26 @@ function comment(made: native.VerifiedComment): wasm.VerifiedComment {
   });
 }
 
+/** The native session of each one that this module made, for the messenger. */
+const nativeSessions = new WeakMap<object, native.Session>();
+
+/** Opens the conversations of a session, for `loadMessenger`. */
+export function openMessenger(
+  session: wasm.Session,
+  names: string[],
+  values: Uint8Array[],
+  now: bigint,
+): Messenger {
+  const key = nativeSessions.get(session);
+  if (key === undefined) throw new TypeError("a session of another module");
+  return messenger(
+    run(() => native.Messenger.open(key, names, values, now)),
+    run,
+  );
+}
+
 function session(key: native.Session): wasm.Session {
-  return owned(
+  const made: wasm.Session = owned(
     {
       account: () => key.account(),
       accountText: () => key.accountText(),
@@ -214,9 +233,12 @@ function session(key: native.Session): wasm.Session {
         return owned(run(() => key.signImageStory(image, manifest, tag, paid, BigInt(at))));
       },
       signOut: (at: number) => owned(run(() => key.signOut(BigInt(at)))),
+      messengerKeys: missing,
     },
     key,
   );
+  nativeSessions.set(made, key);
+  return made;
 }
 
 function post(made: native.VerifiedPost): wasm.VerifiedPost {
@@ -302,6 +324,10 @@ class ViewerState extends Owned implements wasm.ViewerState {
 
   clockFloor(): number {
     return Number(this.#state.clockFloor());
+  }
+
+  keyStandings(account: Uint8Array, standings: Uint8Array[], at: bigint): string {
+    return run(() => this.#state.keyStandings(account, standings, at));
   }
 
   addHubKeyCertificate(envelope: Uint8Array, at: number): void {

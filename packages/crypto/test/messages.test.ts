@@ -1,0 +1,47 @@
+// What the store of conversations holds, without a hub.
+
+import { createApiClient } from "@whitespace/api-client";
+import { loadCrypto, MemoryMessageStore, Messages, type Session } from "../src/index.ts";
+import { loadMessenger } from "../src/loadMessenger.ts";
+import { HEAD } from "../src/messageStore.ts";
+import { loadFixture } from "./helpers.ts";
+
+const f = loadFixture();
+const idOf = (session: Session) => Buffer.from(session.deviceKeyId).toString("hex");
+
+async function opening(session: Session, store: MemoryMessageStore) {
+  const viewer = (await loadCrypto()).createViewerState(f.hubRootKey);
+  const client = createApiClient({ baseUrl: "http://127.0.0.1:9" });
+  return Messages.open({ client, session, viewer, store, clock: () => f.now });
+}
+
+test("a tab of an ended session writes nothing any more and leaves the next one alone", async () => {
+  const crypto = await loadCrypto();
+  const [before, after] = [1, 2].map(() => crypto.generateSession(f.account, f.hubRootKey));
+  if (before === undefined || after === undefined) throw new Error("no sessions");
+  const store = new MemoryMessageStore();
+  const tab = await opening(before, store);
+  expect((await store.load(idOf(before))).size).toBeGreaterThan(1);
+  await store.erase();
+  await opening(after, store);
+  const rows = await store.load(idOf(after));
+  await expect(tab.sync()).rejects.toMatchObject({ code: "signed_out" });
+  expect((await store.load(idOf(before))).size).toBe(0);
+  // Also one that opens the conversations only now.
+  await opening(before, store);
+  expect(await store.load(idOf(after))).toEqual(rows);
+  // The rows of one open for no other.
+  const sealed = new Map([...rows].filter(([name]) => name !== HEAD));
+  const open = await loadMessenger();
+  expect(() => before.openMessenger(open, sealed, f.now)).toThrow("state_corrupt");
+});
+
+test("an entry of the queue that this version cannot read is refused, not an error", async () => {
+  const session = (await loadCrypto()).generateSession(f.account, f.hubRootKey);
+  const messenger = session.openMessenger(await loadMessenger(), new Map(), f.now);
+  messenger.saved();
+  const entry = { number: 1, kind: "poll", group_id: "00".repeat(32), received_at: 1, data: "" };
+  for (const text of ["", "{}", JSON.stringify(entry)]) {
+    expect(messenger.process(text, undefined, BigInt(f.now))).toBe("null");
+  }
+});

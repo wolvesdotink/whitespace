@@ -1,0 +1,398 @@
+// Conversations against the real hub, through `Messages`. Runs with both
+// bindings: `test:hub` takes the WebAssembly module, `test:native` the
+// library of the phone app.
+
+import type { FetchFunction } from "@whitespace/api-client";
+import {
+  loadCrypto,
+  MemoryMessageStore,
+  type MessageLine,
+  type MessageStore,
+  Messages,
+  systemClock,
+  unixSeconds,
+  type WhitespaceCrypto,
+} from "../src/index.ts";
+import { type Account, clientOf, newAccount, withSecondDevice } from "./accounts.ts";
+import { startHub, stopAllHubs, type TestHub, withHandlers } from "./hub.ts";
+import { problem } from "./world.ts";
+
+const DAY = 24 * 3600;
+let crypto: WhitespaceCrypto;
+let hub: TestHub;
+
+beforeAll(async () => {
+  crypto = await loadCrypto();
+  hub = await startHub(withHandlers);
+});
+
+afterAll(stopAllHubs);
+
+/** A device that a test can start again over what it stored. */
+class Device {
+  readonly session: Account["session"];
+  store: MessageStore = new MemoryMessageStore();
+  fetch: FetchFunction | undefined;
+  /** How far the device's clock is ahead. */
+  ahead = 0;
+  #open: Messages | null = null;
+
+  constructor({ session }: Account) {
+    this.session = session;
+  }
+
+  tab(): Promise<Messages> {
+    const viewer = crypto.createViewerState(hub.rootKey);
+    const client = clientOf(hub, this.session, this.fetch);
+    const clock = () => unixSeconds(systemClock() + this.ahead);
+    return Messages.open({ client, session: this.session, viewer, store: this.store, clock });
+  }
+
+  async messages(): Promise<Messages> {
+    this.#open ??= await this.tab();
+    return this.#open;
+  }
+
+  stop(): void {
+    this.#open = null;
+  }
+
+  async sync(): Promise<void> {
+    const error = await (await this.messages()).sync();
+    if (error !== null) throw error;
+  }
+
+  async start(account: string): Promise<string> {
+    const started = await (await this.messages()).start(account);
+    if (!started.ok) throw new Error(String(started.error));
+    return started.id;
+  }
+
+  async say(id: string, text: string, replyTo?: MessageLine): Promise<void> {
+    if (replyTo?.kind === "devices" || replyTo?.id === null) throw new Error("no message");
+    const to = replyTo === undefined ? null : { id: replyTo.id, account: replyTo.account };
+    await (await this.messages()).send(id, text, to);
+    await this.sync();
+  }
+
+  async lines(id: string): Promise<MessageLine[]> {
+    return (await this.messages()).lines(id, 1, 1000);
+  }
+
+  /** The lines as `name: text`, or what the devices of the conversation did. */
+  async shown(id: string): Promise<string[]> {
+    return (await this.lines(id)).map((line) =>
+      line.kind === "message"
+        ? `${line.state}: ${line.text}`
+        : `+${line.added.length} -${line.removed.length}`,
+    );
+  }
+}
+
+/** Runs `meanwhile` once, just before a write. */
+class SharedStore extends MemoryMessageStore {
+  meanwhile: (() => Promise<unknown>) | null = null;
+  override async write(...change: Parameters<MessageStore["write"]>): Promise<boolean> {
+    const run = this.meanwhile;
+    this.meanwhile = null;
+    await run?.();
+    return super.write(...change);
+  }
+}
+
+test("two accounts write to each other, and the second device of one reads along", async () => {
+  const alice = new Device(await newAccount(crypto, hub));
+  const { first, second } = await withSecondDevice(crypto, hub);
+  const [phone, laptop] = [new Device(first), new Device(second)];
+  for (const device of [phone, laptop]) await device.sync();
+
+  const id = await alice.start(phone.session.accountText);
+  await alice.say(id, "Hello.");
+  for (const device of [phone, laptop]) await device.sync();
+  const [question] = await phone.lines(id);
+  await phone.say(id, "Hello, Alice.", question);
+  for (const device of [alice, laptop]) await device.sync();
+
+  expect(await alice.shown(id)).toEqual(["sent: Hello.", "received: Hello, Alice."]);
+  expect(await phone.shown(id)).toEqual(["received: Hello.", "sent: Hello, Alice."]);
+  const [hello, answer] = await laptop.lines(id);
+  expect(hello).toMatchObject({ text: "Hello.", account: alice.session.accountText });
+  expect(answer).toMatchObject({
+    text: "Hello, Alice.",
+    account: phone.session.accountText,
+    replyTo: { account: alice.session.accountText },
+  });
+  const [conversation] = (await laptop.messages()).conversations;
+  expect(conversation).toMatchObject({ id, with: alice.session.accountText, state: "open" });
+  // The store cannot tell from a name which conversation has a line.
+  const device = Buffer.from(alice.session.deviceKeyId).toString("hex");
+  expect(await alice.store.read(device, ["message-0-1"])).toEqual([null]);
+  // The other account has the one conversation already.
+  expect(await phone.start(alice.session.accountText)).toBe(id);
+});
+
+test("no lost request, lost answer or stop at a write loses or doubles a message", async () => {
+  const [alice, bob] = [
+    new Device(await newAccount(crypto, hub)),
+    new Device(await newAccount(crypto, hub)),
+  ];
+  let losses = 0;
+  for (const device of [alice, bob]) {
+    // Every kind of request that changes the hub is lost once before it and once after it.
+    const lost = new Map<string, number>();
+    device.fetch = async (input, init) => {
+      const kind = `${init?.method} ${String(input).replace(/[0-9a-f]{64}|\d+$/, "")}`;
+      const count = init?.method === "GET" ? 2 : (lost.get(kind) ?? 0);
+      lost.set(kind, count + 1);
+      if (count < 2) losses++;
+      if (count === 0) throw new TypeError("lost on its way to the hub");
+      const response = await globalThis.fetch(input, init);
+      if (count === 1) throw new TypeError("lost on its way back");
+      return response;
+    };
+  }
+  let stops = 0;
+  class StoppingStore extends MemoryMessageStore {
+    #writes = 0;
+    #next = 1;
+    /** Stops at more and more distant writes, by turns before and after the write. */
+    override async write(...change: Parameters<MessageStore["write"]>): Promise<boolean> {
+      const stop = ++this.#writes === this.#next;
+      if (stop) this.#next += ++stops;
+      if (stop && stops % 2 === 1) throw new Error("stopped before a write");
+      const done = await super.write(...change);
+      if (stop) throw new Error("stopped after a write");
+      return done;
+    }
+  }
+  /** Runs `step` on a device that starts again after each failure. */
+  const through = async <T>(device: Device, step: (messages: Messages) => Promise<T | null>) => {
+    for (let tries = 0; tries < 60; tries++) {
+      const done = await device
+        .messages()
+        .then(step)
+        .catch(() => null);
+      if (done !== null) return done;
+      device.stop();
+    }
+    throw new Error("it never got through");
+  };
+  const sync = (device: Device) =>
+    through(device, async (messages) => ((await messages.sync()) === null ? true : null));
+
+  for (const device of [alice, bob]) device.store = new StoppingStore();
+  await sync(bob);
+  const id = await through(alice, async (messages) => {
+    const started = await messages.start(bob.session.accountText);
+    return started.ok ? started.id : null;
+  });
+  await sync(bob);
+  for (const text of ["one", "two", "three"]) {
+    for (const device of [alice, bob]) {
+      const store = device.store;
+      await through(device, async (messages) => {
+        const before = messages.conversations[0]?.lines ?? 0;
+        const said = messages.conversations.length > 0 && (await device.shown(id)).at(-1);
+        if (said === `waiting: ${text}`) return true;
+        await messages.send(id, text);
+        return before >= 0;
+      });
+      expect(device.store).toBe(store);
+      await sync(device);
+    }
+  }
+  for (const device of [alice, bob, alice]) await sync(device);
+
+  for (const device of [alice, bob]) {
+    const lines = await device.lines(id);
+    for (const own of [true, false]) {
+      const said = lines.flatMap((line) =>
+        line.kind === "message" && (line.account === device.session.accountText) === own
+          ? [`${line.state}: ${line.text}`]
+          : [],
+      );
+      const state = own ? "sent" : "received";
+      expect(said).toEqual(["one", "two", "three"].map((text) => `${state}: ${text}`));
+    }
+  }
+  expect((await alice.messages()).conversations).toHaveLength(1);
+  // Five kinds of request, but Bob creates no group, each lost twice.
+  expect(losses).toBeGreaterThanOrEqual(14);
+  expect(stops).toBeGreaterThan(10);
+});
+
+test("a device that comes later is added, and one that is signed out is removed", async () => {
+  const alice = new Device(await newAccount(crypto, hub));
+  const { first, second } = await withSecondDevice(crypto, hub);
+  const [phone, laptop] = [new Device(first), new Device(second)];
+  await phone.sync();
+  // The hub's answer does not name the laptop, which has no key packages yet.
+  const id = await alice.start(phone.session.accountText);
+  await alice.say(id, "Only for the phone.");
+  await laptop.sync();
+  await alice.sync();
+  expect(await alice.shown(id)).toEqual(["sent: Only for the phone."]);
+
+  alice.ahead = DAY;
+  await alice.say(id, "For both.");
+  for (const device of [alice, phone, laptop]) await device.sync();
+  expect(await laptop.shown(id)).toEqual(["received: For both."]);
+  expect(await phone.shown(id)).toEqual([
+    "received: Only for the phone.",
+    "+1 -0",
+    "received: For both.",
+  ]);
+
+  const { accountText, deviceKeyId } = laptop.session;
+  const signOut = laptop.session.signOut(systemClock());
+  const ended = await first.client.post("/identity/accounts/{account}/sign-outs", {
+    path: { account: accountText },
+    body: signOut.body,
+  });
+  expect(ended.ok).toBe(true);
+  // The hub tells the devices as soon as its handler ran.
+  let shown: string[] = [];
+  while (!shown.includes("+0 -1")) {
+    await alice.sync();
+    shown = await alice.shown(id);
+  }
+  const removed = (await alice.lines(id)).at(-1);
+  const device = Buffer.from(deviceKeyId).toString("hex");
+  expect(removed).toMatchObject({ kind: "devices", removed: [{ account: accountText, device }] });
+  await alice.say(id, "Only for the phone again.");
+  await phone.sync();
+  expect((await phone.shown(id)).slice(-2)).toEqual([
+    "+0 -1",
+    "received: Only for the phone again.",
+  ]);
+});
+
+test("two tabs over one store lose and double nothing when one writes between the other's steps", async () => {
+  const alice = new Device(await newAccount(crypto, hub));
+  const bob = new Device(await newAccount(crypto, hub));
+  const store = new SharedStore();
+  alice.store = store;
+  await bob.sync();
+  const id = await alice.start(bob.session.accountText);
+  const [one, two] = [await alice.messages(), await alice.tab()];
+
+  store.meanwhile = () => two.send(id, "from tab two");
+  await one.send(id, "from tab one");
+  expect(store.meanwhile).toBeNull();
+  store.meanwhile = () => two.sync();
+  expect(await one.sync()).toBeNull();
+  await bob.sync();
+  expect(await bob.shown(id)).toEqual(["received: from tab two", "received: from tab one"]);
+
+  await bob.say(id, "to both");
+  store.meanwhile = () => two.sync();
+  expect(await one.sync()).toBeNull();
+  expect(await one.lines(id, 1, 10)).toEqual(await two.lines(id, 1, 10));
+  expect(await alice.shown(id)).toEqual([
+    "sent: from tab two",
+    "sent: from tab one",
+    "received: to both",
+  ]);
+});
+
+test("a tab that lost a race refuses no open conversation, and one refusal does not stop the rest", async () => {
+  const alice = new Device(await newAccount(crypto, hub));
+  const others = [
+    new Device(await newAccount(crypto, hub)),
+    new Device(await newAccount(crypto, hub)),
+  ];
+  const store = new SharedStore();
+  alice.store = store;
+  let refuse: (url: string) => Response | null = () => null;
+  alice.fetch = async (input, init) => refuse(String(input)) ?? globalThis.fetch(input, init);
+  const one = await alice.messages();
+  refuse = (url) => {
+    if (url.endsWith("/groups")) throw new TypeError("lost on its way to the hub");
+    return null;
+  };
+  for (const other of others) {
+    await other.sync();
+    expect(await one.start(other.session.accountText)).toMatchObject({ ok: false });
+  }
+  // While this tab takes a refusal in, the other one opens both.
+  refuse = (url) => {
+    if (!url.endsWith("/groups")) return null;
+    refuse = () => null;
+    return problem(403, "not_reachable");
+  };
+  const two = await alice.tab();
+  store.meanwhile = () => two.sync();
+  expect(await one.sync()).toBeNull();
+  expect(one.conversations.map(({ state }) => state)).toEqual(["open", "open"]);
+
+  const ids = one.conversations.map(({ id }) => id);
+  for (const id of ids) await one.send(id, "Hello.");
+  refuse = (url) => (url.endsWith(`${ids[0]}/messages`) ? problem(422, "invalid_message") : null);
+  expect(await one.sync()).toMatchObject({ status: 422 });
+  expect(await Promise.all(ids.map((id) => alice.shown(id)))).toEqual([
+    ["waiting: Hello."],
+    ["sent: Hello."],
+  ]);
+});
+
+test("the devices of another account are not taken for those of the one asked for", async () => {
+  const alice = new Device(await newAccount(crypto, hub));
+  const [bob, mallory] = [await newAccount(crypto, hub), await newAccount(crypto, hub)];
+  const [asked, answered] = [bob.session.accountText, mallory.session.accountText];
+  let lies = false;
+  alice.fetch = (input, init) =>
+    lies && String(input).endsWith("/key-standings")
+      ? globalThis.fetch(String(input).replace(asked, answered), init)
+      : globalThis.fetch(input, init);
+  for (const account of [bob, mallory]) await new Device(account).sync();
+  // Now this device can verify that these keys are those of the other account.
+  await alice.start(answered);
+  lies = true;
+  await expect(alice.start(asked)).rejects.toMatchObject({ code: "wrong_account" });
+  expect((await alice.messages()).conversations).toHaveLength(1);
+});
+
+test("a start that nobody can answer says so, and one that fell behind makes way for a new one", async () => {
+  const alice = new Device(await newAccount(crypto, hub));
+  const bob = new Device(await newAccount(crypto, hub));
+  const { accountText } = bob.session;
+  // The hub takes no key packages of Bob, who tries again after a day.
+  let tries = 0;
+  bob.fetch = async (input, init) => {
+    if (init?.method !== "POST") return globalThis.fetch(input, init);
+    tries++;
+    return problem(409, "too_many_devices");
+  };
+  for (const hours of [24, 22]) {
+    bob.ahead = -hours * 3600;
+    await bob.sync();
+  }
+  expect(tries).toBe(1);
+  // The hub answers that as it answers a block.
+  const messages = await alice.messages();
+  expect(await messages.start(accountText)).toEqual({ ok: false, error: "not_reachable" });
+  expect(messages.conversations).toEqual([]);
+
+  bob.ahead = 0;
+  bob.fetch = undefined;
+  bob.stop();
+  await bob.sync();
+  const id = await alice.start(accountText);
+  await bob.sync();
+  // The hub drops entries after 30 days: this stands in for its word.
+  bob.fetch = async (input, init) => {
+    const answer = await globalThis.fetch(input, init);
+    if (init?.method !== "GET" || !String(input).endsWith("/queue")) return answer;
+    return Response.json({ ...(await answer.json()), fell_behind: [id] });
+  };
+  bob.stop();
+  await (await bob.messages()).send(id, "Still there?");
+  await bob.sync();
+  expect((await bob.messages()).conversations).toMatchObject([{ state: "behind" }]);
+  expect(await bob.shown(id)).toEqual(["failed: Still there?"]);
+  const next = await bob.start(alice.session.accountText);
+  await bob.say(next, "Here again.");
+  await alice.sync();
+  expect(await alice.shown(next)).toEqual(["received: Here again."]);
+  expect(await alice.start(accountText)).toBe(next);
+});

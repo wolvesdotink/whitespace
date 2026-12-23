@@ -10,6 +10,7 @@
 import type { components, SignatureInput, Signer } from "@whitespace/api-client";
 import { fromBase64, fromHex, toHex } from "./bytes.ts";
 import { CryptoError, call, type ErrorCode, errorCodes, isErrorCode } from "./errors.ts";
+import type { Messenger } from "./generated/messenger.js";
 import type * as wasm from "./generated/ws_ffi.js";
 
 type Schemas = components["schemas"];
@@ -24,6 +25,17 @@ export type NewRevocationBody = Schemas["NewRevocation"];
 export type NewSignOutBody = Schemas["NewSignOut"];
 export type NewAccountDeletionBody = Schemas["NewAccountDeletion"];
 export type NewExportBody = Schemas["NewExport"];
+
+/** The conversations of a device, for `Messages` alone. crates/ws-ffi/src/messenger.rs says what each call does. */
+export type { Messenger };
+
+/** @internal Opens the messenger of a session from its rows. `loadMessenger` gives it. */
+export type OpenMessenger = (
+  session: wasm.Session,
+  names: string[],
+  values: Uint8Array[],
+  now: bigint,
+) => Messenger;
 
 /** Arguments of the module. wasm-bindgen takes plain arrays as bytes too, which nothing here passes. */
 export type Given<A> = {
@@ -1085,6 +1097,16 @@ export class Session {
     return call(() => this.#session.deviceKeyId());
   }
 
+  /** @internal The conversations of this device, from the rows of its `MessageStore`. */
+  openMessenger(
+    open: OpenMessenger,
+    rows: ReadonlyMap<string, Uint8Array>,
+    deviceTime: UnixSeconds,
+  ): Messenger {
+    const [names, values] = [[...rows.keys()], [...rows.values()]];
+    return call(() => open(this.#session, names, values, BigInt(deviceTime)));
+  }
+
   /** True after a successful `signOut`: this handle's device key is gone. */
   get isSignedOut(): boolean {
     return call(() => this.#session.isSignedOut());
@@ -1346,6 +1368,12 @@ export class ViewerState {
 
   exportForDeviceStorage(): Uint8Array {
     return call(() => this.#state.exportForDeviceStorage());
+  }
+
+  /** @internal Verifies the key standings of `account`, for `Messenger.learn`. */
+  keyStandings(account: Uint8Array, standings: readonly Uint8Array[]): string {
+    const now = BigInt(this.#now());
+    return call(() => this.#state.keyStandings(account, [...standings], now));
   }
 
   /** The directory time floor. A restored state's floor fits `UnixSeconds`. */

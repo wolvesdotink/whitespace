@@ -23661,7 +23661,7 @@
             "description": "The group it belongs to, 64 hex digits."
           },
           "kind": {
-            "$ref": "#/components/schemas/EntryKind",
+            "$ref": "#/components/schemas/QueueEntryKind",
             "description": "What the entry holds."
           },
           "number": {
@@ -23693,6 +23693,18 @@
             "description": "The hub's tag, 64 hex digits, for a `message` only. It covers\n`sender`, `group_id` and `received_at` as they stand here, and the\nepoch and the commitment in `data` (messaging section 12.2). The\ndevice keeps all of them to be able to report the message."
           }
         }
+      },
+      "QueueEntryKind": {
+        "type": "string",
+        "description": "What an entry holds.",
+        "enum": [
+          "message",
+          "commit",
+          "leave",
+          "welcome",
+          "device_revoked",
+          "account_deleted"
+        ]
       },
       "QueuePage": {
         "type": "object",

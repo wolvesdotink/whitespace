@@ -1,6 +1,9 @@
 // What only the phone builds have: keys that come out sealed, and the store
 // over the native library. jest.native.config.cjs runs it.
 
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { deviceStore } from "../src/deviceStore.ts";
 import { CryptoError, loadCrypto } from "../src/index.ts";
 import { getRandomValues } from "../src/nativeModule.ts";
@@ -90,6 +93,44 @@ test("the device store keeps a value for the next start and replaces only the on
   next.values.removeItem("whitespace.name");
   expect(await secrets.get("account")).toBeNull();
   expect(values.getItem("whitespace.name")).toBeNull();
+});
+
+test("the rows of the messages change all at once, also when a write was interrupted", async () => {
+  const { messages } = deviceStore({ unlock: () => {}, forgetRootKey: () => {} });
+  const [one, two] = [new Uint8Array([1]), new Uint8Array([2])];
+  const rows = (...all: [string, Uint8Array | null][]) => new Map(all);
+  expect(await messages.write("d1", one, rows(["head", two]))).toBe(false);
+  const first = rows(["head", one], ["index", one], ["ab", one], ["message-0-1", one]);
+  expect(await messages.write("d1", null, first)).toBe(true);
+  expect(await messages.write("d1", null, rows(["index", two]))).toBe(false);
+  await expect(messages.write("d1", one, rows(["~index", two]))).rejects.toThrow();
+  expect([...(await messages.load("d1")).keys()].sort()).toEqual(["ab", "head", "index"]);
+
+  const folder = join(tmpdir(), `ws-native-${process.pid}`, "messages", "d1");
+  const file = (name: string) => join(folder, name);
+  // Stopped before the list was there: nothing of it counts.
+  writeFileSync(file("~index"), two);
+  expect(await messages.read("d1", ["index"])).toEqual([one]);
+  // Stopped after it, with one of the changes made.
+  writeFileSync(file("head"), two);
+  writeFileSync(file("~~list"), "head\nindex\n-ab\n");
+  expect(await messages.read("d1", ["head", "index", "ab", "message-0-1"])).toEqual([
+    two,
+    two,
+    null,
+    one,
+  ]);
+
+  // An erasing that stops at a file leaves no rows without their head.
+  mkdirSync(file("kept/file"), { recursive: true });
+  chmodSync(file("kept"), 0);
+  await messages.erase().catch(() => {});
+  expect(await messages.read("d1", ["head", "index", "message-0-1"])).toEqual([null, null, null]);
+  expect(await messages.write("d1", null, first)).toBe(true);
+  const erased = join(folder, "../../messages-erased");
+  if (existsSync(erased)) chmodSync(join(erased, "d1/kept"), 0o700);
+  await messages.erase();
+  expect([existsSync(erased), existsSync(folder)]).toEqual([false, false]);
 });
 
 test("the vault forgets a root key once, and not one a newer record holds", async () => {
