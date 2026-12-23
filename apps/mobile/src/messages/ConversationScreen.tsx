@@ -186,7 +186,7 @@ function useHeard(api: AccountApi, thread: Thread | null, front: boolean, name: 
 }
 
 /** Keeps the end of the content in sight, unless the person reads further up. */
-function useEnd() {
+export function useEnd() {
   const view = useRef<ComponentRef<typeof ScrollView>>(null);
   /** How far the end is below what shows. */
   const below = useRef(0);
@@ -204,9 +204,17 @@ function useEnd() {
     scrollEventThrottle: 50,
     onScroll: ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
       const { contentSize, contentOffset, layoutMeasurement } = nativeEvent;
-      // Content that just grew is not something that the person scrolled past.
-      if (contentSize.height !== height.current.content) return;
-      below.current = contentSize.height - layoutMeasurement.height - contentOffset.y;
+      const was = height.current;
+      const now = { content: contentSize.height, window: layoutMeasurement.height };
+      height.current = now;
+      // A height that just changed is not something that the person scrolled past. The view may tell
+      // it only after this, or never if another view scrolls now. Less than a point is rounding.
+      const changed = Math.max(
+        Math.abs(now.content - was.content),
+        Math.abs(now.window - was.window),
+      );
+      if (changed >= 1) return;
+      below.current = now.content - now.window - contentOffset.y;
     },
     onLayout: ({ nativeEvent }: { nativeEvent: { layout: { height: number } } }) => {
       height.current.window = nativeEvent.layout.height;
