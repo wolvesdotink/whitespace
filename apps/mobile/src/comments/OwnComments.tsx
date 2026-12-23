@@ -1,6 +1,6 @@
 import type { MessageId } from "@whitespace/i18n";
 import { excerptOf, Notice, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { AppState, View } from "react-native";
 import { ProblemNotice } from "../components/ProblemNotice";
@@ -92,24 +92,28 @@ export function canReplace(comment: OwnComment): boolean {
  * `markAppealed` shows an accepted appeal before a read returns.
  * `tryReload` reads again but keeps the list as it was if the read fails;
  * it resolves with the comments it read, or `null` when the read failed or
- * a newer read replaced it. `reloadSent` reads after a send that waits for
- * review, which may be over before the read.
+ * a newer read replaced it. `reloadSent` reads after a send, whose review
+ * may be over before the read.
  *
  * While `asking` and one waits for review, it asks again (`ASK_AFTER_MS`).
  * Whichever read finds that one no longer waits, it says so once.
  * `onReviewed` hears of those that left the list, before the list shows it,
  * so that they can take their place among the published ones first, and
- * answers whether one did.
+ * answers which did. The hub is asked for each of the others, since it may
+ * stand on a page not read yet: `published` keeps those it has published.
+ * One that was deleted on another device or removed leaves without a word,
+ * and one the hub gave no answer about is asked for again with the next read.
  */
 export function useOwnComments(
   api: AccountApi,
   post: string,
   signal: AbortSignal,
   asking: boolean,
-  onReviewed: (ids: readonly string[]) => Promise<boolean>,
+  onReviewed: (ids: readonly string[]) => Promise<readonly string[]>,
 ) {
   const { announcer } = storesFor(api);
   const [state, setState] = useState<OwnCommentsState>({ kind: "loading" });
+  const [published, setPublished] = useState<readonly Pick<OwnComment, "id" | "text">[]>([]);
   const reads = useRef(0);
   const deleted = useRef(new Set<string>());
   /** The ids that waited for review when the hub last answered, to a read or to a send. */
@@ -121,20 +125,36 @@ export function useOwnComments(
       const answer = await api.readOwnComments(post, signal);
       if (read !== reads.current || signal.aborted) return null;
       if (answer.ok) {
-        const comments = answer.value.comments.filter(
-          (comment) => !deleted.current.has(comment.id),
-        );
+        const kept = () => answer.value.comments.filter(({ id }) => !deleted.current.has(id));
+        let comments = kept();
         const gone = waited.current.filter(
           (id) => !deleted.current.has(id) && !comments.some((comment) => comment.id === id),
         );
-        const published = gone.length > 0 && (await onReviewed(gone));
+        const listed = gone.length > 0 ? await onReviewed(gone) : [];
+        const asked = await Promise.all(
+          gone
+            .filter((id) => !listed.includes(id))
+            .map(async (id) => ({ id, answer: await api.readPublishedComment(id, signal) })),
+        );
         if (read !== reads.current || signal.aborted) return null;
+        // One can be deleted while the hub is asked.
+        comments = kept();
         const reviewed = comments.filter(
           ({ id, state }) => state !== "waiting" && waited.current.includes(id),
         );
         const news = new Set(reviewed.map((comment) => STATES[comment.state]));
-        if (published) news.add("comments.published");
-        waited.current = comments.filter(isWaiting).map((comment) => comment.id);
+        const found = asked.flatMap(({ id, answer }) =>
+          answer.ok && answer.value !== null && !deleted.current.has(id) ? [answer.value] : [],
+        );
+        if (listed.length + found.length > 0) news.add("comments.published");
+        const unanswered = asked.filter(({ answer }) => !answer.ok);
+        waited.current = [...comments.filter(isWaiting), ...unanswered].map(({ id }) => id);
+        // What this read lists is no longer published, such as one the post's author hid.
+        // One sent again after a lost answer can be found twice.
+        setPublished((current) => {
+          const known = current.filter(({ id }) => !found.some((one) => one.id === id));
+          return [...found, ...known].filter(({ id }) => !comments.some((own) => own.id === id));
+        });
         // One region reads out the last sentence alone, so two results take one of their own.
         const [only, ...more] = news;
         if (only !== undefined) announcer.say(more.length > 0 ? "comments.reviewed" : only);
@@ -153,13 +173,14 @@ export function useOwnComments(
   }, [reload]);
   const reloadSent = useCallback(
     (id: string) => {
-      waited.current = [...waited.current, id];
+      waited.current = [...waited.current.filter((one) => one !== id), id];
       return doReload(false);
     },
     [doReload],
   );
   const remove = useCallback((id: string) => {
     deleted.current.add(id);
+    setPublished((current) => current.filter((comment) => comment.id !== id));
     setState((current) =>
       current.kind === "ready"
         ? { ...current, comments: current.comments.filter((comment) => comment.id !== id) }
@@ -187,7 +208,52 @@ export function useOwnComments(
     if (waiting === "") return;
     return askAgain(() => void tryReload());
   }, [waiting, tryReload]);
-  return { state, reload, reloadSent, tryReload, remove, markAppealed };
+  return { state, published, reload, reloadSent, tryReload, remove, markAppealed };
+}
+
+/**
+ * The card of an own comment: its state in words with the menu that deletes
+ * it at the end of the same row, then `children`, then its text.
+ */
+export function OwnCard({
+  state,
+  text,
+  onDelete,
+  children,
+  testID,
+}: {
+  state: MessageId;
+  text: string;
+  onDelete: () => Promise<ActionResult>;
+  children?: ReactNode;
+  testID: string;
+}) {
+  const intl = useIntl();
+  const theme = useTheme();
+  return (
+    <Panel gap="sm" testID={testID}>
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: theme.space.sm,
+        }}
+      >
+        <View
+          // Room for the longest word of a state: a screen too narrow for it gives the menu a line of its own.
+          style={{ flexGrow: 1, flexShrink: 1, flexBasis: 120, minWidth: 0 }}
+        >
+          <Text variant="caption" tone="muted">
+            {intl.formatMessage({ id: state })}
+          </Text>
+        </View>
+        <PostMenu subject="comment" onDelete={onDelete} />
+      </View>
+      {children}
+      <Text variant="body">{text}</Text>
+    </Panel>
+  );
 }
 
 /**
@@ -257,54 +323,55 @@ export const OwnComments = memo(function OwnComments({
                 ? NAMED_LABELS.rephraseComment
                 : NAMED_LABELS.resendComment;
             return (
-              <Panel key={comment.id} gap="sm" testID="own-comment">
-                <View
-                  style={{
-                    flexDirection: "row",
-                    flexWrap: "wrap",
-                    alignItems: "center",
-                    gap: theme.space.sm,
-                  }}
-                >
+              <OwnCard
+                key={comment.id}
+                testID="own-comment"
+                state={
+                  closed && comment.state === "waiting"
+                    ? "comments.closedWaiting"
+                    : STATES[comment.state]
+                }
+                text={comment.text}
+                onDelete={() => onDelete(comment.id)}
+              >
+                {(isReplacing || offersReplace || canAppeal(comment)) && (
                   <View
-                    // Room for three or four words: with less, the buttons take a line of their own.
-                    style={{ flexGrow: 1, flexShrink: 1, flexBasis: 160, minWidth: 0 }}
+                    style={{
+                      flexDirection: "row",
+                      flexWrap: "wrap",
+                      alignItems: "center",
+                      gap: theme.space.sm,
+                    }}
                   >
-                    <Text variant="caption" tone="muted">
-                      {closed && comment.state === "waiting"
-                        ? intl.formatMessage({ id: "comments.closedWaiting" })
-                        : intl.formatMessage({ id: STATES[comment.state] })}
-                    </Text>
+                    {isReplacing && (
+                      <Text variant="caption" tone="muted" testID="replacing-mark">
+                        {intl.formatMessage({ id: "comments.replacingMark" })}
+                      </Text>
+                    )}
+                    {offersReplace && (
+                      <PillButton
+                        testID="replace-comment"
+                        label={intl.formatMessage({ id: replaceWords.label })}
+                        name={intl.formatMessage({ id: replaceWords.name }, namedBy(comment))}
+                        disabled={sending}
+                        onPress={() => onReplace(comment)}
+                      />
+                    )}
+                    {canAppeal(comment) && (
+                      <CommentAction
+                        testID="appeal-comment"
+                        labels={NAMED_LABELS.appealComment}
+                        values={namedBy(comment)}
+                        question={
+                          canWrite && comment.state === "rephrase"
+                            ? "comments.appealConfirmReplace"
+                            : "comments.appealConfirmDelete"
+                        }
+                        run={() => onAppeal(comment.id)}
+                      />
+                    )}
                   </View>
-                  {isReplacing && (
-                    <Text variant="caption" tone="muted" testID="replacing-mark">
-                      {intl.formatMessage({ id: "comments.replacingMark" })}
-                    </Text>
-                  )}
-                  {offersReplace && (
-                    <PillButton
-                      testID="replace-comment"
-                      label={intl.formatMessage({ id: replaceWords.label })}
-                      name={intl.formatMessage({ id: replaceWords.name }, namedBy(comment))}
-                      disabled={sending}
-                      onPress={() => onReplace(comment)}
-                    />
-                  )}
-                  {canAppeal(comment) && (
-                    <CommentAction
-                      testID="appeal-comment"
-                      labels={NAMED_LABELS.appealComment}
-                      values={namedBy(comment)}
-                      question={
-                        canWrite && comment.state === "rephrase"
-                          ? "comments.appealConfirmReplace"
-                          : "comments.appealConfirmDelete"
-                      }
-                      run={() => onAppeal(comment.id)}
-                    />
-                  )}
-                  <PostMenu subject="comment" onDelete={() => onDelete(comment.id)} />
-                </View>
+                )}
                 {comment.appeal === "open" && (
                   <Text testID="appeal-open">
                     {intl.formatMessage({ id: "comments.appealOpen" })}
@@ -323,8 +390,7 @@ export const OwnComments = memo(function OwnComments({
                 {comment.reason !== null && (
                   <Text>{intl.formatMessage({ id: REASONS[comment.reason] })}</Text>
                 )}
-                <Text variant="body">{comment.text}</Text>
-              </Panel>
+              </OwnCard>
             );
           })}
         </View>

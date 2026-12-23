@@ -717,6 +717,7 @@
   "comments.replacingAnnounce": "Dieser Kommentar wird ersetzt. Schreibe im Feld darüber.",
   "comments.replaced": "Kommentar an Stelle des früheren gesendet. Andere sehen ihn nur, wenn die Prüfung ihn durchlässt.",
   "comments.ownRule": "Deine Kommentare, die andere nicht sehen",
+  "comments.state.published": "Veröffentlicht. Er steht weiter unten, nach den älteren Kommentaren.",
   "comments.state.waiting": "Wartet auf die Prüfung. Andere sehen ihn nur, wenn die Prüfung ihn durchlässt.",
   "comments.state.rephrase": "An dich zurückgegeben. Andere sehen ihn nicht.",
   "comments.state.held": "Zurückgehalten. Andere sehen ihn nicht.",

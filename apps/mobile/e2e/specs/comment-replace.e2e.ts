@@ -40,6 +40,11 @@ test("a writer replaces a comment the reviewer sent back @desktop", async ({ pag
   const own = page.getByTestId("own-comment");
   await expect(own.getByText(text("comments.state.rephrase"))).toBeVisible({ timeout: 20_000 });
 
+  // The menu ends the row of the state, whatever room the buttons take.
+  const menu = await own.getByRole("button", { name: text("commentMenu.label") }).boundingBox();
+  const button = await page.getByTestId("replace-comment").boundingBox();
+  expect(menu && button && menu.y + menu.height <= button.y).toBe(true);
+
   // Tab reaches the replace control.
   const controls = await walkScreen(page, "comments with a sent-back comment");
   expect(controls.some((name) => name.includes(text("comments.rephrase")))).toBe(true);

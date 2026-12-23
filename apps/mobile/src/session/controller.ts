@@ -651,6 +651,14 @@ export interface AccountApi {
    */
   readOwnComments(postId: string, signal: AbortSignal): Promise<Outcome<OwnComments>>;
   /**
+   * One of the account's comments if it is published, verified as the own
+   * comments are. `null` for one that is gone, in another state or does not verify.
+   */
+  readPublishedComment(
+    commentId: string,
+    signal: AbortSignal,
+  ): Promise<Outcome<Pick<OwnComment, "id" | "text"> | null>>;
+  /**
    * The live stories of `account`, each verified on this device, with the
    * viewer state that verifies other accounts' posts. Unsigned, as the
    * hub's route is: it names only the account. The hub answers an account
@@ -2767,6 +2775,43 @@ export class SessionController {
           }
           cursor = page.nextCursor;
           if (cursor === null) return { ok: true, value: { comments: own, failed } };
+        }
+      },
+      readPublishedComment: async (commentId, signal) => {
+        const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
+        const viewer = await ownPins();
+        if (viewer === null) return unexpected;
+        const path = { comment_id: commentId };
+        const answer = await hub.get("/comments/{comment_id}", { path, signal });
+        if (!answer.ok) {
+          const { error } = answer;
+          return error.kind === "problem" && error.is("comment_not_found")
+            ? { ok: true, value: null }
+            : { ok: false, problem: problemOf(error, "signed") };
+        }
+        if (answer.data.state !== "published") return { ok: true, value: null };
+        // The answer comes without key standings. The browser's cache can
+        // hold older ones than the device that signed.
+        const keys = await hub.get("/directory/accounts/{account}/key-standings", {
+          path: { account },
+          cache: "reload",
+          signal,
+        });
+        if (!keys.ok) return { ok: false, problem: problemOf(keys.error) };
+        if (!live() || this.#othersPins !== viewer) return unexpected;
+        try {
+          const { comments } = env.core.verifyOwnComments({
+            viewer,
+            account,
+            directory: { hub_key_certificates: [], key_standings: keys.data.answers },
+            // Only the comment asked for stands for it.
+            entries: [{ ...answer.data, comment_id: commentId }],
+          });
+          const [read] = comments;
+          return { ok: true, value: read ? { id: commentId, text: read.comment.text } : null };
+        } catch {
+          // An answer without the shape of one shows nothing of the comment.
+          return { ok: true, value: null };
         }
       },
       readLikers: async (postId, cursor) => {
