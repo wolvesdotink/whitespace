@@ -64,9 +64,9 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 | `unnamed` | Nobody. The recipient sees the amount and the time |
 | `public` | Everybody, without the amount. The recipient sees that too |
 
-**One payment is paid once.** The hub stores the payment, then asks for a session, then stores that session as the payment's only one. A session whose answer got lost, or that came second, stays open at the provider, but its address reached nobody. A repeat of the request answers the stored session, whatever else changed meanwhile, and `support_closed` once nobody can pay in it. The same id with another recipient, amount, visibility or giver is `payment_id_taken`. After a new id, the hub cannot know that a person meant the same payment, so a client keeps the id until it has an answer.
+**One payment is paid once.** The hub stores the payment, then asks for a session, then stores that session as the payment's only one. A session whose answer got lost, or that came second, stays open at the provider, but its address reached nobody. A repeat of the request answers the stored session, whatever else changed meanwhile unless the recipient's account was closed, and `support_closed` once nobody can pay in it. The same id with another recipient, amount, visibility or giver is `payment_id_taken`. After a new id, the hub cannot know that a person meant the same payment, so a client keeps the id until it has an answer.
 
-**`cannot_receive` never says why.** It is one answer for an unknown or deleted account, the caller's own, one that is not `enabled`, one with a block in either direction, and one that reached its cap. A reason would tell of a block, or how much somebody got today. The giver's own refusals, `payment_id_taken` and `support_limit_reached`, come before those reasons, but after the question whether the account exists: anyone can look that up at the hub, also that it was deleted.
+**`cannot_receive` never says why.** It is one answer for an unknown, deleted or closed account, the caller's own, one that is not `enabled`, one with a block in either direction, and one that reached its cap. A reason would tell of a block, or how much somebody got today. The giver's own refusals, `payment_id_taken` and `support_limit_reached`, come before those reasons, but after the question whether the account exists and is not closed: anyone can look at the hub and find a deleted or closed account gone.
 
 **The caps** hold for 24 hours after the end of a session. They count what was paid, also when it went back later, and each session until the provider says that it ended unpaid. The binary that builds the `PaymentService` sets both. The one for a recipient has to be well above the one for a giver, or one person could keep others from giving with sessions they do not pay.
 
@@ -98,7 +98,7 @@ A refusal of a transfer makes the intent `failed`. The worker needs a `PaymentSe
 
 **A refund or a dispute while the intent is `sent`.** The intent stays `sent`, because the transfer may exist, and the worker makes no further call for it. If the transfer turns up, it is entered, and goes back if the charge did. If it does not, the intent becomes `cancelled` or `held` after the 90 minutes. Rejected: cancelling at once, which would lose sight of a transfer that was made.
 
-**After a deletion** the same task closes what is open, see "Accounts and deletion".
+**After a deletion or a closing** the same task closes what is open, see "Accounts and deletion" and "Closed accounts".
 
 **What the logs say.** The payment's id, why staff must look, and what kind of error the provider answered. Never an account of the hub or the provider, an amount, or the provider's own text, which can hold both. The payment's id is also the `transfer_group`, so staff find the text at the provider. Rejected: logging the text, since logs outlive a deletion.
 
@@ -112,7 +112,7 @@ A refusal of a transfer makes the intent `failed`. The worker needs a `PaymentSe
 | `apply` | Brings one payment to what the provider says of its charge, its transfer, a refund or a dispute, or to a reversal the provider refused or a refund staff settle |
 | `needs_staff` | The payments staff must look at, each with a reason |
 | `transfer_step` | One step of the transfer worker |
-| `closing_step` | One step that closes a payment of a deleted account |
+| `closing_step` | One step that closes a payment of a deleted or closed account |
 | `apply_platform_payout` | Enters a payout of the platform's own balance, and its return when it failed |
 | `apply_balance_transaction` | Enters a movement that names no other object: a `provider_fee`, a `negative_balance` or a `top_up` |
 
@@ -167,6 +167,15 @@ The answers come after build step 15, which has the export and the deletion.
 **The open sessions** of the account end at the provider, both those it gave in and those it would have received from. The deletion marks its payments that are neither paid nor ended, in the statement that takes the account off its row, and the worker closes them: it ends the session, or finds that the giver paid. A payment without a session is looked at again until its end, since a request may still store one. Rejected: calling the provider in the handler of the deletion, where the name would stay for as long as the provider is down.
 
 **A charge that lands afterwards goes back.** A charge the hub first sees when an account of the payment is deleted is marked `give_back`, its intent is `held`, and the worker refunds it. That includes one paid just before the deletion whose event came after, since the hub cannot tell the two apart. The worker looks in the provider's list of refunds first, and the provider refuses a second refund of a charge, so a lost answer or a crash leads to one refund. A refusal is told to staff and tried again each day.
+
+## Closed accounts
+
+While a moderator's decision closes an account, nobody can support it: a request gets `cannot_receive`, also a repeat for an open session, and the open sessions in which it would receive end at the provider. The worker ends them once the module has heard `moderation.account_suspended`. A payment that was made stays, also one made just before its session ended, and its transfer runs its course.
+
+A reversal needs no step here: the next request finds the account open. A session that ended stays ended, and the giver starts a new payment.
+
+- **Only what the account would receive ends.** A session its owner opened to support someone else runs out by itself, 35 minutes after it began. Rejected: ending it too, which takes from another person.
+- **A charge that lands late stays.** Rejected: giving it back, as after a deletion, which a reversal could not undo.
 
 ## Decisions
 
