@@ -12,7 +12,7 @@ import { text } from "../support/messages";
 
 test.use({ pages: true });
 
-test("an author puts a post into a private project, after reading who sees it there @desktop", async ({
+test("an author puts a post into a private project, after reading who sees it there, and takes it out @desktop", async ({
   page,
   shoot,
 }) => {
@@ -74,6 +74,23 @@ test("an author puts a post into a private project, after reading who sees it th
   await expect(page.getByTestId("becomes-public")).toHaveText(
     text("places.after.members", { name: isolated("Night Shift") }),
   );
+  const size = page.viewportSize();
   await page.setViewportSize({ width: 195, height: 422 });
   await inspect("a post that leaves a private project");
+  if (size !== null) await page.setViewportSize(size);
+
+  await openApp(page, "/your-projects");
+  await page.getByRole("link", { name: /Night Shift/ }).click();
+  await page.getByRole("link", { name: text("projectPosts.title"), exact: true }).click();
+  await button(text("postMenu.label")).click();
+  await button(text("projectPosts.takeOut")).click();
+  await expect(page.getByTestId("confirm-question")).toBeFocused();
+  await inspect("asked to take a post out of a project");
+  await page
+    .getByTestId("confirm")
+    .getByRole("button", { name: text("projectPosts.takeOut") })
+    .click();
+  await expectAnnounced(page, "announcements", text("projectPosts.takenOut"));
+  await expect(page.getByText(text("projectPosts.none"))).toBeVisible();
+  expect(places).toEqual({ organisation: null, project: null, on_timeline: false });
 });

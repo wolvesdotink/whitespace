@@ -1334,6 +1334,16 @@ export function memoryApi(
       );
       return { ok: true, value: null };
     },
+    takeOffPage: async (postId, page) => {
+      requests.push(`DELETE /posts/${postId}/pages/${page}`);
+      const answer = queued<null>("takeOffPage");
+      if (answer !== undefined) return answer;
+      state.posts.set(
+        page,
+        (state.posts.get(page) ?? []).filter((post) => post.id !== postId),
+      );
+      return { ok: true, value: null };
+    },
     deletePost: async (postId) => {
       requests.push(`DELETE /posts/${postId}`);
       const answer = queued<null>("deletePost");

@@ -131,7 +131,9 @@ test("an owner announces that a project goes public, reads until when, and calls
   );
   await button(page, announce).click();
   await answer(announce);
-  await expect(note).toHaveText(text("project.announced", { date: new Date(PUBLIC_AT * 1000) }));
+  await expect(note).toHaveText(
+    `${text("project.announced", { date: new Date(PUBLIC_AT * 1000) })} ${text("project.announcedPosts")}`,
+  );
   await expect(note).toBeFocused();
   await expectAnnounced(page, "announcements", text("project.announcedNow", named));
   await inspect("announced project");

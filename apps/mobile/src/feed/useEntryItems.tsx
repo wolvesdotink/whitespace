@@ -7,20 +7,26 @@ import { postItem } from "../page/lists";
 import type { TimelineItem } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
+import type { PostMenuProps } from "../profile/PostMenu";
 import { ReportMenu } from "../report/ReportLink";
 import type { AccountApi } from "../session/controller";
 import { ShareButton } from "../share/ShareButton";
 import { type FeedEntry, storesFor } from "../state/accountStores";
 
+/** What `PostMenu` needs to take a post off a page, or nothing for one that is not attached to it. */
+export type TakeOff = Pick<PostMenuProps, "onDelete" | "subject" | "values">;
+
 /**
  * The posts of a list that mixes authors, as the timeline shows them: each
  * with its author, its comments and, on another account's post, the like
  * and the report. Only a verified post can be liked: its id is the post the
- * person reads.
+ * person reads. `takeOff` is what the menu of another account's post ends
+ * besides, if anything.
  */
 export function useEntryItems(
   api: AccountApi,
   entries: readonly FeedEntry[],
+  takeOff?: (post: { id: string; author: string }) => TakeOff,
 ): readonly TimelineItem[] {
   const intl = useIntl();
   const linkTo = useLinkTo();
@@ -48,11 +54,17 @@ export function useEntryItems(
               {!own && <LikeControl store={likes} postId={id} />}
               <CommentsLink postId={id} author={post.author} />
               <ShareButton post={id} />
-              {!own && <ReportMenu postId={id} author={byline.name} />}
+              {!own && (
+                <ReportMenu
+                  postId={id}
+                  author={byline.name}
+                  {...takeOff?.({ id, author: post.author })}
+                />
+              )}
             </>
           ),
         });
       }),
-    [entries, intl, linkTo, likes, api],
+    [entries, intl, linkTo, likes, api, takeOff],
   );
 }

@@ -5,15 +5,23 @@ import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { commentsHref, reportHref } from "../people/routes";
-import { PostMenu } from "../profile/PostMenu";
+import { PostMenu, type PostMenuProps } from "../profile/PostMenu";
 import { openReportHref } from "./openReport";
 
-/** The menu of another account's post, with the way to the form that reports it. */
-export function ReportMenu({ postId, author }: { postId: string; author: string }) {
+/**
+ * The menu of another account's post, with the way to the form that reports
+ * it, and on a page the account manages the way to take the post off it.
+ */
+export function ReportMenu({
+  postId,
+  author,
+  ...takeOff
+}: { postId: string; author: string } & Pick<PostMenuProps, "onDelete" | "subject" | "values">) {
   const intl = useIntl();
   const { label, name } = NAMED_LABELS.report;
   return (
     <PostMenu
+      {...takeOff}
       links={[
         {
           href: reportHref(postId),

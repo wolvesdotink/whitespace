@@ -9,6 +9,11 @@ export function projectPageHref(id: string): Href {
   return { pathname: "/project-page/[project]", params: { project: id } };
 }
 
+/** The account's own posts in a project, by the project's id. */
+export function projectPostsHref(id: string): Href {
+  return { pathname: "/project-posts/[project]", params: { project: id } };
+}
+
 /** One project as its members see it, by id. */
 export function projectHref(id: string): Href {
   return { pathname: "/project/[project]", params: { project: id } };

@@ -6,9 +6,9 @@ import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { BottomBar } from "../components/BottomBar";
-import type { FocusTarget } from "../components/focus";
+import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
-import { useEntryItems } from "../feed/useEntryItems";
+import { type TakeOff, useEntryItems } from "../feed/useEntryItems";
 import { isolate } from "../i18n/isolate";
 import { useDropGone } from "../page/LikeControl";
 import { listMore, listStatus } from "../page/lists";
@@ -26,16 +26,16 @@ import {
   useLeaveOut,
   useSnapshot,
 } from "../state/accountStores";
-import type { Words } from "./api";
+import type { PublicWords } from "./api";
 
 /**
  * The public page of an organisation or project, the same for a member and
  * for anyone else who is signed in: its words, what `children` adds for its
  * kind, its posts, each with its author, and the way to follow it. One that
  * is not public, one that a moderator removed and one that does not exist
- * read the same.
+ * read the same. Its owners and admins can take the posts of others off it.
  */
-export function PublicPage<P extends Words>({
+export function PublicPage<P extends PublicWords>({
   api,
   id,
   kind,
@@ -96,14 +96,14 @@ function Found({
   api,
   id,
   kind,
-  page: { name, description },
+  page: { name, description, manages },
   followable,
   children,
 }: {
   api: AccountApi;
   id: string;
   kind: PageKind;
-  page: Words;
+  page: PublicWords;
   followable: boolean;
   children: ReactNode;
 }) {
@@ -111,7 +111,7 @@ function Found({
   const theme = useTheme();
   const leave = useLeave();
   const focused = useIsFocused();
-  const { images, likes, blockStore, followStore } = storesFor(api);
+  const { images, likes, blockStore, followStore, announcer } = storesFor(api);
   const start = useRef<FocusTarget>(null);
   // The posts live as long as the page: nothing keeps them after it closes.
   const [list] = useState(() =>
@@ -121,7 +121,27 @@ function Found({
   useDropGone(likes, list, focused, start);
   useEffect(() => void list.load(), [list]);
   const snapshot = useSnapshot(list);
-  const items = useEntryItems(api, snapshot.items);
+  const takeOff = useCallback(
+    (post: { id: string; author: string }): TakeOff =>
+      // A post in the voice of the page is its own, and not attached to it.
+      !manages || post.author === id
+        ? {}
+        : {
+            subject: "pagePost",
+            values: { name: isolate(name) },
+            onDelete: async () => {
+              const answer = await api.takeOffPage(post.id, id);
+              if (!answer.ok) return answer;
+              list.filter((entry) => entry.id !== post.id);
+              // The focused menu left with its post.
+              focus(start.current);
+              announcer.say("pagePost.takenOff");
+              return { ok: true };
+            },
+          },
+    [api, id, name, manages, list, announcer],
+  );
+  const items = useEntryItems(api, snapshot.items, takeOff);
   const refresh = () => void list.refresh();
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.frame }} testID={`${kind}-page`}>

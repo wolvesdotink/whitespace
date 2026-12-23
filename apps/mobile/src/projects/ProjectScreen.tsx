@@ -11,7 +11,7 @@ import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import type { Project, ProjectEntry, Role } from "./api";
 import { editsWords, invites, offers, ROLE_WORDS } from "./roles";
-import { projectPageHref } from "./routes";
+import { projectPageHref, projectPostsHref } from "./routes";
 
 const WORDS = {
   loading: "project.loading",
@@ -36,11 +36,12 @@ function note({ archived, isPrivate, publicAt, pageRemoved }: Project, intl: Int
       : publicAt !== null
         ? "project.announced"
         : "project.private";
-  const ids: readonly MessageId[] = !archived
+  const ids: MessageId[] = !archived
     ? [seen]
     : seen === "project.private"
       ? ["project.archived"]
       : [seen, "project.archived"];
+  if (seen === "project.announced" && PROJECTS_OFFERED) ids.splice(1, 0, "project.announcedPosts");
   const values = { date: new Date((publicAt ?? 0) * 1000) };
   return ids.map((id) => intl.formatMessage({ id }, values)).join(" ");
 }
@@ -131,14 +132,24 @@ export function ProjectScreen({ api, id }: { api: AccountApi; id: string }) {
       editable={(page) =>
         !editsWords(page) ? null : page.isPrivate ? "project.wordsShow" : "organisation.wordsShow"
       }
-      part={({ isPrivate }) =>
-        !isPrivate && (
-          <Section title={intl.formatMessage({ id: "organisation.publicPage" })}>
-            <WayToPage href={projectPageHref(id)} />
-            <PageFollowers api={api} id={id} />
-          </Section>
-        )
-      }
+      part={({ isPrivate }) => (
+        <>
+          {PROJECTS_OFFERED && (
+            <Section title={intl.formatMessage({ id: "project.posts" })}>
+              <WayToPage
+                href={projectPostsHref(id)}
+                label={intl.formatMessage({ id: "projectPosts.title" })}
+              />
+            </Section>
+          )}
+          {!isPrivate && (
+            <Section title={intl.formatMessage({ id: "organisation.publicPage" })}>
+              <WayToPage href={projectPageHref(id)} />
+              <PageFollowers api={api} id={id} />
+            </Section>
+          )}
+        </>
+      )}
       actions={actions}
     />
   );

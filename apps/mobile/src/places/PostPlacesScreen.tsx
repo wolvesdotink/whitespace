@@ -1,14 +1,14 @@
 import { Checkbox, Notice, Panel, PillButton, Text } from "@whitespace/ui";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
-import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { ChangeNotice, useChange, useEntered } from "../members/useChange";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi, Outcome, Post, PostPlaces } from "../session/controller";
 import { mayHaveArrived, type PageKind } from "../session/problems";
 import { storesFor } from "../state/accountStores";
+import { Opening } from "./Opening";
 import { PageChoice } from "./PageChoice";
 import { type ChosenPages, hidesElsewhere, placesOf, readersOf, readPlacePage } from "./pages";
 
@@ -47,33 +47,15 @@ async function readShown(api: AccountApi, id: string): Promise<Outcome<Shown>> {
  * or admin may have taken the post off meanwhile.
  */
 export function PostPlacesScreen({ api, id }: { api: AccountApi; id: string }) {
-  const intl = useIntl();
   const leave = useLeave("/profile");
-  const [answer, setAnswer] = useState<Outcome<Shown> | null>(null);
-  const read = useCallback(async () => {
-    setAnswer(null);
-    setAnswer(await readShown(api, id));
-  }, [api, id]);
-  useEffect(() => void read(), [read]);
-  if (answer?.ok) return <PlacesForm api={api} {...answer.value} leave={leave} />;
   return (
-    <ActionScreen testID="post-pages" back={leave}>
-      {answer === null ? (
-        <Text tone="muted" aria-live="polite">
-          {intl.formatMessage({ id: "places.loading" })}
-        </Text>
-      ) : (
-        <ProblemNotice
-          problem={answer.problem}
-          {...(answer.problem.kind !== "post_gone" && {
-            action: {
-              label: intl.formatMessage({ id: "common.tryAgain" }),
-              onPress: () => void read(),
-            },
-          })}
-        />
-      )}
-    </ActionScreen>
+    <Opening
+      testID="post-pages"
+      back={leave}
+      read={useCallback(() => readShown(api, id), [api, id])}
+    >
+      {(shown) => <PlacesForm api={api} {...shown} leave={leave} />}
+    </Opening>
   );
 }
 

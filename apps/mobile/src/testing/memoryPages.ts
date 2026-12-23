@@ -2,7 +2,13 @@
 // what the own account does. The hub's rules on who may do what are not
 // here; a test queues the refusal it wants to see.
 
-import type { Entry, Membership, PagesApi, ReceivedInvitation } from "../members/api";
+import {
+  type Entry,
+  type Membership,
+  managesPage,
+  type PagesApi,
+  type ReceivedInvitation,
+} from "../members/api";
 import type {
   FoundOrganisation,
   LegalNotice,
@@ -65,6 +71,9 @@ type Hub<M> = {
   ) => { items: T[]; nextCursor: string | null };
 };
 
+const managedBy = (own: string, { members }: StoredPage<string>) =>
+  managesPage(members.find(({ account }) => account === own) ?? {});
+
 export function memoryOrganisations(
   pages: Map<string, StoredOrganisation>,
   hub: Hub<PagesMethod>,
@@ -110,7 +119,17 @@ export function memoryOrganisations(
       if (stored === undefined || stored.pageRemoved) return gone;
       const { name, description, legalNotice, website, verifiedAt } = stored;
       return legalNotice && website && verifiedAt
-        ? { ok: true, value: { name, description, legalNotice, website, verifiedAt } }
+        ? {
+            ok: true,
+            value: {
+              name,
+              description,
+              legalNotice,
+              website,
+              verifiedAt,
+              manages: managedBy(hub.own, stored),
+            },
+          }
         : gone;
     },
     search: async (query, cursor) => {
@@ -189,7 +208,8 @@ export function memoryProjects(
       const answer = await queued<PublicProject>("readPublicPage");
       if (answer !== undefined || stored?.isPublic !== true) return answer ?? gone;
       const { name, description, archived = false } = stored;
-      return { ok: true, value: { name, description, archived } };
+      const manages = managedBy(hub.own, stored);
+      return { ok: true, value: { name, description, archived, manages } };
     },
   };
 }

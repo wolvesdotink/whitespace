@@ -27,6 +27,8 @@ export type Membership<R extends string> = { readonly account: string; readonly 
 export type SentInvitation<R extends string> = Membership<R> & { readonly id: string };
 
 export type Words = { readonly name: string; readonly description: string };
+/** `manages`: whether the account may take the posts of others off this page. */
+export type PublicWords = Words & { readonly manages: boolean };
 /** What a form asks for to make a new one. */
 export type Draft = Words & {
   /** 32 hex digits, drawn once per form: a repeat with the same key makes no second one. */
@@ -96,6 +98,10 @@ export type SentPage = Omit<SentEntry, "role"> & {
 /** The hub tells members alone of a removal, by the cases that decided it. */
 export const isRemoved = ({ removed_by_cases }: Pick<SentPage, "removed_by_cases">) =>
   (removed_by_cases ?? []).length > 0;
+
+/** Owners and admins, in both modules. Every other role, and no role, is refused. */
+export const managesPage = ({ role }: Pick<SentPage, "role">) =>
+  role === "owner" || role === "admin";
 
 /** Whether the hub can have a page with this id. */
 export const isPageId = (id: string) => /^[0-9a-f]{32}$/.test(id);
