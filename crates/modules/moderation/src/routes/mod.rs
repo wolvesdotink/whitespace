@@ -25,14 +25,15 @@ use crate::hex;
 use crate::store::{self, Named, Written};
 
 pub use bodies::{
-    AppealReceived, CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseOrganisation,
-    CaseOrganisationState, CasePost, CasePostState, CaseProfile, CaseProfileState,
-    CaseProfileWords, CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView,
-    ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView, Contact, ContentRef,
-    DecisionView, NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewRemoval,
-    NewReport, OtherRead, OwnOrganisationReport, OwnProfileReport, OwnReport, OwnReportDecision,
-    OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView,
-    Statement, StatementList, StatementOrganisation,
+    AppealReceived, AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList,
+    CaseOrganisation, CaseOrganisationState, CasePost, CasePostState, CaseProfile,
+    CaseProfileState, CaseProfileWords, CaseStory, CaseStoryState, CaseSummary, CaseView,
+    ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView,
+    Contact, ContentRef, CountedRemoval, DecisionView, NewAppeal, NewComplaint,
+    NewComplaintDecision, NewDecision, NewRemoval, NewReport, OtherRead, OwnOrganisationReport,
+    OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport,
+    ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement, StatementList,
+    StatementOrganisation,
 };
 pub use parse::EXPLANATION_MAX_CHARS;
 

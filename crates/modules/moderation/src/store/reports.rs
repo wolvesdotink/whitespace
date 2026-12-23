@@ -150,7 +150,16 @@ pub(crate) async fn report(
         }
     };
     let now = db_now(&mut tx).await?;
-    let case_id = open_case(&mut tx, random_id()?, &content, None).await?;
+    let sent_at = match (&content.named, &content.author) {
+        (Named::Post(id), _) => with.posts.sent_at(&mut tx, id).await?,
+        (Named::Comment { comment_id, .. }, _) => {
+            with.comments.sent_at(&mut tx, comment_id).await?
+        }
+        (Named::Story(id), _) => with.stories.sent_at(&mut tx, id).await?,
+        (Named::Profile(_), Some(account)) => with.profiles.sent_at(&mut tx, account).await?,
+        (Named::Profile(_), None) | (Named::Organisation { .. }, _) => None,
+    };
+    let case_id = open_case(&mut tx, random_id()?, &content, None, sent_at).await?;
     // A removal closes the open case under its row, so a report that waited
     // for one would open a second case for a withheld comment. The others
     // need no second look: the post's id or the row of the story, the profile

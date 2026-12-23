@@ -1327,6 +1327,18 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   const decide = page.getByRole("button", { name: en["decide.submit"] });
   const confirm = page.getByRole("button", { name: en["decide.confirm"] });
   const question = page.getByText(en["decide.question_once"], { exact: false });
+  /** Has the read of the case say that a suspension stands and another is possible, as before a reversal that comes meanwhile. */
+  const claimRecord = (caseId: string) =>
+    page.route(`**/moderation/cases/${caseId}`, async (route) => {
+      const response = await route.fetch();
+      const author_record = {
+        removals: [],
+        after_illegal: [],
+        after_suspension: [],
+        after_removals: null,
+      };
+      await route.fulfill({ response, json: { ...(await response.json()), author_record } });
+    });
   /** Opens the case and fills in a removal as illegal with `sanction` turned on, and nothing more of it. */
   const fillRemoval = async (caseId: string, text: string, sanction = suspend) => {
     await page.goto(`/moderation/${caseId}`);
@@ -1343,9 +1355,23 @@ test("a moderator suspends the author of a second illegal post, once, also when 
     await expect(suspend.or(close)).toHaveCount(1);
   };
 
-  // The author has no warning yet: the hub refuses, and the form keeps what it holds.
+  // The author has no warning yet, so the form offers no suspension and says why.
   const first = await admin.report("A first illegal post.", notice);
+  await page.goto(`/moderation/${first.caseId}`);
+  await page.getByRole("button", { name: of("post", "decide.outcome_removed") }).click();
+  await page.getByRole("button", { name: en["decide.ground_guideline"] }).click();
+  await expect(page.getByText(en["decide.no_suspension_guideline"])).toBeVisible();
+  await expect(suspend.or(close)).toHaveCount(0);
+  await checkStep(page, "no suspension on offer", shoot);
+
+  // The hub refuses what an older read offered, and the form keeps what it holds.
+  await claimRecord(first.caseId);
   await fillRemoval(first.caseId, "A first illegal post.");
+  // Another ground drops the choice, which it may not offer.
+  await page.getByRole("button", { name: en["decide.ground_guideline"] }).click();
+  await page.getByRole("button", { name: en["decide.ground_illegal"] }).click();
+  await expect(suspend).not.toBeChecked();
+  await suspend.click();
   await page.getByRole("button", { name: "90 days", exact: true }).click();
   await expect(days).toHaveValue("90");
   await days.fill("9");
@@ -1367,6 +1393,11 @@ test("a moderator suspends the author of a second illegal post, once, also when 
 
   // The second post's removal suspends. The hub records it, and its answer is lost.
   // The third post's case opens before that, so the suspension does not count for it.
+  // Only what is sent in a later second than the first decision came after it.
+  const hubTime = async () =>
+    Date.parse((await page.request.get(admin.stack.hubUrl)).headers()["date"] ?? "");
+  const decided = await hubTime();
+  await expect.poll(hubTime).toBeGreaterThan(decided);
   const second = await first.again("A second illegal post.");
   const third = await first.again("A third illegal post.");
   await fillRemoval(second.caseId, "A second illegal post.");
@@ -1386,12 +1417,14 @@ test("a moderator suspends the author of a second illegal post, once, also when 
   await expectAnnounced(page, "announcement", en["decide.done"]);
   const suspended = intl.formatMessage({ id: "case.suspended" }, { kind: "post", until });
   await expect(page.getByText(suspended)).toBeVisible();
+  await expect(page.getByText(en["case.prior_warning"])).toBeVisible();
   await checkStep(page, "suspended author's case", shoot);
 
   // Closing the account takes a reason, which nothing chooses, and the hub's word on the first one.
   const sent = requestsTo(page, admin.stack.hubUrl);
   const confirmClosing = page.getByRole("button", { name: en["decide.confirm_close"] });
   const grave = page.getByRole("button", { name: en["decide.closing_grave"] });
+  await claimRecord(third.caseId);
   await fillRemoval(third.caseId, "A third illegal post.", close);
   await decide.click();
   await expect(page.getByText(of("post", "decide.error.close_account"))).toBeVisible();
