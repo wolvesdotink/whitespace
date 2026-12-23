@@ -284,7 +284,7 @@ export function useLeaveOut<T extends { readonly id: string }, M>(
  * is `unknown`, or from its profile, a few read at once.
  */
 export async function bylinesOf(
-  api: AccountApi,
+  api: Pick<AccountApi, "readProfileOf">,
   accounts: readonly string[],
   known: ReadonlyMap<string, Byline> = new Map(),
 ): Promise<Map<string, Byline>> {

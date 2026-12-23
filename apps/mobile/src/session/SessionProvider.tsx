@@ -7,7 +7,12 @@ import {
   useSyncExternalStore,
 } from "react";
 import { endStores } from "../state/accountStores";
-import { type AccountApi, SessionController, type SessionState } from "./controller";
+import {
+  type AccountApi,
+  type ReaderApi,
+  SessionController,
+  type SessionState,
+} from "./controller";
 import { defaultEnvironment } from "./environment";
 import type { SessionEnvironment } from "./environment-types";
 
@@ -67,6 +72,25 @@ export function useSession(): { state: SessionState; actions: SessionController 
 /** The signed-in account's API, or `null` while no account is signed in. */
 export function useAccountApi(): AccountApi | null {
   const { state } = useSession();
+  return state.status === "signed_in" ? state.api : null;
+}
+
+/**
+ * Whether the app is open for a visitor: this device holds no account. Not
+ * while the welcome screen has the reason to give why one left the device.
+ */
+export function isVisitor(state: SessionState): boolean {
+  return state.status === "none" && state.ended === undefined;
+}
+
+/**
+ * What reads a public page: the signed-in account, or a visitor once the
+ * app knows that this device holds no account. `null` until then, so a slow
+ * start never shows a person the page as if they had none.
+ */
+export function useReaderApi(): ReaderApi | null {
+  const { state, actions } = useSession();
+  if (isVisitor(state)) return actions.visitorApi();
   return state.status === "signed_in" ? state.api : null;
 }
 

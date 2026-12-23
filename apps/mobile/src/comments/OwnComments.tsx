@@ -137,7 +137,7 @@ export const OwnComments = memo(function OwnComments({
   /** While a send runs, no replacing starts. */
   sending: boolean;
   closed: boolean;
-  /** The post is gone: nothing can be written under it, whatever `closed` says. */
+  /** The post is gone, or its author is blocked: nothing can be written under it, whatever `closed` says. */
   gone: boolean;
 }) {
   const intl = useIntl();

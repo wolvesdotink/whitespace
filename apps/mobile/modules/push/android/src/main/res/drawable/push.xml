@@ -1,0 +1,12 @@
+<!-- assets/logo.svg: Android draws only the shape, in white. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  android:width="24dp"
+  android:height="24dp"
+  android:viewportWidth="840"
+  android:viewportHeight="840">
+  <group android:translateX="-80" android:translateY="-81">
+    <path
+      android:fillColor="#ffffff"
+      android:pathData="M897.8,458.2 C903.0,507.7 729.1,566.6 509.4,589.7 C289.7,612.8 107.3,591.4 102.1,541.9 C99.1,512.5 158.9,479.9 253.9,453.4 C250.9,464.8 249.0,476.6 248.3,488.6 C217.4,502.7 200.1,517.5 201.6,531.4 C205.5,568.5 342.2,584.6 507.0,567.3 C671.8,549.9 802.2,505.8 798.3,468.7 C796.8,454.4 775.5,443.2 740.5,435.8 C736.2,424.4 730.9,413.4 724.5,402.9 C826.5,408.6 894.6,428.3 897.8,458.2 Z" />
+  </group>
+</vector>

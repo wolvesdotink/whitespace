@@ -36,6 +36,13 @@ case "${1:-}" in
         CFBundleShortVersionString=1.0 MinimumOSVersion=$IPHONEOS_DEPLOYMENT_TARGET; do
         plutil -insert "${pair%%=*}" -string "${pair#*=}" "$framework/Info.plist"
       done
+      # Apple asks each library why it reads the size of a file: these are
+      # the app's own.
+      plutil -create xml1 "$framework/PrivacyInfo.xcprivacy"
+      plutil -insert NSPrivacyTracking -bool NO "$framework/PrivacyInfo.xcprivacy"
+      plutil -insert NSPrivacyAccessedAPITypes -json '[{
+        "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+        "NSPrivacyAccessedAPITypeReasons": ["C617.1"] }]' "$framework/PrivacyInfo.xcprivacy"
       parts+=(-framework "$framework")
     done
     rm -rf "$out"

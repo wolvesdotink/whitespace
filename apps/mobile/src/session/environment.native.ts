@@ -12,6 +12,7 @@ import {
   nativePhotoEncoder,
   nativePickPhotos,
 } from "../photos/nativePhotos";
+import { nativePush } from "../push/nativePush";
 import { storedPushChoice } from "../push/push";
 import { storedOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
@@ -45,5 +46,6 @@ export function defaultEnvironment(): SessionEnvironment {
     decodeImage: nativeDecoder,
     pickPhotos: nativePickPhotos,
     encodePhoto: nativePhotoEncoder,
+    push: nativePush(),
   };
 }

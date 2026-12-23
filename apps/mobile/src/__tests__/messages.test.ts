@@ -99,8 +99,7 @@ describe("message files", () => {
     const web = ["unavailable.wasm", "unavailable.storage", "recovery.pointEvict"];
     const allowed = [...web, "recovery.notKept", "timeline.unsupported"];
     allowed.push("stories.unsupported", "organisationPage.open", "openReport.addressIntro");
-    // No phone shows the control for notifications yet.
-    allowed.push("push.");
+    allowed.push("push.off", "push.on", "push.denied", "push.homeScreen");
     const wrong = Object.entries(catalogs).flatMap(([locale, messages]) =>
       Object.entries(messages)
         .filter(([id, text]) => /browser/i.test(text) && !allowed.some((a) => id.startsWith(a)))
