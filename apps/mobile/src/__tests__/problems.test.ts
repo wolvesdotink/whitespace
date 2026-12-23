@@ -51,9 +51,11 @@ describe("following", () => {
     expect(await refusal(410, "account_deleted", "signed")).toEqual({ kind: "account_deleted" });
   });
 
-  it("says that the account cannot like a post", async () => {
-    const found = await refusal(409, "like_not_allowed", "signed");
-    expect(sentence(found)).toBe(MESSAGES.en["like.notAllowed"]);
+  it.each([
+    ["like a post", "like_not_allowed", "Your account cannot like this post."],
+    ["follow another", "follow_not_allowed", "Your account cannot follow this account."],
+  ])("says that the account cannot %s, and nothing of a block", async (_, code, words) => {
+    expect(sentence(await refusal(409, code, "signed"))).toBe(words);
   });
 
   it("says that the block limit is reached", async () => {

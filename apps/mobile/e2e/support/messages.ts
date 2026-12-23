@@ -13,7 +13,11 @@ export function text(
 ): string {
   let intl = intls.get(locale);
   if (intl === undefined) {
-    intl = createIntl({ locale, messages: { ...MESSAGES.en, ...MESSAGES[locale] } });
+    // The suite's browsers say `en-GB`, whose dates the app then writes.
+    intl = createIntl({
+      locale: locale === "en" ? "en-GB" : locale,
+      messages: { ...MESSAGES.en, ...MESSAGES[locale] },
+    });
     intls.set(locale, intl);
   }
   return intl.formatMessage({ id }, values);

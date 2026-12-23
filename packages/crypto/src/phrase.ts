@@ -64,7 +64,7 @@ export type PreparationResult =
   | { readonly ok: true; readonly devices: readonly ListedDevice[] }
   | NotReady
   /** The change this device sent earlier was recorded: the new phrase holds. */
-  | { readonly ok: false; readonly step: "replaced_here" };
+  | { readonly ok: false; readonly step: "replaced_here"; readonly at: number | null };
 
 export interface ReplacePhraseOptions extends CreateAccountOptions {
   /** The account's phrase as the person typed it. */
@@ -84,8 +84,12 @@ export interface ReplacePhraseOptions extends CreateAccountOptions {
 
 /** What became of the stored change after it was sent. */
 export type ReplacementResult =
-  /** The new phrase holds, and the old one can be destroyed. */
-  | { readonly ok: true }
+  /**
+   * The new phrase holds, and the old one can be destroyed. `at` is when the
+   * recorded change was signed, one of `OwnReplacements.kept`, or `null` if
+   * another tab finished it and this one did not read it in the directory.
+   */
+  | { readonly ok: true; readonly at: number | null }
   /**
    * The hub's directory does not show the change yet, and either phrase can
    * hold: the person keeps both papers. `resumeReplacement` sends it again.
@@ -210,7 +214,7 @@ export async function replacePhrase(
 ): Promise<ReplacePhraseResult> {
   return signedIn(crypto, options, async (own) => {
     const ready = await prepare(crypto, options, own);
-    if (!ready.ok) return ready.step === "replaced_here" ? { ok: true } : ready;
+    if (!ready.ok) return ready.step === "replaced_here" ? { ok: true, at: ready.at } : ready;
     const signed = await sign(crypto, options, own, ready);
     if ("ok" in signed) return signed;
     const stored = await rewrite(options.store, own.info, (parsed) => {
@@ -436,6 +440,13 @@ function replacedBy(
     : "replaced_elsewhere";
 }
 
+/**
+ * When the last change was signed. Of an account whose root key this device
+ * put in place, that is its own change: it names the device as going on, and
+ * a later one would have put another key in place.
+ */
+const lastKept = ({ kept }: Seen): number | null => kept.at(-1) ?? null;
+
 /** The most pages one read of the devices takes: over 100000 devices, more than a thief adds in a year. */
 const devicePages = 100;
 
@@ -488,6 +499,7 @@ async function prepare(
   const seen = await lookUp(crypto, options, own);
   if ("ok" in seen) return seen;
   const replaced = await follow(crypto, options, own, seen);
+  if (replaced === "replaced_here") return { ok: false, step: replaced, at: lastKept(seen) };
   if (replaced !== null) return { ok: false, step: replaced };
   if (seen.changes.length >= maxChanges) return { ok: false, step: "too_many_changes" };
 
@@ -626,6 +638,7 @@ async function submit(
     return { ok: false, step: "waiting", error: error ?? unread };
   }
   let replaced = await follow(crypto, options, { ...own, replacement }, seen);
+  const at = replaced === null ? null : lastKept(seen);
   if (replaced === null && seen.answeredAt > replacement.signed_at + changeLifetime) {
     const left = { dropped: false, root: own.rootPublic };
     await rewrite(options.store, own.info, (parsed) => {
@@ -640,7 +653,7 @@ async function submit(
       replaced = replacedBy(crypto, replacement, left.root);
     }
   }
-  if (replaced === "replaced_here") return { ok: true };
+  if (replaced === "replaced_here") return { ok: true, at };
   if (replaced !== null) return { ok: false, step: replaced };
   return { ok: false, step: "waiting", error };
 }

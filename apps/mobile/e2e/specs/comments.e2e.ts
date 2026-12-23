@@ -213,8 +213,12 @@ test("a reader opens a post's comments from the post, reads the comment that ver
   const reading = recordHubRequests(page);
   await page.getByRole("button", { name: text("reports.link") }).click();
   const entry = page.getByTestId("report");
-  await expect(entry.getByText(text("reports.comment", { commentId }))).toBeVisible();
-  await expect(entry.getByText(text("reports.commentPost", { postId }))).toBeVisible();
+  const reason = text("reports.category", { category: text("report.category.spam") });
+  await expect(entry.getByText(reason, { exact: true })).toBeVisible();
+  await expect(entry.getByRole("link", { name: text("comments.open") })).toHaveAttribute(
+    "href",
+    `/post-comments/${postId}`,
+  );
   await expect(entry.getByText(text("reports.open"))).toBeVisible();
   await expect(entry.getByText(reference ?? "-", { exact: true })).toBeVisible();
   expect(reading).toEqual([{ method: "GET", path: "/moderation/reports", signed: true }]);
@@ -282,14 +286,11 @@ test("a writer sends a comment, sees it wait or published, reads it in the list 
       .map(({ path, signed }) => `${path.replace(/[0-9a-f]{66}/, "<id>")} ${signed}`),
   ).toEqual(["/comments/<id> true"]);
 
-  // Once published, it shows in the list with its writer's name, which
-  // only the list shows, and its menu, and no longer among the comments
-  // others do not see.
+  // Once published, it shows in the list by itself with its writer's name,
+  // which only the list shows, and its menu, and no longer among the
+  // comments others do not see.
   const list = page.getByTestId("comments-timeline");
-  await expect(async () => {
-    await openApp(page, address);
-    await expect(list.getByText(writer.name, { exact: true })).toBeVisible({ timeout: 2_000 });
-  }).toPass();
+  await expect(list.getByText(writer.name, { exact: true })).toBeVisible({ timeout: 20_000 });
   await expect(list.getByText(words, { exact: true })).toBeVisible();
   await expect(own).toHaveCount(0);
   await shoot(page, "comments with an own comment published");

@@ -41,7 +41,7 @@ test("anyone reads what came in, what waits and how the rate follows @desktop", 
   const rate = page.getByTestId("cost-commission");
   await expect(rate.getByRole("heading", { level: 2, name: "Commission: 3.81%" })).toBeVisible();
   await expect(rate.getByText("€15,245.75")).toBeVisible();
-  await expect(rate.getByText(/^It has applied since November 1, 2025\./)).toBeVisible();
+  await expect(rate.getByText(/^It has applied since 1 November 2025\./)).toBeVisible();
 
   const october = page.getByTestId("cost-month-2025-10");
   await expect(october.getByText(text("costs.waiting"))).toBeVisible();

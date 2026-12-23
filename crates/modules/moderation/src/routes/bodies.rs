@@ -957,6 +957,8 @@ pub struct OwnReport {
     pub report_id: String,
     /// When the hub received the report, in seconds since the Unix epoch.
     pub received_at: i64,
+    /// What the caller said is wrong.
+    pub category: Category,
     /// The post id the report named, 66 lowercase hex digits, or for a
     /// report of a comment the post the comment stands under.
     pub post_id: String,
@@ -976,6 +978,8 @@ pub struct OwnStoryReport {
     pub report_id: String,
     /// When the hub received the report, in seconds since the Unix epoch.
     pub received_at: i64,
+    /// What the caller said is wrong.
+    pub category: Category,
     /// The story id the report named, 66 lowercase hex digits.
     pub story_id: String,
     /// The decision of the report's case, or null while the case is open.
@@ -990,6 +994,8 @@ pub struct OwnProfileReport {
     pub report_id: String,
     /// When the hub received the report, in seconds since the Unix epoch.
     pub received_at: i64,
+    /// What the caller said is wrong.
+    pub category: Category,
     /// The account whose profile the report named, 32 lowercase hex digits,
     /// or null once the hub deleted that account.
     pub account: Option<String>,
@@ -1006,6 +1012,8 @@ pub struct OwnOrganisationReport {
     pub report_id: String,
     /// When the hub received the report, in seconds since the Unix epoch.
     pub received_at: i64,
+    /// What the caller said is wrong.
+    pub category: Category,
     /// The organisation the report named, 32 lowercase hex digits.
     pub organisation_id: String,
     /// The decision of the report's case, or null while the case is open.

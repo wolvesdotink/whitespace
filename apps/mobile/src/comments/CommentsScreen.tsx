@@ -101,7 +101,24 @@ export function commentList(
     };
     return (blocks?.leaveOut(authorOf, one) ?? one)(null);
   };
-  const readShown = blocks?.leaveOut(writerOf, readRows) ?? readRows;
+  const readPage = blocks?.leaveOut(writerOf, readRows) ?? readRows;
+  /** Reads a first page as far as the list reached, so a refresh takes no comment off the screen. */
+  const readShown: typeof readPage = async (cursor) => {
+    const { items, more } = list.getSnapshot();
+    let page = await readPage(cursor);
+    if (cursor !== null || items.length === 0) return page;
+    const reach = more.kind === "end" ? items.length + 1 : items.length;
+    while (page.ok && page.value.nextCursor !== null && page.value.items.length < reach) {
+      const next = await readPage(page.value.nextCursor);
+      if (!next.ok) return next;
+      if (next.value.items.length === 0) break;
+      page = {
+        ok: true,
+        value: { ...next.value, items: [...page.value.items, ...next.value.items] },
+      };
+    }
+    return page;
+  };
   const list: PagedList<Entry, CommentsMeta> = new PagedList(async (cursor) => {
     const [top, answer] = await Promise.all([
       cursor === null && post !== undefined ? readPost(post) : null,
@@ -109,11 +126,11 @@ export function commentList(
     ]);
     if (top?.ok === false) return top;
     if (!answer.ok) return answer;
-    // A next page names a writer the list already shows without a request.
+    // A writer the list already names costs no request, on a next page or a refresh.
     const known = new Map<string, Byline>();
-    if (cursor !== null) {
-      for (const entry of list.getSnapshot().items) {
-        if (entry.kind === "comment") known.set(entry.comment.writer, entry.byline);
+    for (const entry of list.getSnapshot().items) {
+      if (entry.kind === "comment" && entry.byline.kind !== "unknown") {
+        known.set(entry.comment.writer, entry.byline);
       }
     }
     const shown = top?.value.items[0];
@@ -221,7 +238,8 @@ export function useCommentRows(entries: readonly Entry[], action: RowAction) {
  * reads. The post itself stands above them, since a shared address leads here.
  *
  * Above the list, the account writes a comment (`CommentWriter`) and sees
- * its own comments that others do not (`OwnComments`). For the post's
+ * its own comments that others do not (`OwnComments`); one that the review
+ * publishes meanwhile moves into the list by itself. For the post's
  * `author`, when it is this account, each comment of another account
  * offers "Hide" beside "Report", and `AuthorControls` stands above. After
  * an action that takes a comment or its control off the screen, focus goes
@@ -242,7 +260,6 @@ export function CommentsScreen({
   const { announcer, images, likes, blockStore } = storesFor(api);
   const [stop] = useState(() => new AbortController());
   useEffect(() => () => stop.abort(), [stop]);
-  const own = useOwnComments(api, post, stop.signal);
   const start = useRef<FocusTarget>(null);
   const [list] = useState(() =>
     commentList(
@@ -277,6 +294,15 @@ export function CommentsScreen({
   }, [focused, list]);
   // A like can learn that the post is gone. The list then says so in its place.
   const inView = useLatest(focused);
+  const onReviewed = useCallback(
+    async (ids: readonly string[]) => {
+      await list.refresh();
+      // One that is in neither list was deleted on another device or removed.
+      return list.getSnapshot().items.some(({ id }) => ids.includes(id));
+    },
+    [list],
+  );
+  const own = useOwnComments(api, post, stop.signal, focused && !closed, onReviewed);
   useEffect(
     () =>
       likes.onGone((id) => {
@@ -291,8 +317,8 @@ export function CommentsScreen({
     api,
     post,
     stop.signal,
-    (state) => {
-      void own.reload();
+    (state, id) => {
+      void (state === "waiting" ? own.reloadSent(id) : own.reload());
       if (state === "published") void list.refresh();
     },
     () => void own.reload(),

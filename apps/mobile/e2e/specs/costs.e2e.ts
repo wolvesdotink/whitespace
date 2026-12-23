@@ -475,7 +475,7 @@ test("a month whose accounts the hub counted names them as accounts at close @de
   await openApp(page, "/platform-costs");
   const november = month(page, "2026-11");
   await expect(
-    november.getByText("1,200 accounts when the month closed, counted on December 1, 2026."),
+    november.getByText("1,200 accounts when the month closed, counted on 1 December 2026."),
   ).toBeVisible();
   // The cost per account is an amount of its own, measured as every other.
   await expect(november.getByText(text("costs.perAccount"), { exact: true })).toBeVisible();

@@ -64,3 +64,15 @@ export function resolveLocale<L extends string>(
   }
   return fallback;
 }
+
+/**
+ * The tag whose region decides how dates and numbers read in `locale`: the
+ * first of `preferred` in its language, if that names a region, such as
+ * `en-GB` for `en`, written as BCP 47 does. Any other form of tag is left
+ * out, since `Intl` throws on one that a system made up.
+ */
+export function regionalLocale(preferred: readonly string[], locale: string): string {
+  const first = preferred.find((tag) => languageOf(tag) === languageOf(locale));
+  const region = first?.match(/^[a-z]{2,3}-([a-z]{2}|\d{3})$/i)?.[1];
+  return region === undefined ? locale : `${languageOf(locale)}-${region.toUpperCase()}`;
+}

@@ -95,7 +95,7 @@ test("following an account found on the Explore tab brings its posts into the fe
   // date line holds a date and nothing else, so no number hides beside it.
   const dates = await page.getByTestId("account-page").getByTestId("post-date").allTextContents();
   expect(dates).toHaveLength(1);
-  for (const date of dates) expect(date).toMatch(/^\p{L}{3,4} \d{1,2}, \d{4}$/u);
+  for (const date of dates) expect(date).toMatch(/^\d{1,2} \p{L}{3,4} \d{4}$/u);
   const shown = [
     author.profile.handle,
     author.profile.name,

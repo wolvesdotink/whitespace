@@ -7303,7 +7303,7 @@
           "moderation"
         ],
         "summary": "The reports the caller sent, and what became of each.",
-        "description": "Each report the caller sent, newest first, with its id and the time\nthe hub received it, as the confirmation gave them, the post it named,\nthe comment and the post it stands under, the story, the account whose\nprofile it named, or the organisation, the reports of each kind but posts in a list of their own,\nand the decision of its case once a moderator decided it: when, no\naction or removed, for a removal whether as illegal or as against the\nguideline, that a person decided, and whether the platform takes a\ncomplaint about it. It never names the author of a post, a comment or a\nstory, the words a profile or an organisation had, another report\nor how many there are, the moderator, or the case. Reading writes\nnothing. Pass `cursor` from the last page for the next.",
+        "description": "Each report the caller sent, newest first, with its id and the time\nthe hub received it, as the confirmation gave them, what the caller\nsaid is wrong, the post it named,\nthe comment and the post it stands under, the story, the account whose\nprofile it named, or the organisation, the reports of each kind but posts in a list of their own,\nand the decision of its case once a moderator decided it: when, no\naction or removed, for a removal whether as illegal or as against the\nguideline, that a person decided, and whether the platform takes a\ncomplaint about it. It never names the author of a post, a comment or a\nstory, the words a profile or an organisation had, another report\nor how many there are, the moderator, or the case. Reading writes\nnothing. Pass `cursor` from the last page for the next.",
         "operationId": "list_own_reports",
         "parameters": [
           {
@@ -20897,9 +20897,14 @@
         "required": [
           "report_id",
           "received_at",
+          "category",
           "organisation_id"
         ],
         "properties": {
+          "category": {
+            "$ref": "#/components/schemas/ReportCategory",
+            "description": "What the caller said is wrong."
+          },
           "decision": {
             "oneOf": [
               {
@@ -20931,7 +20936,8 @@
         "description": "A report of a profile the caller sent, with the decision of its case.",
         "required": [
           "report_id",
-          "received_at"
+          "received_at",
+          "category"
         ],
         "properties": {
           "account": {
@@ -20940,6 +20946,10 @@
               "null"
             ],
             "description": "The account whose profile the report named, 32 lowercase hex digits,\nor null once the hub deleted that account."
+          },
+          "category": {
+            "$ref": "#/components/schemas/ReportCategory",
+            "description": "What the caller said is wrong."
           },
           "decision": {
             "oneOf": [
@@ -21038,9 +21048,14 @@
         "required": [
           "report_id",
           "received_at",
+          "category",
           "post_id"
         ],
         "properties": {
+          "category": {
+            "$ref": "#/components/schemas/ReportCategory",
+            "description": "What the caller said is wrong."
+          },
           "comment_id": {
             "type": [
               "string",
@@ -21194,9 +21209,14 @@
         "required": [
           "report_id",
           "received_at",
+          "category",
           "story_id"
         ],
         "properties": {
+          "category": {
+            "$ref": "#/components/schemas/ReportCategory",
+            "description": "What the caller said is wrong."
+          },
           "decision": {
             "oneOf": [
               {

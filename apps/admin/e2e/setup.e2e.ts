@@ -671,6 +671,8 @@ test("a member decides a reported post and the complaints about it, reads the lo
   await expect(page.getByText(of("post", "case.withheld"))).toBeVisible();
   await expect(page.getByText(postState("withheld"))).toBeVisible();
   await page.getByRole("link", { name: en["case.back"] }).click();
+  // A reload before the address changed would open the case again.
+  await expect(page).toHaveURL(/\/moderation$/);
 
   // The author complains. The member finds the complaint below the queue,
   // reads it in the case and reverses the decision they made.

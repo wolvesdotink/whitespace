@@ -327,9 +327,9 @@ export type Problem =
   | { readonly kind: "comments_closed" }
   /**
    * The hub takes no comment or no like of this account under the post (409
-   * `comment_not_allowed`, `like_not_allowed`), and says no more.
+   * `comment_not_allowed`, `like_not_allowed`, `follow_not_allowed`), and says no more.
    */
-  | { readonly kind: "comment_not_allowed" | "like_not_allowed" }
+  | { readonly kind: "comment_not_allowed" | "like_not_allowed" | "follow_not_allowed" }
   /**
    * The account has as many comments waiting for review as the hub allows
    * (409 `too_many_waiting`). Nothing was stored.
@@ -519,7 +519,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
         if (error.status === 404 && code === "comment_not_found")
           return { kind: "not_replaceable" };
       }
-      if (error.status === 409 && code === "like_not_allowed") return { kind: code };
+      if (error.status === 409 && (code === "like_not_allowed" || code === "follow_not_allowed")) {
+        return { kind: code };
+      }
       if (error.status === 409 && code === "following_limit_reached") {
         return { kind: "following_limit" };
       }
@@ -776,6 +778,8 @@ export function messageOf(problem: Problem): {
       return { id: "comments.error.notAllowed" };
     case "like_not_allowed":
       return { id: "like.notAllowed" };
+    case "follow_not_allowed":
+      return { id: "follow.notAllowed" };
     case "too_many_waiting":
       return { id: "comments.error.tooManyWaiting" };
     case "comment_deleted":

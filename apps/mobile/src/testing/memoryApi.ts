@@ -1140,7 +1140,7 @@ export function memoryApi(
       prepare: async () => ({ kind: "ready", devices: state.devices, held: false }),
       check: async () => null,
       fresh: () => "new ".repeat(24).trim(),
-      replace: async () => ({ kind: "replaced" }),
+      replace: async () => ({ kind: "replaced", at: null }),
       resume: async () => null,
     },
     dismissedStorage: () => dismissed.of(OWN),

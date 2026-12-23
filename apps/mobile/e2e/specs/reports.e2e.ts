@@ -48,7 +48,7 @@ const REASONS = "The post still threatens a neighbour by name.";
 
 /** A sentence with a day the hub gave in seconds, in the browser's zone. */
 function onDay(id: MessageId, seconds: number, content = "post"): string {
-  const intl = createIntl({ locale: "en", messages: MESSAGES.en, timeZone: "UTC" });
+  const intl = createIntl({ locale: "en-GB", messages: MESSAGES.en, timeZone: "UTC" });
   return intl.formatMessage({ id }, { date: new Date(seconds * 1000), content });
 }
 
@@ -294,10 +294,7 @@ test("a person reports an organisation's page from the page, and its owner reads
   await openApp(page, "/profile");
   await openAccount(page);
   await page.getByRole("button", { name: text("reports.link") }).click();
-  for (const sentence of [
-    onDay("reports.removed", decided.data.decided_at, "organisation"),
-    text("reports.organisation", { organisationId: id }),
-  ]) {
+  for (const sentence of [onDay("reports.removed", decided.data.decided_at, "organisation")]) {
     await expect(page.getByTestId("report").getByText(sentence, { exact: true })).toBeVisible();
   }
 });

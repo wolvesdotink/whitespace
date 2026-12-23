@@ -2,7 +2,7 @@ import type { MessageId } from "@whitespace/i18n";
 import { excerptOf, Notice, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
-import { View } from "react-native";
+import { AppState, View } from "react-native";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
@@ -10,6 +10,7 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { PostMenu } from "../profile/PostMenu";
 import type { AccountApi, OwnComments as Own, OwnComment } from "../session/controller";
 import type { Problem } from "../session/problems";
+import { storesFor } from "../state/accountStores";
 import { type ActionResult, CommentAction } from "./CommentAction";
 
 /** The account's own comments under a post that are not published, as the hub last listed them. */
@@ -35,6 +36,38 @@ const REASONS: Record<NonNullable<OwnComment["reason"]>, MessageId> = {
   sexual_remark: "comments.reason.sexual_remark",
 };
 
+/**
+ * How long the app waits before each time it asks what became of a comment
+ * that waits for review. A review takes seconds; the later waits are for a
+ * reviewer that is slow. After the last one only a look at the page asks.
+ */
+const ASK_AFTER_MS = [3_000, 10_000, 30_000, 60_000, 120_000];
+
+/** Calls `ask` after each of the waits while the app is in front. Coming back to the front starts them anew. */
+function askAgain(ask: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const next = (turn: number) => {
+    const wait = ASK_AFTER_MS[turn];
+    if (wait === undefined) return;
+    timer = setTimeout(() => {
+      ask();
+      next(turn + 1);
+    }, wait);
+  };
+  // Not known yet at the start on some systems, which then say so with a change.
+  if (!["background", "inactive"].includes(String(AppState.currentState))) next(0);
+  const changes = AppState.addEventListener("change", (state) => {
+    clearTimeout(timer);
+    if (state === "active") next(0);
+  });
+  return () => {
+    clearTimeout(timer);
+    changes.remove();
+  };
+}
+
+const isWaiting = (comment: OwnComment) => comment.state === "waiting";
+
 /** The start of a comment's text, for the names of its buttons. */
 function namedBy(comment: OwnComment) {
   return { text: isolate(excerptOf(comment.text.replace(/\s+/g, " "), 40)) };
@@ -59,12 +92,28 @@ export function canReplace(comment: OwnComment): boolean {
  * `markAppealed` shows an accepted appeal before a read returns.
  * `tryReload` reads again but keeps the list as it was if the read fails;
  * it resolves with the comments it read, or `null` when the read failed or
- * a newer read replaced it.
+ * a newer read replaced it. `reloadSent` reads after a send that waits for
+ * review, which may be over before the read.
+ *
+ * While `asking` and one waits for review, it asks again (`ASK_AFTER_MS`).
+ * Whichever read finds that one no longer waits, it says so once.
+ * `onReviewed` hears of those that left the list, before the list shows it,
+ * so that they can take their place among the published ones first, and
+ * answers whether one did.
  */
-export function useOwnComments(api: AccountApi, post: string, signal: AbortSignal) {
+export function useOwnComments(
+  api: AccountApi,
+  post: string,
+  signal: AbortSignal,
+  asking: boolean,
+  onReviewed: (ids: readonly string[]) => Promise<boolean>,
+) {
+  const { announcer } = storesFor(api);
   const [state, setState] = useState<OwnCommentsState>({ kind: "loading" });
   const reads = useRef(0);
   const deleted = useRef(new Set<string>());
+  /** The ids that waited for review when the hub last answered, to a read or to a send. */
+  const waited = useRef<readonly string[]>([]);
   const doReload = useCallback(
     async (quiet: boolean) => {
       reads.current += 1;
@@ -75,19 +124,40 @@ export function useOwnComments(api: AccountApi, post: string, signal: AbortSigna
         const comments = answer.value.comments.filter(
           (comment) => !deleted.current.has(comment.id),
         );
+        const gone = waited.current.filter(
+          (id) => !deleted.current.has(id) && !comments.some((comment) => comment.id === id),
+        );
+        const published = gone.length > 0 && (await onReviewed(gone));
+        if (read !== reads.current || signal.aborted) return null;
+        const reviewed = comments.filter(
+          ({ id, state }) => state !== "waiting" && waited.current.includes(id),
+        );
+        const news = new Set(reviewed.map((comment) => STATES[comment.state]));
+        if (published) news.add("comments.published");
+        waited.current = comments.filter(isWaiting).map((comment) => comment.id);
+        // One region reads out the last sentence alone, so two results take one of their own.
+        const [only, ...more] = news;
+        if (only !== undefined) announcer.say(more.length > 0 ? "comments.reviewed" : only);
         setState({ kind: "ready", comments, failed: answer.value.failed });
         return comments;
       }
       if (!quiet) setState({ kind: "error", problem: answer.problem });
       return null;
     },
-    [api, post, signal],
+    [api, post, signal, onReviewed, announcer],
   );
   const reload = useCallback(() => doReload(false), [doReload]);
   const tryReload = useCallback(() => doReload(true), [doReload]);
   useEffect(() => {
     void reload();
   }, [reload]);
+  const reloadSent = useCallback(
+    (id: string) => {
+      waited.current = [...waited.current, id];
+      return doReload(false);
+    },
+    [doReload],
+  );
   const remove = useCallback((id: string) => {
     deleted.current.add(id);
     setState((current) =>
@@ -106,7 +176,18 @@ export function useOwnComments(api: AccountApi, post: string, signal: AbortSigna
         : current,
     );
   }, []);
-  return { state, reload, tryReload, remove, markAppealed };
+  const waiting =
+    asking && state.kind === "ready"
+      ? state.comments
+          .filter(isWaiting)
+          .map((comment) => comment.id)
+          .join()
+      : "";
+  useEffect(() => {
+    if (waiting === "") return;
+    return askAgain(() => void tryReload());
+  }, [waiting, tryReload]);
+  return { state, reload, reloadSent, tryReload, remove, markAppealed };
 }
 
 /**
@@ -185,7 +266,10 @@ export const OwnComments = memo(function OwnComments({
                     gap: theme.space.sm,
                   }}
                 >
-                  <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
+                  <View
+                    // Room for three or four words: with less, the buttons take a line of their own.
+                    style={{ flexGrow: 1, flexShrink: 1, flexBasis: 160, minWidth: 0 }}
+                  >
                     <Text variant="caption" tone="muted">
                       {closed && comment.state === "waiting"
                         ? intl.formatMessage({ id: "comments.closedWaiting" })

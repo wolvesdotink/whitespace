@@ -549,7 +549,10 @@ describe("searchProfiles", () => {
 it("reads the reports and the statements of a hub from before reports of stories", async () => {
   const { api } = await signedIn();
   for (const read of [readReportsPage, readStatementsPage]) {
-    expect(await read(api, null)).toEqual({ ok: true, value: { items: [], nextCursor: null } });
+    expect(await read(api, null, async () => new Map())).toEqual({
+      ok: true,
+      value: { items: [], nextCursor: null },
+    });
   }
 });
 

@@ -5,6 +5,7 @@ import {
   directionOf,
   type Locale,
   MESSAGES,
+  regionalLocale,
   resolveLocale,
 } from "@whitespace/i18n";
 import { useLocales } from "expo-localization";
@@ -24,11 +25,8 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const deviceLocales = useLocales();
   // The keys of MESSAGES are the locales we ship. Tests may add a pseudo-locale.
   const available = Object.keys(MESSAGES) as Locale[];
-  const locale = resolveLocale(
-    deviceLocales.map((l) => l.languageTag),
-    available,
-    DEFAULT_LOCALE,
-  );
+  const preferred = deviceLocales.map((l) => l.languageTag);
+  const locale = resolveLocale(preferred, available, DEFAULT_LOCALE);
   const direction = directionOf(locale);
 
   useEffect(() => {
@@ -39,7 +37,8 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   return (
     <IntlProvider
-      locale={locale}
+      // Its region writes the dates and numbers: "23 December" in British English.
+      locale={regionalLocale(preferred, locale)}
       defaultLocale={DEFAULT_LOCALE}
       // English fills any gap, so a missing translation never shows a raw id.
       messages={{ ...MESSAGES[DEFAULT_LOCALE], ...MESSAGES[locale] }}

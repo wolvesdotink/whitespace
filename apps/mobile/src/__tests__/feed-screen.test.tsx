@@ -198,13 +198,14 @@ it("leads a closed and a suspended account to the decision, where trying again c
     <>
       <FeedScreen api={memory.api} />
       <ProblemNotice problem={{ kind: "account_suspended" }} action={retry} />
+      <ProblemNotice problem={{ kind: "account_suspended" }} />
     </>
   );
   await renderScreens(memory.api, { index, decisions: () => <Text>decisions screen</Text> });
   expect(await screen.findByText(en["problem.accountClosed"])).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
   const way = { name: en["statements.link"] };
-  expect(screen.getAllByRole("button", way)).toHaveLength(2);
+  expect(screen.getAllByRole("button", way)).toHaveLength(3);
   await fireEvent.press(within(screen.getByTestId("home-feed")).getByRole("button", way));
   expect(await screen.findByText("decisions screen")).toBeOnTheScreen();
 });

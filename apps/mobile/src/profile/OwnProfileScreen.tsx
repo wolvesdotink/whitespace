@@ -12,7 +12,6 @@ import { PageHeader } from "../page/PageHeader";
 import { Timeline } from "../page/Timeline";
 import { likersHref } from "../people/routes";
 import type { AccountApi } from "../session/controller";
-import { messageOf } from "../session/problems";
 import { ShareButton } from "../share/ShareButton";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { StoriesLink } from "../stories/StoriesLink";
@@ -88,8 +87,8 @@ export function OwnProfileScreen({
     [posts.items, intl, api, ownPosts, announcer],
   );
 
-  // The row shows in every state of the header, so the account screen, and
-  // with it signing out, can always be reached: also when the hub no longer
+  // The row shows in every state of the header, so the notifications and the
+  // account screen, and with it signing out, can always be reached: also when the hub no longer
   // accepts this device and every read fails.
   const toolbar = (handle?: string) => (
     <View
@@ -104,6 +103,10 @@ export function OwnProfileScreen({
       }}
       testID="profile-actions"
     >
+      <PillButton
+        label={intl.formatMessage({ id: fresh ? "notifications.linkNew" : "notifications.link" })}
+        {...linkTo("/inbox")}
+      />
       {handle !== undefined && (
         <>
           <PillButton
@@ -128,8 +131,7 @@ export function OwnProfileScreen({
         />
         <IconButton
           icon="settings"
-          label={intl.formatMessage({ id: fresh ? "ownProfile.accountNew" : "ownProfile.account" })}
-          mark={fresh}
+          label={intl.formatMessage({ id: "ownProfile.account" })}
           onPress={() => router.push("/account")}
         />
       </View>
@@ -217,7 +219,7 @@ export function OwnProfileScreen({
                 )}
               </Text>
             ) : numbers.kind === "error" ? (
-              <Text tone="muted">{intl.formatMessage(messageOf(numbers.problem))}</Text>
+              <ProblemNotice problem={numbers.problem} />
             ) : null}
             <Text variant="caption" tone="muted">
               {intl.formatMessage({ id: "ownProfile.numbersPrivate" })}

@@ -247,7 +247,8 @@ fn verdict_columns(verdict: Verdict) -> (Outcome, Option<Ground>) {
 /// The reports the caller sent, and what became of each.
 ///
 /// Each report the caller sent, newest first, with its id and the time
-/// the hub received it, as the confirmation gave them, the post it named,
+/// the hub received it, as the confirmation gave them, what the caller
+/// said is wrong, the post it named,
 /// the comment and the post it stands under, the story, the account whose
 /// profile it named, or the organisation, the reports of each kind but posts in a list of their own,
 /// and the decision of its case once a moderator decided it: when, no
@@ -295,6 +296,7 @@ pub(super) fn report_list(page: Vec<store::OwnReport>) -> OwnReportList {
     for report in page {
         let report_id = hex(&report.received.report_id);
         let received_at = report.received.received_at;
+        let category = report.category;
         let decision = report.decision.map(own_decision_view);
         let (reports, post_id, comment_id) = match report.content.named {
             Named::Post(id) => (&mut list.reports, id, None),
@@ -310,6 +312,7 @@ pub(super) fn report_list(page: Vec<store::OwnReport>) -> OwnReportList {
                 list.story_reports.push(OwnStoryReport {
                     report_id,
                     received_at,
+                    category,
                     story_id: id.to_text(),
                     decision,
                 });
@@ -320,6 +323,7 @@ pub(super) fn report_list(page: Vec<store::OwnReport>) -> OwnReportList {
                 list.profile_reports.push(OwnProfileReport {
                     report_id,
                     received_at,
+                    category,
                     account: account.map(|account| hex(account.as_bytes())),
                     decision,
                 });
@@ -329,6 +333,7 @@ pub(super) fn report_list(page: Vec<store::OwnReport>) -> OwnReportList {
                 list.organisation_reports.push(OwnOrganisationReport {
                     report_id,
                     received_at,
+                    category,
                     organisation_id: hex(&id),
                     decision,
                 });
@@ -338,6 +343,7 @@ pub(super) fn report_list(page: Vec<store::OwnReport>) -> OwnReportList {
         reports.push(OwnReport {
             report_id,
             received_at,
+            category,
             post_id: post_id.to_text(),
             comment_id,
             decision,

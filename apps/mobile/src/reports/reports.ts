@@ -2,8 +2,13 @@
 // section 7), in the sentences article 16(5) and (6) of the Digital
 // Services Act ask the platform to tell a reporter, with the redress.
 
+import type { MessageId } from "@whitespace/i18n";
+import type { Href } from "expo-router";
+import { organisationPageHref } from "../organisations/routes";
+import { commentsHref } from "../people/routes";
 import type { Subject } from "../report/report";
 import type { AccountApi, Outcome, OwnReport } from "../session/controller";
+import type { Byline } from "../state/accountStores";
 import { newestFirst, type Page } from "../state/pagedList";
 import type { LodgedComplaint } from "../statements/lodgeComplaint";
 import {
@@ -19,6 +24,8 @@ export type ReportEntry = {
   /** The report id. */
   readonly id: string;
   readonly report: OwnReport;
+  /** The reported profile as it is now, while the hub shows one. */
+  readonly profile?: { readonly account: string; readonly byline: Byline };
 };
 
 /** `entry` once the hub took the complaint about its decision. */
@@ -42,25 +49,73 @@ export function subjectOf(report: OwnReport): Subject {
     : { kind: "comment", post: report.post_id, comment };
 }
 
+/** Whether a removal that nobody reversed holds, by the decision or in its place. */
+function isRemoved({ decision }: OwnReport): boolean {
+  const removes = (of: { outcome: string; reversed_at?: number | null } | null | undefined) =>
+    of != null && of.outcome === "removed" && of.reversed_at == null;
+  return removes(decision) || removes(decision?.replaced_by);
+}
+
+/**
+ * The way to what `report` named, or null once Whitespace removed it. A story
+ * has no address of its own, and a profile's name is its link. If its author
+ * deleted it, the page says so: asking the hub first would take one request
+ * for each report.
+ */
+export function linkOf(report: OwnReport): { label: MessageId; href: Href } | null {
+  if (isRemoved(report)) return null;
+  const subject = subjectOf(report);
+  switch (subject.kind) {
+    case "post":
+      return { label: "reports.openPost", href: commentsHref(subject.post) };
+    case "comment":
+      return { label: "comments.open", href: commentsHref(subject.post) };
+    case "organisation":
+      return {
+        label: "reports.openOrganisation",
+        href: organisationPageHref(subject.organisation),
+      };
+    case "story":
+    case "profile":
+      return null;
+  }
+}
+
 /**
  * Reads one page of the account's reports of posts, comments, stories,
  * profiles and organisations, as one list in the hub's order, newest first
- * and by report id within a second.
+ * and by report id within a second, each profile with its name.
  */
 export async function readReportsPage(
   api: AccountApi,
   cursor: string | null,
+  bylinesOf: (accounts: readonly string[]) => Promise<ReadonlyMap<string, Byline>>,
 ): Promise<Outcome<Page<ReportEntry>>> {
   const answer = await api.readReports(cursor);
   if (!answer.ok) return answer;
   const { reports, commentReports, storyReports, profileReports, organisationReports, nextCursor } =
     answer.value;
+  const bylines = await bylinesOf(profileReports.flatMap((report) => profileIn(report) ?? []));
   const items = newestFirst(
     [reports, commentReports, storyReports, profileReports, organisationReports],
     (report) => report.received_at,
     (report) => report.report_id,
-  ).map((report) => ({ id: report.report_id, report }));
+  ).map((report): ReportEntry => {
+    const account = profileIn(report);
+    const byline = bylines.get(account ?? "");
+    return {
+      id: report.report_id,
+      report,
+      ...(account !== null && byline?.kind === "profile" && { profile: { account, byline } }),
+    };
+  });
   return { ok: true, value: { items, nextCursor } };
+}
+
+/** The account whose profile `report` named, or null for other content and a deleted account. */
+function profileIn(report: OwnReport): string | null {
+  const subject = subjectOf(report);
+  return subject.kind === "profile" && subject.account !== "" ? subject.account : null;
 }
 
 export type ReportText = {

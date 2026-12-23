@@ -299,6 +299,7 @@ describe("the timeline", () => {
     });
     await renderProfile(api);
     expect(await screen.findByText(en["ownProfile.closedPosts"])).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: en["statements.link"] })).toBeOnTheScreen();
     expect(screen.queryByText(en["timeline.emptyTitle"])).toBeNull();
     expect(screen.queryByRole("button", { name: en["timeline.emptyAction"] })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: en["account.export"] }));

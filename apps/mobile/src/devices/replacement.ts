@@ -11,8 +11,8 @@ export const REPLACE_PATH = "/new-recovery-words";
 
 /** Which words count, after this device stored a change. */
 export type Settled =
-  /** The new ones. */
-  | { readonly kind: "replaced" }
+  /** The new ones. `at` is when this device's change was signed, or `null` if nobody here read it. */
+  | { readonly kind: "replaced"; readonly at: number | null }
   /** The old ones: the hub can no longer record the change. */
   | { readonly kind: "expired" }
   /** Neither: another device replaced the words, or another window that is done. */
@@ -60,10 +60,10 @@ const PASSING = ["unreachable", "server", "clock", "rate_limited", "device_not_a
 export function answerOf(
   result: Exclude<PreparationResult, { ok: true }> | ReplacePhraseResult,
 ): Settled | NotSent {
-  if (result.ok) return { kind: "replaced" };
+  if (result.ok) return { kind: "replaced", at: result.at };
   switch (result.step) {
     case "replaced_here":
-      return { kind: "replaced" };
+      return { kind: "replaced", at: result.at };
     case "replaced_elsewhere":
       return { kind: "elsewhere" };
     case "expired":
@@ -164,22 +164,24 @@ export class ReplacementStore {
     // Only a change to the same new words takes the place of one that waits.
     if (stored !== null) return waited || !isSettled(stored) ? stored : { kind: "other_window" };
     const wrong = await check(fresh);
-    if (wrong === null) return { kind: "replaced" };
+    if (wrong === null) return { kind: "replaced", at: null };
     if (wrong.kind !== "sign_in") return { kind: "problem", problem: wrong };
     if (wrong.why === "other_root_key") return { kind: "elsewhere" };
     return { kind: "words", which: "new", problem: wrong };
   }
 
-  /** The person read it. The notice of the same replacement then has nothing to add. */
-  dismiss = (): void => {
-    const { said, seen } = this.#snapshot;
-    if (said?.kind === "replaced" || said?.kind === "elsewhere") {
-      const dismissed = this.#api.dismissedStorage();
-      const ids = (seen?.kept ?? []).map(replacedId);
-      dismissed.write([...new Set([...(dismissed.read() ?? []), ...ids])]);
-    }
-    this.#set({ said: null });
-  };
+  /** The person read it. A notice of what another device did shows from then on. */
+  dismiss = (): void => this.#set({ said: null });
+
+  /**
+   * This device signed its change at `at`, so that one gives no notice here,
+   * also after a reload before the person read `said`. Any other replacement
+   * is somebody else's and keeps its notice.
+   */
+  #tellNoMore(at: number): void {
+    const storage = this.#api.dismissedStorage();
+    storage.write([...new Set([...(storage.read() ?? []), replacedId(at)])]);
+  }
 
   #waits(): boolean {
     const kind = this.#snapshot.said?.kind;
@@ -189,12 +191,13 @@ export class ReplacementStore {
   /** Keeps what became of a change, and passes on the rest. */
   async #take<T extends Ready | NotSent>(answer: T | Settled): Promise<T | null> {
     if (!isSettled(answer)) return answer;
+    if (answer.kind === "replaced" && answer.at !== null) this.#tellNoMore(answer.at);
     await this.#read({ said: answer });
     if (answer.kind === "replaced") this.#changed();
     return null;
   }
 
-  /** Reads the replacements and shows them with `change`, so `dismiss` knows what the person read. */
+  /** Reads the replacements and shows them with `change`. */
   async #read(change: Partial<Snapshot>): Promise<void> {
     const read = await this.#api.readReplacements().catch(() => null);
     // Without an answer the next look asks again.

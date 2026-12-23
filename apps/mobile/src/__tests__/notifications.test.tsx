@@ -14,7 +14,15 @@ import { notificationSentence } from "../notifications/notifications";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import type { AccountApi, Notification } from "../session/controller";
 import { storesFor } from "../state/accountStores";
-import { deferred, memoryApi, OWN, profileOf } from "../testing/memoryApi";
+import {
+  deferred,
+  imagePost,
+  memoryApi,
+  OWN,
+  photo,
+  profileOf,
+  textPost,
+} from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
@@ -196,7 +204,31 @@ it("names a follower and leads to their page, until the reader blocks them", asy
   expect(screen.getByText(en["notifications.postRemoved"])).toBeOnTheScreen();
 });
 
-it("marks the profile tab and the gear, and asks at the start, on another tab and at the front, but not beside Explore's unsigned reads", async () => {
+it("names the post that others commented on by its words, or by its day without any", async () => {
+  const about = (id: number, post: string) =>
+    notification(id, { kind: "post_commented", post_id: post });
+  const photos = "02".repeat(33);
+  const memory = memoryApi({
+    notifications: [about(3, POST), about(2, photos), about(1, "03".repeat(33))],
+    posts: new Map([
+      [
+        OWN,
+        [
+          textPost(POST, OWN, "Fog over\n the pier.", 1_800_000_000),
+          imagePost(photos, OWN, [photo("1")], 1_800_000_000),
+        ],
+      ],
+    ]),
+  });
+  await renderScreens(memory.api, { index: () => <NotificationsScreen api={memory.api} /> });
+  const [words, day, gone] = await screen.findAllByTestId("notification");
+  if (!words || !day || !gone) throw new Error("three notifications");
+  expect(within(words).getByText(`Your post: ${isolate("Fog over the pier.")}`)).toBeOnTheScreen();
+  expect(within(day).getByText("Your post of January 15, 2027")).toBeOnTheScreen();
+  expect(within(gone).queryByText(/^Your post/)).toBeNull();
+});
+
+it("marks the profile tab and the link beside the gear, and asks at the start, on another tab and at the front, but not beside Explore's unsigned reads", async () => {
   const android = jest.replaceProperty(Platform, "OS", "android");
   const memory = memoryApi({ notifications: [] });
   mockApi = memory.api;
@@ -219,14 +251,15 @@ it("marks the profile tab and the gear, and asks at the start, on another tab an
   expect(asked()).toBe(2);
   expect(screen.getByRole("tab", { name: en["tabs.profileNew"] })).toBeOnTheScreen();
   expect(screen.getByTestId(/^tab-profile.*-mark$/, HIDDEN)).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: en["ownProfile.accountNew"] })).toBeOnTheScreen();
+  const link = () => within(screen.getByTestId("profile-actions")).getByRole("link");
+  expect(link()).toHaveAccessibleName(en["notifications.linkNew"]);
   const [, changed] = jest.mocked(AppState.addEventListener).mock.calls.at(-1) ?? [];
   await act(async () => changed?.("active"));
   expect(asked()).toBe(3);
   await act(() => storesFor(memory.api).notifications.refresh());
   expect(screen.getByRole("tab", { name: en["tabs.profile"] })).toBeOnTheScreen();
   expect(screen.queryByTestId(/^tab-profile.*-mark$/, HIDDEN)).toBeNull();
-  expect(screen.getByRole("button", { name: en["ownProfile.account"] })).toBeOnTheScreen();
+  expect(link()).toHaveAccessibleName(en["notifications.link"]);
   mockApi = null;
   android.restore();
 });

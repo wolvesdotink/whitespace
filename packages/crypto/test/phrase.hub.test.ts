@@ -61,6 +61,9 @@ async function signIn(phrase: string): Promise<MemorySecretStore | string> {
   return store;
 }
 
+/** A replacement of this device that the directory shows. */
+const done = { ok: true, at: expect.any(Number) };
+
 let accounts = 0;
 
 /** An account with the device that made it and two more, which are new. */
@@ -184,7 +187,10 @@ test.each([
   expect(await readAccountRecord(store)).toMatchObject({ replacing: true });
   expect(await openRootKey(crypto, store, phrase)).toMatchObject({ ok: true });
 
-  expect(await resumeReplacement(crypto, settings(store))).toEqual({ ok: true });
+  const resumed = await resumeReplacement(crypto, settings(store));
+  const own = await readReplacements(crypto, settings(store));
+  expect(own).toMatchObject({ kept: [expect.any(Number)] });
+  expect(resumed).toEqual({ ok: true, at: own.ok && own.kept[0] });
   expect(await readAccountRecord(store)).toMatchObject({
     replacing: false,
     rootKey: "phrase_only",
@@ -275,7 +281,7 @@ test("after a refusal the same new phrase is signed again, and no other", async 
   expect(await replacePhrase(crypto, { ...options, fetch: replay })).toMatchObject({
     step: "list_mismatch",
   });
-  expect(await replacePhrase(crypto, { ...options, keep: [] })).toEqual({ ok: true });
+  expect(await replacePhrase(crypto, { ...options, keep: [] })).toEqual(done);
   expect(await openRootKey(crypto, first, next)).toMatchObject({ ok: true });
 
   // The hub leaves out the change that this device verified, or adds one.
@@ -299,7 +305,7 @@ test("a new phrase that opens another account is refused before anything is sign
     step: "new_phrase_used",
   });
   expect(await readAccountRecord(first)).toMatchObject({ replacing: false });
-  expect(await replacePhrase(crypto, { ...options, newPhrase: next })).toEqual({ ok: true });
+  expect(await replacePhrase(crypto, { ...options, newPhrase: next })).toEqual(done);
 });
 
 test("a reader who pinned the replaced root key verifies what a device with the new words signed", async () => {
@@ -328,7 +334,7 @@ test("a reader who pinned the replaced root key verifies what a device with the 
   const readers = [await pinned(), await pinned(), await pinned()] as const;
 
   const options = { ...settings(first), oldPhrase: phrase, newPhrase: next, keep: [] };
-  expect(await replacePhrase(crypto, options)).toEqual({ ok: true });
+  expect(await replacePhrase(crypto, options)).toEqual(done);
   const joined = await signIn(next);
   if (typeof joined === "string") throw new Error(joined);
   const device = await publish(joined, "After the change.");
@@ -377,7 +383,7 @@ test("two tabs that replace the phrase at once leave no change that cannot count
   const one = await threeDevices();
   const mine = { ...settings(one.first), oldPhrase: one.phrase, newPhrase: one.next, keep: [] };
   const finish = after("/key-standings/", async () => {
-    expect(await replacePhrase(crypto, mine)).toEqual({ ok: true });
+    expect(await replacePhrase(crypto, mine)).toEqual(done);
   });
   const theirs = { ...mine, newPhrase: crypto.generateRootKey().phrase(), fetch: finish };
   await expect(replacePhrase(crypto, theirs)).rejects.toThrow(AccountRecordChangedError);
@@ -396,7 +402,7 @@ test("two tabs that replace the phrase at once leave no change that cannot count
   const clock = () => unixSeconds(systemClock() - behind);
   const earlier = replacePhrase(crypto, { ...again, clock, fetch: store });
   await expect(earlier).rejects.toThrow(AccountRecordChangedError);
-  expect(await resumeReplacement(crypto, settings(two.first))).toEqual({ ok: true });
+  expect(await resumeReplacement(crypto, settings(two.first))).toEqual(done);
 
   // This tab signs anew and finishes while the other one gives a change up.
   const three = await threeDevices();
@@ -417,9 +423,9 @@ test("two tabs that replace the phrase at once leave no change that cannot count
     fetch: cutAtChange(turn),
   };
   expect(await replacePhrase(crypto, stored)).toMatchObject({ step: "waiting" });
-  shared.overtake = async () => expect(await replacePhrase(crypto, last)).toEqual({ ok: true });
+  shared.overtake = async () => expect(await replacePhrase(crypto, last)).toEqual(done);
   const resumed = resumeReplacement(crypto, settings(shared, onChange(lost)));
-  expect(await resumed).toEqual({ ok: true });
+  expect(await resumed).toEqual({ ok: true, at: null });
 });
 
 test("a stored change ends when another one was first, or when it is too old", async () => {
@@ -450,7 +456,7 @@ test("a stored change ends when another one was first, or when it is too old", a
   expect(await resumeReplacement(crypto, offline)).toMatchObject({ step: "waiting" });
   const newPhrase = crypto.generateRootKey().phrase();
   const won = await replacePhrase(crypto, { ...settings(twin), ...options, newPhrase });
-  expect(won).toEqual({ ok: true });
+  expect(won).toEqual(done);
   const elsewhere = { ok: false, step: "replaced_elsewhere" };
   expect(await resumeReplacement(crypto, settings(first))).toEqual(elsewhere);
   expect(await readAccountRecord(first)).toMatchObject({ replacing: false });

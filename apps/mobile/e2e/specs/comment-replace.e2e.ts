@@ -36,12 +36,9 @@ test("a writer replaces a comment the reviewer sent back @desktop", async ({ pag
   await expectAnnounced(page, "announcements", text("comments.sent"));
   await expect(field).toHaveValue("");
 
-  // Wait for the reviewer to send it back.
+  // The page says by itself that the reviewer sent it back.
   const own = page.getByTestId("own-comment");
-  await expect(async () => {
-    await openApp(page, address);
-    await expect(own.getByText(text("comments.state.rephrase"))).toBeVisible({ timeout: 2_000 });
-  }).toPass();
+  await expect(own.getByText(text("comments.state.rephrase"))).toBeVisible({ timeout: 20_000 });
 
   // Tab reaches the replace control.
   const controls = await walkScreen(page, "comments with a sent-back comment");

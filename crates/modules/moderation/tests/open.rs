@@ -44,7 +44,7 @@ async fn a_report_without_an_account_is_read_with_its_code_alone(pool: PgPool) {
     }
 
     let mut entry = json!({"report_id": sent["report_id"], "received_at": sent["received_at"],
-                           "post_id": reported.to_text(), "decision": null});
+                           "category": "hate", "post_id": reported.to_text(), "decision": null});
     let state = |entry: &Value| {
         json!({"reports": [entry], "comment_reports": [], "story_reports": [],
                "profile_reports": [], "organisation_reports": [], "next_cursor": null})

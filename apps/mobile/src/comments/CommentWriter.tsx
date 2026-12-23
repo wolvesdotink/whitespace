@@ -63,7 +63,7 @@ export function useCommentMode(
   api: AccountApi,
   post: string,
   signal: AbortSignal,
-  onSent: (state: CommentState) => void,
+  onSent: (state: CommentState, id: string) => void,
   onNotReplaceable: () => void,
 ) {
   const locales = useLocales();
@@ -130,7 +130,7 @@ export function useCommentMode(
           ? "comments.replaced"
           : "comments.sent",
     );
-    onSent(answer.value);
+    onSent(answer.value, request.comment.commentIdText);
   }, [sending, text, replacing, api, post, language, signal, fail, announcer, onSent]);
 
   /** Drops the problem and the kept request, unless a send runs. */

@@ -10,6 +10,7 @@ export {
   type Direction,
   directionOf,
   type Locale,
+  regionalLocale,
   resolveLocale,
   SUPPORTED_LOCALES,
 } from "./locale";

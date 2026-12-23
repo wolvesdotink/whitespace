@@ -1,5 +1,6 @@
-import { Panel, PillButton, Text } from "@whitespace/ui";
+import { excerptOf, Panel, PillButton, Text } from "@whitespace/ui";
 import { useIntl } from "react-intl";
+import { isolate } from "../i18n/isolate";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { BylineView } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
@@ -19,6 +20,9 @@ const WORDS: DecisionsWords = {
   loadingMore: "notifications.loadingMore",
 };
 
+/** Enough of a post to know it by: about two lines on a phone. */
+const EXCERPT = 80;
+
 /** The account's notifications, newest first, each with the links to where the person reads it. */
 export function NotificationsScreen({ api }: { api: AccountApi }) {
   const { notifications, blockStore } = storesFor(api);
@@ -34,7 +38,11 @@ export function NotificationsScreen({ api }: { api: AccountApi }) {
 function NotificationPanel({ entry, account }: { entry: NotificationEntry; account: string }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
-  const { notification, follower } = entry;
+  const { notification, follower, post } = entry;
+  const words = post?.parts
+    .map((part) => (part.kind === "text" ? part.text : ""))
+    .join(" ")
+    .trim();
   const { sentence, links } = notificationSentence(notification, account);
   return (
     <Panel gap="md" testID="notification">
@@ -45,6 +53,19 @@ function NotificationPanel({ entry, account }: { entry: NotificationEntry; accou
         )}
       </Text>
       <Text>{intl.formatMessage({ id: sentence })}</Text>
+      {post !== undefined && (
+        <Text tone="muted">
+          {words
+            ? intl.formatMessage(
+                { id: "notifications.yourPost" },
+                { text: isolate(excerptOf(words.replace(/\s+/g, " "), EXCERPT)) },
+              )
+            : intl.formatMessage(
+                { id: "notifications.yourPostOf" },
+                { date: dateOf(post.publishedAt) },
+              )}
+        </Text>
+      )}
       {follower !== undefined && (
         <BylineView
           byline={bylineOf(follower.byline, intl, (handle) =>

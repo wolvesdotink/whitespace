@@ -262,7 +262,7 @@ it("settles a replacement whose answer was lost at the next start, and shows the
   // Not at the step that shows the old words as the ones to keep.
   expect(started).toMatchObject({ step: "profile", phraseDue: false });
   const { api } = started;
-  expect(await api.replacement.resume()).toEqual({ kind: "replaced" });
+  expect(await api.replacement.resume()).toEqual({ kind: "replaced", at: expect.any(Number) });
   expect(await api.replacement.resume()).toBeNull();
   expect(await api.replacement.check(fresh)).toBeNull();
   // The posts verify with the new root key.
