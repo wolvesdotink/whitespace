@@ -5294,6 +5294,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ws-s3"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "proptest",
+ "thiserror",
+ "time",
+ "tokio",
+ "ws-fetch",
+ "ws-s3",
+]
+
+[[package]]
 name = "ws-social"
 version = "0.1.0"
 dependencies = [
