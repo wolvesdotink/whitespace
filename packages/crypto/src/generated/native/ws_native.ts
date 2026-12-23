@@ -8,7 +8,7 @@ import { type UniffiRustFutureContinuationCallback, type UniffiForeignFutureDrop
 } from "./ws_native-ffi";
 import { type ExportRequestLike, type PostDraft, type RootKeyLike, type SessionLike, type SignedPost, PhraseFault,
 } from "./ws_ffi";
-import { type Cursor as UniffiCursor, type FfiConverter, type UniffiByteArray, type UniffiGcObject, type UniffiHandle, type UniffiObjectFactory, AbstractFfiConverterByteArray, FfiConverterArray, FfiConverterObject, FfiConverterObjectAsError, FfiConverterOptional, FfiConverterUInt16, FfiConverterUInt64, FfiConverterUint8Array, RustBuffer, UniffiAbstractObject, UniffiInternalError, UniffiRustCaller, UniffiThrownObject, destructorGuardSymbol, pointerLiteralSymbol, uniffiCreateFfiConverterString, uniffiCreateRecord, uniffiTypeNameSymbol,
+import { type Cursor as UniffiCursor, type FfiConverter, type UniffiByteArray, type UniffiGcObject, type UniffiHandle, type UniffiObjectFactory, AbstractFfiConverterByteArray, FfiConverterArray, FfiConverterBool, FfiConverterObject, FfiConverterObjectAsError, FfiConverterOptional, FfiConverterUInt16, FfiConverterUInt64, FfiConverterUint8Array, RustBuffer, UniffiAbstractObject, UniffiInternalError, UniffiRustCaller, UniffiThrownObject, destructorGuardSymbol, pointerLiteralSymbol, uniffiCreateFfiConverterString, uniffiCreateRecord, uniffiTypeNameSymbol,
 } from "@ubjs/core";
 import uniffiWsFfiModule from "./ws_ffi";
 const { FfiConverterTypeExportRequest, FfiConverterTypePhraseFault, FfiConverterTypePostDraft, FfiConverterTypeRootKey, FfiConverterTypeSession, FfiConverterTypeSignedPost } = uniffiWsFfiModule.converters;
@@ -22,6 +22,19 @@ const uniffiIsDebug =
   false;
 
 // Public interface members begin here.
+
+/**
+ * Deletes the rows of every device. All are gone with the renaming of their
+ * folder, so an end in between leaves no part of them to open.
+ */
+export function eraseRows(): void /*throws*/ {uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeFailure__as_error.lift.bind(FfiConverterTypeFailure__as_error),
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_native_fn_func_erase_rows(
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
 
 /**
  * Every error code, so the TypeScript side can check its list.
@@ -199,6 +212,47 @@ export function readPhrase(phrase: string): PhraseReading {
     }
 
 /**
+ * The row `name` of `device`, or `None` if there is none.
+ */
+export function readRow(device: string, name: string): Uint8Array | undefined /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeFailure__as_error.lift.bind(FfiConverterTypeFailure__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_native_fn_func_read_row(
+        FfiConverterString.lower(device, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalBytes.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+
+/**
+ * The names of all rows of `device`.
+ */
+export function rowNames(device: string): Array<string> /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeFailure__as_error.lift.bind(FfiConverterTypeFailure__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_native_fn_func_row_names(
+        FfiConverterString.lower(device, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+
+/**
  * The stored form of a root key, sealed for this device.
  */
 export function sealRootKey(key: RootKeyLike): Uint8Array /*throws*/ {
@@ -295,6 +349,26 @@ export function writePhrase(key: RootKeyLike): Uint8Array {
     } finally {
         nativeModule().rustbuffer_free(__rb);
     }
+    }
+
+/**
+ * If the row `head` of `device` is still `expected`, writes `values` under `names`, each
+ * at the same place, or deletes the row for `None`: all of it, also through a
+ * crash. Else it changes nothing and returns `false`.
+ */
+export function writeRows(device: string, expected: Uint8Array | undefined, names: Array<string>, values: Array<Uint8Array | undefined>): boolean /*throws*/ {
+    return FfiConverterBool.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeFailure__as_error.lift.bind(FfiConverterTypeFailure__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_native_fn_func_write_rows(
+        FfiConverterString.lower(device, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalBytes.lower(expected, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(names, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceOptionalBytes.lower(values, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
     }
 
 /**
@@ -545,6 +619,9 @@ const FfiConverterSequenceUInt16 = new FfiConverterArray(FfiConverterUInt16);
 // FfiConverter for Uint8Array | undefined
 const FfiConverterOptionalBytes = new FfiConverterOptional(FfiConverterUint8Array);
 
+// FfiConverter for Array<Uint8Array | undefined>
+const FfiConverterSequenceOptionalBytes = new FfiConverterArray(FfiConverterOptionalBytes);
+
 
 /**
  * This should be called before anything else.
@@ -563,6 +640,9 @@ function uniffiEnsureInitialized() {
     const scaffoldingContractVersion = nativeModule().ffi_ws_native_uniffi_contract_version();
     if (bindingsContractVersion !== scaffoldingContractVersion) {
         throw new UniffiInternalError.ContractVersionMismatch(scaffoldingContractVersion, bindingsContractVersion);
+    }
+    if (nativeModule().uniffi_ws_native_checksum_func_erase_rows() !== 17283) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_erase_rows");
     }
     if (nativeModule().uniffi_ws_native_checksum_func_error_codes() !== 1085) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_error_codes");
@@ -594,6 +674,12 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_native_checksum_func_read_phrase() !== 31106) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_read_phrase");
     }
+    if (nativeModule().uniffi_ws_native_checksum_func_read_row() !== 29916) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_read_row");
+    }
+    if (nativeModule().uniffi_ws_native_checksum_func_row_names() !== 36175) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_row_names");
+    }
     if (nativeModule().uniffi_ws_native_checksum_func_seal_root_key() !== 29839) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_seal_root_key");
     }
@@ -608,6 +694,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_native_checksum_func_write_phrase() !== 21936) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_write_phrase");
+    }
+    if (nativeModule().uniffi_ws_native_checksum_func_write_rows() !== 48860) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_native_checksum_func_write_rows");
     }
 
     }

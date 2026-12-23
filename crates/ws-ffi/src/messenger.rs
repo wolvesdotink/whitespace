@@ -1,0 +1,630 @@
+//! The conversations of a device, for `packages/crypto/src/messages.ts`.
+
+// Bytes from strangers reach this file: see HOSTILE_LINTS in scripts/rules.mjs.
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::disallowed_methods
+    )
+)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde::Deserialize;
+use serde_json::{Value, json};
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+use wasm_bindgen::prelude::wasm_bindgen;
+use ws_crypto::{
+    SignatureAlgorithm, SigningKey, SymmetricKey, VerifyingKey, derive_key, keyed_hash,
+};
+use ws_mls::{
+    Basis, Changes, Content, ConversationId, Creation, Device, DeviceKeyAnswer, DeviceState,
+    DirectoryAnswer, MessengerError, MlsIdentity, Outcome, RecordName, Records, Request,
+    StateError, Unsaved,
+};
+use ws_protocol::message::{MessageContent, MessageId, MessageRef, encode_text};
+use ws_protocol::post::KeyStatus;
+use ws_protocol::{AccountId, KeyId, UnixTime};
+
+use crate::Session;
+use crate::encoding::{self, base64url, hex};
+use crate::error::{ClientError, ErrorCode, Result};
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod wasm;
+
+/// The context string of the key that hides the names of rows.
+const NAME_KEY: &str = "whitespace/messaging/v1/device-row-name";
+
+/// The records of the state, as the platform's store holds them.
+#[derive(Clone, Default)]
+struct Rows(Arc<Mutex<BTreeMap<RecordName, Vec<u8>>>>);
+
+impl Rows {
+    fn lock(&self) -> MutexGuard<'_, BTreeMap<RecordName, Vec<u8>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Records for Rows {
+    fn read(&self, name: &RecordName) -> std::result::Result<Option<Vec<u8>>, StateError> {
+        Ok(self.lock().get(name).cloned())
+    }
+}
+
+/// The verified answers of the directory.
+#[derive(Default)]
+struct Directory {
+    /// The accounts it was asked for since the last page of the queue came.
+    asked: BTreeSet<AccountId>,
+    keys: BTreeMap<KeyId, (VerifyingKey, AccountId, KeyStatus)>,
+}
+
+impl Directory {
+    /// What it says of `device`. About the key of a `notice` only an answer
+    /// counts that was asked for after the notice came.
+    fn answer(&self, device: &Device, notice: Option<&KeyId>) -> DirectoryAnswer<'_> {
+        let asked = self.asked.contains(&device.account);
+        match self.keys.get(&device.key_id) {
+            Some((key, account, status)) if asked || notice != Some(&device.key_id) => {
+                DirectoryAnswer::Listed(DeviceKeyAnswer {
+                    key,
+                    account: *account,
+                    status: *status,
+                })
+            }
+            None if asked => DirectoryAnswer::NotListed,
+            _ => DirectoryAnswer::Unasked,
+        }
+    }
+}
+
+type Engine = ws_mls::Messenger<Rows>;
+
+/// An operation that is not saved, with its outcome.
+type Done<T> = std::result::Result<(Unsaved<T>, Option<Value>), MessengerError>;
+
+/// What an operation changed, and how to end it once that is on disk.
+struct Pending {
+    changes: Changes,
+    finish: Box<dyn FnOnce(&Engine) -> Value + Send>,
+}
+
+struct Inner {
+    engine: Engine,
+    rows: Rows,
+    directory: Directory,
+    pending: Option<Pending>,
+}
+
+/// The conversations of the device of one [`Session`], over
+/// `ws_mls::Messenger`, whose documentation says when to call what.
+///
+/// Ids are lowercase hex, and MLS messages, key packages and standings
+/// base64url, as the hub writes them. An operation answers in JSON:
+///
+/// - `{"ask": account}`: ask the directory for the account, hand what
+///   [`ViewerState::key_standings`](crate::ViewerState::key_standings) makes of
+///   the answer to [`learn`](Self::learn) and repeat the operation.
+/// - `null`: the messenger refused, and nothing changed.
+/// - `{"outcome": what}`: it worked. Write each row of [`changes`](Self::changes) with the
+///   [`change`](Self::change) of it, all or none, and call
+///   [`saved`](Self::saved), which gives the result. `outcome` is what the
+///   app stores in the same write. If the write fails, drop the messenger and
+///   open it from what the store holds.
+#[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
+#[cfg_attr(all(target_arch = "wasm32", target_os = "unknown"), wasm_bindgen)]
+pub struct Messenger {
+    inner: Mutex<Inner>,
+    row_key: SymmetricKey,
+    name_key: SymmetricKey,
+}
+
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+impl Messenger {
+    /// Opens the conversations of the device of `session` from the rows of its
+    /// store. Without rows it makes the device's MLS identity, so there are
+    /// [`changes`](Self::changes) to write.
+    ///
+    /// The keys that seal the rows come from the device key.
+    ///
+    /// # Errors
+    ///
+    /// [`SignedOut`](ErrorCode::SignedOut), [`InvalidInput`](ErrorCode::InvalidInput)
+    /// for a name that is no name of a row, and
+    /// [`StateCorrupt`](ErrorCode::StateCorrupt) for rows that do not open.
+    #[cfg_attr(feature = "uniffi", uniffi::constructor)]
+    pub fn open(
+        session: &Session,
+        names: Vec<String>,
+        values: Vec<Vec<u8>>,
+        now: u64,
+    ) -> Result<Self> {
+        let keys = session.messenger_keys(names.is_empty(), now)?;
+        Self::with_keys(&session.account(), &keys, &names, values)
+    }
+}
+
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+#[cfg_attr(all(target_arch = "wasm32", target_os = "unknown"), wasm_bindgen)]
+impl Messenger {
+    /// The names of the rows to write, 64 hex digits each.
+    pub fn changes(&self) -> Vec<String> {
+        let inner = self.lock();
+        let changes = inner.pending.iter().flat_map(|p| p.changes.iter());
+        changes.map(|(name, _)| hex(name)).collect()
+    }
+
+    /// The new bytes of a row of [`changes`](Self::changes), or `None` to
+    /// delete it.
+    pub fn change(&self, name: &str) -> Option<Vec<u8>> {
+        let inner = self.lock();
+        let mut changes = inner.pending.iter().flat_map(|p| p.changes.iter());
+        let (_, value) = changes.find(|(changed, _)| hex(*changed) == name)?;
+        value.map(<[u8]>::to_vec)
+    }
+
+    /// Says that the changes are on disk, and gives the result of the operation
+    /// in JSON.
+    pub fn saved(&self) -> Result<String> {
+        let mut inner = self.lock();
+        let Pending { changes, finish } = inner.pending.take().ok_or(ErrorCode::InvalidInput)?;
+        {
+            let mut rows = inner.rows.lock();
+            for (name, value) in changes.iter() {
+                match value {
+                    Some(value) => rows.insert(*name, value.to_vec()),
+                    None => rows.remove(name),
+                };
+            }
+        }
+        Ok(finish(&inner.engine).to_string())
+    }
+
+    /// Takes what the directory says of `account`, as
+    /// [`ViewerState::key_standings`](crate::ViewerState::key_standings)
+    /// verified it: this does not check it again.
+    pub fn learn(&self, account: &str, standings: &str) -> Result<()> {
+        let account = AccountId::from_bytes(id(account)?);
+        let standings: Vec<(String, Option<u64>)> =
+            serde_json::from_str(standings).map_err(|_| ErrorCode::Malformed)?;
+        let mut keys = BTreeMap::new();
+        for (key, revoked_at) in standings {
+            let key = VerifyingKey::from_bytes(&decode(&key)?).map_err(|_| ErrorCode::Malformed)?;
+            let status =
+                revoked_at.map_or(KeyStatus::Active, |time| KeyStatus::RevokedAt(at(time)));
+            keys.insert(KeyId::of(&key), (key, account, status));
+        }
+        let directory = &mut self.lock().directory;
+        directory.keys.retain(|_, (_, of, _)| *of != account);
+        directory.keys.extend(keys);
+        directory.asked.insert(account);
+        Ok(())
+    }
+
+    /// Before the first entry of a page of the queue: from now on only a new
+    /// answer of the directory says that it does not list a device. With
+    /// `all`, no earlier answer counts any more.
+    pub fn forget(&self, all: bool) {
+        let directory = &mut self.lock().directory;
+        directory.asked.clear();
+        if all {
+            directory.keys.clear();
+        }
+    }
+
+    /// The device keys of `account` that the directory lists as active, or
+    /// `None` if it was not asked since [`forget`](Self::forget).
+    pub fn listed(&self, account: &str) -> Result<Option<Vec<String>>> {
+        let account = AccountId::from_bytes(id(account)?);
+        let directory = &self.lock().directory;
+        let keys = directory.keys.iter();
+        let active = keys
+            .filter(|(_, (_, of, status))| *of == account && matches!(status, KeyStatus::Active));
+        let active = active.map(|(key, _)| hex(key.as_bytes())).collect();
+        Ok(directory.asked.contains(&account).then_some(active))
+    }
+
+    /// Makes a key package. Result: the package. It refuses for a device that
+    /// holds the keys of `ws_mls::MOST_PACKAGES`.
+    pub fn prepare(&self, last_resort: bool, now: u64) -> Result<String> {
+        self.operate(
+            None,
+            now,
+            |engine, basis| Ok((engine.key_package(last_resort, basis.now)?, None)),
+            |package| base64url(&package).into(),
+        )
+    }
+
+    /// Says that the hub took the last package of last resort, so the keys of
+    /// those before it go in 31 days.
+    pub fn replaced(&self, now: u64) -> Result<String> {
+        self.operate(
+            None,
+            now,
+            |engine, basis| Ok((engine.last_resort_published(basis.now)?, None)),
+            |()| Value::Null,
+        )
+    }
+
+    /// Starts a conversation with `account`. Outcome: its id.
+    pub fn create(&self, account: &str, packages: Vec<String>, now: u64) -> Result<String> {
+        let with = AccountId::from_bytes(id(account)?);
+        let packages = decode_all(&packages)?;
+        self.operate(
+            None,
+            now,
+            |engine, basis| {
+                let unsaved = engine.create(with, &packages, basis)?;
+                let id = hex(unsaved.id());
+                Ok((unsaved, Some(id.into())))
+            },
+            |_| Value::Null,
+        )
+    }
+
+    /// The request that waits for the hub, `{"create": body}` or
+    /// `{"commit": body}` with the body of the route, or `null`.
+    pub fn request(&self, conversation: &str) -> Result<String> {
+        let request = self.lock().engine.request(&id(conversation)?);
+        let request = request.map_err(|_| ErrorCode::StateCorrupt)?;
+        let body = match request {
+            None => Value::Null,
+            Some(Request::Create(Creation {
+                group_info,
+                tree,
+                commit,
+                welcome,
+            })) => {
+                json!({ "create": {
+                    "group_info": base64url(&group_info),
+                    "tree": base64url(&tree),
+                    "commit": base64url(&commit),
+                    "welcome": base64url(&welcome),
+                } })
+            }
+            Some(Request::Commit { commit, welcome }) => json!({ "commit": {
+                "commit": base64url(&commit),
+                "welcome": welcome.as_deref().map(base64url),
+            } }),
+            // Nothing here asks for a leave.
+            Some(Request::Leave(_)) => return Err(ErrorCode::Unexpected.into()),
+        };
+        Ok(body.to_string())
+    }
+
+    /// Takes the hub's answer to the [`request`](Self::request): the code of
+    /// its refusal, or `None`.
+    pub fn answered(
+        &self,
+        conversation: &str,
+        refusal: Option<String>,
+        now: u64,
+    ) -> Result<String> {
+        let id = id(conversation)?;
+        self.operate(
+            None,
+            now,
+            |engine, basis| Ok((engine.answered(&id, refusal.as_deref(), basis.now)?, None)),
+            |()| Value::Null,
+        )
+    }
+
+    /// The ids of the device keys in a conversation.
+    pub fn devices(&self, conversation: &str) -> Result<Vec<String>> {
+        let devices = self.lock().engine.devices(&id(conversation)?);
+        let devices = devices.map_err(|_| ErrorCode::InvalidInput)?;
+        Ok(devices
+            .iter()
+            .map(|device| hex(device.key_id.as_bytes()))
+            .collect())
+    }
+
+    /// Makes the request that removes the devices that have to go and adds
+    /// those of `packages`, if there are any.
+    pub fn refresh(&self, conversation: &str, packages: Vec<String>, now: u64) -> Result<String> {
+        let id = id(conversation)?;
+        let packages = decode_all(&packages)?;
+        self.operate(
+            None,
+            now,
+            |engine, basis| Ok((engine.change(&id, &packages, basis)?, None)),
+            |()| Value::Null,
+        )
+    }
+
+    /// Processes an entry of the queue as the hub served it, with the tree of
+    /// a welcome. Outcome: an object whose `kind` is `message`, `joined`,
+    /// `changed`, `devices_go`, `ended`, `repeated`, `refused` or `stuck`.
+    /// An entry that this version cannot read is refused.
+    pub fn process(&self, entry: &str, tree: Option<String>, now: u64) -> Result<String> {
+        let Some((entry, conversation, content)) = read_entry(entry, tree.as_deref()) else {
+            return Ok(Value::Null.to_string());
+        };
+        let notice = match &content {
+            Content::DeviceRevoked(key) => Some(*key),
+            _ => None,
+        };
+        self.operate(
+            notice,
+            now,
+            |engine, basis| {
+                let (number, received_at) = (entry.number, at(entry.received_at));
+                let unsaved =
+                    engine.process(number, received_at, &conversation, &content, basis)?;
+                let outcome = show(unsaved.outcome());
+                Ok((unsaved, Some(outcome)))
+            },
+            |_| Value::Null,
+        )
+    }
+
+    /// Encrypts a text under the id `message` of 32 hex digits. Result: the
+    /// message for the hub.
+    pub fn encrypt(
+        &self,
+        conversation: &str,
+        message: &str,
+        text: &str,
+        reply_to: Option<String>,
+        reply_account: Option<String>,
+        now: u64,
+    ) -> Result<String> {
+        let (chat, message) = (id(conversation)?, MessageId::from_bytes(id(message)?));
+        let reply_to = match reply_to.zip(reply_account) {
+            None => None,
+            Some((reply, sender)) => Some(MessageRef {
+                id: MessageId::from_bytes(id(&reply)?),
+                sender: AccountId::from_bytes(id(&sender)?),
+            }),
+        };
+        self.operate(
+            None,
+            now,
+            |engine, basis| Ok((engine.encrypt(&chat, message, text, reply_to, basis)?, None)),
+            |sent| base64url(&sent).into(),
+        )
+    }
+
+    /// Whether a text can be sent.
+    ///
+    /// # Errors
+    ///
+    /// The code of the first rule that it breaks.
+    pub fn check(&self, text: &str) -> Result<()> {
+        encode_text(MessageId::from_bytes([0; 16]), text, None)?;
+        Ok(())
+    }
+
+    /// A name for a row in the place of one that would tell the store something.
+    pub fn hide(&self, name: &str) -> String {
+        hex(&keyed_hash(&self.name_key, name.as_bytes()))
+    }
+
+    /// Seals a row of the app's own for the store, bound to its name.
+    pub fn seal(&self, name: &str, text: &str) -> Result<Vec<u8>> {
+        Ok(self.row_key.seal(text.as_bytes(), name.as_bytes())?)
+    }
+
+    /// Opens what [`seal`](Self::seal) made under this name.
+    ///
+    /// # Errors
+    ///
+    /// [`StateCorrupt`](ErrorCode::StateCorrupt).
+    pub fn unseal(&self, name: &str, sealed: &[u8]) -> Result<String> {
+        let opened = self.row_key.open(sealed, name.as_bytes());
+        let text = opened.ok().and_then(|text| String::from_utf8(text).ok());
+        text.ok_or_else(|| ErrorCode::StateCorrupt.into())
+    }
+}
+
+impl Messenger {
+    /// [`open`](Self::open) with what `Session::messenger_keys` made.
+    fn with_keys(
+        account: &[u8],
+        keys: &[u8],
+        names: &[String],
+        values: Vec<Vec<u8>>,
+    ) -> Result<Self> {
+        let account = encoding::account(account)?;
+        let (state_key, keys) = keys.split_first_chunk().ok_or(ErrorCode::InvalidInput)?;
+        let (row_key, new) = keys.split_first_chunk().ok_or(ErrorCode::InvalidInput)?;
+        let rows = Rows::default();
+        for (name, value) in names.iter().zip(values) {
+            rows.lock().insert(id(name)?, value);
+        }
+        let identity = || {
+            let (seed, certificate) = new.split_first_chunk().ok_or(ws_mls::Error::Provider)?;
+            let key = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa87, seed);
+            MlsIdentity::from_parts(key, account.as_bytes().to_vec(), certificate.to_vec())
+        };
+        let state = DeviceState::open(&SymmetricKey::from_random_bytes(state_key), rows.clone());
+        let opened = Engine::open(state.map_err(state_error)?, account, identity);
+        let (engine, unsaved) = opened.map_err(|error| match error {
+            MessengerError::State(error) => state_error(error),
+            _ => ErrorCode::StateCorrupt.into(),
+        })?;
+        let mut inner = Inner {
+            engine,
+            rows,
+            directory: Directory::default(),
+            pending: None,
+        };
+        inner.wait(unsaved, |()| Value::Null);
+        Ok(Self {
+            inner: Mutex::new(inner),
+            name_key: derive_key(NAME_KEY, &[row_key]),
+            row_key: SymmetricKey::from_random_bytes(row_key),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Runs one operation: `run` gives it with its outcome, and `result` what
+    /// [`saved`](Self::saved) answers.
+    fn operate<T: Send + 'static>(
+        &self,
+        notice: Option<KeyId>,
+        now: u64,
+        run: impl FnOnce(&Engine, Basis<'_, '_>) -> Done<T>,
+        result: fn(T) -> Value,
+    ) -> Result<String> {
+        let mut inner = self.lock();
+        let done = {
+            let Inner {
+                engine, directory, ..
+            } = &*inner;
+            let directory = &|device: &Device| directory.answer(device, notice.as_ref());
+            run(
+                engine,
+                Basis {
+                    now: at(now),
+                    directory,
+                },
+            )
+        };
+        let answer = match done {
+            Ok((unsaved, outcome)) => {
+                inner.wait(unsaved, result);
+                json!({ "outcome": outcome })
+            }
+            Err(MessengerError::AskDirectory(account)) => json!({ "ask": hex(account.as_bytes()) }),
+            Err(MessengerError::State(error)) => return Err(state_error(error)),
+            Err(MessengerError::Unsaved) => return Err(ErrorCode::InvalidInput.into()),
+            Err(MessengerError::Text(code)) => return Err(code.into()),
+            Err(_) => Value::Null,
+        };
+        Ok(answer.to_string())
+    }
+}
+
+impl Inner {
+    fn wait<T: Send + 'static>(&mut self, unsaved: Unsaved<T>, result: fn(T) -> Value) {
+        self.pending = Some(Pending {
+            changes: unsaved.changes().clone(),
+            finish: Box::new(move |engine| result(engine.saved(unsaved))),
+        });
+    }
+}
+
+fn state_error(error: StateError) -> ClientError {
+    match error {
+        StateError::Random => ErrorCode::Randomness.into(),
+        _ => ErrorCode::StateCorrupt.into(),
+    }
+}
+
+/// An entry of `GET /messaging/queue`. The tag is not kept yet (messaging
+/// section 19, step 12).
+#[derive(Deserialize)]
+struct Entry {
+    number: u64,
+    kind: String,
+    group_id: String,
+    received_at: u64,
+    data: String,
+    sender: Option<Sender>,
+}
+
+#[derive(Deserialize)]
+struct Sender {
+    account: String,
+    device_key_id: String,
+}
+
+fn read_entry(entry: &str, tree: Option<&str>) -> Option<(Entry, ConversationId, Content)> {
+    let entry: Entry = serde_json::from_str(entry).ok()?;
+    let data = decode(&entry.data).ok()?;
+    let content = match entry.kind.as_str() {
+        "message" => {
+            let sender = entry.sender.as_ref()?;
+            let device = Device {
+                account: AccountId::from_bytes(id(&sender.account).ok()?),
+                key_id: KeyId::from_bytes(id(&sender.device_key_id).ok()?),
+            };
+            Content::Message(device, data)
+        }
+        "commit" => Content::Commit(data),
+        "welcome" => Content::Welcome(data, decode(tree?).ok()?),
+        "leave" => Content::Leave(data),
+        "device_revoked" => Content::DeviceRevoked(encoding::key_id(&data).ok()?),
+        "account_deleted" => Content::AccountDeleted(encoding::account(&data).ok()?),
+        _ => return None,
+    };
+    let conversation = id(&entry.group_id).ok()?;
+    Some((entry, conversation, content))
+}
+
+fn show(outcome: &Outcome) -> Value {
+    let devices = |devices: &[Device]| -> Vec<Value> {
+        let one = |d: &Device| json!({ "account": hex(d.account.as_bytes()), "device": hex(d.key_id.as_bytes()) });
+        devices.iter().map(one).collect()
+    };
+    match outcome {
+        Outcome::Message(message) => {
+            let id = hex(message.id.as_bytes());
+            let MessageContent::Text { text, reply_to } = &message.content else {
+                return json!({ "kind": "message", "id": id, "text": null, "reply_to": null });
+            };
+            let reply_to = reply_to.map(
+                |to| json!({ "id": hex(to.id.as_bytes()), "account": hex(to.sender.as_bytes()) }),
+            );
+            json!({ "kind": "message", "id": id, "text": text, "reply_to": reply_to })
+        }
+        Outcome::Unsupported => {
+            json!({ "kind": "message", "id": null, "text": null, "reply_to": null })
+        }
+        Outcome::Joined(with) => json!({ "kind": "joined", "with": hex(with.as_bytes()) }),
+        Outcome::Changed { added, removed } => {
+            json!({ "kind": "changed", "added": devices(added), "removed": devices(removed) })
+        }
+        Outcome::DevicesGo => json!({ "kind": "devices_go" }),
+        Outcome::Ended => json!({ "kind": "ended" }),
+        Outcome::Repeated => json!({ "kind": "repeated" }),
+        Outcome::Refused(_) => json!({ "kind": "refused" }),
+        Outcome::Stuck(_) => json!({ "kind": "stuck" }),
+    }
+}
+
+fn at(seconds: u64) -> UnixTime {
+    UnixTime::from_secs(seconds)
+}
+
+/// The `N` bytes that `text` names in lowercase hex.
+fn id<const N: usize>(text: &str) -> Result<[u8; N]> {
+    let digit = |byte: &u8| match byte {
+        b'0'..=b'9' => byte.checked_sub(b'0'),
+        b'a'..=b'f' => byte.checked_sub(b'a' - 10),
+        _ => None,
+    };
+    let (pairs, rest) = text.as_bytes().as_chunks::<2>();
+    let bytes = pairs
+        .iter()
+        .map(|[high, low]| Some(digit(high)? << 4 | digit(low)?));
+    let bytes: Option<Vec<u8>> = bytes.collect();
+    match bytes {
+        Some(bytes) if rest.is_empty() => encoding::array(&bytes),
+        _ => Err(ErrorCode::InvalidInput.into()),
+    }
+}
+
+fn decode(text: &str) -> Result<Vec<u8>> {
+    URL_SAFE_NO_PAD
+        .decode(text)
+        .map_err(|_| ErrorCode::Malformed.into())
+}
+
+fn decode_all(texts: &[String]) -> Result<Vec<Vec<u8>>> {
+    texts.iter().map(|text| decode(text)).collect()
+}

@@ -14,7 +14,7 @@ use openmls::prelude::{
 };
 use openmls_traits::{OpenMlsProvider as _, signatures::Signer as _};
 use serde::{Deserialize, Serialize};
-use ws_crypto::{SigningKey, SymmetricKey, random_bytes};
+use ws_crypto::{SymmetricKey, random_bytes};
 use ws_protocol::message::{Message, MessageId, MessageRef, encode_text, frank, open};
 use ws_protocol::post::PublishCode;
 use ws_protocol::{AccountId, Error as Invalid, KeyId, UnixTime};
@@ -24,7 +24,7 @@ use crate::state::Kind;
 use crate::verify::{Mark, claims, inspect_leaf, verify_parents, verify_staged_commit};
 use crate::{
     CIPHERSUITE, Changes, DeviceKeyAnswer, DeviceState, Error, KeyPackageCheckError, MlsIdentity,
-    Records, StateError, capabilities, ensure_post_quantum, leaves, new_mls_identity,
+    Records, StateError, capabilities, ensure_post_quantum, leaves,
 };
 
 /// Names a conversation: its MLS group id.
@@ -87,8 +87,8 @@ pub enum DirectoryAnswer<'a> {
 pub struct Basis<'d, 'a> {
     /// The current time.
     pub now: UnixTime,
-    /// The verified answers of the directory.
-    pub directory: &'d dyn Fn(&KeyId) -> DirectoryAnswer<'a>,
+    /// The verified answers of the directory about a device that a leaf names.
+    pub directory: &'d dyn Fn(&Device) -> DirectoryAnswer<'a>,
 }
 
 /// The result of an operation whose changes are not on disk yet.
@@ -108,6 +108,13 @@ impl<T> Unsaved<T> {
 impl Unsaved<Outcome> {
     /// The outcome, for the app to store in the same write.
     pub fn outcome(&self) -> &Outcome {
+        &self.value
+    }
+}
+
+impl Unsaved<ConversationId> {
+    /// The id of the new conversation, for the app to store in the same write.
+    pub fn id(&self) -> &ConversationId {
         &self.value
     }
 }
@@ -206,6 +213,10 @@ const FINAL: [&str; 11] = [
     "post_quantum_guard",
 ];
 
+/// How many key packages a device keeps the private keys of. Each is about
+/// 75 KB in the store, for up to 38 days.
+pub const MOST_PACKAGES: usize = 100;
+
 /// How long a device that left waits for the commit that removes it
 /// (messaging section 7.8).
 const LEAVE_DAYS: u64 = 30;
@@ -250,6 +261,8 @@ pub enum MessengerError {
     Message(#[from] Invalid),
     /// The text cannot be sent.
     Text(PublishCode),
+    /// The device holds the keys of [`MOST_PACKAGES`].
+    TooManyPackages,
 }
 
 type Result<T, E = MessengerError> = std::result::Result<T, E>;
@@ -326,17 +339,16 @@ impl Chat {
 }
 
 impl<R: Records> Messenger<R> {
-    /// Opens the conversations of a device, and makes its MLS identity the
-    /// first time.
+    /// Opens the conversations of a device. `identity` gives a new MLS identity
+    /// the first time, such as [`new_mls_identity`](crate::new_mls_identity).
     pub fn open(
         state: DeviceState<R>,
         account: AccountId,
-        device_key: &SigningKey,
-        now: UnixTime,
+        identity: impl FnOnce() -> std::result::Result<MlsIdentity, Error>,
     ) -> Result<(Self, Unsaved<()>)> {
         let stored = state.identity()?;
         let new = stored.is_none();
-        let identity = stored.map_or_else(|| new_mls_identity(device_key, account, now), Ok)?;
+        let identity = stored.map_or_else(identity, Ok)?;
         if new {
             state.set_identity(&identity)?;
         }
@@ -375,22 +387,25 @@ impl<R: Records> Messenger<R> {
 
     /// Makes a key package to publish, a regular one or that of last resort,
     /// and forgets the private keys of those whose welcome can no longer come
-    /// (messaging section 6.3).
+    /// (messaging section 6.3). Of a device that holds the keys of
+    /// [`MOST_PACKAGES`] it asks to wait until some of them expired.
     pub fn key_package(&self, last_resort: bool, now: UnixTime) -> Result<Unsaved<Vec<u8>>> {
         let days = if last_resort { 365 } else { 7 };
         self.operate(|| {
             // Each with the time to forget it, and whether it is of last resort.
             let mut published: Vec<(KeyPackageRef, u64, bool)> =
                 self.state.get(Kind::Published, &())?.unwrap_or_default();
-            for (package, until, old) in &mut published {
-                if *old && last_resort {
-                    *until = after(now, 31).min(*until);
-                }
+            for (package, until, _) in &published {
                 if *until <= now.as_secs() {
                     self.state.forget_key_package(package)?;
                 }
             }
             published.retain(|(_, until, _)| *until > now.as_secs());
+            // The last places are for packages of last resort.
+            let places = if last_resort { 0 } else { 10 };
+            if published.len().saturating_add(places) >= MOST_PACKAGES {
+                return Err(MessengerError::TooManyPackages);
+            }
             let (state, own) = (&self.state, &self.identity);
             let bundle = KeyPackage::builder()
                 .key_package_lifetime(lifetime(now, days))
@@ -406,6 +421,20 @@ impl<R: Records> Messenger<R> {
             published.push((name, after(now, days.saturating_add(31)), last_resort));
             state.put(Kind::Published, &(), &published)?;
             package.tls_serialize_detached().map_err(mls)
+        })
+    }
+
+    /// Says that the hub has the newest package of last resort in the place of
+    /// those before it, whose keys are of use for 31 more days.
+    pub fn last_resort_published(&self, now: UnixTime) -> Result<Unsaved<()>> {
+        self.operate(|| {
+            let mut published: Vec<(KeyPackageRef, u64, bool)> =
+                self.state.get(Kind::Published, &())?.unwrap_or_default();
+            let replaced = published.iter_mut().rev().filter(|(_, _, last)| *last);
+            for (_, until, _) in replaced.skip(1) {
+                *until = after(now, 31).min(*until);
+            }
+            Ok(self.state.put(Kind::Published, &(), &published)?)
         })
     }
 
@@ -1107,7 +1136,7 @@ fn named(leaf: &LeafNode, index: u32) -> Result<Device> {
 /// directory says that it has to go.
 fn checked(leaf: &LeafNode, index: u32, basis: Basis<'_, '_>) -> Result<(Device, Option<Mark>)> {
     let device = named(leaf, index)?;
-    let answer = match (basis.directory)(&device.key_id) {
+    let answer = match (basis.directory)(&device) {
         DirectoryAnswer::Listed(answer) => Some(answer),
         DirectoryAnswer::NotListed => None,
         DirectoryAnswer::Unasked => return Err(MessengerError::AskDirectory(device.account)),

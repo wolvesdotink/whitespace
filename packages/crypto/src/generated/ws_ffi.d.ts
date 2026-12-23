@@ -131,6 +131,22 @@ export class ExportRequest {
 }
 
 /**
+ * The keys of the messenger. They stay in the memory of this module until
+ * `free` wipes them.
+ */
+export class MessengerKeys {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * A view of the keys, not a copy: the other module copies them from here
+     * straight into its own memory. It is good until the next call into this
+     * module.
+     */
+    view(): Uint8Array;
+}
+
+/**
  * Checks downloaded bytes against a content id and size.
  */
 export class ObjectCheck {
@@ -371,6 +387,10 @@ export class Session {
      * Whether the session signed out.
      */
     isSignedOut(): boolean;
+    /**
+     * The keys of the messenger, with a new MLS identity for a `new` state.
+     */
+    messengerKeys(_new: boolean, now: bigint): MessengerKeys;
     /**
      * Loads a session from its stored form. The buffer is wiped.
      *
@@ -758,6 +778,10 @@ export class ViewerState {
      */
     exportForDeviceStorage(): Uint8Array;
     /**
+     * The verified standings of the device keys of `account`, in JSON.
+     */
+    keyStandings(account: Uint8Array | number[], standings: Uint8Array[], now: bigint): string;
+    /**
      * Whether the state knows a revocation of the device key.
      */
     knowsRevocation(account: Uint8Array | number[], device_key_id: Uint8Array | number[]): boolean;
@@ -906,6 +930,7 @@ export interface InitOutput {
     readonly __wbg_derivedobject_free: (a: number, b: number) => void;
     readonly __wbg_draftfault_free: (a: number, b: number) => void;
     readonly __wbg_exportrequest_free: (a: number, b: number) => void;
+    readonly __wbg_messengerkeys_free: (a: number, b: number) => void;
     readonly __wbg_objectcheck_free: (a: number, b: number) => void;
     readonly __wbg_phrasefault_free: (a: number, b: number) => void;
     readonly __wbg_postblock_free: (a: number, b: number) => void;
@@ -950,6 +975,7 @@ export interface InitOutput {
     readonly hubImageTypes: () => [number, number];
     readonly mediaTypeCode: (a: number, b: number) => number;
     readonly mediaTypeMime: (a: number) => [number, number];
+    readonly messengerkeys_view: (a: number) => any;
     readonly objectcheck_finish: (a: number) => [number, number];
     readonly objectcheck_new: (a: number, b: number, c: number) => [number, number, number];
     readonly objectcheck_received: (a: number) => number;
@@ -998,6 +1024,7 @@ export interface InitOutput {
     readonly session_exportForDeviceStorage: (a: number) => [number, number, number];
     readonly session_generate: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly session_isSignedOut: (a: number) => number;
+    readonly session_messengerKeys: (a: number, b: number, c: bigint) => [number, number, number];
     readonly session_restore: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly session_signComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly session_signImageStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number];
@@ -1072,6 +1099,7 @@ export interface InitOutput {
     readonly viewerstate_addHubKeyCertificate: (a: number, b: number, c: number, d: number) => [number, number];
     readonly viewerstate_clockFloor: (a: number) => [number, number, number];
     readonly viewerstate_exportForDeviceStorage: (a: number) => [number, number];
+    readonly viewerstate_keyStandings: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
     readonly viewerstate_knowsRevocation: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly viewerstate_new: (a: number, b: number) => [number, number, number];
     readonly viewerstate_pinOwnRootKey: (a: number, b: number, c: number, d: number, e: number) => [number, number];

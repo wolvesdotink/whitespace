@@ -19,7 +19,7 @@ crate-type = ["cdylib"]
 [dependencies]
 uniffi.workspace = true
 ws-crypto.workspace = true
-ws-ffi = { workspace = true, features = ["uniffi"] }
+ws-ffi = { workspace = true, features = ["messenger", "uniffi"] }
 zeroize.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]

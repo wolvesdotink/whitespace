@@ -4,7 +4,16 @@
 
 // Installs the player that opens the native library, so it comes first.
 import "@ubjs/react-native";
-import { lock, readFile, writeFile } from "./generated/native/index";
+import {
+  eraseRows,
+  lock,
+  readFile,
+  readRow,
+  rowNames,
+  writeFile,
+  writeRows,
+} from "./generated/native/index";
+import { MESSAGE, type MessageStore } from "./messageStore.ts";
 import { type SecretStore, sameBytes } from "./store.ts";
 
 /** Small texts under a name, with the methods of the browser's `Storage`. */
@@ -40,6 +49,7 @@ const ROOT_KEY_MARK = "root-key-sealed";
 export function deviceStore(vault: Vault): {
   readonly secrets: SecretStore;
   readonly values: DeviceValues;
+  readonly messages: MessageStore;
 } {
   let unlocked = false;
   const open = () => {
@@ -94,6 +104,29 @@ export function deviceStore(vault: Vault): {
       },
       setItem: (name, value) => write(name, new TextEncoder().encode(value)),
       removeItem: (name) => write(name, null),
+    },
+    messages: {
+      load: async (device) => {
+        open();
+        const names = rowNames(device).filter((name) => name < MESSAGE);
+        const rows = names.map(
+          (name) => [name, readRow(device, name) ?? new Uint8Array()] as const,
+        );
+        return new Map(rows);
+      },
+      read: async (device, names) => {
+        open();
+        return names.map((name) => readRow(device, name) ?? null);
+      },
+      write: async (device, expected, changes) => {
+        open();
+        const values = [...changes.values()].map((value) => value ?? undefined);
+        return writeRows(device, expected ?? undefined, [...changes.keys()], values);
+      },
+      erase: async () => {
+        open();
+        eraseRows();
+      },
     },
   };
 }

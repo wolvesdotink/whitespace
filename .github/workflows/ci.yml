@@ -172,10 +172,11 @@ jobs:
       - run: cargo check -p ws-mls --locked --target wasm32-unknown-unknown
       - run: cargo check -p ws-mls --locked --target aarch64-linux-android
       - run: cargo check -p ws-mls --locked --target aarch64-apple-ios
-      - run: cargo check -p ws-ffi --locked --target wasm32-unknown-unknown
-      - run: cargo check -p ws-ffi --locked --target aarch64-linux-android
-      - run: cargo check -p ws-ffi --locked --target aarch64-apple-ios
+      # The phones have the messenger in their one library, the web in a module of its own.
+      - run: cargo check -p ws-ffi --features messenger --locked --target aarch64-linux-android
+      - run: cargo check -p ws-ffi --features messenger --locked --target aarch64-apple-ios
       - run: cargo clippy -p ws-ffi --locked --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo clippy -p ws-ffi --features messenger --locked --target wasm32-unknown-unknown -- -D warnings
 
   # Phones run libcrux's NEON code on aarch64. The proofs do not cover it,
   # so the known-answer and property tests run on a native arm64 runner,

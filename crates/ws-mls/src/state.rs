@@ -210,8 +210,9 @@ pub(crate) enum Kind {
 }
 
 impl<R: Records> DeviceState<R> {
-    /// Opens the state in `records` with `key`, 32 bytes from
-    /// [`SymmetricKey::generate`] that seal nothing else. A store without a
+    /// Opens the state in `records` with `key`, which seals
+    /// nothing else: one of [`SymmetricKey::generate`], or one that
+    /// [`derive_key`] makes of a secret of the device under a context of its own. A store without a
     /// state gets a new, empty one.
     ///
     /// # Errors

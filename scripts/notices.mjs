@@ -164,6 +164,8 @@ function lockedCrates() {
 function linked(crates, names, target) {
   const args = ["tree", "--locked", "--offline", "--edges=normal,no-proc-macro", "--prefix=none"];
   args.push("--target", target, ...names.flatMap((name) => ["--package", name]));
+  // Of the two modules for the web, the one of the messenger holds every crate of the other.
+  if (names.includes("ws-ffi")) args.push("--features", "messenger");
   const lines = run("cargo", args).split("\n").filter(Boolean);
   return [...new Set(lines.map((line) => line.split(" ", 2).join(" ")))].map((id) => {
     const { name, version, license, manifest_path, source } = crates.get(id);

@@ -26,6 +26,8 @@ const QUEUE_BYTES: i64 = 100 * 1024 * 1024;
 /// What an entry holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
+// The costs have an `EntryKind` too, and a schema name is one for the hub.
+#[schema(as = QueueEntryKind)]
 pub enum EntryKind {
     /// An application message.
     Message,

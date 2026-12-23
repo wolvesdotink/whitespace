@@ -123,7 +123,7 @@ impl Session {
         Ok(guard)
     }
 
-    fn with_key<T>(&self, f: impl FnOnce(&SigningKey) -> Result<T>) -> Result<T> {
+    pub(crate) fn with_key<T>(&self, f: impl FnOnce(&SigningKey) -> Result<T>) -> Result<T> {
         let guard = self.key()?;
         match guard.as_ref() {
             Some(key) => f(key),

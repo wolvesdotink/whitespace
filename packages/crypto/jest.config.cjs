@@ -13,7 +13,10 @@ const transform = {
       // The embedded module is one long string: compacting it is pointless.
       compact: false,
       presets: ["@babel/preset-typescript"],
-      plugins: ["@babel/plugin-transform-modules-commonjs"],
+      plugins: [
+        require.resolve("./test/lazyImport.cjs"),
+        "@babel/plugin-transform-modules-commonjs",
+      ],
     },
   ],
 };

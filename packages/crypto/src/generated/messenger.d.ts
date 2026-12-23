@@ -1,0 +1,188 @@
+/* tslint:disable */
+/* eslint-disable */
+
+/**
+ * The conversations of the device of one [`Session`], over
+ * `ws_mls::Messenger`, whose documentation says when to call what.
+ *
+ * Ids are lowercase hex, and MLS messages, key packages and standings
+ * base64url, as the hub writes them. An operation answers in JSON:
+ *
+ * - `{"ask": account}`: ask the directory for the account, hand what
+ *   [`ViewerState::key_standings`](crate::ViewerState::key_standings) makes of
+ *   the answer to [`learn`](Self::learn) and repeat the operation.
+ * - `null`: the messenger refused, and nothing changed.
+ * - `{"outcome": what}`: it worked. Write each row of [`changes`](Self::changes) with the
+ *   [`change`](Self::change) of it, all or none, and call
+ *   [`saved`](Self::saved), which gives the result. `outcome` is what the
+ *   app stores in the same write. If the write fails, drop the messenger and
+ *   open it from what the store holds.
+ */
+export class Messenger {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Takes the hub's answer to the [`request`](Self::request): the code of
+     * its refusal, or `None`.
+     */
+    answered(conversation: string, refusal: string | null | undefined, now: bigint): string;
+    /**
+     * The new bytes of a row of [`changes`](Self::changes), or `None` to
+     * delete it.
+     */
+    change(name: string): Uint8Array | undefined;
+    /**
+     * The names of the rows to write, 64 hex digits each.
+     */
+    changes(): string[];
+    /**
+     * Whether a text can be sent.
+     *
+     * # Errors
+     *
+     * The code of the first rule that it breaks.
+     */
+    check(text: string): void;
+    /**
+     * Starts a conversation with `account`. Outcome: its id.
+     */
+    create(account: string, packages: string[], now: bigint): string;
+    /**
+     * The ids of the device keys in a conversation.
+     */
+    devices(conversation: string): string[];
+    /**
+     * Encrypts a text under the id `message` of 32 hex digits. Result: the
+     * message for the hub.
+     */
+    encrypt(conversation: string, message: string, text: string, reply_to: string | null | undefined, reply_account: string | null | undefined, now: bigint): string;
+    /**
+     * Before the first entry of a page of the queue: from now on only a new
+     * answer of the directory says that it does not list a device. With
+     * `all`, no earlier answer counts any more.
+     */
+    forget(all: boolean): void;
+    /**
+     * The conversations of the device whose session made `keys`, a
+     * `MessengerKeys` of the other module. The copy of the keys that this gets
+     * is wiped. They are the last argument, as in `Session::restore`.
+     */
+    constructor(account: Uint8Array | number[], names: string[], values: Uint8Array[], keys: Uint8Array | number[]);
+    /**
+     * A name for a row in the place of one that would tell the store something.
+     */
+    hide(name: string): string;
+    /**
+     * Takes what the directory says of `account`, as
+     * [`ViewerState::key_standings`](crate::ViewerState::key_standings)
+     * verified it: this does not check it again.
+     */
+    learn(account: string, standings: string): void;
+    /**
+     * The device keys of `account` that the directory lists as active, or
+     * `None` if it was not asked since [`forget`](Self::forget).
+     */
+    listed(account: string): string[] | undefined;
+    /**
+     * Makes a key package. Result: the package. It refuses for a device that
+     * holds the keys of `ws_mls::MOST_PACKAGES`.
+     */
+    prepare(last_resort: boolean, now: bigint): string;
+    /**
+     * Processes an entry of the queue as the hub served it, with the tree of
+     * a welcome. Outcome: an object whose `kind` is `message`, `joined`,
+     * `changed`, `devices_go`, `ended`, `repeated`, `refused` or `stuck`.
+     * An entry that this version cannot read is refused.
+     */
+    process(entry: string, tree: string | null | undefined, now: bigint): string;
+    /**
+     * Makes the request that removes the devices that have to go and adds
+     * those of `packages`, if there are any.
+     */
+    refresh(conversation: string, packages: string[], now: bigint): string;
+    /**
+     * Says that the hub took the last package of last resort, so the keys of
+     * those before it go in 31 days.
+     */
+    replaced(now: bigint): string;
+    /**
+     * The request that waits for the hub, `{"create": body}` or
+     * `{"commit": body}` with the body of the route, or `null`.
+     */
+    request(conversation: string): string;
+    /**
+     * Says that the changes are on disk, and gives the result of the operation
+     * in JSON.
+     */
+    saved(): string;
+    /**
+     * Seals a row of the app's own for the store, bound to its name.
+     */
+    seal(name: string, text: string): Uint8Array;
+    /**
+     * Opens what [`seal`](Self::seal) made under this name.
+     *
+     * # Errors
+     *
+     * [`StateCorrupt`](ErrorCode::StateCorrupt).
+     */
+    unseal(name: string, sealed: Uint8Array | number[]): string;
+}
+
+export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
+
+export interface InitOutput {
+    readonly memory: WebAssembly.Memory;
+    readonly __wbg_messenger_free: (a: number, b: number) => void;
+    readonly messenger_answered: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
+    readonly messenger_change: (a: number, b: number, c: number) => [number, number];
+    readonly messenger_changes: (a: number) => [number, number];
+    readonly messenger_check: (a: number, b: number, c: number) => [number, number];
+    readonly messenger_create: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
+    readonly messenger_devices: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly messenger_encrypt: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: bigint) => [number, number, number, number];
+    readonly messenger_forget: (a: number, b: number) => void;
+    readonly messenger_from_keys: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
+    readonly messenger_hide: (a: number, b: number, c: number) => [number, number];
+    readonly messenger_learn: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly messenger_listed: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly messenger_prepare: (a: number, b: number, c: bigint) => [number, number, number, number];
+    readonly messenger_process: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
+    readonly messenger_refresh: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
+    readonly messenger_replaced: (a: number, b: bigint) => [number, number, number, number];
+    readonly messenger_request: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly messenger_saved: (a: number) => [number, number, number, number];
+    readonly messenger_seal: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly messenger_unseal: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly __wbindgen_malloc: (a: number, b: number) => number;
+    readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
+    readonly __wbindgen_free: (a: number, b: number, c: number) => void;
+    readonly __wbindgen_exn_store: (a: number) => void;
+    readonly __externref_table_alloc: () => number;
+    readonly __wbindgen_externrefs: WebAssembly.Table;
+    readonly __externref_table_dealloc: (a: number) => void;
+    readonly __externref_drop_slice: (a: number, b: number) => void;
+    readonly __wbindgen_start: () => void;
+}
+
+export type SyncInitInput = BufferSource | WebAssembly.Module;
+
+/**
+ * Instantiates the given `module`, which can either be bytes or
+ * a precompiled `WebAssembly.Module`.
+ *
+ * @param {{ module: SyncInitInput }} module - Passing `SyncInitInput` directly is deprecated.
+ *
+ * @returns {InitOutput}
+ */
+export function initSync(module: { module: SyncInitInput } | SyncInitInput): InitOutput;
+
+/**
+ * If `module_or_path` is {RequestInfo} or {URL}, makes a request and
+ * for everything else, calls `WebAssembly.instantiate` directly.
+ *
+ * @param {{ module_or_path: InitInput | Promise<InitInput> }} module_or_path - Passing `InitInput` directly is deprecated.
+ *
+ * @returns {Promise<InitOutput>}
+ */
+export default function __wbg_init (module_or_path: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>): Promise<InitOutput>;

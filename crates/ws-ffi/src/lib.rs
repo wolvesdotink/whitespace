@@ -20,6 +20,7 @@
 //! - [`PostDraft`], what a person means to publish, and
 //!   [`check_post_draft`], which finds its faults before anything is
 //!   uploaded.
+//! - `Messenger`: the conversations of a device, with the feature `messenger`.
 //! - [`ExportRequest`]: the key pair of one account export, which opens
 //!   the hub's sealed answer once.
 //! - [`clean_video`] and [`clean_sound`]: the clean copy of a file the host
@@ -61,7 +62,8 @@
 //! # Bindings
 //!
 //! On `wasm32-unknown-unknown` the module `wasm` adds a `wasm-bindgen`
-//! adapter, which `packages/crypto` builds and wraps in TypeScript. The
+//! adapter, which `packages/crypto` builds and wraps in TypeScript. With the
+//! feature `messenger` the module holds `Messenger` and nothing else. The
 //! feature `uniffi`, which `ws-native` turns on for iOS and Android, puts
 //! UniFFI's attributes on the same items. UniFFI exports every method of an
 //! `impl` block it is on, so the stored forms and private methods are in
@@ -76,13 +78,24 @@ mod encoding;
 mod error;
 mod export;
 mod media;
+#[cfg(feature = "messenger")]
+mod messenger;
+#[cfg(any(
+    feature = "messenger",
+    all(target_arch = "wasm32", target_os = "unknown")
+))]
+mod messenger_keys;
 mod phrase;
 mod root;
 mod session;
 mod staff;
 mod stored;
 mod viewer;
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[cfg(all(
+    target_arch = "wasm32",
+    target_os = "unknown",
+    not(feature = "messenger")
+))]
 mod wasm;
 
 pub use clean::{CleanFile, CleanVideo, CopyHost, CopyRefusal, clean_sound, clean_video};
@@ -93,6 +106,8 @@ pub use media::{
     HUB_IMAGE_MAX_PIXELS, HUB_IMAGE_TYPES, ObjectCheck, PostDraft, check_post_draft,
     hub_accepts_media_type, media_type_code, media_type_mime,
 };
+#[cfg(feature = "messenger")]
+pub use messenger::Messenger;
 pub use phrase::PhraseFault;
 pub use root::RootKey;
 pub use session::Session;

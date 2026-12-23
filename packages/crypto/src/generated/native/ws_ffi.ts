@@ -2849,6 +2849,562 @@ const uniffiTypeExportRequestObjectFactory: UniffiObjectFactory<ExportRequestLik
 }})();
 const FfiConverterTypeExportRequest = new FfiConverterObject(uniffiTypeExportRequestObjectFactory);
 
+export type MessengerLike = Messenger;
+
+
+/**
+ * The conversations of the device of one [`Session`], over
+ * `ws_mls::Messenger`, whose documentation says when to call what.
+ *
+ * Ids are lowercase hex, and MLS messages, key packages and standings
+ * base64url, as the hub writes them. An operation answers in JSON:
+ *
+ * - `{"ask": account}`: ask the directory for the account, hand what
+ * [`ViewerState::key_standings`](crate::ViewerState::key_standings) makes of
+ * the answer to [`learn`](Self::learn) and repeat the operation.
+ * - `null`: the messenger refused, and nothing changed.
+ * - `{"outcome": what}`: it worked. Write each row of [`changes`](Self::changes) with the
+ * [`change`](Self::change) of it, all or none, and call
+ * [`saved`](Self::saved), which gives the result. `outcome` is what the
+ * app stores in the same write. If the write fails, drop the messenger and
+ * open it from what the store holds.
+ */
+export class Messenger extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "Messenger";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeMessengerObjectFactory.bless(pointer);
+}
+
+    
+/**
+ * Opens the conversations of the device of `session` from the rows of its
+ * store. Without rows it makes the device's MLS identity, so there are
+ * [`changes`](Self::changes) to write.
+ *
+ * The keys that seal the rows come from the device key.
+ *
+ * # Errors
+ *
+ * [`SignedOut`](ErrorCode::SignedOut), [`InvalidInput`](ErrorCode::InvalidInput)
+ * for a name that is no name of a row, and
+ * [`StateCorrupt`](ErrorCode::StateCorrupt) for rows that do not open.
+ */
+    static open(session: SessionLike, names: Array<string>, values: Array<Uint8Array>, now: bigint): MessengerLike /*throws*/ {
+    return FfiConverterTypeMessenger.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_constructor_messenger_open(
+        FfiConverterTypeSession.lower(session, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(names, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(values, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    
+/**
+ * Takes the hub's answer to the [`request`](Self::request): the code of
+ * its refusal, or `None`.
+ */
+    answered(conversation: string, refusal: string | undefined, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_answered(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalString.lower(refusal, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The new bytes of a row of [`changes`](Self::changes), or `None` to
+ * delete it.
+ */
+    change(name: string): Uint8Array | undefined {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_change(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalBytes.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The names of the rows to write, 64 hex digits each.
+ */
+    changes(): Array<string> {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_changes(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Whether a text can be sent.
+ *
+ * # Errors
+ *
+ * The code of the first rule that it breaks.
+ */
+    check(text: string): void /*throws*/ {uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_messenger_check(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+    
+/**
+ * Starts a conversation with `account`. Outcome: its id.
+ */
+    create(account: string, packages: Array<string>, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_create(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(packages, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The ids of the device keys in a conversation.
+ */
+    devices(conversation: string): Array<string> /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_devices(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Encrypts a text under the id `message` of 32 hex digits. Result: the
+ * message for the hub.
+ */
+    encrypt(conversation: string, message: string, text: string, replyTo: string | undefined, replyAccount: string | undefined, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_encrypt(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(message, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalString.lower(replyTo, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalString.lower(replyAccount, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Before the first entry of a page of the queue: from now on only a new
+ * answer of the directory says that it does not list a device. With
+ * `all`, no earlier answer counts any more.
+ */
+    forget(all: boolean): void {uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_messenger_forget(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterBool.lower(all, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+    
+/**
+ * A name for a row in the place of one that would tell the store something.
+ */
+    hide(name: string): string {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_hide(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Takes what the directory says of `account`, as
+ * [`ViewerState::key_standings`](crate::ViewerState::key_standings)
+ * verified it: this does not check it again.
+ */
+    learn(account: string, standings: string): void /*throws*/ {uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_messenger_learn(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(standings, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+    
+/**
+ * The device keys of `account` that the directory lists as active, or
+ * `None` if it was not asked since [`forget`](Self::forget).
+ */
+    listed(account: string): Array<string> | undefined /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_listed(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(account, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalSequenceString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Makes a key package. Result: the package. It refuses for a device that
+ * holds the keys of `ws_mls::MOST_PACKAGES`.
+ */
+    prepare(lastResort: boolean, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_prepare(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterBool.lower(lastResort, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Processes an entry of the queue as the hub served it, with the tree of
+ * a welcome. Outcome: an object whose `kind` is `message`, `joined`,
+ * `changed`, `devices_go`, `ended`, `repeated`, `refused` or `stuck`.
+ * An entry that this version cannot read is refused.
+ */
+    process(entry: string, tree: string | undefined, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_process(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(entry, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalString.lower(tree, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Makes the request that removes the devices that have to go and adds
+ * those of `packages`, if there are any.
+ */
+    refresh(conversation: string, packages: Array<string>, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_refresh(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(packages, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Says that the hub took the last package of last resort, so the keys of
+ * those before it go in 31 days.
+ */
+    replaced(now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_replaced(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The request that waits for the hub, `{"create": body}` or
+ * `{"commit": body}` with the body of the route, or `null`.
+ */
+    request(conversation: string): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_request(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Says that the changes are on disk, and gives the result of the operation
+ * in JSON.
+ */
+    saved(): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_saved(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Seals a row of the app's own for the store, bound to its name.
+ */
+    seal(name: string, text: string): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_seal(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Opens what [`seal`](Self::seal) made under this name.
+ *
+ * # Errors
+ *
+ * [`StateCorrupt`](ErrorCode::StateCorrupt).
+ */
+    unseal(name: string, sealed: Uint8Array): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_unseal(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(sealed, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeMessengerObjectFactory.pointer(this);
+            uniffiTypeMessengerObjectFactory.freePointer(pointer);
+            uniffiTypeMessengerObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is Messenger {
+        return uniffiTypeMessengerObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeMessengerObjectFactory: UniffiObjectFactory<MessengerLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeMessengerObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): MessengerLike {
+        const instance = Object.create(Messenger.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "Messenger";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: MessengerLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: MessengerLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_messenger(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_messenger(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is MessengerLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "Messenger";
+    },
+}})();
+const FfiConverterTypeMessenger = new FfiConverterObject(uniffiTypeMessengerObjectFactory);
+
 export type ObjectCheckLike = ObjectCheck;
 
 
@@ -4168,6 +4724,38 @@ export class ViewerState extends UniffiAbstractObject {
     }
     
 /**
+ * Verifies the directory's answers for `account`, one for each of its
+ * device keys, for the messenger: a JSON list with an entry
+ * `[key, revoked at]` for each, the key in base64url, and `null` for one
+ * that is active.
+ *
+ * # Errors
+ *
+ * The code of the first answer that fails, [`WrongAccount`](ErrorCode::WrongAccount)
+ * for one about another account, and [`Expired`](ErrorCode::Expired) for
+ * one that calls a key active that this state knows as revoked.
+ */
+    keyStandings(account: Uint8Array, standings: Array<Uint8Array>, systemTime: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_key_standings(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(standings, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Whether the state knows that the device key with key id
  * `device_key_id` was revoked for `account`.
  *
@@ -4806,6 +5394,9 @@ const FfiConverterSequenceTypePostBlock = new FfiConverterArray(FfiConverterType
 // FfiConverter for Uint8Array | undefined
 const FfiConverterOptionalBytes = new FfiConverterOptional(FfiConverterUint8Array);
 
+// FfiConverter for Array<string> | undefined
+const FfiConverterOptionalSequenceString = new FfiConverterOptional(FfiConverterSequenceString);
+
 // FfiConverter for Array<Uint8Array>
 const FfiConverterSequenceBytes = new FfiConverterArray(FfiConverterUint8Array);
 
@@ -4866,6 +5457,66 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_exportrequest_body() !== 27086) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_exportrequest_body");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_constructor_messenger_open() !== 23327) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_messenger_open");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_answered() !== 1104) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_answered");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_change() !== 35340) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_change");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_changes() !== 21221) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_changes");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_check() !== 52780) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_check");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_create() !== 24392) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_create");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_devices() !== 5134) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_devices");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_encrypt() !== 480) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_encrypt");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_forget() !== 17171) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_forget");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_hide() !== 19486) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_hide");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_learn() !== 17204) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_learn");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_listed() !== 1229) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_listed");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_prepare() !== 31813) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_prepare");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_process() !== 22868) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_process");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_refresh() !== 10352) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_refresh");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_replaced() !== 35720) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_replaced");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_request() !== 10203) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_request");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_saved() !== 58752) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_saved");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_seal() !== 46245) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_seal");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_unseal() !== 41762) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_unseal");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_constructor_objectcheck_new() !== 1239) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_objectcheck_new");
@@ -4966,6 +5617,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_export_for_device_storage() !== 41478) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_export_for_device_storage");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_key_standings() !== 54907) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_key_standings");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_knows_revocation() !== 7946) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_knows_revocation");
     }
@@ -5028,6 +5682,7 @@ export default Object.freeze({
     FfiConverterTypeDraftVideo,
     FfiConverterTypeErrorCode,
     FfiConverterTypeExportRequest,
+    FfiConverterTypeMessenger,
     FfiConverterTypeObjectCheck,
     FfiConverterTypePhraseFault,
     FfiConverterTypePostBlock,

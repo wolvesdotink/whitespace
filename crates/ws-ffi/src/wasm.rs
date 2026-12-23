@@ -26,6 +26,7 @@
 //! protocol time past it, which a stored viewer state or a signed answer
 //! can carry, fails the call that would return it with the same code.
 
+mod messenger;
 mod results;
 
 use js_sys::Uint8Array;

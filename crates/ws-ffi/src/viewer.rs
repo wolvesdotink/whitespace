@@ -19,7 +19,7 @@ use ws_protocol::{
 };
 
 use self::stored::{MAGIC, Stored, VERSION, put_len, write_list};
-use crate::encoding::{self, hex};
+use crate::encoding::{self, base64url, hex};
 use crate::error::{ErrorCode, Result};
 use crate::{
     BlockKind, DerivedObject, PostBlock, StoryImage, VerifiedComment, VerifiedPost, VerifiedStory,
@@ -94,6 +94,52 @@ impl ViewerState {
                 certificates: Vec::new(),
             },
         ))
+    }
+
+    /// Verifies the directory's answers for `account`, one for each of its
+    /// device keys, for the messenger: a JSON list with an entry
+    /// `[key, revoked at]` for each, the key in base64url, and `null` for one
+    /// that is active.
+    ///
+    /// # Errors
+    ///
+    /// The code of the first answer that fails, [`WrongAccount`](ErrorCode::WrongAccount)
+    /// for one about another account, and [`Expired`](ErrorCode::Expired) for
+    /// one that calls a key active that this state knows as revoked.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "bindings pass lists by value"
+    )]
+    pub fn key_standings(
+        &self,
+        account: &[u8],
+        standings: Vec<Vec<u8>>,
+        system_time: u64,
+    ) -> Result<String> {
+        let account = encoding::account(account)?;
+        let mut inner = self.lock();
+        let now = inner.now(system_time);
+        let mut list = Vec::with_capacity(standings.len());
+        for envelope in &standings {
+            let answer = inner.state.verify_standing(envelope, now)?;
+            if answer.account() != account {
+                return Err(ErrorCode::WrongAccount.into());
+            }
+            let revoked_at = match answer.status() {
+                KeyStatus::RevokedAt(time) => time.as_secs().to_string(),
+                KeyStatus::Active => "null".into(),
+            };
+            if answer.status() == KeyStatus::Active
+                && inner
+                    .state
+                    .knows_revocation(&account, &answer.device_key_id())
+            {
+                return Err(ErrorCode::Expired.into());
+            }
+            let key = base64url(answer.device_key().as_bytes());
+            list.push(format!("[\"{key}\",{revoked_at}]"));
+        }
+        Ok(format!("[{}]", list.join(",")))
     }
 }
 

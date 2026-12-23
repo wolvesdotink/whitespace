@@ -19,8 +19,11 @@ export interface WebBuild {
   readonly coreChunk: string;
 }
 
-/** The base64 of `\0asm`, which starts the client core's inlined WebAssembly module. */
+/** The base64 of `\0asm`, which starts each inlined WebAssembly module. */
 const WASM_MAGIC = "AGFzbQ";
+
+/** A function of the client core's module, which only its glue names. */
+const CORE_FUNCTION = "rootkey_generate";
 
 export interface BuildOptions {
   /** The hub's root key, base64url. */
@@ -78,11 +81,14 @@ export async function buildExport({
         "Delete that folder and node_modules/.cache in apps/mobile, then run the suite again.",
     );
   }
-  const core = texts.filter(({ text }) => text.includes(WASM_MAGIC));
-  if (core.length !== 1 || core[0] === undefined) {
+  // The messenger is a chunk of its own, so that no visit loads it for nothing.
+  const modules = texts.filter(({ text }) => text.includes(WASM_MAGIC));
+  const core = modules.filter(({ text }) => text.includes(CORE_FUNCTION));
+  if (modules.length !== 2 || core.length !== 1 || core[0] === undefined) {
     throw new Error(
-      `Expected one chunk with the client core in ${scripts}, found ${core.length}. ` +
-        "If the core moved, update WASM_MAGIC in e2e/harness/export.ts.",
+      `Expected one chunk with the client core and one with the messenger in ${scripts}, ` +
+        `found ${core.length} and ${modules.length - core.length}. ` +
+        "If the core moved, update CORE_FUNCTION in e2e/harness/export.ts.",
     );
   }
   return { dir, coreChunk: `/_expo/static/js/web/${core[0].name}` };
