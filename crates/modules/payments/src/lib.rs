@@ -43,6 +43,7 @@ mod monthly;
 mod onboarding;
 mod payees;
 mod payouts;
+mod recipients;
 mod reconcile;
 mod refunds;
 mod share;
@@ -59,8 +60,8 @@ use std::sync::Arc;
 
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AppState, CommissionRate, GoalWordRecords, Migration, Module, PaymentProvider,
-    ProjectMembers, ProviderError, Subscription, Task,
+    AccountExport, AccountSuspended, AppState, CommissionRate, GoalWordRecords, Migration, Module,
+    OrganisationRemoved, PaymentProvider, ProjectMembers, ProviderError, Subscription, Task,
 };
 
 pub use book::INTENT_METADATA;
@@ -134,6 +135,7 @@ impl Module for Payments {
         let transfers = include_str!("../migrations/0002_transfers.sql");
         let onboarding = include_str!("../migrations/0003_onboarding.sql");
         let share = include_str!("../migrations/0007_platform_share.sql");
+        let organisations = include_str!("../migrations/0015_organisations.sql");
         let reconciliation = include_str!("../migrations/0008_reconciliation.sql");
         vec![
             Migration::new(1, "ledger", include_str!("../migrations/0001_ledger.sql")),
@@ -158,6 +160,7 @@ impl Module for Payments {
                 include_str!("../migrations/0013_payouts.sql"),
             ),
             Migration::new(14, "goals", include_str!("../migrations/0014_goals.sql")),
+            Migration::new(15, "organisations", organisations),
         ]
     }
 
@@ -166,7 +169,12 @@ impl Module for Payments {
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {
-        vec![payees::erase_on_deletion(), closing::end_on_closing()]
+        vec![
+            payees::erase_on_deletion(),
+            closing::end_on::<AccountSuspended>("end_support_of_closed"),
+            closing::end_on::<OrganisationRemoved>("end_support_of_removed"),
+            recipients::tell_of_login(),
+        ]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {

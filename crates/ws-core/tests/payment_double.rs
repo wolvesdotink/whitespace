@@ -4,10 +4,10 @@
 use ws_core::BalanceOwner::{Connected, Platform};
 use ws_core::payment_double::{Fault, InMemoryProvider};
 use ws_core::{
-    AccountStatus, BalanceOwner, BalanceTransaction, BalanceTransactionKind as Kind, ChargeId,
-    CheckoutId, CheckoutState, ConnectedAccountId, CreateCheckout, CreateTransfer, Currency,
-    DisputeStatus, Money, PaymentProvider, PayoutId, PayoutStatus, ProviderError, RefundStatus,
-    SubscriptionState, TransferId, WebhookEvent,
+    AccountHolder, AccountStatus, BalanceOwner, BalanceTransaction, BalanceTransactionKind as Kind,
+    ChargeId, CheckoutId, CheckoutState, ConnectedAccountId, CreateCheckout, CreateTransfer,
+    Currency, DisputeStatus, Money, PaymentProvider, PayoutId, PayoutStatus, ProviderError,
+    RefundStatus, SubscriptionState, TransferId, WebhookEvent,
 };
 
 const FEE: u64 = 55;
@@ -62,7 +62,10 @@ async fn charge(p: &InMemoryProvider) -> ChargeId {
 
 /// An account that can receive.
 async fn account(p: &InMemoryProvider, key: &str) -> ConnectedAccountId {
-    let id = p.create_connected_account("DE", "", key).await.unwrap();
+    let id = p
+        .create_connected_account(AccountHolder::Person, "DE", "", key)
+        .await
+        .unwrap();
     p.set_account_status(&id, AccountStatus::Enabled).unwrap();
     id
 }
@@ -87,7 +90,7 @@ async fn the_double_refuses_what_a_provider_refuses() {
     let p = funded();
     let to = account(&p, "to").await;
     let pending = p
-        .create_connected_account("DE", "", "pending")
+        .create_connected_account(AccountHolder::Person, "DE", "", "pending")
         .await
         .unwrap();
     let disabled = account(&p, "disabled").await;
@@ -558,7 +561,7 @@ enum Call {
 async fn make(p: &InMemoryProvider, call: &Call, key: &str) -> Result<String, ProviderError> {
     let id = match call {
         Call::Account(country) => p
-            .create_connected_account(country, "", key)
+            .create_connected_account(AccountHolder::Person, country, "", key)
             .await?
             .to_string(),
         Call::Transfer(params) => {

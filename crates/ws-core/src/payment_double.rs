@@ -6,7 +6,7 @@
 //! links it. Other crates reach it through `ws-core/testing`.
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use sha2::{Digest, Sha256};
@@ -88,6 +88,8 @@ struct State {
     last_id: u64,
     keys: HashMap<String, UsedKey>,
     accounts: Table<ConnectedAccount>,
+    /// The accounts of organisations.
+    organisations: HashSet<String>,
     sessions: Table<Session>,
     subscriptions: Table<Recurring>,
     charges: Table<Charge>,
@@ -406,6 +408,11 @@ impl InMemoryProvider {
         self.state().fault = Some(fault);
     }
 
+    /// Whether the account was created for an organisation.
+    pub fn is_organisation(&self, id: &ConnectedAccountId) -> bool {
+        self.state().organisations.contains(id.as_str())
+    }
+
     /// Sets the status of a connected account.
     pub fn set_account_status(
         &self,
@@ -705,12 +712,16 @@ fn end_open(checkout: &mut Checkout, end: CheckoutState) -> Result<Checkout, Pro
 impl PaymentProvider for InMemoryProvider {
     fn create_connected_account<'a>(
         &'a self,
+        holder: AccountHolder,
         country: &'a str,
         reference: &'a str,
         idempotency_key: &'a str,
     ) -> ProviderFuture<'a, ConnectedAccountId> {
         Box::pin(async move {
-            let key = (idempotency_key, format!("account {country} {reference}"));
+            let key = (
+                idempotency_key,
+                format!("account {holder:?} {country} {reference}"),
+            );
             let account = self.state().change(Some(key), |s| {
                 Ok(s.store(
                     |s| &mut s.accounts,
@@ -723,6 +734,10 @@ impl PaymentProvider for InMemoryProvider {
                     },
                 ))
             })?;
+            if holder == AccountHolder::Organisation {
+                let id = account.id.as_str().to_owned();
+                self.state().organisations.insert(id);
+            }
             Ok(account.id)
         })
     }

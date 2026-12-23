@@ -1,4 +1,4 @@
-//! How a person sets up to receive money. The hub stores each step before the
+//! How a person or an organisation sets up to receive money. The hub stores each step before the
 //! call to the provider that follows from it, and holds no transaction during
 //! a call. The README says why nobody gets two connected accounts.
 
@@ -14,17 +14,20 @@ use utoipa::{IntoResponses, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AccountStatus, AppState, ConnectedAccountId, LimitClass, PaymentProvider,
-    Problem, ProviderError, SignedRequest, begin_read_as, begin_write_as, limited, no_query,
+    AccountHolder, AccountStanding, AccountStatus, AppState, ConnectedAccountId, LimitClass,
+    PaymentProvider, Problem, ProviderError, SignedRequest, begin_read_as, limited,
+    organisation_query,
 };
 
 use crate::error::{Code, Failure};
 use crate::payees::{self, Payee};
+use crate::recipients::{self, owners_if_open};
 use crate::store::clock;
 use crate::transfers::ask;
 use crate::{PaymentService, cases, goals, lists, log_word, monthly, split, support, terms};
 
-/// The version of the words a person states now. The README holds them.
+/// The version of the words a person states now, for themself or for an
+/// organisation. The README holds both.
 const WORDS: i32 = 1;
 
 /// The countries that section 7 of `docs/decisions/0006-money.md` opens.
@@ -54,7 +57,7 @@ async fn no_store(response: Response) -> impl IntoResponse {
     ([(header::CACHE_CONTROL, "no-store")], response)
 }
 
-/// What a person states before they can receive money.
+/// What a person states before they or their organisation can receive money.
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct StatementInput {
@@ -64,8 +67,13 @@ struct StatementInput {
     legal_notice_read: bool,
     /// The version of the words the person read for both: 1.
     words: i32,
-    /// Where the person lives, ISO 3166-1 alpha-2, such as `DE`.
+    /// Where the person lives or the organisation has its seat, ISO 3166-1
+    /// alpha-2, such as `DE`.
     country: String,
+    /// They may act for the organisation. `true` for one, and `false` or left
+    /// out for the person themself.
+    #[serde(default)]
+    may_act: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -79,7 +87,7 @@ struct OnboardingLink {
 struct OnboardingView {
     /// Whether money can arrive, or what is missing. `null`: no statement yet.
     state: Option<AccountStatus>,
-    /// Where a person can live to receive money, ISO 3166-1 alpha-2.
+    /// Where a person or an organisation can receive money, ISO 3166-1 alpha-2.
     countries: Vec<&'static str>,
 }
 
@@ -101,6 +109,16 @@ pub(crate) enum Refusals {
     TooLarge(Problem),
 }
 
+/// What a route about an organisation's money can refuse, too.
+#[derive(IntoResponses)]
+#[expect(dead_code, reason = "it only describes the answers")]
+pub(crate) enum NotItsOwner {
+    /// `organisation_not_found`: the caller owns no such organisation, or it
+    /// has no voice key.
+    #[response(status = 404, content_type = "application/problem+json")]
+    Unknown(Problem),
+}
+
 /// Why a route that answers a link can answer none.
 #[derive(IntoResponses)]
 #[expect(dead_code, reason = "it only describes the answers")]
@@ -114,19 +132,25 @@ enum NoLink {
 /// Set up to receive money.
 ///
 /// Stores the statement, creates the caller's account at the payment provider
-/// and answers a link to its pages. A repeat keeps the first of both.
+/// and answers a link to its pages. A repeat keeps the first of both. An owner
+/// does it for an organisation with a public page, on a device that is not new.
 #[utoipa::path(
     post, path = "/onboarding", tag = "payments",
+    params(("organisation" = Option<String>, Query, description = "The organisation to set up, 32 lowercase hex digits.")),
     request_body = StatementInput,
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The statement is stored.", body = OnboardingLink),
         (status = 409, description = "`words_outdated`: the hub asks for other words. \
-            `country_fixed`: the account is for another country. Nothing was stored.",
+            `country_fixed`: the account is for another country. `cannot_receive`: the page of \
+            the organisation is not public. Nothing was stored.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`device_too_new`: for an organisation.",
             body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`country_not_supported`. Nothing was stored.",
             body = Problem, content_type = "application/problem+json"),
         Refusals,
+        NotItsOwner,
         NoLink,
     ),
 )]
@@ -135,39 +159,51 @@ async fn start(
     signed: SignedRequest,
 ) -> Result<Json<OnboardingLink>, Failure> {
     let refuse = |code, detail| Err(Failure::refuse(code, detail));
-    no_query::<Code>(&signed)?;
     let service = service(&state)?;
     let input = serde_json::from_slice::<StatementInput>(signed.body()).ok();
     let Some(input) = input.filter(|input| input.adult && input.legal_notice_read) else {
         return refuse(Code::Malformed, "The body does not state both.");
     };
+    if input.may_act != organisation_query::<Code>(&signed)? {
+        return refuse(Code::Malformed, "It states for whom the person acts.");
+    }
     if input.words != WORDS {
         return refuse(Code::WordsOutdated, "Show the current words first.");
     }
     if !COUNTRIES.split(' ').any(|country| country == input.country) {
         return refuse(Code::CountryNotSupported, "It is closed there.");
     }
-    let (pool, caller) = (state.pool(), signed.caller().account());
-    let mut tx = begin_write_as::<Code>(pool, standing(&state)?, &caller).await?;
-    let payee = payees::store_statement(&mut tx, &caller, WORDS, &input.country).await?;
+    let (mut tx, account) = recipients::begin(&state, &signed).await?;
+    if input.may_act && owners_if_open(&state, &mut tx, &account).await?.is_none() {
+        return refuse(Code::CannotReceive, "Its page is not public.");
+    }
+    let by = input.may_act.then(|| signed.caller().account());
+    let stated = (WORDS, &*input.country, by);
+    let payee = payees::store_statement(&mut tx, &account, stated).await?;
     if payee.country != input.country {
         return refuse(Code::CountryFixed, "The account's country cannot change.");
     }
     tx.commit().await?;
-    link(pool, service, &payee).await
+    link(state.pool(), service, &payee).await
 }
 
 /// Ask for a new link to the provider's pages.
 ///
-/// To go on after a link ran out, or because the provider asks for more.
+/// To go on after a link ran out, or because the provider asks for more, or to
+/// correct the bank. An owner does it for an organisation, on a device that is
+/// not new.
 #[utoipa::path(
     post, path = "/onboarding/link", tag = "payments",
+    params(("organisation" = Option<String>, Query, description = "The organisation, 32 lowercase hex digits.")),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The link.", body = OnboardingLink),
-        (status = 409, description = "`not_started`: the caller has made no statement.",
+        (status = 409, description = "`not_started`: nobody has made the statement.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`device_too_new`: for an organisation.",
             body = Problem, content_type = "application/problem+json"),
         Refusals,
+        NotItsOwner,
         NoLink,
     ),
 )]
@@ -176,22 +212,28 @@ async fn renew_link(
     signed: SignedRequest,
 ) -> Result<Json<OnboardingLink>, Failure> {
     let service = service(&state)?;
+    organisation_query::<Code>(&signed)?;
     let missing = Failure::refuse(Code::NotStarted, "It begins with the statement.");
-    let payee = own(&state, &signed).await?.ok_or(missing)?;
+    let (mut tx, account) = recipients::begin(&state, &signed).await?;
+    let payee = payees::find(&mut tx, &account).await?.ok_or(missing)?;
+    tx.commit().await?;
     link(state.pool(), service, &payee).await
 }
 
-/// Read whether the caller can receive money.
+/// Read whether the caller can receive money, or an organisation of theirs.
 ///
-/// Only the account itself learns it. It is what the provider last said.
+/// Only the account itself learns it, and the owners of an organisation. It is
+/// what the provider last said.
 #[utoipa::path(
     get, path = "/onboarding", tag = "payments",
+    params(("organisation" = Option<String>, Query, description = "The organisation, 32 lowercase hex digits.")),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The state.", body = OnboardingView),
         (status = 503, description = "`payments_off`: the hub has no payment provider.",
             body = Problem, content_type = "application/problem+json"),
         Refusals,
+        NotItsOwner,
     ),
 )]
 async fn read(
@@ -199,7 +241,10 @@ async fn read(
     signed: SignedRequest,
 ) -> Result<Json<OnboardingView>, Failure> {
     service(&state)?;
-    let state = own(&state, &signed).await?.map(|payee| payee.state);
+    organisation_query::<Code>(&signed)?;
+    let account = recipients::reading(&state, &signed).await?;
+    let mut tx = begin_read_as::<Code>(state.pool(), standing(&state)?, &account).await?;
+    let state = payees::find(&mut tx, &account).await?.map(|p| p.state);
     let countries = COUNTRIES.split(' ').collect();
     Ok(Json(OnboardingView { state, countries }))
 }
@@ -212,14 +257,6 @@ pub(crate) fn service(state: &AppState) -> Result<&PaymentService, Failure> {
 pub(crate) fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
     let missing = Failure::Internal("the app has no account standing");
     state.account_standing().ok_or(missing)
-}
-
-/// The caller's row. The request takes no query.
-async fn own(state: &AppState, signed: &SignedRequest) -> Result<Option<Payee>, Failure> {
-    no_query::<Code>(signed)?;
-    let caller = signed.caller().account();
-    let mut tx = begin_read_as::<Code>(state.pool(), standing(state)?, &caller).await?;
-    Ok(payees::find(&mut tx, &caller).await?)
 }
 
 /// The log does not say for whom the provider failed.
@@ -268,7 +305,12 @@ async fn create(
     let open = || unavailable(ProviderError::Transient("the last call".to_owned()));
     let attempt = attempt.ok_or_else(open)?;
     let key = format!("account-{reference}-{attempt}");
-    let created = provider.create_connected_account(&payee.country, &reference, &key);
+    let holder = if payee.organisation {
+        AccountHolder::Organisation
+    } else {
+        AccountHolder::Person
+    };
+    let created = provider.create_connected_account(holder, &payee.country, &reference, &key);
     let created = ask(created).await.map_err(unavailable)?;
     Ok((created, AccountStatus::Pending))
 }

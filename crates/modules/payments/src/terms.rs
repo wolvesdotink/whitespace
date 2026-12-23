@@ -1,4 +1,4 @@
-//! Whether a person can support another, and on which terms.
+//! Whether a person can support somebody, and on which terms.
 
 use std::collections::BTreeMap;
 
@@ -19,6 +19,7 @@ use ws_protocol::AccountId;
 use crate::PaymentService;
 use crate::error::{Code, Failure};
 use crate::onboarding::{Refusals, service, standing};
+use crate::recipients::takes_from;
 use crate::support::MINIMUM;
 
 /// The operator's texts for people who give money, by their version, which is
@@ -80,8 +81,9 @@ struct RecipientView {
 /// Read whether an account can be supported.
 ///
 /// `can_receive` is one answer for an unknown, deleted or closed account, the
-/// caller's own, one that cannot receive money, and one with a block in either
-/// direction. A recipient who reached the limit of a day still counts as able.
+/// caller's own, one that cannot receive money, an organisation whose page is not
+/// public or that the caller owns, and one with a block in either direction.
+/// Nobody can support an organisation each month yet. A recipient who reached the limit of a day still counts as able.
 #[utoipa::path(
     get, path = "/recipients/{account}", tag = "payments",
     params(("account" = String, Path, description = "The account, 32 lowercase hex digits.")),
@@ -115,10 +117,8 @@ async fn read_recipient(
     .bind(&recipient.as_bytes()[..])
     .fetch_one(&mut *tx)
     .await?;
-    let hidden = standing.hidden(&mut tx, std::slice::from_ref(&recipient));
-    let can_receive = hidden.await?.is_empty()
-        && enabled
-        && caller != recipient
+    let can_receive = enabled
+        && takes_from(&state, &mut tx, &caller, &recipient).await?
         && !blocks.blocked_between(&mut tx, &caller, &recipient).await?;
     Ok(Json(RecipientView {
         can_receive,

@@ -406,7 +406,8 @@ Every module that asks for the standing of an account gets `Standing::Organisati
 | Suspension and closing by a moderator | Refused. A case can take the organisation's page and posts off, and not its account | |
 | The author a moderation case names | The organisation, since step 6 | |
 | Likes and comments under a post of an organisation | Accepted, as under a person's. Its members act as the author, by role | |
-| Invitations to a chat, an organisation or a project, and support with money | Refused, apart from a project since step 13b: it invites an organisation whose page is public | |
+| Invitations to a chat, an organisation or a project | Refused, apart from a project since step 13b: it invites an organisation whose page is public | |
+| Support with money | A single payment is accepted once an owner set the organisation up and while its page is public, since step 22 of [decision 0006](0006-money.md). Support each month is refused | |
 | Export and deletion by the operator without a signature | Answered as for an unknown account | 20 for the export |
 | Root key and key standing in the directory | Shown. A reader needs them to verify a post | |
 

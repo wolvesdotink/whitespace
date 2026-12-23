@@ -21,8 +21,8 @@ use std::collections::HashSet;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, Caller, LegalNotice, LookupError, OrganisationAccounts, Page, Position,
-    begin_read_as, begin_write, begin_write_as,
+    AccountStanding, Caller, LegalNotice, LookupError, OrganisationAccounts, OwnerLeft, Page,
+    Position, begin_read_as, begin_write, begin_write_as, hex, publish,
 };
 use ws_protocol::AccountId;
 
@@ -457,6 +457,21 @@ async fn close(
     Ok(())
 }
 
+/// Publishes that somebody no longer owns `org`, which others still own.
+pub(crate) async fn tell_owner_left(
+    tx: &mut Transaction<'_, Postgres>,
+    org: &[u8; 16],
+) -> Result<(), Failure> {
+    let event = OwnerLeft {
+        organisation: hex(org),
+    };
+    let told = publish(tx, &event).await.map_err(|err| match err {
+        ws_core::Error::Database(err) => Failure::Database(err),
+        _ => Failure::Internal("an event could not be published"),
+    });
+    told.map(|_| ())
+}
+
 /// One membership of an account: the organisation's id and name, the role,
 /// when the account joined and, for an owner, the highest role of the others.
 pub(crate) type Membership = ([u8; 16], String, i16, OffsetDateTime, Option<i16>);
@@ -542,13 +557,15 @@ pub(crate) async fn erase(
         .bind(&orgs)
         .execute(&mut *tx)
         .await?;
-        sqlx::query(
-            "DELETE FROM organisations.members
-             WHERE account = $1 AND organisation = ANY($2)",
+        let owned: Vec<[u8; 16]> = sqlx::query_scalar(
+            "WITH left_by AS (DELETE FROM organisations.members
+                 WHERE account = $1 AND organisation = ANY($2) RETURNING organisation, role)
+             SELECT organisation FROM left_by WHERE role = $3",
         )
         .bind(me)
         .bind(&orgs)
-        .execute(&mut *tx)
+        .bind(ROLE_OWNER)
+        .fetch_all(&mut *tx)
         .await?;
         let ownerless: Vec<[u8; 16]> = sqlx::query_scalar(
             "SELECT o.id FROM organisations.organisations o
@@ -588,6 +605,9 @@ pub(crate) async fn erase(
             ] {
                 sqlx::query(sql).bind(&org[..]).execute(&mut *tx).await?;
             }
+        }
+        for org in owned.iter().filter(|org| !closing.contains(org)) {
+            tell_owner_left(&mut tx, org).await?;
         }
         close(&mut tx, accounts, &closing).await?;
         tx.commit().await?;

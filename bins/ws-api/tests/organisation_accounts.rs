@@ -1,6 +1,7 @@
 //! The account of an organisation with the real identity and organisations
 //! modules: how owners decide about its voice key, how it ends, and who reads
-//! and contests what a moderator decides about it.
+//! and contests what a moderator decides about it. Then its money: who sets it
+//! up, who reads it, and what a decision or a handover changes.
 
 mod common;
 
@@ -22,13 +23,20 @@ use sqlx::PgPool;
 use ws_api::config::{ClassLimits, Limits, Quota, RateLimits};
 use ws_api::hosted::Hosted;
 use ws_api::metering::OutboxSink;
+use ws_core::payment_double::InMemoryProvider;
 use ws_core::{
-    LimitClass, OrganisationAccounts, ProjectsOpen, UsageKind, VoicesOpen, begin_write, parse_hex,
+    AccountStatus, BalanceOwner, BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId,
+    CheckoutState, ConnectedAccountId, Currency, FixedRate, LimitClass, Money,
+    OrganisationAccounts, PaymentProvider, PayoutStatus, ProjectsOpen, UsageKind, VoicesOpen,
+    WebhookEvent, begin_write, parse_hex,
 };
 use ws_crypto::{DecapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey};
 use ws_fetch::{CheckedAddress, NodeObject, Trial};
 use ws_identity::{IdentityDirectory, ManualClock};
 use ws_media::{NodeAccess, NodeFuture, Nodes};
+use ws_payments::{
+    PaymentService, SupportTerms, closing_step, payout_step, refund_step, transfer_step,
+};
 use ws_protocol::http::LeaseResult;
 use ws_protocol::identity::{DeviceRevocation, KeyShare, ReceivingKey};
 use ws_protocol::limits::NEW_DEVICE_SECS;
@@ -3338,4 +3346,403 @@ async fn a_closed_organisation_passes_its_projects_on(pool: PgPool) {
     site.run_outbox().await;
     let page = site.own(owner, &as_org(&owned, &down)).await;
     assert_eq!(page["role"], "owner");
+}
+
+const ONBOARDING: &str = "/payments/onboarding";
+const RECEIVED: &str = "/payments/received";
+const PAYOUTS: &str = "/payments/payouts";
+const ONE_DAY: i64 = 24 * 60 * 60;
+
+/// The operator's text for supporters, and its SHA-256.
+const TERMS: &str = "Your support is a gift.";
+const TERMS_VERSION: &str = "ba266fcc3d17c7a2f92e64d7fcce955e9cf9ea453de98ea3de188b32c22eb3f8";
+
+/// A hub that takes payments, with an organisation whose page is public.
+struct Till {
+    site: Site,
+    provider: Arc<InMemoryProvider>,
+    service: PaymentService,
+    org: Device,
+    now: i64,
+}
+
+impl Till {
+    async fn start(pool: PgPool) -> Self {
+        let mut site = Site::start(pool.clone()).await;
+        let now = "SELECT extract(epoch FROM now())::bigint";
+        let now: i64 = sqlx::query_scalar(now).fetch_one(&pool).await.unwrap();
+        let provider = Arc::new(InMemoryProvider::new(b"secret"));
+        provider.set_time(now);
+        provider.move_balance(BalanceTransactionKind::TopUp, 100_000, Currency::Eur);
+        let service = PaymentService {
+            provider: provider.clone(),
+            rates: Arc::new(FixedRate::new(BasisPoints::ZERO)),
+            projects: Arc::new(ws_projects::MemberRecords),
+            goal_words: Arc::new(ws_profiles::ProfileRecords::new()),
+            onboarding_page: String::new(),
+            support_page: String::new(),
+            giver_cap: 100_000,
+            recipient_cap: 100_000,
+            platform_reserve: 0,
+            payout_from: 2500,
+        };
+        let limits = Limits {
+            rate: RateLimits::off(),
+            ..Limits::default()
+        };
+        let state = site.setup.state.clone().with_extension(VoicesOpen);
+        let state = state.with_extension(SupportTerms::new([TERMS.to_owned()]));
+        let state = state.with_extension(service.clone());
+        site.setup.app = ws_api::app(&ws_app::registry().unwrap(), state, limits).unwrap();
+        let org = with_account(&site).await;
+        Self {
+            site,
+            provider,
+            service,
+            org,
+            now,
+        }
+    }
+
+    /// The same once the organisation can receive money.
+    async fn open(pool: PgPool) -> (Self, ConnectedAccountId) {
+        let till = Self::start(pool).await;
+        let path = till.of_org(ONBOARDING);
+        let set_up = till.set_up(&till.site.owner, &path, true).await;
+        assert_eq!(set_up.status, StatusCode::OK);
+        let account = till.enable().await.remove(0);
+        (till, account)
+    }
+
+    /// Everybody who set up can receive money now.
+    async fn enable(&self) -> Vec<ConnectedAccountId> {
+        let accounts = self.provider.list_connected_accounts(0).await.unwrap();
+        let accounts: Vec<_> = accounts.into_iter().map(|account| account.id).collect();
+        for account in &accounts {
+            let enabled = AccountStatus::Enabled;
+            self.provider.set_account_status(account, enabled).unwrap();
+            self.hear(WebhookEvent::AccountChanged(account.clone()))
+                .await;
+        }
+        accounts
+    }
+
+    fn of_org(&self, path: &str) -> String {
+        format!("{path}?organisation={}", id(&self.org))
+    }
+
+    async fn set_up(&self, by: &Device, path: &str, may_act: bool) -> Reply {
+        let body = json!({"adult": true, "legal_notice_read": true, "words": 1,
+                          "country": "DE", "may_act": may_act});
+        self.site.send(by, "POST", path, &body).await
+    }
+
+    /// `by` gives the organisation 30.00 euros in the payment `payment`.
+    async fn give(&self, by: &Device, payment: &str, monthly: bool) -> Reply {
+        self.give_towards(by, payment, monthly, None).await
+    }
+
+    async fn give_towards(
+        &self,
+        by: &Device,
+        payment: &str,
+        monthly: bool,
+        goal: Option<&str>,
+    ) -> Reply {
+        let body = json!({
+            "id": payment.repeat(16), "recipient": id(&self.org), "amount": 3000,
+            "visibility": "recipient", "adult": true, "words": 1, "terms": TERMS_VERSION,
+            "monthly": monthly, "goal": goal,
+        });
+        self.site.send(by, "POST", "/payments/support", &body).await
+    }
+
+    /// Asserts that what the reporter gives counts nothing for the owner, who
+    /// has a goal of their own.
+    async fn counts_for_no_goal(&self) {
+        let (site, reporter) = (&self.site, &self.site.reporter);
+        let profile = json!({"handle": "moss.maker", "display_name": "Moss"});
+        let saved = site.send(&site.owner, "PUT", "/profiles/me", &profile);
+        assert_eq!(saved.await.status, StatusCode::CREATED);
+        let goal = "0c".repeat(16);
+        let raise = json!({"total_public": true, "goal": {
+            "id": goal, "amount": 10_000, "words": "Moss.", "public": true,
+        }});
+        let set = site.send(&site.owner, "PUT", "/payments/goal", &raise);
+        assert_eq!(set.await.status, StatusCode::OK);
+        let towards = self.give_towards(reporter, "0d", false, Some(&goal)).await;
+        let problem = towards.assert_problem(StatusCode::CONFLICT);
+        assert_eq!(problem["code"], "goal_ended");
+
+        self.pay(&self.session("0e").await).await;
+        self.work(8 * ONE_DAY).await;
+        let raised = site.own(&site.owner, "/payments/goal").await;
+        assert_eq!(
+            (&raised["total"], &raised["goal"]["raised"]),
+            (&json!(0), &json!(0))
+        );
+        let gave = site.own(reporter, "/payments/support").await["payments"][0].clone();
+        assert_eq!(gave["goal"], Value::Null);
+        assert_eq!(gave["recipient"], id(&self.org));
+        assert!(site.export(reporter).await.contains(&gave.to_string()));
+    }
+
+    /// The session in which the reporter can pay what they give.
+    async fn session(&self, payment: &str) -> CheckoutId {
+        let reply = self.give(&self.site.reporter, payment, false).await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+        let url = reply.json()["url"].as_str().unwrap().to_owned();
+        CheckoutId::new(url.rsplit('/').next().unwrap().to_owned())
+    }
+
+    /// They pay in it, and the hub hears of it.
+    async fn pay(&self, session: &CheckoutId) -> ChargeId {
+        let charge = self.provider.complete_checkout(session).unwrap();
+        let fee = Money::new(50, Currency::Eur);
+        self.provider.settle_charge(&charge, fee).unwrap();
+        self.hear(WebhookEvent::CheckoutChanged(session.clone()))
+            .await;
+        charge
+    }
+
+    async fn hear(&self, event: WebhookEvent) {
+        let (payload, signature) = self.provider.webhook_payload(&event);
+        let request = Request::post("/payments/webhook")
+            .header("stripe-signature", signature)
+            .body(Body::from(payload));
+        let heard = self.site.setup.send(request.unwrap()).await;
+        assert_eq!(heard.status, StatusCode::NO_CONTENT);
+    }
+
+    /// What the worker does `after` seconds after the start.
+    async fn work(&self, after: i64) {
+        let (pool, service) = (self.site.setup.state.pool(), &self.service);
+        self.provider.set_time(self.now + after);
+        let now = UnixTime::from_secs((self.now + after).unsigned_abs());
+        while closing_step(pool, service, now).await.unwrap() {}
+        while transfer_step(pool, service, now).await.unwrap() {}
+        while refund_step(pool, service, now).await.unwrap() {}
+        while payout_step(pool, service, now).await.unwrap() {}
+    }
+
+    /// The ids of the payments in a list of what somebody got.
+    async fn received(&self, by: &Device, path: &str) -> Vec<Value> {
+        let list = self.site.own(by, path).await["payments"].clone();
+        let list = list.as_array().unwrap().iter();
+        list.map(|payment| payment["id"].clone()).collect()
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_an_owner_on_a_device_that_is_not_new_sets_an_organisation_up_for_money(pool: PgPool) {
+    let till = Till::start(pool).await;
+    let (site, setup, owner) = (&till.site, &till.site.setup, &till.site.owner);
+    let onboarding = till.of_org(ONBOARDING);
+    let link = till.of_org("/payments/onboarding/link");
+    let hide = "DELETE FROM organisations.verified_websites";
+    let hidden = sqlx::query(hide).execute(setup.state.pool()).await;
+    assert_eq!(hidden.unwrap().rows_affected(), 1);
+    let private = till.set_up(owner, &onboarding, true).await;
+    let problem = private.assert_problem(StatusCode::CONFLICT);
+    assert_eq!(problem["code"], "cannot_receive", "its page is not public");
+    verify(setup, &till.org).await;
+
+    // Nobody hears of a login while there is none.
+    let login = json!({"kind": "organisation_login_open", "organisation": id(&till.org)});
+    let login = [login.to_string()];
+    let admin = setup.device().await;
+    let member = join(setup, owner, &admin, &path(&till.org), "owner").await;
+    let role = async |role| tell(setup, owner, "PUT", &member, &json!({"role": role})).await;
+    assert_eq!(role("admin").await.status, StatusCode::OK);
+    site.run_outbox().await;
+    assert_eq!(told(site, owner, NOTIFICATIONS).await, [""; 0]);
+    let [received, payouts] = [RECEIVED, PAYOUTS].map(|list| till.of_org(list));
+    for other in [&admin, &site.reporter] {
+        not_acting(&till.set_up(other, &onboarding, true).await);
+        not_acting(&setup.call(other, "POST", &link).await);
+        for path in [&onboarding, &received, &payouts] {
+            not_acting(&setup.call(other, "GET", path).await);
+        }
+    }
+    let new = setup.second_device(owner).await;
+    for reply in [
+        till.set_up(&new, &onboarding, true).await,
+        setup.call(&new, "POST", &link).await,
+    ] {
+        let problem = reply.assert_problem(StatusCode::FORBIDDEN);
+        assert_eq!(problem["code"], "device_too_new");
+    }
+    // Whoever sets up says for whom.
+    for (path, may_act) in [(&*onboarding, false), (ONBOARDING, true)] {
+        let reply = till.set_up(owner, path, may_act).await;
+        reply.assert_problem(StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(till.provider.list_connected_accounts(0).await.unwrap(), []);
+
+    let done = till.set_up(owner, &onboarding, true).await;
+    assert_eq!(done.status, StatusCode::OK, "{:?}", done.body);
+    let accounts = till.provider.list_connected_accounts(0).await.unwrap();
+    assert!(till.provider.is_organisation(&accounts[0].id));
+    let state = async |path: &str| site.own(owner, path).await["state"].clone();
+    assert_eq!(state(&onboarding).await, "pending");
+    assert_eq!(state(ONBOARDING).await, Value::Null, "their own");
+    let again = setup.call(owner, "POST", &link).await;
+    assert_eq!(again.status, StatusCode::OK, "{:?}", again.body);
+
+    // They do once an owner is removed or deletes their account.
+    assert_eq!(role("owner").await.status, StatusCode::OK);
+    let removed = setup.call(owner, "DELETE", &member).await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT);
+    site.run_outbox().await;
+    assert_eq!(told(site, owner, NOTIFICATIONS).await, login);
+    let statement = "\"kind\":\"organisation_statement\"";
+    assert!(site.export(owner).await.contains(statement));
+    let partner = setup.device().await;
+    join(setup, owner, &partner, &path(&till.org), "owner").await;
+    site.delete_account(owner).await;
+    site.run_outbox().await;
+    let named = "SELECT count(*) FROM payments.payees WHERE stated_by IS NOT NULL";
+    let named: i64 = sqlx::query_scalar(named)
+        .fetch_one(setup.state.pool())
+        .await
+        .unwrap();
+    assert_eq!(named, 0);
+    assert_eq!(site.own(&partner, &onboarding).await["state"], "pending");
+    assert_eq!(told(site, &partner, NOTIFICATIONS).await, login);
+}
+
+#[sqlx::test(migrations = false)]
+async fn whoever_owns_an_organisation_now_reads_its_money_and_hears_of_its_bank(pool: PgPool) {
+    let (till, account) = Till::open(pool).await;
+    let (site, setup, owner) = (&till.site, &till.site.setup, &till.site.owner);
+    let reads = till.of_org(RECEIVED);
+    for (by, monthly) in [(owner, false), (&site.reporter, true)] {
+        let refused = till.give(by, "0a", monthly).await;
+        let problem = refused.assert_problem(StatusCode::CONFLICT);
+        assert_eq!(problem["code"], "cannot_receive", "monthly: {monthly}");
+    }
+    let recipient = format!("/payments/recipients/{}", id(&till.org));
+    for (by, can_receive) in [(owner, false), (&site.reporter, true)] {
+        assert_eq!(site.own(by, &recipient).await["can_receive"], can_receive);
+    }
+    till.pay(&till.session("01").await).await;
+    let paid = [json!("01".repeat(16))];
+    assert_eq!(till.received(owner, &reads).await, paid);
+    assert_eq!(till.received(owner, RECEIVED).await, [Value::Null; 0]);
+
+    // They hand the organisation over, which keeps its money.
+    let next = setup.device().await;
+    let members = join(setup, owner, &next, &path(&till.org), "owner").await;
+    let own = members.replace(&id(&next), &id(owner));
+    let lowered = tell(setup, owner, "PUT", &own, &json!({"role": "admin"})).await;
+    assert_eq!(lowered.status, StatusCode::OK, "{:?}", lowered.body);
+    site.run_outbox().await;
+    not_acting(&setup.call(owner, "GET", &reads).await);
+    assert_eq!(till.received(&next, &reads).await, paid);
+    let login = json!({"kind": "organisation_login_open", "organisation": id(&till.org)});
+    assert!(
+        told(site, &next, NOTIFICATIONS)
+            .await
+            .contains(&login.to_string())
+    );
+
+    till.work(8 * ONE_DAY).await;
+    let payouts = site.own(&next, &till.of_org(PAYOUTS)).await["payouts"].clone();
+    assert_eq!(payouts[0]["amount"], 2950, "{payouts}");
+    let bank = BalanceOwner::Connected(account);
+    let payout = till
+        .provider
+        .list_payouts(&bank, 0)
+        .await
+        .unwrap()
+        .remove(0);
+    let failed = till.provider.move_payout(&payout.id, PayoutStatus::Failed);
+    failed.unwrap();
+    till.work(9 * ONE_DAY).await;
+    site.run_outbox().await;
+    let returned = json!({"kind": "organisation_payout_failed", "organisation": id(&till.org)});
+    let returned = returned.to_string();
+    assert!(told(site, &next, NOTIFICATIONS).await.contains(&returned));
+    let editors = till.of_org(NOTIFICATIONS);
+    for list in [NOTIFICATIONS, &editors] {
+        let told = told(site, owner, list).await;
+        assert!(
+            told.iter().all(|about| !about.contains("payout_failed")),
+            "{told:?}"
+        );
+    }
+    // Who hands it over later reads of it no more.
+    tell(setup, &next, "PUT", &own, &json!({"role": "owner"})).await;
+    tell(setup, &next, "PUT", &members, &json!({"role": "editor"})).await;
+    assert!(!told(site, &next, NOTIFICATIONS).await.contains(&returned));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_gift_to_an_organisation_counts_for_no_goal(pool: PgPool) {
+    let (till, _) = Till::open(pool).await;
+    let set_up = till.set_up(&till.site.owner, ONBOARDING, false).await;
+    assert_eq!(set_up.status, StatusCode::OK, "{:?}", set_up.body);
+    till.enable().await;
+    till.counts_for_no_goal().await;
+    let shown = format!("/payments/goals/{}", id(&till.org));
+    let shown = till.site.setup.call(&till.site.owner, "GET", &shown).await;
+    shown.assert_problem(StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_organisation_without_a_public_page_gets_only_what_was_paid(pool: PgPool) {
+    let (till, _) = Till::open(pool.clone()).await;
+    let site = &till.site;
+    let paid = till.pay(&till.session("01").await).await;
+    let open = till.session("02").await;
+    let refused = async |payment: &str| {
+        let refused = till.give(&site.reporter, payment, false).await;
+        let problem = refused.assert_problem(StatusCode::CONFLICT);
+        assert_eq!(problem["code"], "cannot_receive");
+        let recipient = format!("/payments/recipients/{}", id(&till.org));
+        let read = site.own(&site.reporter, &recipient).await;
+        assert_eq!(read["can_receive"], false);
+    };
+    let run = async |sql: &'static str| sqlx::query(sql).execute(&pool).await.unwrap();
+    run("DELETE FROM organisations.verified_websites").await;
+    refused("03").await;
+    verify(&site.setup, &till.org).await;
+    // Nor does it once a moderator closed the account of each owner.
+    run(
+        "INSERT INTO identity.suspensions SELECT account, account, NULL FROM organisations.members",
+    )
+    .await;
+    refused("03").await;
+    run("DELETE FROM identity.suspensions").await;
+
+    let named = json!({"organisation_id": id(&till.org)});
+    let content = json!({"kind": "organisation", "author": null, "organisation_id": id(&till.org)});
+    let page = site.case_of(named, content).await;
+    assert_eq!(site.decide(&page, removed()).await["withheld"], true);
+    refused("03").await;
+    site.run_outbox().await;
+    till.work(0).await;
+    let session = till.provider.read_checkout(&open).await.unwrap();
+    assert_eq!(session.state, CheckoutState::Expired);
+    till.work(8 * ONE_DAY).await;
+    let list = till.of_org(RECEIVED);
+    let list = site.own(&site.owner, &list).await["payments"].clone();
+    assert_eq!(list[0]["state"], "transferred", "{list}");
+    assert_eq!(till.provider.list_refunds(0).await.unwrap(), []);
+
+    // Its end gives back what is not due.
+    till.provider.set_time(till.now);
+    run("UPDATE organisations.organisations SET removed_by = '{}'").await;
+    let late = till.pay(&till.session("04").await).await;
+    let closed = site
+        .setup
+        .call(&site.owner, "DELETE", &path(&till.org))
+        .await;
+    assert_eq!(closed.status, StatusCode::NO_CONTENT, "{:?}", closed.body);
+    site.run_outbox().await;
+    till.work(9 * ONE_DAY).await;
+    let refunds = till.provider.list_refunds(0).await.unwrap();
+    let refunds: Vec<_> = refunds.into_iter().map(|refund| refund.charge_id).collect();
+    assert_eq!(refunds, [late]);
+    assert_ne!(paid, refunds[0]);
 }

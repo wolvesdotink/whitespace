@@ -1,7 +1,7 @@
 //! Who belongs to an organisation: the list, role changes, removal and
 //! leaving.
 
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use ws_core::{
     AccountStanding, ActingRole, Caller, OrganisationAccounts, Page, Position, begin_read_as,
@@ -12,6 +12,7 @@ use ws_protocol::AccountId;
 use crate::error::{Code, Failure};
 use crate::store::{
     ROLE_ADMIN, ROLE_OWNER, id, lock_for_member, membership, not_a_member, require_member,
+    tell_owner_left,
 };
 use crate::voice::acting_role;
 
@@ -149,6 +150,9 @@ pub(crate) async fn set_role(
     .bind(role)
     .execute(&mut *tx)
     .await?;
+    if current == ROLE_OWNER {
+        tell_owner_left(&mut tx, org).await?;
+    }
     let org = AccountId::from_bytes(*org);
     accounts
         .end_shares(&mut tx, &org, target, acting_role(role))
@@ -195,7 +199,7 @@ pub(crate) async fn remove(
     if caller == target && role == ROLE_OWNER {
         require_other_owner(&mut tx, standing, org, caller).await?;
     }
-    delete(&mut tx, accounts, org, target).await?;
+    delete(&mut tx, accounts, org, target, role).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -220,7 +224,7 @@ pub(crate) async fn leave(
         accounts.refuse_new_device(&mut tx, device).await?;
         require_other_owner(&mut tx, standing, org, caller).await?;
     }
-    delete(&mut tx, accounts, org, caller).await?;
+    delete(&mut tx, accounts, org, caller, role).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -228,19 +232,23 @@ pub(crate) async fn leave(
 /// Ends the membership, and with it the shares of the organisation's keys that
 /// the hub keeps for the devices of `account`.
 async fn delete(
-    conn: &mut PgConnection,
+    tx: &mut Transaction<'_, Postgres>,
     accounts: &dyn OrganisationAccounts,
     org: &[u8; 16],
     account: &AccountId,
+    role: i16,
 ) -> Result<(), Failure> {
     sqlx::query("DELETE FROM organisations.members WHERE organisation = $1 AND account = $2")
         .bind(&org[..])
         .bind(id(account))
-        .execute(&mut *conn)
+        .execute(&mut **tx)
         .await?;
-    let org = AccountId::from_bytes(*org);
+    let organisation = AccountId::from_bytes(*org);
     accounts
-        .end_shares(conn, &org, account, ActingRole::Member)
+        .end_shares(tx, &organisation, account, ActingRole::Member)
         .await?;
+    if role == ROLE_OWNER {
+        tell_owner_left(tx, org).await?;
+    }
     Ok(())
 }

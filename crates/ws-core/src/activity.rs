@@ -216,8 +216,44 @@ impl Event for MonthlySupportChanged {
     }
 }
 
-/// The bank returned a payout of a person's money. Only they learn of it,
-/// and they alone can correct the bank details, at the payment provider.
+/// `organisations.owner_left`: somebody no longer owns `organisation`, which
+/// others still own. The organisations module publishes it in the transaction that
+/// ends or lowers their role, and does not say who it was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerLeft {
+    /// The organisation's id, as 32 lowercase hex digits.
+    pub organisation: String,
+}
+
+impl Event for OwnerLeft {
+    const TOPIC: &'static str = "organisations.owner_left";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.organisation).into_iter().collect()
+    }
+}
+
+/// `payments.former_owner_login`: somebody no longer owns `organisation` who
+/// could set up how it receives money, so their login at the payment provider
+/// may still work. The payments module publishes it when it hears of
+/// [`OwnerLeft`], and only its owners learn of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormerOwnerLogin {
+    /// The organisation's id, as 32 lowercase hex digits.
+    pub organisation: String,
+}
+
+impl Event for FormerOwnerLogin {
+    const TOPIC: &'static str = "payments.former_owner_login";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.organisation).into_iter().collect()
+    }
+}
+
+/// The bank returned a payout of a person's or an organisation's money. Only
+/// they or its owners learn of it, since they can correct the bank details at
+/// the payment provider.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PayoutFailed {
     /// The payout's id at the hub, as 32 lowercase hex digits.

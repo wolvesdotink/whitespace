@@ -13,11 +13,11 @@ use tower::ServiceExt;
 use uuid::Uuid;
 use ws_core::payment_double::InMemoryProvider;
 use ws_core::{
-    AccountStatus, AppState, BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId,
-    ConnectedAccountId, CreateCheckout, Currency, FixedRate, GoalWordRecords, GoalWords,
-    GoalWordsRefused, LookupFuture, Module, ModuleRegistry, Money, PaymentProvider, Permission,
-    Problem, ProjectMember, ProjectMembers, StaffAction, StaffCaller, StaffId, StaffLog,
-    StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture, Transfer,
+    AccountHolder, AccountStatus, AppState, BalanceTransactionKind, BasisPoints, ChargeId,
+    CheckoutId, ConnectedAccountId, CreateCheckout, Currency, FixedRate, GoalWordRecords,
+    GoalWords, GoalWordsRefused, LookupFuture, Module, ModuleRegistry, Money, PaymentProvider,
+    Permission, Problem, ProjectMember, ProjectMembers, StaffAction, StaffCaller, StaffId,
+    StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture, Transfer,
     UnverifiedRequest, hex,
 };
 use ws_payments::{
@@ -146,7 +146,7 @@ impl Site {
         provider.set_time(i64::try_from(START).unwrap());
         provider.move_balance(BalanceTransactionKind::TopUp, 100_000, Currency::Eur);
         let connected = provider
-            .create_connected_account("DE", "", "a")
+            .create_connected_account(AccountHolder::Person, "DE", "", "a")
             .await
             .unwrap();
         let enabled = AccountStatus::Enabled;

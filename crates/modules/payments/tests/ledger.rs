@@ -11,10 +11,10 @@ use sqlx::PgPool;
 use uuid::Uuid;
 use ws_core::payment_double::InMemoryProvider;
 use ws_core::{
-    AccountStatus, BalanceOwner, BalanceTransactionKind, ChargeId, ConnectedAccountId,
-    CreateCheckout, CreateTransfer, Currency, DisputeId, DisputeStatus, ModuleRegistry, Money,
-    PaymentProvider, PayoutId, PayoutStatus, RefundId, RefundStatus, Transfer, TransferId,
-    TransferReversal, TransferReversalId, WebhookEventId,
+    AccountHolder, AccountStatus, BalanceOwner, BalanceTransactionKind, ChargeId,
+    ConnectedAccountId, CreateCheckout, CreateTransfer, Currency, DisputeId, DisputeStatus,
+    ModuleRegistry, Money, PaymentProvider, PayoutId, PayoutStatus, RefundId, RefundStatus,
+    Transfer, TransferId, TransferReversal, TransferReversalId, WebhookEventId,
 };
 use ws_payments::{
     INTENT_METADATA, Outcome, PaymentService, Payments, Recipient, Seen, apply,
@@ -268,7 +268,7 @@ impl Site {
         let provider = Arc::new(InMemoryProvider::new(b"secret"));
         let mut accounts = Vec::new();
         for key in ["a", "b", "c", "d"] {
-            let account = provider.create_connected_account("DE", "", key);
+            let account = provider.create_connected_account(AccountHolder::Person, "DE", "", key);
             let account = account.await.unwrap();
             let enabled = AccountStatus::Enabled;
             provider.set_account_status(&account, enabled).unwrap();

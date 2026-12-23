@@ -1,19 +1,19 @@
 # ws-payments
 
-The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the reconciliation of step 13, the lists and terms of step 14, the payouts to recipients of step 16a, the export and deletion of step 15, the monthly support of step 19, the goals of step 20, the split and the fund of step 21, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
+The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the reconciliation of step 13, the lists and terms of step 14, the payouts to recipients of step 16a, the export and deletion of step 15, the monthly support of step 19, the goals of step 20, the split and the fund of step 21, the request of step 9 with which a person supports another, and of step 22 what an organisation needs to receive support. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
 
 No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the members of projects, which is `MemberRecords` of the projects module, the words of goals, which are `ProfileRecords` of the profiles module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app, `support_page` is `/from-provider/support`), the two caps on support, `payout_from`, from which sum on a recipient is paid out within the month (2500 cents, by the owner's answer to question 14), and the reserve that stays of the platform's share. It also puts in `SupportTerms`, the operator's texts for supporters, which `ws-api` does when the folder of the legal texts holds them. Without them `POST /payments/support` and `GET /payments/recipients/{account}` answer `payments_off`. The worker needs the same texts: without them it asks for no month of a monthly support and logs an error, so each one ends as `not_renewed` at its next charge.
 
 | Route | Does | Answers |
 |---|---|---|
-| `POST /payments/onboarding` | Stores the statement, creates the connected account and answers a link to the provider's pages | 200, 400, 401, 409, 410, 413, 422, 429, 503 |
-| `POST /payments/onboarding/link` | Answers a new link. It takes no statement, so none is stored for a person who only goes on | 200, 400, 401, 409, 410, 413, 429, 503 |
-| `GET /payments/onboarding` | Whether the caller can receive money, and the countries in which a person can | 200, 400, 401, 410, 413, 429, 503 |
-| `POST /payments/support` | Stores a payment to a person and answers the provider's page to pay it on | 200, 400, 401, 409, 410, 413, 422, 429, 503 |
+| `POST /payments/onboarding` | Stores the statement, creates the connected account and answers a link to the provider's pages | 200, 400, 401, 403, 404, 409, 410, 413, 422, 429, 503 |
+| `POST /payments/onboarding/link` | Answers a new link. It takes no statement, so none is stored for a person who only goes on | 200, 400, 401, 403, 404, 409, 410, 413, 429, 503 |
+| `GET /payments/onboarding` | Whether the caller can receive money, and the countries in which somebody can | 200, 400, 401, 404, 410, 413, 429, 503 |
+| `POST /payments/support` | Stores a payment to a person or an organisation and answers the provider's page to pay it on | 200, 400, 401, 409, 410, 413, 422, 429, 503 |
 | `GET /payments/support/{id}` | What became of a payment the caller gave | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `GET /payments/support` | The payments the caller gave, newest first, in pages | 200, 400, 401, 410, 413, 429, 503 |
-| `GET /payments/received` | The payments the caller got, newest first, in pages | 200, 400, 401, 410, 413, 429, 503 |
-| `GET /payments/payouts` | The payouts to the caller's bank, and when the next one leaves or why none does | 200, 400, 401, 410, 413, 429, 503 |
+| `GET /payments/received` | The payments the caller got, newest first, in pages | 200, 400, 401, 404, 410, 413, 429, 503 |
+| `GET /payments/payouts` | The payouts to the caller's bank, and when the next one leaves or why none does | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `GET /payments/recipients/{account}` | Whether the caller can support an account, and on which terms | 200, 400, 401, 410, 413, 429, 503 |
 | `GET /payments/monthly` | What the caller gives each month, in pages of up to 100, the newest first | 200, 400, 401, 410, 413, 429, 503 |
 | `DELETE /payments/monthly/{id}` | Stops one | 200, 400, 401, 404, 410, 413, 429, 503 |
@@ -63,7 +63,25 @@ The app's screen (`/receive-money`) takes its text from the app's translations. 
 
 **The country** cannot change after the first statement, because the provider fixes it at creation and an account may exist whose answer got lost: `country_fixed`. A person who chose the wrong one needs staff, for whom no action exists yet.
 
-## Supporting a person
+## An organisation
+
+An organisation with an account of its own is a payee like a person: `payees.account` holds its id. The three routes under `/payments/onboarding`, `GET /payments/received` and `GET /payments/payouts` take the signed query parameter `organisation` and then answer about it. Without a voice key it has no account and cannot receive.
+
+**Who acts and who reads** are its owners and nobody else, because docs/PLAN.md gives them alone the money. Every other caller gets the 404 `organisation_not_found` of an id nothing has. The role is asked at each request, and for the two routes that set up in their transaction, which also refuse a device that is new to its account (`device_too_new`), since whoever opens the provider's pages can name the bank. A member below owner still reads in the organisation's notifications that support arrived, without a name or a sum. Rejected: admins read too, as they do a statement of reasons, which would show them who gave how much.
+
+**The statement** has `may_act: true` beside the other two, and its own text in version 1. The hub keeps which owner made it, for their export, until the account of either is deleted, and asks no later owner again: the provider checks who acts for the legal entity. The page has to be public then, so it is verified and shows a legal notice, or the answer is `cannot_receive`. The provider is told that the account is an organisation's.
+
+> I am 18 or older and may act for this organisation. Its page shows a legal notice. Whoever sets this up keeps the login at the payment provider, also after leaving the organisation, and can change the bank account there. So I give the provider an email address that belongs to the organisation.
+>
+> Ich bin 18 oder älter und darf für diese Organisation handeln. Ihre Seite zeigt ein Impressum. Wer das hier einrichtet, behält den Zugang beim Zahlungsanbieter, auch nach dem Ausscheiden aus der Organisation, und kann dort das Bankkonto ändern. Darum gebe ich dem Anbieter eine E-Mail-Adresse, die der Organisation gehört.
+
+**An owner who goes** leaves the money where it is: it is the organisation's, on its account at the provider, and what is on its way arrives there. From then on they read nothing here and start nothing, but the hub cannot end their login at the provider, with which they could change the bank account. So the other owners are told by `organisation_login_open` to change it there, whenever somebody stops owning an organisation for which the statement was made: by a lower role, by leaving, when they are removed or when their account is deleted. That is not enough to open support to organisations: "What step 17 must show" in the decision has the rest.
+
+**When it gets no new money:** while its page is not public, because it is not verified, a moderator removed the page or no owner's account is open. A removal also ends the sessions that are open. After any other of these a session can still be paid for its 35 minutes. What was paid is the organisation's and goes out as for a closed person, and its owners read on in the same lists what arrived and left. While no owner's account is open, nobody reads them until a decision is reversed, and nobody gets a link to correct the bank account. Rejected: giving it back, which punishes the supporters, since the provider checked the legal entity and not the website. If the organisation ends, its account is deleted and the rules of a deletion hold: what is due goes out, and the rest goes back.
+
+**Nobody supports an organisation they own**, because that reads like support to oneself. Nor can anybody support one each month yet: the checks before a charge know only people.
+
+## Supporting a person or an organisation
 
 `POST /payments/support` is signed and never cached. It takes an `id` the client made, the `recipient`, the `amount` in euro cents, the `visibility`, `adult`, the version of the `words`, the version of the `terms` and, to give towards a goal, the id of the recipient's open `goal`. It answers the `url` of the provider's page and until when it is open, 35 minutes.
 
@@ -87,7 +105,7 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 
 **One payment is paid once.** The hub stores the payment, then asks for a session, then stores that session as the payment's only one. A session whose answer got lost, or that came second, stays open at the provider, but its address reached nobody. A repeat of the request answers the stored session, whatever else changed meanwhile unless the recipient's account was closed, and `support_closed` once nobody can pay in it. The same id with another recipient, amount, visibility or giver is `payment_id_taken`. After a new id, the hub cannot know that a person meant the same payment, so a client keeps the id until it has an answer.
 
-**`cannot_receive` never says why.** It is one answer for an unknown, deleted or closed account, the caller's own, one that is not `enabled`, one with a block in either direction, and one that reached its cap. A reason would tell of a block, or how much somebody got today. The giver's own refusals, `payment_id_taken` and `support_limit_reached`, come before those reasons, but after the question whether the account exists and is not closed: anyone can look at the hub and find a deleted or closed account gone.
+**`cannot_receive` never says why.** It is one answer for an unknown, deleted or closed account, the caller's own, an organisation that gets no new money or that the caller owns, one that is not `enabled`, one with a block in either direction, and one that reached its cap. A reason would tell of a block, or how much somebody got today. The giver's own refusals, `payment_id_taken` and `support_limit_reached`, come before those reasons, but after the question whether the account exists and is not closed: anyone can look at the hub and find a deleted or closed account gone.
 
 **Whether somebody can be supported** is `can_receive`, which is `false` for each of those reasons but the cap, and never says which. A cap that is reached stays unsaid here, because it would tell everybody how much somebody got today. The answer holds the terms of a payment made now: the smallest amount, the giver's cap and the commission. Rejected: the state in the public profile, which would show it to people without an account and to those somebody blocked.
 
@@ -149,7 +167,7 @@ A block made in the last five minutes before a charge comes too late for that mo
 
 **The words** belong to the profiles module, as a field of the profile that only this route writes. So a report of the profile covers them, a moderator removes them like a bio, and they go with the profile. A goal without words that others may read is not shown at all.
 
-**What counts.** A payment counts from its transfer to the recipient, seven days after its charge, with the amount the supporter paid, before the fee and the commission. What a refund or a dispute took goes off again, and comes back with a win. So the bar can fall. Money that never reached the recipient never counts, and neither does a share of a project's money. Every payment goes to the recipient, whether or not the goal is reached.
+**What counts.** Only what goes to the person counts. An organisation has no goal, and a gift to one that names a goal of its owner is refused with `goal_ended`. A payment counts from its transfer to the recipient, seven days after its charge, with the amount the supporter paid, before the fee and the commission. What a refund or a dispute took goes off again, and comes back with a win. So the bar can fall. Money that never reached the recipient never counts, and neither does a share of a project's money. Every payment goes to the recipient, whether or not the goal is reached.
 
 **What others read** is the state at the last midnight in UTC: the bar in steps of 10 percent, where 100 also stands for more, and that the total is at least 10, 20, 50, 100 euros and so on. Nothing says how many people gave. The owner reads the exact sums at once. The total is `null` for others until the owner has said once whether it is public, so nobody finds theirs shown before they read of it.
 
@@ -235,7 +253,7 @@ Seven days after a payment the money is in the recipient's account at the provid
 
 **A payment to a project** has no payee. Each member's part and the fund lie in the account of the person they were sent to, beside what that person got otherwise, and leave with it by the same rules. So the step looks for transfers to a payee, not for payments to them. On the 75th day a dispute takes back only what lies in the account the step looks at: the part of somebody whose bank has it already stays where it is until the dispute is decided.
 
-For organisations the same rules will hold. A payout to one has several people to tell when it is returned.
+**A payout of an organisation** follows the same rules. When the bank returns one, each owner is told by `organisation_payout_failed`, since they can correct the bank account.
 
 ## What staff do
 
@@ -265,7 +283,7 @@ A reason of `apply` stays until staff close the case, because a later read does 
 | `settle_refund` | While the payment owes its supporter a failed refund and no other refund is under way | Enters `refund_settled`. Do it before paying in another way: a dispute can give the supporter the money in between, and then it is refused |
 | `send_transfer` | For a `failed` intent, and for money whose refund the provider refused | Makes it `scheduled`, which begins a new attempt. After a refused refund the payee gets the money, also one whose account was deleted, and the hub asks for no refund by itself any more |
 | `reverse_transfer` | For a reversal refused for 90 days | Lets the worker ask for 90 days more |
-| `suspend_transfers`, `resume_transfers` | For a payment to a person | Holds back every transfer to them, whichever payment it is of, and lets it go on. Meanwhile nobody can support them, and money not sent 60 days after its charge goes back. A call that already began is not stopped |
+| `suspend_transfers`, `resume_transfers` | For a payment to a person or an organisation | Holds back every transfer to them, whichever payment it is of, and lets it go on. Meanwhile nobody can support them, and money not sent 60 days after its charge goes back. A call that already began is not stopped |
 | `close_case` | For a reason of `apply` or a reversal refused for 90 days, but not while the supporter is owed a failed refund or the money of a refused or failed one is held | Clears it. Money that is held stays held. The payee keeps what the hub asked back, and the hub asks again only if more has to go back, or if they got to keep it by a late win and a later dispute takes it |
 
 An action needs a reason of 1 to 500 characters, and an `id` the client made. The hub checks and stores it under the payment's lock, with its entry in the staff log in the same transaction, and calls the provider only afterwards. So of two members who decide at once, the second gets `action_not_possible`, and a repeat with the same `id` answers the payment and does nothing. The staff log holds no text, so the reason is here, in `payments.staff_actions`, and stays after a deletion: it must name nobody.
@@ -355,9 +373,9 @@ The hub stores who gives to a person, but nothing opens a payment to the platfor
 
 ## Accounts and deletion
 
-`payments.payees` maps an account to a random id and to its connected account, if it has one. It has a row for everybody who gave, set up to receive or has a share of a project's money. No other row names an account: `payments.support` names a giver by that id.
+`payments.payees` maps an account to a random id and to its connected account, if it has one. It has a row for everybody who gave, set up to receive or has a share of a project's money. The row of an organisation also names the owner who made its statement. No other row names an account: `payments.support` names a giver by that id.
 
-**The export** has the section `payments` with one record of kind `recipient` for a person who made the statement: `stated_at`, `words`, `country`, `connected_account`, `state`, `total_public` and `goals`, each with its `id`, `amount`, `set_at` and `ended_at`. The words of the open goal are in the profile's record, and those of an ended one are not kept. It leaves out the random id and the hub's bookkeeping of its calls. Then come the support payments, amounts in cents:
+**The export** has the section `payments` with one record of kind `recipient` for a person who made the statement: `stated_at`, `words`, `country`, `connected_account`, `state`, `total_public` and `goals`, each with its `id`, `amount`, `set_at` and `ended_at`. The words of the open goal are in the profile's record, and those of an ended one are not kept. It leaves out the random id and the hub's bookkeeping of its calls. One of kind `organisation_statement` follows for each organisation for which the person made the statement: `organisation`, `stated_at`, `words` and `country`. Then come the support payments, amounts in cents:
 
 - `support_given`, for each payment the person asked for: `payment`, as `GET /payments/support` answers it, `currency` and `words`.
 - `support_monthly`, for each support they give each month: what `GET /payments/monthly` answers.

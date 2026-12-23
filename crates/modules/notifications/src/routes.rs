@@ -219,6 +219,20 @@ pub enum About {
         /// The organisation's id, 32 lowercase hex digits.
         organisation: String,
     },
+    /// The bank returned a payout of an organisation that the caller owns. An
+    /// owner has to correct the bank details at the payment provider. The
+    /// payouts are at `GET /payments/payouts` for the organisation.
+    OrganisationPayoutFailed {
+        /// The organisation's id, 32 lowercase hex digits.
+        organisation: String,
+    },
+    /// Somebody no longer owns an organisation that the caller owns and that
+    /// set up to receive money. Their login at the payment provider may still
+    /// work: an owner has to change it there.
+    OrganisationLoginOpen {
+        /// The organisation's id, 32 lowercase hex digits.
+        organisation: String,
+    },
 }
 
 /// One notification of the caller.
@@ -337,6 +351,12 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
             payout: hex(&payout),
         },
         Subject::KeyShared(organisation) => About::KeyShared {
+            organisation: hex(&organisation),
+        },
+        Subject::OrganisationPayoutFailed(organisation) => About::OrganisationPayoutFailed {
+            organisation: hex(&organisation),
+        },
+        Subject::OrganisationLoginOpen(organisation) => About::OrganisationLoginOpen {
             organisation: hex(&organisation),
         },
     };

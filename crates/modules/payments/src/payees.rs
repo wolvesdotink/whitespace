@@ -1,11 +1,12 @@
-//! What the hub keeps about someone who receives money: the row of
+//! What the hub keeps about someone who receives money, a person or an
+//! organisation: the row of
 //! `payments.payees`, its part of the account export, and its deletion.
 //!
 //! Once the row exists, every write but the deletion names the payee or the
 //! connected account, so none brings a deleted name back.
 
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::types::Json;
 use sqlx::{Error, PgConnection, PgPool};
 use uuid::Uuid;
@@ -26,13 +27,15 @@ use crate::support::{self, Support, SupportView};
 /// How many payments the export reads at once.
 const EXPORT_PAGE: i64 = 100;
 
-/// The row of a person who made the statement.
+/// The row of a person who made the statement, or of an organisation for which
+/// an owner did.
 #[derive(Deserialize)]
 pub(crate) struct Payee {
     pub(crate) payee: Uuid,
     pub(crate) stated_at: i64,
     words: i32,
     pub(crate) country: String,
+    pub(crate) organisation: bool,
     pub(crate) attempt: i32,
     pub(crate) connected_account: Option<String>,
     pub(crate) state: AccountStatus,
@@ -42,7 +45,7 @@ pub(crate) struct Payee {
     goals: serde_json::Value,
 }
 
-/// The row of `account`, if the person made the statement.
+/// The row of `account`, if somebody made the statement.
 pub(crate) async fn find(
     conn: &mut PgConnection,
     account: &AccountId,
@@ -81,21 +84,28 @@ pub(crate) async fn payees_of(
         .collect())
 }
 
-/// Stores the statement of `account`, of which the first one stays.
+/// Stores the statement for `account`, of which the first one stays: the
+/// version of the words, the country, and for an organisation who made it.
 pub(crate) async fn store_statement(
     conn: &mut PgConnection,
     account: &AccountId,
-    words: i32,
-    country: &str,
+    (words, country, by): (i32, &str, Option<AccountId>),
 ) -> Result<Payee, Error> {
-    let row = "INSERT INTO payments.payees AS p (account, stated_at, words, country) \
-               VALUES ($1, extract(epoch FROM now())::bigint, $2, $3) ON CONFLICT (account) DO UPDATE SET \
+    let row = "INSERT INTO payments.payees AS p \
+                   (account, stated_at, words, country, stated_by, organisation) \
+               VALUES ($1, extract(epoch FROM now())::bigint, $2, $3, $4, $4 IS NOT NULL) \
+               ON CONFLICT (account) DO UPDATE SET \
+                   stated_by = CASE WHEN p.stated_at IS NULL THEN EXCLUDED.stated_by \
+                       ELSE p.stated_by END, \
+                   organisation = EXCLUDED.organisation, \
                    stated_at = coalesce(p.stated_at, EXCLUDED.stated_at), \
                    words = coalesce(p.words, EXCLUDED.words), \
                    country = coalesce(p.country, EXCLUDED.country) \
                RETURNING to_jsonb(p)";
     let row = sqlx::query_scalar(row).bind(&account.as_bytes()[..]);
-    let Json(payee) = row.bind(words).bind(country).fetch_one(conn).await?;
+    let row = row.bind(words).bind(country);
+    let row = row.bind(by.map(|by| by.as_bytes().to_vec()));
+    let Json(payee) = row.fetch_one(conn).await?;
     Ok(payee)
 }
 
@@ -179,8 +189,11 @@ pub(crate) fn erase_on_deletion() -> Subscription {
         // The event can arrive late, and what fell due meanwhile was not due
         // when the person left. The rows are locked in the same order as by a
         // closing, so the two cannot deadlock.
-        let erase = "WITH gone AS (UPDATE payments.payees \
-                         SET account = NULL, deleted_at = $2 WHERE account = $1 RETURNING payee), \
+        let erase = "WITH stated AS (UPDATE payments.payees SET stated_by = NULL \
+                         WHERE stated_by = $1), \
+                     gone AS (UPDATE payments.payees \
+                         SET account = NULL, stated_by = NULL, deleted_at = $2 \
+                         WHERE account = $1 RETURNING payee), \
                      goal AS (UPDATE payments.goals SET ended_at = $2 \
                          WHERE ended_at IS NULL AND payee IN (SELECT payee FROM gone)), \
                      open AS (SELECT payment FROM payments.support s \
@@ -227,6 +240,17 @@ impl AccountExport for PaymentsExport {
                     "total_public": payee.total_public, "goals": payee.goals,
                 });
                 sink.record("recipient", &data).await?;
+            }
+            let stated: Vec<Json<Value>> = sqlx::query_scalar(
+                "SELECT jsonb_build_object('organisation', encode(account, 'hex'), \
+                     'stated_at', stated_at, 'words', words, 'country', country) \
+                 FROM payments.payees WHERE stated_by = $1 ORDER BY stated_at, payee",
+            )
+            .bind(&account.as_bytes()[..])
+            .fetch_all(&mut *conn)
+            .await?;
+            for Json(stated) in stated {
+                sink.record("organisation_statement", &stated).await?;
             }
             monthly::export(conn, standing, account, EXPORT_PAGE, sink).await?;
             for payout in payouts::list(conn, account, None)

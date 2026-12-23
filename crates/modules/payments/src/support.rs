@@ -1,4 +1,4 @@
-//! How a person gives money to another. The hub stores the payment before it
+//! How a person gives money to another or to an organisation. The hub stores the payment before it
 //! asks the provider for a checkout session, holds no transaction during a
 //! call, and answers the address of one session only. The README says why
 //! nobody pays twice for one payment.
@@ -24,6 +24,7 @@ use ws_protocol::AccountId;
 use crate::book::Book;
 use crate::error::{Code, Failure};
 use crate::onboarding::{Refusals, service, standing};
+use crate::recipients::takes_from;
 use crate::store::{self, Recipient, clock, open_payment, seconds};
 use crate::terms::giving;
 use crate::transfers::{DAY, ask};
@@ -46,14 +47,15 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::AccountRead, routes!(read_support)))
 }
 
-/// What a person gives to another.
+/// What a person gives.
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct SupportInput {
     /// An id the client made for this payment, 32 lowercase hex digits. Use a
     /// random one, and the same one for a repeat.
     id: String,
-    /// The account of the person who gets the money, 32 lowercase hex digits.
+    /// The account of the person or the organisation who gets the money, 32
+    /// lowercase hex digits.
     recipient: String,
     /// The amount in euro cents, at least 200.
     amount: u32,
@@ -67,7 +69,8 @@ struct SupportInput {
     /// digits. A repeat keeps those of the first request.
     terms: String,
     /// Whether to give the same again each month until the giver stops, see
-    /// `DELETE /payments/monthly/{id}`. `false` without it.
+    /// `DELETE /payments/monthly/{id}`. `false` without it, and for an
+    /// organisation, which cannot be supported each month yet.
     #[serde(default)]
     monthly: bool,
     /// The recipient's open goal to give towards, from
@@ -140,7 +143,7 @@ impl SupportView {
     }
 }
 
-/// Support a person.
+/// Support a person or an organisation.
 ///
 /// Stores the payment and answers the provider's page to pay it on. A repeat
 /// with the same id and content answers the same page, so nobody pays twice.
@@ -302,7 +305,9 @@ async fn store(
     let (pool, standing) = (state.pool(), standing(state)?);
     let now = clock(pool).await?;
     let (mut tx, other) = begin_write_on::<Code>(pool, standing, giver, recipient).await?;
-    if other != Standing::Active || giver == recipient {
+    // The monthly checks know people only.
+    let is_organisation = other == Standing::Organisation && !input.monthly;
+    if giver == recipient || (other != Standing::Active && !is_organisation) {
         return Err(refused());
     }
     let rows: Vec<(Vec<u8>, Uuid, bool)> = sqlx::query_as(
@@ -319,10 +324,7 @@ async fn store(
     else {
         return Err(Failure::Internal("an account has no row"));
     };
-    // A moderator may have closed the account. Asked under the lock of its
-    // row, for which the handler of the closing waits.
-    let hidden = standing.hidden(&mut tx, std::slice::from_ref(recipient));
-    if !hidden.await?.is_empty() {
+    if !takes_from(state, &mut tx, giver, recipient).await? {
         return Err(refused());
     }
 

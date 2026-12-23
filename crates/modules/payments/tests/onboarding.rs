@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use site::{Reply, Site};
 use sqlx::PgPool;
 use ws_core::payment_double::{Fault, InMemoryProvider};
-use ws_core::{AccountStatus, ConnectedAccountId, PaymentProvider, WebhookEvent};
+use ws_core::{AccountHolder, AccountStatus, ConnectedAccountId, PaymentProvider, WebhookEvent};
 use ws_payments::{PaymentService, Payments};
 use ws_protocol::AccountId;
 
@@ -236,7 +236,10 @@ async fn the_state_follows_what_the_provider_says_now(pool: PgPool) {
     }
 
     let rows = hub.rows().await;
-    let stranger = hub.provider.create_connected_account("DE", "", "x").await;
+    let stranger = hub
+        .provider
+        .create_connected_account(AccountHolder::Person, "DE", "", "x")
+        .await;
     hub.becomes(&stranger.unwrap(), AccountStatus::Enabled)
         .await;
     assert_eq!(hub.rows().await, rows, "an account the hub does not know");
