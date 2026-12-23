@@ -394,8 +394,8 @@ pub(crate) async fn mine(
     }))
 }
 
-/// The module's [`ProjectPlaces`] and [`Pages`](ws_core::Pages), for the app
-/// state.
+/// The module's [`ProjectPlaces`], [`Pages`](ws_core::Pages) and
+/// [`ProjectFounding`](ws_core::ProjectFounding), for the app state.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PlaceRecords;
 

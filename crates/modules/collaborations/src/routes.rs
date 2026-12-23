@@ -20,6 +20,7 @@ use ws_protocol::AccountId;
 use crate::RequestsOpen;
 use crate::error::{Code, Failure};
 use crate::store::{self, Draft, List, Others, Request, RequestState, RequestsFrom};
+use crate::terms_routes;
 
 /// The most grapheme clusters of a title.
 const TITLE_MAX: usize = 100;
@@ -29,7 +30,8 @@ const BRIEF_MAX: usize = 2000;
 const BRIEF_LINE_BREAKS: usize = 60;
 
 /// The largest body a route that takes one reads: above a title of 100 and a
-/// brief of 2000 grapheme clusters of 16 characters of 4 bytes.
+/// brief of 2000 grapheme clusters of 16 characters of 4 bytes, and above the
+/// longest terms and a signature under them.
 const BODY_LIMIT: usize = 140_000;
 
 /// The routes.
@@ -40,6 +42,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             LimitClass::InvitationWrite,
             routes!(send_collaboration_request),
         ))
+        .merge(terms_routes::with_body())
         .layer(DefaultBodyLimit::max(BODY_LIMIT));
     // A body of one byte or more gets 413 before the signature is checked.
     let without_body = OpenApiRouter::default()
@@ -68,6 +71,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             LimitClass::InvitationWrite,
             routes!(withdraw_collaboration_request),
         ))
+        .merge(terms_routes::without_body())
         .layer(DefaultBodyLimit::max(0));
     with_body.merge(without_body).layer(map_response(no_store))
 }
@@ -112,11 +116,13 @@ pub struct CollaborationRequestInput {
 pub struct CollaborationRequest {
     /// The id, 32 lowercase hex digits.
     pub id: String,
-    /// The other side.
-    pub account: String,
-    /// The title.
+    /// The other side. Missing once the hub deleted its account: the request
+    /// stays if both sides signed terms.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// The title. Empty if the account that wrote it is deleted.
     pub title: String,
-    /// What the work is about.
+    /// What the work is about. Empty like the title.
     pub brief: String,
     /// Where it stands.
     pub state: RequestState,
@@ -142,7 +148,7 @@ pub struct CollaborationRequestPage {
 pub(crate) fn view(list: List, request: Request) -> CollaborationRequest {
     CollaborationRequest {
         id: hex(&request.id),
-        account: hex(list.other(&request).as_bytes()),
+        account: (!request.other_gone).then(|| hex(list.other(&request).as_bytes())),
         title: request.title,
         brief: request.brief,
         state: request.state,

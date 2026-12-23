@@ -78,6 +78,29 @@ export const operationTable = {
       }
     }
   },
+  "/collaborations/requests/{id}/signatures": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/collaborations/requests/{id}/terms": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
   "/comments/by-post/{post_id}": {
     "get": {
       "signed": false,

@@ -90,7 +90,7 @@ pub enum RequestState {
     Expired,
 }
 
-const ACCEPTED: i16 = 1;
+pub(crate) const ACCEPTED: i16 = 1;
 const DECLINED: i16 = 2;
 const WITHDRAWN: i16 = 3;
 
@@ -151,6 +151,10 @@ pub(crate) struct Request {
     pub(crate) sent_at: OffsetDateTime,
     pub(crate) expires_at: OffsetDateTime,
     pub(crate) ended_at: Option<OffsetDateTime>,
+    /// Whether both sides signed a version of the terms.
+    agreed: bool,
+    /// Whether the hub deleted the account of the other side.
+    pub(crate) other_gone: bool,
 }
 
 /// The columns of a [`Request`], in its order.
@@ -164,18 +168,20 @@ type Row = (
     OffsetDateTime,
     OffsetDateTime,
     Option<OffsetDateTime>,
+    bool,
 );
 
 macro_rules! columns {
     () => {
         "id, sender, recipient, title, brief,
          CASE WHEN state = 0 AND expires_at <= now() THEN 4::smallint ELSE state END,
-         sent_at, expires_at, ended_at"
+         sent_at, expires_at, ended_at,
+         EXISTS (SELECT 1 FROM collaborations.agreed a WHERE a.request = requests.id)"
     };
 }
 
 fn from_row(row: Row) -> Result<Request, Failure> {
-    let (id, sender, recipient, title, brief, state, sent_at, expires_at, ended_at) = row;
+    let (id, sender, recipient, title, brief, state, sent_at, expires_at, ended_at, agreed) = row;
     Ok(Request {
         id,
         sender: AccountId::from_bytes(sender),
@@ -186,10 +192,12 @@ fn from_row(row: Row) -> Result<Request, Failure> {
         sent_at,
         expires_at,
         ended_at,
+        agreed,
+        other_gone: false,
     })
 }
 
-fn id(account: &AccountId) -> &[u8] {
+pub(crate) fn id(account: &AccountId) -> &[u8] {
     &account.as_bytes()[..]
 }
 
@@ -413,7 +421,7 @@ async fn lock_sides(conn: &mut PgConnection, accounts: [&AccountId; 2]) -> Resul
     Ok(())
 }
 
-fn not_found() -> Failure {
+pub(crate) fn not_found() -> Failure {
     Failure::refuse(
         Code::RequestNotFound,
         "No request with this id waits for the caller.",
@@ -529,7 +537,9 @@ impl List {
 
 /// `requests` of the `list` of `account` without those it may not read. A block
 /// and a closed account hide only a received one that is open: an answered one
-/// ends in no other way, so its absence would tell of the block.
+/// ends in no other way, so its absence would tell of the block. Of a side that
+/// the hub deleted, the other keeps what both signed terms for, without the
+/// words of that side.
 async fn without_hidden(
     conn: &mut PgConnection,
     (standing, blocks): Hiding<'_>,
@@ -544,12 +554,20 @@ async fn without_hidden(
         hidden.extend(standing.hidden(conn, &sides).await?);
         hidden.extend(blocks.blocked_among(conn, account, &sides).await?);
     }
-    let mut requests = requests;
-    requests.retain(|request| {
-        let other = list.other(request);
-        !gone.contains(&other) && !(request.state == RequestState::Open && hidden.contains(&other))
-    });
-    Ok(requests)
+    let mut shown = Vec::new();
+    for mut request in requests {
+        let other = list.other(&request);
+        request.other_gone = gone.contains(&other);
+        if request.other_gone && list == List::Received {
+            request.title.clear();
+            request.brief.clear();
+        }
+        let is_hidden = request.state == RequestState::Open && hidden.contains(&other);
+        if !is_hidden && (request.agreed || !request.other_gone) {
+            shown.push(request);
+        }
+    }
+    Ok(shown)
 }
 
 /// Up to `batch` requests of `account` after the position `after`, newest
@@ -637,30 +655,77 @@ pub(crate) async fn chosen(
     Ok(chosen.then_some(from))
 }
 
-/// Removes what the tables hold of a deleted account, in batches.
-pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
+/// Removes what the tables hold of a deleted account, in batches. What both
+/// sides signed stays for the other one until its account goes too: the
+/// versions with both signatures, without the words of the account beside them.
+pub(crate) async fn erase(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+) -> Result<(), Failure> {
+    let mut after = Vec::new();
     loop {
         let mut tx = begin_write(pool).await?;
-        let gone = sqlx::query(
-            "DELETE FROM collaborations.requests WHERE id IN (
-                 SELECT id FROM collaborations.requests WHERE sender = $1 OR recipient = $1
-                 ORDER BY id LIMIT $2 FOR UPDATE)",
+        let rows: Vec<([u8; 16], [u8; 16], bool)> = sqlx::query_as(
+            "SELECT id, CASE WHEN sender = $1 THEN recipient ELSE sender END,
+                    EXISTS (SELECT 1 FROM collaborations.agreed a WHERE a.request = requests.id)
+             FROM collaborations.requests
+             WHERE (sender = $1 OR recipient = $1) AND id > $2
+             ORDER BY id LIMIT $3 FOR UPDATE",
         )
         .bind(id(account))
+        .bind(&after)
         .bind(REMOVE_BATCH)
+        .fetch_all(&mut *tx)
+        .await?;
+        let Some((last, ..)) = rows.last() else {
+            break;
+        };
+        after = last.to_vec();
+        let others: Vec<_> = rows.iter().map(|r| AccountId::from_bytes(r.1)).collect();
+        let gone = standing.deleted(&mut tx, &others).await?;
+        let (kept, ended): (Vec<_>, Vec<_>) = rows.iter().partition(|(_, other, agreed)| {
+            *agreed && !gone.contains(&AccountId::from_bytes(*other))
+        });
+        let ids =
+            |rows: Vec<&([u8; 16], _, _)>| rows.iter().map(|r| r.0.to_vec()).collect::<Vec<_>>();
+        let kept = ids(kept);
+        sqlx::query("DELETE FROM collaborations.requests WHERE id = ANY($1)")
+            .bind(ids(ended))
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "UPDATE collaborations.requests SET title = '', brief = ''
+             WHERE id = ANY($1) AND sender = $2",
+        )
+        .bind(&kept)
+        .bind(id(account))
         .execute(&mut *tx)
         .await?;
-        if gone.rows_affected() == 0 {
-            sqlx::query("DELETE FROM collaborations.sides WHERE account = $1")
-                .bind(id(account))
-                .execute(&mut *tx)
-                .await?;
-        }
+        sqlx::query(
+            "DELETE FROM collaborations.terms WHERE request = ANY($1)
+             AND NOT EXISTS (SELECT 1 FROM collaborations.agreed a
+                             WHERE a.request = terms.request AND a.number = terms.number)",
+        )
+        .bind(&kept)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE collaborations.terms t SET note = '' FROM collaborations.requests r
+             WHERE r.id = t.request AND r.id = ANY($1)
+               AND t.side = CASE WHEN r.sender = $2 THEN 1 ELSE 2 END",
+        )
+        .bind(&kept)
+        .bind(id(account))
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
-        if gone.rows_affected() == 0 {
-            return Ok(());
-        }
     }
+    sqlx::query("DELETE FROM collaborations.sides WHERE account = $1")
+        .bind(id(account))
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 /// Removes the requests that led to nothing and ended long enough ago, in

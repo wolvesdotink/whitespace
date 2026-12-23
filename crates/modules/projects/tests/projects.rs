@@ -8,6 +8,8 @@ use axum::http::StatusCode;
 use common::{Site, TestStanding, account, hex};
 use serde_json::json;
 use sqlx::PgPool;
+use ws_core::{ProjectFounder, ProjectFounding};
+use ws_projects::PlaceRecords;
 
 #[sqlx::test]
 async fn a_creator_owns_the_project_and_a_repeat_returns_it(pool: PgPool) {
@@ -122,6 +124,40 @@ async fn an_owner_of_25_projects_creates_no_other(pool: PgPool) {
     over.assert_refused(StatusCode::CONFLICT, "project_limit_reached");
     let repeat = site.create(alice, "Alpha", "", 0).await;
     repeat.assert_status(StatusCode::OK);
+}
+
+/// Terms that two accounts signed make a project, whatever either owns.
+#[sqlx::test]
+async fn two_founders_share_a_private_project_beyond_the_limit(pool: PgPool) {
+    let site = Site::start(pool).await;
+    for seed in [1, 2] {
+        site.person(seed).await;
+    }
+    for key in 0..25 {
+        site.create(account(1), "Alpha", "", key).await;
+    }
+    let found = async |is_organisation: bool| {
+        let founder = |seed, is_organisation| ProjectFounder {
+            account: account(seed),
+            is_organisation,
+        };
+        let (owner, other) = (founder(1, false), founder(2, is_organisation));
+        let mut tx = site.pool.begin().await.unwrap();
+        let project = PlaceRecords.found(&mut tx, "Harbour", owner, other).await;
+        tx.commit().await.unwrap();
+        hex(&project.unwrap())
+    };
+    let project = found(false).await;
+    assert_eq!(site.role(1, &project).await, "owner");
+    assert_eq!(site.role(2, &project).await, "admin");
+    let path = format!("/{project}");
+    let page = site.ask("GET", account(2), &path).await;
+    assert_eq!(page.body["name"], "Harbour");
+    let stranger = site.ask("GET", account(3), &path).await;
+    stranger.assert_refused(StatusCode::NOT_FOUND, "not_found");
+    found(true).await;
+    let organisations = "SELECT count(*) FROM projects.members WHERE member_kind = 1 AND role = 1";
+    assert_eq!(site.count(organisations).await, 1);
 }
 
 /// More projects than one batch of the erasure holds.

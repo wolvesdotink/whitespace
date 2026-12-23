@@ -53,7 +53,6 @@ test.each([
   ["notifications", "crates/modules/notifications/src/error.rs", notificationProblemCodes],
   ["organisations", "crates/modules/organisations/src/error.rs", organisationProblemCodes],
   ["projects", "crates/modules/projects/src/error.rs", projectProblemCodes],
-  ["collaborations", "crates/modules/collaborations/src/error.rs", collaborationProblemCodes],
   ["payments", "crates/modules/payments/src/error.rs", paymentProblemCodes],
   ["costs", "crates/modules/costs/src/error.rs", costProblemCodes],
 ] as const)("the %s codes are those of its module", (_, path, codes) => {
@@ -69,6 +68,15 @@ test.each([
   const rust = codesOf("bins/ws-ops/src/problems.rs", `impl ${name}`);
   expect(rust.length).toBeGreaterThan(1);
   expect([...codes]).toEqual(rust);
+});
+
+test("the collaborations codes are those of its module and of a signature under the terms", () => {
+  const own = codesOf("crates/modules/collaborations/src/error.rs");
+  expect(own.length).toBeGreaterThan(1);
+  expect(collaborationProblemCodes.slice(0, own.length)).toEqual(own);
+  const signature = codesOf("crates/ws-protocol/src/error.rs", "impl Error", "code");
+  const rest = collaborationProblemCodes.slice(own.length);
+  expect(signature.filter((code) => rest.some((known) => known === code))).toEqual(rest);
 });
 
 test("the messaging codes are those of its module, of ws-mls and of a certificate", () => {

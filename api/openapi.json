@@ -876,6 +876,408 @@
         "x-whitespace-limit-class": "invitation_write"
       }
     },
+    "/collaborations/requests/{id}/signatures": {
+      "post": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Sign the newest version of the terms.",
+        "description": "The signature holds once the hub has it, and nobody takes it back. A new\nversion keeps the other side from signing this one. The version holds once\nboth sides signed it. The first one that holds creates the project, private\nand with its title as the name: the side that the terms name owns it, and the\nother is an admin.",
+        "operationId": "sign_collaboration_terms",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollaborationSignatureInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The side signed this version, now or before. The terms as they stand now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationTerms"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature of the request is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`wrong_signer`: the key is no device key of the caller, or was revoked. `bad_signature`, `wrong_account`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, `organisation_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`terms_changed`, `page_not_public`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_reachable`, `last_day_passed`, `terms_mismatch`, `not_yet_valid`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
+    "/collaborations/requests/{id}/terms": {
+      "get": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "The terms of a request you sent or received.",
+        "description": "The newest version, the one before it and the one that holds.",
+        "operationId": "read_collaboration_terms",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The terms. Without a version while nobody wrote one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationTerms"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, `organisation_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "post": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Write a new version of the terms.",
+        "description": "Either side writes one, and it takes the place of the newest. What both\nsigned goes on holding until both sign a newer one. A retry with the same\nwords finds the version.",
+        "operationId": "write_collaboration_terms",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollaborationTermsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The version was written before.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationTerms"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The version is written. The terms as they stand now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationTerms"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`, `invalid_title`, `invalid_terms`, `invalid_note`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, `organisation_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`terms_changed`, `version_limit_reached`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_reachable`, `last_day_passed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
     "/comments/by-post/{post_id}": {
       "get": {
         "tags": [
@@ -24443,6 +24845,44 @@
           "grave"
         ]
       },
+      "CollaborationPartInput": {
+        "type": "object",
+        "description": "One part of the terms.",
+        "required": [
+          "kind",
+          "by",
+          "last_day",
+          "shows"
+        ],
+        "properties": {
+          "by": {
+            "$ref": "#/components/schemas/CollaborationSide",
+            "description": "Who delivers it."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CollaborationPartKind",
+            "description": "What it becomes."
+          },
+          "last_day": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The last day on which it goes live, in days since 1970-01-01, in UTC. It\nhas not passed and is at most 366 days ahead, unless the version that\nholds has the same part.",
+            "minimum": 0
+          },
+          "shows": {
+            "type": "string",
+            "description": "What it shows, 1 to 500 grapheme clusters."
+          }
+        }
+      },
+      "CollaborationPartKind": {
+        "type": "string",
+        "description": "What a part of the terms becomes.",
+        "enum": [
+          "post",
+          "story"
+        ]
+      },
       "CollaborationReach": {
         "type": "object",
         "description": "Whether the caller may send an account a request.",
@@ -24461,7 +24901,6 @@
         "description": "A request to work together, as one of its two sides reads it.",
         "required": [
           "id",
-          "account",
           "title",
           "brief",
           "state",
@@ -24470,12 +24909,15 @@
         ],
         "properties": {
           "account": {
-            "type": "string",
-            "description": "The other side."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The other side. Missing once the hub deleted its account: the request\nstays if both sides signed terms."
           },
           "brief": {
             "type": "string",
-            "description": "What the work is about."
+            "description": "What the work is about. Empty like the title."
           },
           "ended_at": {
             "type": [
@@ -24505,7 +24947,7 @@
           },
           "title": {
             "type": "string",
-            "description": "The title."
+            "description": "The title. Empty if the account that wrote it is deleted."
           }
         }
       },
@@ -24557,6 +24999,213 @@
               "$ref": "#/components/schemas/CollaborationRequest"
             },
             "description": "The requests."
+          }
+        }
+      },
+      "CollaborationSide": {
+        "type": "string",
+        "description": "One of the two sides of a request, as in the terms.",
+        "enum": [
+          "first",
+          "second"
+        ]
+      },
+      "CollaborationSignature": {
+        "type": "object",
+        "description": "The signature of a side under a version.",
+        "required": [
+          "side",
+          "account",
+          "signature",
+          "received_at"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account of the person who signed: the side itself, or who signed for\nthe organisation that is the side."
+          },
+          "received_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub received it, in seconds since the Unix epoch."
+          },
+          "side": {
+            "$ref": "#/components/schemas/CollaborationSide",
+            "description": "The side."
+          },
+          "signature": {
+            "type": "string",
+            "description": "The envelope, in base64url without padding."
+          }
+        }
+      },
+      "CollaborationSignatureInput": {
+        "type": "object",
+        "description": "The body of `POST /collaborations/requests/{id}/signatures`.",
+        "required": [
+          "number",
+          "signature"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The number of the version, which is the newest.",
+            "minimum": 0
+          },
+          "signature": {
+            "type": "string",
+            "description": "The envelope of section 7 of docs/protocol/collaborations.md, signed by\na device key of the caller, in base64url without padding."
+          }
+        }
+      },
+      "CollaborationTerms": {
+        "type": "object",
+        "description": "The terms of a request.",
+        "required": [
+          "side",
+          "versions"
+        ],
+        "properties": {
+          "holds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The number of the version that holds: the newest that both sides\nsigned. Null while there is none.",
+            "minimum": 0
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The project that the second signature under the first version that held\ncreated, 32 lowercase hex digits. Null while there is none. It names the\nproject also after that is gone."
+          },
+          "side": {
+            "$ref": "#/components/schemas/CollaborationSide",
+            "description": "The side that reads."
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationVersion"
+            },
+            "description": "The newest version, the one before it and the one that holds, newest\nfirst, each once."
+          }
+        }
+      },
+      "CollaborationTermsInput": {
+        "type": "object",
+        "description": "The body of `POST /collaborations/requests/{id}/terms`.",
+        "required": [
+          "number",
+          "owner",
+          "answer_days",
+          "change_rounds",
+          "public_days",
+          "shares_figures",
+          "title",
+          "agreed",
+          "parts",
+          "note"
+        ],
+        "properties": {
+          "agreed": {
+            "type": "string",
+            "description": "What else they agree on, up to 2000 grapheme clusters. May be empty."
+          },
+          "answer_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "In how many days the other side answers a draft, 3 to 14.",
+            "minimum": 0
+          },
+          "change_rounds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How often it may ask for changes, 0 to 5.",
+            "minimum": 0
+          },
+          "note": {
+            "type": "string",
+            "description": "What the writer says about this version, up to 500 grapheme clusters.\nMay be empty. Both sides read it, and neither signs it."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The number of the new version: 1, or one more than the newest that the\ncaller read.",
+            "minimum": 0
+          },
+          "owner": {
+            "$ref": "#/components/schemas/CollaborationSide",
+            "description": "The side that will own the project. Once the project is there, the side\nthat the version that holds names."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationPartInput"
+            },
+            "description": "1 to 10 parts."
+          },
+          "public_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many days a post stays public at least, 0 to 365.",
+            "minimum": 0
+          },
+          "shares_figures": {
+            "type": "boolean",
+            "description": "Whether the side that delivers a part shares its likes and views."
+          },
+          "title": {
+            "type": "string",
+            "description": "The title, by the rules of the name of a project, which it becomes."
+          }
+        }
+      },
+      "CollaborationVersion": {
+        "type": "object",
+        "description": "One version of the terms.",
+        "required": [
+          "number",
+          "written_by",
+          "written_at",
+          "note",
+          "terms",
+          "signatures"
+        ],
+        "properties": {
+          "note": {
+            "type": "string",
+            "description": "What the writer said about it. Nobody signs it."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its number, from 1.",
+            "minimum": 0
+          },
+          "signatures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationSignature"
+            },
+            "description": "The signatures under it, that of the first side first."
+          },
+          "terms": {
+            "type": "string",
+            "description": "The exact bytes that a side signs: section 5 of\ndocs/protocol/collaborations.md, in base64url without padding. An app\nshows the terms from these bytes."
+          },
+          "written_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When, in seconds since the Unix epoch."
+          },
+          "written_by": {
+            "$ref": "#/components/schemas/CollaborationSide",
+            "description": "The side that wrote it."
           }
         }
       },

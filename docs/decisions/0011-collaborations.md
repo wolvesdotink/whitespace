@@ -1,6 +1,6 @@
 # 0011: Collaborations, partnerships and the directory
 
-Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md), and so is step 4, the [collaborations protocol](../protocol/collaborations.md) with its test vectors and the client core. It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
+Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md), and so are step 4, the [collaborations protocol](../protocol/collaborations.md) with its test vectors and the client core, and step 5, the versions of the terms and their signatures in the hub and the project that they create. It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
 
 Marks: **[code]** read in this repository on 2026-12-23, **[?]** not checked. Everything else is a decision or follows from the plan and 0006. This is not legal advice.
 
@@ -72,7 +72,7 @@ The plan asks for an encrypted thread, an MLS group. The hub tells the people of
 | Figures | Whether the side that delivers shares each part's figures, see section 7 |
 | Anything else | Up to 2000 characters, such as whether the payer may use the pictures elsewhere |
 
-**Versions.** Either side writes a new version, and the hub shows what changed. A version has a number and never changes. Signing names the version, so nobody signs words that were replaced a moment before: a signature under an old one answers `terms_changed`.
+**Versions.** Either side writes a new version, and the app shows what changed, which it works out from the bytes of both. A version has a number and never changes. Signing names the version, so nobody signs words that were replaced a moment before: a signature under an old one answers `terms_changed`.
 
 **The signature.** The device key of the person signs the bytes of the version, as a new structure type in `ws-protocol`. For an organisation the statement also names it. Each app verifies the other side's signature against the directory before it shows "signed". Rejected: relying on the signed request. The hub would then be the only witness of what was agreed, and it is not a party.
 
@@ -84,9 +84,9 @@ The plan asks for an encrypted thread, an MLS group. The hub tells the people of
 
 ## 5. The project
 
-The second signature creates the project in the same transaction, with both sides as members and the owner that the terms name. Rejected: at the acceptance of the request, which leaves an empty project behind every negotiation that fails.
+The second signature creates the project in the same transaction, with the owner that the terms name and the other side as an admin. Rejected: at the acceptance of the request, which leaves an empty project behind every negotiation that fails. Rejected for the other side: contributor, the role of whoever posts and runs nothing. Both sides run this work, and the one that pays would then have to ask the other for every invitation. **For the owner to confirm:** an admin also removes members and invitations of the other side's people.
 
-- While a part is open, neither side can leave or be removed, and the project is not archived. Everything else is a normal project, so others can be invited.
+- It is a normal project, so others can be invited, and the limit of 25 projects for an account that creates one does not refuse it. It is among the 25 afterwards. From step 7 on, while a part is open, neither side can leave or be removed, and nobody archives the project.
 - Without a price, the owner publishes it or not, with the 7 days of [decision 0007](0007-organisation-voice.md).
 - **With a price it goes public in the transaction in which its first paid part goes live.** Both sides agreed to that by their signature, and the terms say it above the button. This is the second of the two ways that 0007 leaves open. Whoever is invited later reads it in the invitation, and so knows that a post they place there goes public too. Rejected: announcing it 7 days ahead, which delays every post by a week or shows a project whose post never comes.
 - If a moderator removed the page, the part goes live and the page stays away.
@@ -202,17 +202,17 @@ One switch in `ws-core`, `PaidWorkOpen`, which no hub sets. Without it, terms wi
 
 ## 13. Building it
 
-Each step is one change, or several where it is above 500 lines. Sizes are lines of source without tests, with comments and route descriptions. The first estimate was 9,150 lines in all. Step 1 came to 1,450 instead of 500, because nine routes, two tables, the export and the deletion need more than was counted. The other steps that add routes or tables, and the protocol step, which every client has to learn, are corrected by that. The app steps stay as estimated. All steps together come to about 14,800 lines, so 13,350 remain.
+Each step is one change, or several where it is above 500 lines. Sizes are lines of source without tests, with comments and route descriptions. The first estimate was 9,150 lines in all. Step 1 came to 1,450 instead of 500, because nine routes, two tables, the export and the deletion need more than was counted. The other steps that add routes or tables, and the protocol step, which every client has to learn, are corrected by that. The app steps stay as estimated, but for step 6. It has the lists of requests now, which stood in step 3, because nobody finds the terms without them. Cut into its five parts, it comes to 1,950 instead of 500. All steps together come to about 16,100 lines, so 14,650 remain.
 
 | Step | What | Needs | Lines |
 |---|---|---|---|
 | 1 | The module with requests between people: the setting, limits, states, export, deletion. Built | Nothing | 1,450 |
 | 2 | Requests of and to organisations, figures attached, reports of a request, also of a withdrawn one. Then the hub takes the settings "everyone" and "accounts they follow", and no app offers them before | 1 | 900 |
-| 3 | App: the setting, the button on pages, the lists, answering | 2 | 500 |
+| 3 | App: the setting, the button on pages, writing a request. Then the app offers all of step 6 to everybody | 2, 6 | 350 |
 | 4 | Protocol: the signed terms, with test vectors and the client core | Nothing | 1,000 |
-| 5 | Terms: versions, notes, signing, and the project that the second signature creates | 1, 4, step 13b of 0007 | 1,000 |
-| 6 | App: writing terms, what changed, signing, verifying the other signature. With a test that the app refuses a signature for a person's side by somebody else (`forItself: false`), and one for an organisation's side by its own account (`forItself: true`). The client core cannot refuse them, because it does not know which side is an organisation | 3, 5 | 500 |
-| 7 | Parts that are posts: drafts, their leases, approval, silence, publishing only what was approved | 5, step 14 of 0007 | 1,000 |
+| 5 | Terms: versions, notes, signing, and the project that the second signature creates. Built | 1, 4, step 13b of 0007 | 1,000 |
+| 6 | App, behind a switch of the build that is off: the lists of requests and answering them, reading terms, what changed, signing, verifying the other signature, writing terms, and the notifications of all this. With a test that the app refuses a signature for a person's side by somebody else (`forItself: false`), and one for an organisation's side by its own account (`forItself: true`). The client core cannot refuse them, because it does not know which side is an organisation | 5 | 1,950 |
+| 7 | Parts that are posts: drafts, their leases, approval, silence, publishing only what was approved. While a part is open, neither side leaves the project, and nobody archives it | 5, step 14 of 0007 | 1,000 |
 | 8 | App: submitting, reading a draft, approving, publishing | 6, 7 | 500 |
 | 9 | Stories as parts, and the kept version | 7 | 600 |
 | 10 | Shared figures: the signed report, for posts and stories, with the app | 7, 9, view counts | 800 |
