@@ -156,6 +156,8 @@ provider_id! {
     ConnectedAccountId,
     /// A Checkout session.
     CheckoutId,
+    /// What a person pays again each month.
+    SubscriptionId,
     /// A charge.
     ChargeId,
     /// A balance transaction.

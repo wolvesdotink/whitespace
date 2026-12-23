@@ -188,6 +188,30 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     "notifications.supportReceived",
     ["/support-received"],
   ],
+  [
+    "a month that could not be charged",
+    { kind: "monthly_charge_failed", support: CASE },
+    "notifications.monthlyChargeFailed",
+    ["/support-given"],
+  ],
+  [
+    "a monthly support that ended",
+    { kind: "monthly_ended", support: CASE },
+    "notifications.monthlyEnded",
+    ["/support-given"],
+  ],
+  [
+    "new terms for a monthly support",
+    { kind: "monthly_terms_changed", support: CASE },
+    "notifications.monthlyTermsChanged",
+    ["/support-given"],
+  ],
+  [
+    "another commission on a monthly support",
+    { kind: "monthly_commission_changed", support: CASE },
+    "notifications.monthlyCommissionChanged",
+    ["/support-given"],
+  ],
   ["a notification that says nothing of what it is about", null, "notifications.unknown", []],
 ])("an entry for %s says what its kind and members allow", (_, about, sentence, hrefs) => {
   const words = notificationSentence(notification(1, about), OWN);

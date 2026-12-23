@@ -7,7 +7,7 @@ use ws_core::{
     AccountStatus, BalanceOwner, BalanceTransaction, BalanceTransactionKind as Kind, ChargeId,
     CheckoutId, CheckoutState, ConnectedAccountId, CreateCheckout, CreateTransfer, Currency,
     DisputeStatus, Money, PaymentProvider, PayoutId, PayoutStatus, ProviderError, RefundStatus,
-    TransferId, WebhookEvent,
+    SubscriptionState, TransferId, WebhookEvent,
 };
 
 const FEE: u64 = 55;
@@ -45,6 +45,7 @@ fn checkout(amount: Money) -> CreateCheckout {
         expires_at: HALF_HOUR,
         success_url: "https://example.com/ok".into(),
         cancel_url: "https://example.com/cancel".into(),
+        monthly: false,
     }
 }
 
@@ -305,20 +306,95 @@ async fn a_checkout_says_whether_it_is_paid() {
     let charge_id = p.complete_checkout(&paid).unwrap();
     let charge = p.read_charge(&charge_id).await.unwrap();
     assert_eq!(charge.transfer_group.as_deref(), Some("payment-1"));
-    assert_eq!(state(&paid).await, CheckoutState::Paid { charge_id });
+    assert_eq!(
+        state(&paid).await,
+        CheckoutState::Paid {
+            charge_id,
+            subscription: None
+        }
+    );
 
     for id in [&late, &unpaid] {
         p.leave_checkout_unpaid(id).unwrap();
         assert_eq!(state(id).await, CheckoutState::Unpaid);
     }
     let charge_id = p.complete_checkout(&late).unwrap();
-    assert_eq!(state(&late).await, CheckoutState::Paid { charge_id });
+    assert_eq!(
+        state(&late).await,
+        CheckoutState::Paid {
+            charge_id,
+            subscription: None
+        }
+    );
 
     p.set_time(HALF_HOUR - 1);
     assert!(matches!(state(&left).await, CheckoutState::Open { .. }));
     p.set_time(HALF_HOUR);
     assert_eq!(state(&left).await, CheckoutState::Expired);
     assert_eq!(state(&unpaid).await, CheckoutState::Unpaid, "is not open");
+}
+
+#[tokio::test]
+async fn a_subscription_charges_only_the_month_it_was_asked_for() {
+    const MONTH: i64 = 30 * DAY;
+    let p = provider();
+    let params = CreateCheckout {
+        monthly: true,
+        ..checkout(eur(1000))
+    };
+    let begin = async || {
+        p.set_time(0);
+        let session = p.create_checkout(&params).await.unwrap().id;
+        let first = p.complete_checkout(&session).unwrap();
+        let state = p.read_checkout(&session).await.unwrap().state;
+        let CheckoutState::Paid { subscription, .. } = state else {
+            panic!("{state:?}");
+        };
+        (first, subscription.unwrap())
+    };
+    let ((first, id), (_, left)) = (begin().await, begin().await);
+    for (until, group) in [(MONTH, "2"), (MONTH, "2")] {
+        p.renew_subscription(&id, until, group).await.unwrap();
+    }
+    for (until, group) in [(MONTH, "3"), (2 * MONTH, "2")] {
+        let other = p.renew_subscription(&id, until, group).await;
+        assert!(matches!(other, Err(ProviderError::Refused(_))));
+    }
+    assert_eq!(
+        p.charge_month(&id, true).err(),
+        refused("the month is not over")
+    );
+
+    p.set_time(MONTH);
+    assert_eq!(
+        p.charge_month(&left, true).err(),
+        refused("the subscription has ended")
+    );
+    assert_eq!(p.charge_month(&id, false).unwrap(), None);
+    let failing = p.read_subscription(&id).await.unwrap();
+    assert_eq!(
+        (failing.state, &failing.charge_id),
+        (SubscriptionState::Failing, &first)
+    );
+    let second = p.charge_month(&id, true).unwrap().unwrap();
+    let charge = p.read_charge(&second).await.unwrap();
+    assert_eq!(charge.transfer_group.as_deref(), Some("2"));
+    let paid = p.read_subscription(&id).await.unwrap();
+    assert_eq!(
+        (paid.state, paid.charge_id, paid.paid_until),
+        (SubscriptionState::Active, second, 2 * MONTH)
+    );
+
+    p.renew_subscription(&id, 2 * MONTH, "3").await.unwrap();
+    for _ in 0..2 {
+        let ended = p.cancel_subscription(&id).await.unwrap();
+        assert_eq!(ended.state, SubscriptionState::Ended);
+    }
+    p.set_time(2 * MONTH);
+    assert_eq!(
+        p.charge_month(&id, true).err(),
+        refused("the subscription has ended")
+    );
 }
 
 #[tokio::test]

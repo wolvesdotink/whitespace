@@ -10,7 +10,8 @@ use utoipa::ToSchema;
 
 use crate::money::{
     BalanceTransactionId, ChargeId, CheckoutId, ConnectedAccountId, Currency, DisputeId, Money,
-    PayoutId, ProviderError, RefundId, TransferId, TransferReversalId, WebhookEventId,
+    PayoutId, ProviderError, RefundId, SubscriptionId, TransferId, TransferReversalId,
+    WebhookEventId,
 };
 
 /// A future returned by [`PaymentProvider`] methods.
@@ -71,6 +72,8 @@ pub enum CheckoutState {
     Paid {
         /// The charge the session created.
         charge_id: ChargeId,
+        /// The subscription it began, if the session is `monthly`.
+        subscription: Option<SubscriptionId>,
     },
     /// The session ended without a payment, by its expiry or by
     /// [`PaymentProvider::expire_checkout`].
@@ -102,6 +105,38 @@ pub struct CreateCheckout {
     pub success_url: String,
     /// Where the browser goes after cancellation.
     pub cancel_url: String,
+    /// Whether the payment begins a [`PaymentSubscription`], of which it is the
+    /// first month.
+    pub monthly: bool,
+}
+
+/// The amount of a `monthly` session, charged again each month that the hub
+/// asked for with
+/// [`renew_subscription`](PaymentProvider::renew_subscription). A month that
+/// nobody asked for is not charged, and the subscription ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaymentSubscription {
+    /// The subscription id.
+    pub id: SubscriptionId,
+    /// Whether a charge can follow.
+    pub state: SubscriptionState,
+    /// The charge of the newest month that is paid. Its `transfer_group` is
+    /// the one of the session, or what the hub gave the month.
+    pub charge_id: ChargeId,
+    /// When that month ends and the next charge is due, in Unix seconds.
+    pub paid_until: i64,
+}
+
+/// The state of a subscription.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SubscriptionState {
+    /// The newest month is paid.
+    Active,
+    /// The month after `paid_until` could not be charged. The provider tries
+    /// again for some weeks. Then the month is paid late, or it ends.
+    Failing,
+    /// Nothing is charged any more.
+    Ended,
 }
 
 /// A charge, with its fee once the provider settled it.
@@ -334,6 +369,8 @@ pub struct Payout {
 pub enum WebhookEvent {
     /// A Checkout session was completed, was paid later or expired.
     CheckoutChanged(CheckoutId),
+    /// A month was paid or could not be, or the subscription ended.
+    SubscriptionChanged(SubscriptionId),
     /// A transfer with this `transfer_group` was created or reversed.
     TransferChanged(String),
     /// A refund was created, succeeded or failed.
@@ -391,7 +428,8 @@ pub struct VerifiedWebhook {
 /// repeats any call.
 ///
 /// [`create_checkout`](Self::create_checkout) takes none: each call creates
-/// a session, and one nobody opens charges nobody.
+/// a session, and one nobody opens charges nobody. Nor do the two that change
+/// a subscription: a repeat finds done what the first call did.
 ///
 /// # Lists
 ///
@@ -434,6 +472,27 @@ pub trait PaymentProvider: Any + Send + Sync + 'static {
     /// Expires an open Checkout session, so nobody can pay it any more. A
     /// session in any other state is refused: read it to see which.
     fn expire_checkout<'a>(&'a self, id: &'a CheckoutId) -> ProviderFuture<'a, Checkout>;
+    /// Lets the subscription charge the month after `paid_until`, and only
+    /// that one, on a charge with this `transfer_group`. Refused if the
+    /// newest paid month ends at another time, if the subscription ended or
+    /// is failing, and if the month has another group.
+    fn renew_subscription<'a>(
+        &'a self,
+        id: &'a SubscriptionId,
+        paid_until: i64,
+        transfer_group: &'a str,
+    ) -> ProviderFuture<'a, ()>;
+    /// Ends a subscription at once: no charge follows, also none that was
+    /// asked for or is tried again. What was paid stays paid.
+    fn cancel_subscription<'a>(
+        &'a self,
+        id: &'a SubscriptionId,
+    ) -> ProviderFuture<'a, PaymentSubscription>;
+    /// Reads a subscription.
+    fn read_subscription<'a>(
+        &'a self,
+        id: &'a SubscriptionId,
+    ) -> ProviderFuture<'a, PaymentSubscription>;
     /// Reads a charge.
     fn read_charge<'a>(&'a self, id: &'a ChargeId) -> ProviderFuture<'a, Charge>;
     /// Creates a transfer. The provider refuses one above the platform's

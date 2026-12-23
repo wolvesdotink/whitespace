@@ -11,7 +11,8 @@ use common::run_outbox;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{
-    AccountDeleted, AccountSuspension, Event, ProfileRemoved, ProjectAnnounced, SupportReceived,
+    AccountDeleted, AccountSuspension, Event, MonthlyChange, MonthlySupportChanged, ProfileRemoved,
+    ProjectAnnounced, SupportReceived,
 };
 use ws_identity::IdentityDirectory;
 
@@ -284,4 +285,33 @@ async fn a_recipient_is_told_of_each_support_once(pool: PgPool) {
     let shown: Vec<_> = shown.into_iter().map(|(_, about)| about).collect();
     assert_eq!(shown, [about("02"), about("01")]);
     assert_eq!(told(&setup, &moss, 0).await, []);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_giver_is_told_of_what_changes_about_a_monthly_support(pool: PgPool) {
+    let setup = Setup::start(pool).await;
+    let quill = setup.device().await;
+    for change in [
+        MonthlyChange::Terms,
+        MonthlyChange::Commission,
+        MonthlyChange::ChargeFailed,
+        MonthlyChange::Ended,
+    ] {
+        let changed = MonthlySupportChanged {
+            support: "01".repeat(16),
+            giver: hex(quill.account.as_bytes()),
+            change,
+        };
+        deliver(&setup, &changed).await;
+    }
+    let shown = told(&setup, &quill, 0).await;
+    let shown: Vec<_> = shown.into_iter().map(|(_, about)| about).collect();
+    let about = |kind: &str| json!({"kind": kind, "support": "01".repeat(16)});
+    let kinds = [
+        "monthly_ended",
+        "monthly_charge_failed",
+        "monthly_commission_changed",
+        "monthly_terms_changed",
+    ];
+    assert_eq!(shown, kinds.map(about));
 }

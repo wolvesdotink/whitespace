@@ -180,6 +180,31 @@ pub enum About {
         /// The payment's id, 32 lowercase hex digits.
         payment: String,
     },
+    /// A month of what the caller gives could not be charged. The support is
+    /// the one with this id at `GET /payments/monthly`.
+    MonthlyChargeFailed {
+        /// The support's id, 32 lowercase hex digits.
+        support: String,
+    },
+    /// A monthly support of the caller ended, and not because they stopped it.
+    /// `GET /payments/monthly` says why.
+    MonthlyEnded {
+        /// The support's id, 32 lowercase hex digits.
+        support: String,
+    },
+    /// The terms for supporters changed. This monthly support of the caller
+    /// ends before its next charge unless they agree to the new ones.
+    MonthlyTermsChanged {
+        /// The support's id, 32 lowercase hex digits.
+        support: String,
+    },
+    /// The commission that the platform takes from this monthly support of the
+    /// caller changed. What they pay stays the same. `GET /payments/monthly`
+    /// names the new rate.
+    MonthlyCommissionChanged {
+        /// The support's id, 32 lowercase hex digits.
+        support: String,
+    },
 }
 
 /// One notification of the caller.
@@ -282,6 +307,18 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::SupportReceived(payment) => About::SupportReceived {
             payment: hex(&payment),
         },
+        Subject::MonthlyChargeFailed(support) => About::MonthlyChargeFailed {
+            support: hex(&support),
+        },
+        Subject::MonthlyEnded(support) => About::MonthlyEnded {
+            support: hex(&support),
+        },
+        Subject::MonthlyTermsChanged(support) => About::MonthlyTermsChanged {
+            support: hex(&support),
+        },
+        Subject::MonthlyCommissionChanged(support) => About::MonthlyCommissionChanged {
+            support: hex(&support),
+        },
     };
     Notification {
         id: stored.seq,
@@ -330,8 +367,10 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `organisation_removed`, `project_removed`, `account_suspended`, `account_closed`,
 /// `suspension_ended`, `comment_not_published`, `appeal_decided`,
 /// `post_commented`, `followed`, `organisation_invited`, `project_invited`,
-/// `project_owned`, `project_announced` and `support_received`. The eight
-/// before the last are left out while the comments, the follow, the
+/// `project_owned`, `project_announced`, `support_received`,
+/// `monthly_charge_failed`, `monthly_ended`, `monthly_terms_changed` and
+/// `monthly_commission_changed`. Those from `comment_not_published` to
+/// `project_announced` are left out while the comments, the follow, the
 /// invitation, the ownership or the announcement do not stand, a follow and an
 /// invitation also while a block stands between the caller and the other
 /// account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get

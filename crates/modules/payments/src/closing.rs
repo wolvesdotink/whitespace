@@ -133,7 +133,7 @@ async fn close(
             };
             match checkout.state {
                 CheckoutState::Expired => return Ok(None),
-                CheckoutState::Paid { charge_id } => charge_id,
+                CheckoutState::Paid { charge_id, .. } => charge_id,
                 CheckoutState::Open { .. } | CheckoutState::Unpaid => return Ok(Some(LEASE)),
             }
         }

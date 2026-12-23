@@ -150,6 +150,7 @@ impl Site {
             expires_at: i64::try_from(START).unwrap() + 3600,
             success_url: String::new(),
             cancel_url: String::new(),
+            monthly: false,
         };
         let checkout = self.provider.create_checkout(&checkout).await;
         checkout.unwrap().id

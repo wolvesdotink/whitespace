@@ -38,6 +38,7 @@ mod cases;
 mod closing;
 mod error;
 mod lists;
+mod monthly;
 mod onboarding;
 mod payees;
 mod reconcile;
@@ -62,6 +63,7 @@ use ws_core::{
 
 pub use book::INTENT_METADATA;
 pub use closing::closing_step;
+pub use monthly::monthly_step;
 pub use reconcile::reconcile_step;
 pub use refunds::refund_step;
 pub use share::share_step;
@@ -136,6 +138,11 @@ impl Module for Payments {
             Migration::new(9, "lists", include_str!("../migrations/0009_lists.sql")),
             Migration::new(10, "terms", include_str!("../migrations/0010_terms.sql")),
             Migration::new(11, "split", include_str!("../migrations/0011_split.sql")),
+            Migration::new(
+                12,
+                "monthly",
+                include_str!("../migrations/0012_monthly.sql"),
+            ),
         ]
     }
 

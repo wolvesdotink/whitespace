@@ -12,9 +12,9 @@ use ws_core::{
     AccountDeleted, AccountExport, AccountInvited, AccountKeysChanged, AccountStanding,
     AccountSuspended, AppState, BlockCheck, CommentDecided, CommentPublished, CommentRemoved,
     ComplaintDecided, Delivery, DeviceRevoked, Event, ExportError, ExportFuture, ExportSink,
-    Followed, HandlerError, OrganisationRemoved, PostRemoved, ProfileRemoved, ProjectAnnounced,
-    ProjectPlaceOffered, ProjectRemoved, ReportDecided, StoryRemoved, Subscription,
-    SupportReceived, SuspensionEnded, parse_hex,
+    Followed, HandlerError, MonthlyChange, MonthlySupportChanged, OrganisationRemoved, PostRemoved,
+    ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved, ReportDecided,
+    StoryRemoved, Subscription, SupportReceived, SuspensionEnded, parse_hex,
 };
 use ws_protocol::AccountId;
 
@@ -91,6 +91,19 @@ impl Notice for SupportReceived {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let payment = parse_hex(self.payment.as_bytes())?;
         Some((account(&self.recipient)?, Subject::SupportReceived(payment)))
+    }
+}
+
+impl Notice for MonthlySupportChanged {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let support = parse_hex(self.support.as_bytes())?;
+        let subject = match self.change {
+            MonthlyChange::ChargeFailed => Subject::MonthlyChargeFailed(support),
+            MonthlyChange::Ended => Subject::MonthlyEnded(support),
+            MonthlyChange::Terms => Subject::MonthlyTermsChanged(support),
+            MonthlyChange::Commission => Subject::MonthlyCommissionChanged(support),
+        };
+        Some((account(&self.giver)?, subject))
     }
 }
 

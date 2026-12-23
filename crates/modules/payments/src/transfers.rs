@@ -22,12 +22,13 @@ use ws_protocol::UnixTime;
 
 use crate::book::{Book, INTENT_METADATA, Order};
 use crate::closing::closing_step;
+use crate::monthly::monthly_step;
 use crate::reconcile::reconcile_step;
 use crate::refunds::refund_step;
 use crate::share::share_step;
 use crate::store::{Error, Seen, apply, begin, book, change, claim, clock, postpone};
 use crate::words::State;
-use crate::{PaymentService, log_word};
+use crate::{PaymentService, SupportTerms, log_word};
 
 /// How long one call to the provider may take.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -237,7 +238,7 @@ impl Step<'_> {
 
 /// The transfer worker, as a task of the worker. The same task makes the
 /// refunds, closes what the deletion or the closing of an account left open,
-/// pays the platform's share, and compares the ledger with the provider.
+/// renews and ends monthly support, pays the platform's share, and compares the ledger with the provider.
 pub(crate) fn task() -> Task {
     Task::new("transfers", run)
 }
@@ -254,7 +255,16 @@ async fn run(state: AppState, shutdown: CancellationToken) -> TaskExit {
             let closed = closing_step(pool, service, clock(pool).await?).await?;
             let paid = share_step(pool, service, clock(pool).await?).await?;
             let compared = reconcile_step(pool, service, clock(pool).await?).await?;
-            Ok::<_, Error>(sent || refunded || closed || paid || compared)
+            // The last, since a worker without the terms fails here each time.
+            // A hub without a block check takes no support.
+            let renewed = match (state.account_standing(), state.block_check()) {
+                (Some(standing), Some(blocks)) => {
+                    let checks = (standing, blocks, state.extension::<SupportTerms>());
+                    monthly_step(pool, service, checks, clock(pool).await?).await?
+                }
+                _ => false,
+            };
+            Ok::<_, Error>(sent || refunded || closed || paid || compared || renewed)
         };
         let step = tokio::select! {
             () = shutdown.cancelled() => return TaskExit::ShutDown,

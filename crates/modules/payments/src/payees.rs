@@ -18,6 +18,7 @@ use ws_protocol::{AccountId, UnixTime};
 
 use crate::book::{NOT_MADE, SAME_KEY};
 use crate::lists::ReceivedView;
+use crate::monthly;
 use crate::store::seconds;
 use crate::support::{self, Support, SupportView};
 
@@ -178,7 +179,11 @@ pub(crate) fn erase_on_deletion() -> Subscription {
                          WHERE charge_id IS NULL AND NOT ended AND payment IN ( \
                              SELECT payment FROM payments.support JOIN gone ON giver = payee \
                              UNION ALL SELECT id FROM payments.payments JOIN gone USING (payee)) \
-                         ORDER BY payment FOR UPDATE OF s) \
+                         ORDER BY payment FOR UPDATE OF s), \
+                     months AS (UPDATE payments.monthly SET next_try = 0 \
+                         WHERE ended_at IS NULL AND id IN ( \
+                             SELECT monthly FROM payments.support JOIN gone ON giver = payee \
+                             UNION ALL SELECT id FROM payments.payments JOIN gone USING (payee))) \
                      UPDATE payments.support s SET next_try = 0 FROM open \
                      WHERE s.payment = open.payment";
         let erase = sqlx::query(erase).bind(&account.as_bytes()[..]);
@@ -213,6 +218,7 @@ impl AccountExport for PaymentsExport {
                 });
                 sink.record("recipient", &data).await?;
             }
+            monthly::export(conn, standing, account, EXPORT_PAGE, sink).await?;
             for gave in [true, false] {
                 let mut after = None;
                 loop {

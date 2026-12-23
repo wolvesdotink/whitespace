@@ -20,7 +20,7 @@ use ws_protocol::UnixTime;
 
 use crate::store::{self, Error, Outcome, Seen, apply_platform_payout, enter};
 use crate::transfers::ask;
-use crate::{PaymentService, log_word, payees, support};
+use crate::{PaymentService, log_word, monthly, payees, support};
 
 /// The largest event the hub reads. An event names one object and takes a
 /// few kilobytes.
@@ -169,7 +169,10 @@ pub(crate) async fn hear(
         WebhookEvent::CheckoutChanged(id) => {
             let checkout = ask(provider.read_checkout(id)).await?;
             let charge = match checkout.state {
-                CheckoutState::Paid { charge_id } => ask(provider.read_charge(&charge_id)).await?,
+                CheckoutState::Paid { charge_id, .. } => {
+                    monthly::look_soon(pool, id.as_str()).await?;
+                    ask(provider.read_charge(&charge_id)).await?
+                }
                 CheckoutState::Expired => {
                     support::end(pool, id).await?;
                     return Ok(true);
@@ -185,6 +188,10 @@ pub(crate) async fn hear(
                 return Ok(false);
             }
             seen
+        }
+        WebhookEvent::SubscriptionChanged(id) => {
+            monthly::look_soon(pool, id.as_str()).await?;
+            return Ok(true);
         }
         WebhookEvent::TransferChanged(group) => {
             // One event, several transfers: stored with the first of them,

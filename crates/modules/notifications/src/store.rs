@@ -93,6 +93,16 @@ pub(crate) enum Subject {
     ProjectAnnounced([u8; 16]),
     /// The account got the payment with this id.
     SupportReceived([u8; 16]),
+    /// The account could not be charged for a month of its support with this id.
+    MonthlyChargeFailed([u8; 16]),
+    /// The account's monthly support with this id ended.
+    MonthlyEnded([u8; 16]),
+    /// The account has to agree to new terms before its monthly support with
+    /// this id goes on.
+    MonthlyTermsChanged([u8; 16]),
+    /// The commission changed that the platform takes from the account's
+    /// monthly support with this id.
+    MonthlyCommissionChanged([u8; 16]),
 }
 
 impl Subject {
@@ -117,6 +127,10 @@ impl Subject {
             Self::ProjectOwned(_) => "project_owned",
             Self::ProjectAnnounced(_) => ANNOUNCED,
             Self::SupportReceived(_) => "support_received",
+            Self::MonthlyChargeFailed(_) => "monthly_charge_failed",
+            Self::MonthlyEnded(_) => "monthly_ended",
+            Self::MonthlyTermsChanged(_) => "monthly_terms_changed",
+            Self::MonthlyCommissionChanged(_) => "monthly_commission_changed",
         }
     }
 
@@ -138,7 +152,11 @@ impl Subject {
             | Self::ProjectInvited(id)
             | Self::ProjectOwned(id)
             | Self::ProjectAnnounced(id)
-            | Self::SupportReceived(id) => id,
+            | Self::SupportReceived(id)
+            | Self::MonthlyChargeFailed(id)
+            | Self::MonthlyEnded(id)
+            | Self::MonthlyTermsChanged(id)
+            | Self::MonthlyCommissionChanged(id) => id,
             Self::PostCommented(id) | Self::CommentDecided(id) => id,
         }
     }
@@ -170,6 +188,10 @@ impl Subject {
             "project_owned" => Self::ProjectOwned,
             ANNOUNCED => Self::ProjectAnnounced,
             "support_received" => Self::SupportReceived,
+            "monthly_charge_failed" => Self::MonthlyChargeFailed,
+            "monthly_ended" => Self::MonthlyEnded,
+            "monthly_terms_changed" => Self::MonthlyTermsChanged,
+            "monthly_commission_changed" => Self::MonthlyCommissionChanged,
             "post_commented" | "comment_decided" => {
                 let make = match kind {
                     "post_commented" => Self::PostCommented,
@@ -244,7 +266,9 @@ pub(crate) async fn add(
         "INSERT INTO notifications.notifications AS n (account, seq, kind, subject, made_at)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (account, kind, subject) DO UPDATE SET seq = $2, made_at = $5
-         WHERE n.kind IN ('post_commented', 'comment_decided', 'project_announced')
+         WHERE n.kind IN ('post_commented', 'comment_decided', 'project_announced',
+                          'monthly_charge_failed', 'monthly_terms_changed',
+                          'monthly_commission_changed')
              AND n.made_at < $5",
     )
     .bind(account.as_bytes().as_slice())

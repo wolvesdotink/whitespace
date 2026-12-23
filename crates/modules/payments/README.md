@@ -1,8 +1,8 @@
 # ws-payments
 
-The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the reconciliation of step 13, the lists and terms of step 14, the export and deletion of step 15, the split and the fund of step 21, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
+The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the reconciliation of step 13, the lists and terms of step 14, the export and deletion of step 15, the monthly support of step 19, the split and the fund of step 21, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
 
-No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the members of projects, which is `MemberRecords` of the projects module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app, `support_page` is `/from-provider/support`), the two caps on support, and the reserve that stays of the platform's share. It also puts in `SupportTerms`, the operator's texts for supporters, which `ws-api` does when the folder of the legal texts holds them. Without them `POST /payments/support` and `GET /payments/recipients/{account}` answer `payments_off`.
+No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the members of projects, which is `MemberRecords` of the projects module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app, `support_page` is `/from-provider/support`), the two caps on support, and the reserve that stays of the platform's share. It also puts in `SupportTerms`, the operator's texts for supporters, which `ws-api` does when the folder of the legal texts holds them. Without them `POST /payments/support` and `GET /payments/recipients/{account}` answer `payments_off`. The worker needs the same texts: without them it asks for no month of a monthly support and logs an error, so each one ends as `not_renewed` at its next charge.
 
 | Route | Does | Answers |
 |---|---|---|
@@ -14,6 +14,9 @@ No live provider exists yet, so no hub takes payments. A hub that has one puts a
 | `GET /payments/support` | The payments the caller gave, newest first, in pages | 200, 400, 401, 410, 413, 429, 503 |
 | `GET /payments/received` | The payments the caller got, newest first, in pages | 200, 400, 401, 410, 413, 429, 503 |
 | `GET /payments/recipients/{account}` | Whether the caller can support an account, and on which terms | 200, 400, 401, 410, 413, 429, 503 |
+| `GET /payments/monthly` | What the caller gives each month, in pages of up to 100, the newest first | 200, 400, 401, 410, 413, 429, 503 |
+| `DELETE /payments/monthly/{id}` | Stops one | 200, 400, 401, 404, 410, 413, 429, 503 |
+| `PUT /payments/monthly/{id}/terms` | Agrees to the current terms for the months to come | 200, 400, 401, 404, 409, 410, 413, 429, 503 |
 | `GET /payments/projects/{id}/split` | The split of a project's money, for its members | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `PUT /payments/projects/{id}/split` | Declares it, for the owner | 200, 400, 401, 403, 404, 409, 410, 413, 429, 503 |
 | `POST /payments/projects/{id}/split/acceptance` | Accepts the caller's share | 200, 400, 401, 404, 409, 410, 413, 429, 503 |
@@ -85,7 +88,7 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 
 **The caps** hold for 24 hours after the end of a session. They count what was paid, also when it went back later, and each session until the provider says that it ended unpaid. The binary that builds the `PaymentService` sets both. The one for a recipient has to be well above the one for a giver, or one person could keep others from giving with sessions they do not pay.
 
-**What became of a payment** only its giver reads, one at a time or in the list of what they gave: the recipient, `null` once that account is deleted, the visibility, the amount, the commission, `terms`, `opened_at`, `expires_at`, `paid_at`, the state and `gone_back`. A receipt needs nothing else. Everybody else, the recipient included, gets the 404 of an unknown id.
+**What became of a payment** only its giver reads, one at a time or in the list of what they gave: the recipient, `null` once that account is deleted, the visibility, the amount, the commission, `terms`, `monthly`, which is the id of the monthly support it is a month of, `opened_at`, `expires_at`, `paid_at`, the state and `gone_back`. A receipt needs nothing else. Everybody else, the recipient included, gets the 404 of an unknown id.
 
 | State | Meaning |
 |---|---|
@@ -106,9 +109,34 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 | `held` | It waits for staff, or staff hold back the recipient's transfers |
 | `going_back`, `given_back` | A refund is under way, or the money went back |
 
-**Why money went back** both sides read in `gone_back`, in general words: `account_deleted`, `not_received` after 60 days, `operator` for a refund by staff or at the provider, `bank` after a lost dispute. What staff wrote stays with staff. For an `unnamed` giver the recipient reads `null`, whatever the reason: `account_deleted` would tell of the giver's account, and a gap for that one alone would tell the same.
+**Why money went back** both sides read in `gone_back`, in general words: `account_deleted`, `not_received` after 60 days, `operator` for a refund by staff or at the provider, or a month charged after its support ended, `bank` after a lost dispute. What staff wrote stays with staff. For an `unnamed` giver the recipient reads `null`, whatever the reason: `account_deleted` would tell of the giver's account, and a gap for that one alone would tell the same.
 
 **What the provider learns** is the amount, the payment's id and one page for everybody. The log names no payment when a call for a session fails.
+
+## Support each month
+
+`POST /payments/support` with `monthly: true` begins one, and its first payment is also its id. "Monthly support" in section 3 of the decision says what ends it and why it never pauses.
+
+**One month at a time.** From three days before the charge the worker looks each hour, and a last time five minutes before it. If nothing ends the support, it asks the provider for that month, under an id for the payment it will be. The charge carries that id, and once the provider says that the month is paid, the worker stores the payment as a copy of the first one and enters the charge through `apply`. From then on no code asks whether a payment is a month. A worker that is away for those three days ends every support that falls due meanwhile.
+
+**Stopping** stores `ended_at` and then asks the provider in the same request. If it does not answer, the state is `ending`, and the worker asks until it does. A month charged before `ended_at` stays given and is `last_payment`. Its fee can come later, so it can appear after the answer, before the state is `ended`. One charged after `ended_at` goes back, and its recipient reads the reason `operator`, not that the giver stopped. Both times are whole seconds, one by the provider's clock and one by the hub's, so a charge within about a second after a stop can stay.
+
+| Why it ended | Its giver reads | What becomes of the month that is paid |
+|---|---|---|
+| The giver stopped it | `giver` | It stays given |
+| The recipient cannot receive, is closed or held back by staff, deleted their account, or a block stands between the two | `cannot_receive`, which does not say which | Reaches the recipient by the rules of a single payment, so after a deletion it goes back if it was not due |
+| A refund or a dispute of any month, unless the dispute was won | `money_back` | What the refund or the dispute did |
+| The provider gave up on a charge that failed | `charge_failed` | It stays given |
+| The giver did not agree to the terms the hub serves | `terms_changed` | It stays given |
+| The hub did not ask for the month in time, the provider ended it, or the giver's account is closed or deleted | `not_renewed` | It stays given |
+
+A block made in the last five minutes before a charge comes too late for that month. While a failed month is tried again, the provider picks the time and the worker looks once an hour, so a block, changed terms or another commission can come up to an hour late, and changed terms are told and end the support in the same step.
+
+**What changed terms do.** The worker looks at each support at least once a day. If the hub no longer serves the version its giver agreed to, `terms_changed_at` is set, the giver is told, and the hub asks for no more months. `PUT /payments/monthly/{id}/terms` with a current version clears it, and the months from then on carry that version. Without it the support ends at the last look before the charge. A month the hub had already asked for is charged under the old terms if no worker runs until then.
+
+**What the giver is told.** `payments.monthly_support_changed`, which the notifications module hears, tells them once of each month that failed, of the end unless they stopped it themselves, of changed terms, and of another commission. It names the support and no reason: `GET /payments/monthly` does. The amount stays the same, so another commission needs no agreement. A month carries the rate of the day of its charge, so a rate that changes in the last five minutes is told after it.
+
+**Who learns what.** The giver sees the amount, the commission, the next charge and a month that failed. The recipient sees each month as a payment of its own, in their export as `support_received`, without a mark that it repeats. They do not learn that a charge failed or that a support ended.
 
 ## The split of a project's money
 
@@ -230,6 +258,7 @@ The step stores the lines, because the view adds up the whole ledger. `deploy/wa
 | `apply` | Brings one payment to what the provider says of its charge, its transfer, a refund or a dispute, or to a reversal the provider refused |
 | `needs_staff` | The 100 oldest payments staff must look at, each with a reason |
 | `transfer_step` | One step of the transfer worker |
+| `monthly_step` | Looks at one monthly support: enters its month, ends it or asks for the next month |
 | `refund_step` | One refund the hub has to ask for |
 | `closing_step` | One step that closes a payment of a deleted or closed account |
 | `share_step` | Pays the platform's share if the month's turn has come |
@@ -273,6 +302,7 @@ The hub stores who gives to a person, but nothing opens a payment to the platfor
 **The export** has the section `payments` with one record of kind `recipient` for a person who made the statement: `stated_at`, `words`, `country`, `connected_account` and `state`. It leaves out the random id and the hub's bookkeeping of its calls. Then come the support payments, amounts in cents:
 
 - `support_given`, for each payment the person asked for: `payment`, as `GET /payments/support` answers it, `currency` and `words`.
+- `support_monthly`, for each support they give each month: what `GET /payments/monthly` answers.
 - `support_received`, for each payment to them that was paid: `payment`, as `GET /payments/received` answers it, and `currency`.
 
 **A deletion** takes the account off its row and keeps the rest: the random id, the connected account, its state, the statement and the country. What stays names nobody at the hub; the provider knows who the connected account belongs to. The hub closes nothing there. A transfer that was due before the deletion is still sent, also when a dispute held it back or it has to be made a second time. One that was not due is refunded, on the day it would have been sent. `sent` and `failed` ones run their course.
@@ -331,6 +361,12 @@ A reversal needs no step here: the next request finds the account open. A sessio
 | A total that could name one person | Held back by the number of its parts and by the largest | The number alone: one large gift among nine small ones shows as nearly the whole total. Rounding: a reader still learns about how much |
 | Volume at a rate of zero | Charges count whatever their commission was | Charges with a commission only: a quarter at zero would have no volume, and the next rate would be the ceiling |
 | An intent after a lost dispute below the charge | Cancelled, and a new one over what is left | Another amount in the same intent: a transfer of the old amount can turn up, and would then fit no intent |
+| The next month of a support | The hub asks for each one, so while it is away at most one more is charged | A subscription that runs until it is cancelled, which goes on charging for as long as the hub is away |
+| What a month is in the ledger | A payment like the first, with a copy of its terms | Several charges on one payment, for which the ledger's rules, the refunds and the reconciliation would each need a second case |
+| New terms for a monthly support | It ends unless the giver agrees before the next charge | Going on under the old terms, which the operator does not serve any more; taking silence for a yes |
+| A month charged after the giver stopped | Goes back, by the provider's time of the charge | Kept because the hub had asked for it |
+| Stopping while the provider is away | Stored and answered with `ending` | An error, after which the person has to come back |
+| How a request to stop is limited | As a read, so a person can stop all their supports at once, also with a suspended account | As a payment, which a person who gives to many would run into |
 | A split that changes | A new row with the time it holds from | One row that changes, and a copy when the charge is entered: a charge whose event is late would take the split of a later day |
 | Which split a charge takes | By the provider's time of the charge | By the time the hub enters it. The hub's clock and the provider's can differ by seconds, which decides only about a change in those seconds |
 | A split that is declared again | Keeps the agreement of each member whose part of the whole is the same | Asking everybody again, which gives the fund their money until they answer. Keeping each share by its number, whose part another member's share makes smaller |

@@ -36,7 +36,7 @@ Four traits for money. Three are from steps 1 to 3 of `docs/decisions/0006-money
 
 ### PaymentProvider
 
-What the hub asks of the payment provider: connected accounts with their onboarding link, how to find one again whose answer got lost, Checkout sessions, charges, transfers and their reversals, refunds, disputes, payouts, balances, and the verification of webhooks. A refund is always of the whole charge. A reversal names its amount, since a lost dispute below the charge takes only a part back.
+What the hub asks of the payment provider: connected accounts with their onboarding link, how to find one again whose answer got lost, Checkout sessions, charges, subscriptions, transfers and their reversals, refunds, disputes, payouts, balances, and the verification of webhooks. A refund is always of the whole charge. A reversal names its amount, since a lost dispute below the charge takes only a part back.
 
 Provider object ids are newtypes per kind (`ChargeId`, `TransferId`, ...), so a charge id cannot be passed where a transfer id belongs. A `ProviderError` tells a caller what it must tell apart: `Transient` (the call may have taken effect), `Refused` (it did not), `IdempotencyConflict` (the key was used for another call) and `NotFound`. Its strings are for the hub's logs only and are never shown to a person.
 
@@ -45,6 +45,7 @@ Every call that creates something takes an idempotency key, except the ones for 
 An object carries its state, and one read answers it:
 
 - A Checkout session is open with its address, completed but unpaid, paid with its charge, or expired.
+- A session that is `monthly` begins a `PaymentSubscription`, which names its newest paid charge and how long that month runs. `renew_subscription` allows the one month after it, on a charge with the `transfer_group` the hub gives. A month nobody asked for is not charged, and the subscription ends. No page of Stripe was read for this yet; step 17 of the decision says what has to be shown.
 - A charge whose fee the provider has not settled has `settled: None`. The caller reads it again later. `created_at` is when the supporter paid, by which the split of a project is chosen.
 - A transfer holds its reversals. `list_transfers` finds it by the hub's payment id, and its metadata names the intent.
 - A refund names the balance transaction that took its money, or `None` while it waits. A refund and a payout can fail after they succeeded.
@@ -82,9 +83,9 @@ The hub passes the implementation to `ws_costs::settle_payments`, and calls that
 - A payout of a connected account needs an account that is `Enabled`. So does a transfer, and a source charge that exists, in the same currency. It gets the `transfer_group` of the charge.
 - A checkout, a transfer and a payout of zero are refused, and so is a checkout that expires less than 30 minutes or more than 24 hours away.
 
-Its controls play the other side: set an account's status, complete a checkout paid or unpaid, settle a charge, move a refund or a payout, open an inquiry or a dispute, end a dispute, move the platform's balance, sign a webhook. `fail_next` fails the next call that changes state, and a `Fault` says whether the call ran and what its key keeps. A control refuses to leave a final state.
+Its controls play the other side: set an account's status, complete a checkout paid or unpaid, charge the month of a subscription or fail it, settle a charge, move a refund or a payout, open an inquiry or a dispute, end a dispute, move the platform's balance, sign a webhook. `fail_next` fails the next call that changes state, and a `Fault` says whether the call ran and what its key keeps. A control refuses to leave a final state.
 
-It is simpler than a provider in three ways. Settling a charge makes its money available at once, so there is no pending balance. A repeat after any refusal answers the refusal, also where a provider would not have begun the call. Money set aside or taken for a connected account's negative balance moves only when a test says so.
+It is simpler than a provider in four ways. A month has 30 days, and a test decides when the month that is due is charged. Settling a charge makes its money available at once, so there is no pending balance. A repeat after any refusal answers the refusal, also where a provider would not have begun the call. Money set aside or taken for a connected account's negative balance moves only when a test says so.
 
 ## Decisions
 
@@ -98,6 +99,7 @@ It is simpler than a provider in three ways. Settling a charge makes its money a
 | Test double gating | `cfg(any(test, feature = "testing"))`, with a `testing` feature that adds no dependency. The types a webhook carries derive serde's traits only there | `cfg(test)` alone: tests in other crates could not reach the double |
 | Lists for the reconciliation | Balance transactions, and lists of refunds, disputes and payouts for what moved no money yet or whose answer got lost | Lists of charges and reversals by time as well: the balance transactions name them, and Stripe lists reversals only per transfer |
 | A dispute's money | Its balance transactions | A `withdrawn` flag and a fee: a returned fee and a late win would each need another field |
+| A subscription | Charges a month only after `renew_subscription` for it | One that runs until it is cancelled: whoever is away then lets it charge |
 | An appeal | Part of `DisputeStatus::Open`: the money stays withdrawn and the outcome is open, so the hub does the same | A variant of its own, which every handler would treat like `Open` |
 | States the hub does not know | A variant with the provider's word for a dispute and a balance transaction. An unknown refund or payout status counts as on its way and is read again | Guessing the nearest state: a transfer could leave during a dispute nobody understood |
 | Payouts of the platform and of connected accounts | One set of calls with a `BalanceOwner` | A second set of calls for connected accounts, with the same rules written twice |
