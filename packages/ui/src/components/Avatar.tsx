@@ -9,6 +9,14 @@ import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
 import { type AvatarSize, avatarInitialsRatio } from "../tokens/scale";
 
+/**
+ * How far below the middle the initials' baseline lies, as a share of the
+ * font size: half the difference of Hanken Grotesk's ascent (1.000) and
+ * descent (0.303), which is also half the height of its capitals. Not
+ * `alignmentBaseline`, which Firefox ignores on this text.
+ */
+const BASELINE_BELOW_MIDDLE = 0.3485;
+
 export type AvatarProps = {
   /** The display name. The fallback shows its initials. */
   name: string;
@@ -82,13 +90,12 @@ export function Avatar({ name, uri, size = "small", label, testID }: AvatarProps
         >
           <SvgText
             x={diameter / 2}
-            y={diameter / 2}
+            y={diameter / 2 + diameter * avatarInitialsRatio * BASELINE_BELOW_MIDDLE}
             fill={surface.foreground}
             fontSize={diameter * avatarInitialsRatio}
             {...(theme.fontFamily !== undefined && { fontFamily: theme.fontFamily })}
             fontWeight={theme.typeScale.label.fontWeight}
             textAnchor="middle"
-            alignmentBaseline="central"
           >
             {initials}
           </SvgText>

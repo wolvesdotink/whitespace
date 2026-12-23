@@ -11,8 +11,9 @@ import { IntlProvider } from "react-intl";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ComposeScreen } from "../compose/ComposeScreen";
 import { UnloadGuard } from "../compose/UnloadGuard";
+import { cropFor } from "../photos/plan";
 import type { PhotoPrep } from "../photos/prepare";
-import { webPickPhotos } from "../photos/webPhotos";
+import { webPhotoEncoder, webPickPhotos } from "../photos/webPhotos";
 import type { AccountApi, PhotoKit } from "../session/controller";
 import { endStores, storesFor } from "../state/accountStores";
 import { memoryApi, type PublishStep } from "../testing/memoryApi";
@@ -127,6 +128,32 @@ describe("the browser's file picker", () => {
     expect(await picking).toEqual([]);
     expect(document.querySelector('input[type="file"]')).toBeNull();
   });
+});
+
+it("uploads and shows the browser's JPEG without the Exif and Photoshop blocks beside the picture", async () => {
+  const block = (marker: number, body: string) => [
+    ...[0xff, marker, 0, body.length + 2],
+    ...Buffer.from(body, "latin1"),
+  ];
+  const start = [0xff, 0xd8, ...block(0xe0, "JFIF\0\x01\x01\0\0\x01\0\x01\0\0")];
+  const added = [...block(0xe1, "Exif\0\0MM"), ...block(0xed, "Photoshop 3.0\x008BIM")];
+  const picture = [...block(0xdb, "table"), 0xff, 0xda, 0, 2, 7, 0xff, 0xd9];
+  const shown: unknown[] = [];
+  Object.assign(globalThis, {
+    createImageBitmap: async () => ({ width: 400, height: 300, close: () => {} }),
+    // The Blob of jsdom hands out no bytes.
+    Blob: jest.requireActual<typeof import("node:buffer")>("node:buffer").Blob,
+  });
+  Object.assign(URL, { createObjectURL: (blob: unknown) => shown.push(blob) && "blob:copy" });
+  Object.assign(HTMLCanvasElement.prototype, {
+    getContext: () => ({ fillRect: () => {}, drawImage: () => {} }),
+    toBlob: (done: (blob: Blob) => void) =>
+      done(new Blob([Uint8Array.from([...start, ...added, ...picture])])),
+  });
+  const copy = await webPhotoEncoder(new Uint8Array(1), "image/png", (w, h) => cropFor(w, h, 5));
+  const bytes = await copy?.blob.arrayBuffer();
+  expect([...new Uint8Array(bytes ?? [])]).toEqual([...start, ...picture]);
+  expect(shown).toEqual([copy?.blob]);
 });
 
 describe("focus", () => {

@@ -135,6 +135,7 @@ function Ask<T>({
         {...(state === "nothing" && {
           error: intl.formatMessage({ id: `openReport.${words}Nothing` }),
         })}
+        {...(words === "address" && { inputMode: "url" })}
         autoComplete="off"
         autoCapitalize="none"
         autoCorrect={false}

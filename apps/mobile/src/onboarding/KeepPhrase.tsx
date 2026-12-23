@@ -62,8 +62,8 @@ export function KeepPhrase({
 }: {
   replaces?: boolean;
   read: () => Promise<Outcome<readonly string[]>>;
-  /** Whether the browser agreed to keep the site's data, `null` if it did not say. */
-  storageKept: boolean | null;
+  /** Whether the browser agreed to keep the site's data, `null` while it has not said. Left out where the screen does not know. */
+  storageKept?: boolean | null;
   /** Deletes this device's copy. Resolves what went wrong, or `null` once it is gone. */
   onKept: () => Promise<Problem | null>;
   onLater: () => void;
@@ -212,7 +212,7 @@ export function KeepPhrase({
                     ...(Platform.OS === "web" && !replaces ? [say("recovery.pointEvict")] : []),
                   ]}
                 />
-                {storageKept === false && (
+                {Platform.OS === "web" && (storageKept === false || storageKept === null) && (
                   <Text testID="recovery-not-kept">{say("recovery.notKept")}</Text>
                 )}
               </>
