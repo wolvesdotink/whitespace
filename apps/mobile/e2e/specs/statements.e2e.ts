@@ -268,7 +268,7 @@ test("the author reads why a moderator removed their post, with the redress and 
   await page.getByRole("link", { name: text("notifications.linkNew"), exact: true }).click();
   const decided = page.getByTestId("notification").first();
   await expect(
-    decided.getByText(text("notifications.complaintDecided"), { exact: true }),
+    decided.getByText(text("notifications.complaintReversed"), { exact: true }),
   ).toBeVisible();
   await expect(decided.getByRole("link", { name: text("reports.link") })).toBeVisible();
   await decided.getByRole("link", { name: text("statements.link") }).click();

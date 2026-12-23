@@ -107,7 +107,8 @@ async fn creations_at_once_hold_the_limit_and_make_one_per_key(pool: PgPool) {
 
 /// When the last owner's account goes, the admin who joined first becomes
 /// the owner, and of two who joined in one instant the one with the smaller
-/// id. With no admin the organisation closes.
+/// id. With no admin the organisation closes. The list told the owner each
+/// time.
 #[sqlx::test]
 async fn the_longest_serving_admin_follows_the_last_owner(pool: PgPool) {
     let site = Site::start(pool).await;
@@ -124,10 +125,22 @@ async fn the_longest_serving_admin_follows_the_last_owner(pool: PgPool) {
     ])
     .await;
     let owners = "SELECT sum(get_byte(account, 0)) FROM organisations.members WHERE role = 3";
-    for (erased, owner) in [(1, 6), (6, 3), (4, 3), (3, 2)] {
+    let told = async |seed: u8| {
+        let list = site.ask("GET", account(seed), "").await.body;
+        list["organisations"][0]["on_account_deletion"].clone()
+    };
+    // Member 1 leaves another owner, and 4 is an admin.
+    for (erased, owner, said) in [
+        (1, 6, json!(null)),
+        (6, 3, json!("passes_to_admin")),
+        (4, 3, json!(null)),
+        (3, 2, json!("passes_to_admin")),
+    ] {
+        assert_eq!(told(erased).await, said, "to {erased}");
         site.erase(erased).await;
         assert_eq!(site.count(owners).await, owner, "after {erased}");
     }
+    assert_eq!(told(2).await, json!("closes"));
     site.erase(2).await;
     let all = "SELECT count(*) FROM organisations.organisations";
     assert_eq!(site.count(all).await, 0);

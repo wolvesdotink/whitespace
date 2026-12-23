@@ -134,6 +134,10 @@ fn statement_view(statement: store::Statement) -> Statement {
     Statement {
         case_id: hex(&statement.case_id),
         content: content_ref(&statement.content),
+        // The hub publishes a story at the time it receives it.
+        published_at: statement
+            .sent_at
+            .filter(|_| matches!(statement.content.named, Named::Story(_))),
         profile: statement.content.words().cloned().map(words_view),
         organisation,
         withheld_fields: decided.withheld.fields,

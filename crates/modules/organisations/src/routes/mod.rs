@@ -375,10 +375,16 @@ async fn list_my_organisations(
         organisations: page
             .items
             .into_iter()
-            .map(|(id, name, role, _)| OrganisationEntry {
+            .map(|(id, name, role, _, others)| OrganisationEntry {
                 id: hex(&id),
                 name,
                 role: store::role_name(role).to_owned(),
+                // As `store::erase` does it.
+                on_account_deletion: match others {
+                    None | Some(store::ROLE_OWNER) => None,
+                    Some(store::ROLE_ADMIN) => Some(OnAccountDeletion::PassesToAdmin),
+                    Some(_) => Some(OnAccountDeletion::Closes),
+                },
             })
             .collect(),
         next_cursor: page.next,

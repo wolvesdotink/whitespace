@@ -240,6 +240,56 @@ it("names the post that others commented on by its words, or by its day without 
   expect(within(gone).queryByText(/^Your post/)).toBeNull();
 });
 
+it("says what was decided on a complaint about a decision or a report, or only that it was", async () => {
+  const about = (id: number, complaint: string) =>
+    notification(id, { kind: "complaint_decided", complaint_id: complaint });
+  const decided = (complaint_id: string, outcome: "upheld" | "reversed") => {
+    const at = { lodged_at: 1_800_000_000, decided_at: 1_800_000_000 };
+    return { state: "decided", complaint_id, ...at, outcome, reasons: "Read again." } as const;
+  };
+  const won = "6".repeat(32);
+  const fellLater = "8".repeat(32);
+  const memory = memoryApi({
+    notifications: [
+      ...[about(4, won), about(3, COMPLAINT)],
+      ...[about(2, "4".repeat(32)), about(1, fellLater)],
+    ],
+    statements: [
+      {
+        ...{ case_id: CASE, content: { kind: "post", author: OWN, post_id: POST } },
+        ...{ outcome: "removed", reach: "platform", started_by: "report", automated: false },
+        ...{ decided_at: 1_800_000_000, explanation: "A threat.", media_delisted: false },
+        complaint: decided(won, "reversed"),
+      },
+    ],
+    reports: [
+      {
+        ...{ report_id: REPORT, received_at: 1_800_000_000, category: "hate", post_id: POST },
+        decision: {
+          ...{ decided_at: 1_800_000_000, outcome: "no_action", automated: false },
+          complaint: decided(COMPLAINT, "upheld"),
+        },
+      },
+      {
+        ...{ report_id: CASE, received_at: 1_800_000_000, category: "hate", post_id: POST },
+        decision: {
+          ...{ decided_at: 1_800_000_000, outcome: "removed", automated: false },
+          ...{ reversed_at: 1_800_000_100, complaint: decided(fellLater, "upheld") },
+        },
+      },
+    ],
+  });
+  await renderScreens(memory.api, { index: () => <NotificationsScreen api={memory.api} /> });
+  const [reversed, upheld, ...rest] = await screen.findAllByTestId("notification");
+  if (!reversed || !upheld) throw new Error("four notifications");
+  expect(within(reversed).getByText(en["notifications.complaintReversed"])).toBeOnTheScreen();
+  expect(within(upheld).getByText(en["notifications.complaintUpheld"])).toBeOnTheScreen();
+  expect(rest).toHaveLength(2);
+  for (const entry of rest) {
+    expect(within(entry).getByText(en["notifications.complaintDecided"])).toBeOnTheScreen();
+  }
+});
+
 it("marks the profile tab and the link beside the gear, and asks at the start, on another tab and at the front, but not beside Explore's unsigned reads", async () => {
   const android = jest.replaceProperty(Platform, "OS", "android");
   const memory = memoryApi({ notifications: [] });

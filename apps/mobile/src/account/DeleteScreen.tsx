@@ -11,16 +11,10 @@ import { PhraseField } from "../onboarding/PhraseField";
 import { useLeave } from "../people/useLeave";
 import type { SessionState } from "../session/controller";
 import { messageOf } from "../session/problems";
+import { say } from "../statements/DecisionsPage";
+import { readSuccession, SUCCESSION_RULES } from "./succession";
 
 type SignedIn = Extract<SessionState, { status: "signed_in" }>;
-
-/** What the deletion removes, in the order it happens. */
-const GOES = [
-  "deleteAccount.goesDevices",
-  "deleteAccount.goesShown",
-  "deleteAccount.goesData",
-  "deleteAccount.goesMedia",
-] as const;
 
 /** What the hub keeps after a deletion, and for how long. */
 const STAYS = [
@@ -40,7 +34,8 @@ type Expected = { readonly kind: "handle"; readonly handle: string } | { readonl
 /**
  * Deletes the account, after a question that says it cannot be undone and
  * asks the person to type their handle. The screen says what goes, what
- * stays and for how long, and offers the export first. A device that no
+ * stays and for how long, which organisations and projects close or change
+ * hands, and offers the export first. A device that no
  * longer has the recovery phrase asks for it instead of the handle: only
  * the key it holds can sign the deletion. A device that signed in too
  * recently says from when it can delete the account, in place of the button.
@@ -63,6 +58,7 @@ export function DeleteScreen({
   const [expected, setExpected] = useState<Expected | null>(null);
   // Until when this device is too new to delete the account.
   const [newUntil, setNewUntil] = useState<number | null>(null);
+  const [succession, setSuccession] = useState(SUCCESSION_RULES);
   const [typed, setTyped] = useState("");
   const [sent, setSent] = useState(false);
   // The question closes when another tab confirms the phrase: from then on
@@ -93,6 +89,10 @@ export function DeleteScreen({
         if (!live || !read.ok) return;
         setNewUntil(read.value.devices.find((device) => device.own)?.newUntil ?? null);
       },
+      () => {},
+    );
+    readSuccession(api).then(
+      (read) => live && setSuccession(read),
       () => {},
     );
     return () => {
@@ -200,7 +200,17 @@ export function DeleteScreen({
         <Text variant="title" level={2}>
           {intl.formatMessage({ id: "deleteAccount.goesTitle" })}
         </Text>
-        <List testID="delete-goes" items={GOES.map((id) => intl.formatMessage({ id }))} />
+        <List
+          testID="delete-goes"
+          // In the order it happens.
+          items={[
+            intl.formatMessage({ id: "deleteAccount.goesDevices" }),
+            intl.formatMessage({ id: "deleteAccount.goesShown" }),
+            intl.formatMessage({ id: "deleteAccount.goesData" }),
+            ...succession.map((line) => say(intl, line)),
+            intl.formatMessage({ id: "deleteAccount.goesMedia" }),
+          ]}
+        />
         <Text variant="title" level={2}>
           {intl.formatMessage({ id: "deleteAccount.staysTitle" })}
         </Text>

@@ -795,6 +795,11 @@ pub struct Statement {
     pub case_id: String,
     /// The content the decision is about.
     pub content: ContentRef,
+    /// For a story only: when it was published, in seconds since the Unix
+    /// epoch. Its author can read the story itself no more, and knows it by
+    /// this time. Absent for a case that does not know it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_at: Option<i64>,
     /// For a profile only: the words the case is about, which the profile
     /// may no longer have.
     #[serde(default, skip_serializing_if = "Option::is_none")]

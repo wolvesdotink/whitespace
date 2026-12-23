@@ -109,6 +109,22 @@ pub struct OrganisationEntry {
     pub name: String,
     /// The caller's role.
     pub role: String,
+    /// What the deletion of the caller's account would do to the organisation
+    /// now. Absent while it has another owner, or the caller is not one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_account_deletion: Option<OnAccountDeletion>,
+}
+
+/// What becomes of an organisation when the account of its last owner is
+/// deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OnAccountDeletion {
+    /// It has no admin, so it closes for all its members.
+    Closes,
+    /// The admin who joined first becomes the owner. The legal notice and the
+    /// verification go.
+    PassesToAdmin,
 }
 
 /// One page of the caller's organisations.
