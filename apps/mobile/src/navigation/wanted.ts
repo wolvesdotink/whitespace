@@ -12,6 +12,7 @@ const PASSED_BY = [
   "platform-costs",
   "legal-texts",
   "report-content",
+  "from-provider",
   "invitation",
   "+not-found",
   "welcome",

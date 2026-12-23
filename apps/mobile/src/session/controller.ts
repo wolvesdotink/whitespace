@@ -50,6 +50,7 @@ import { type ImageRead, type PostImage, readImage } from "../images/read";
 import { MINIMUM_AGE } from "../legal/routes";
 import type { LegalText } from "../legal/useLegalText";
 import { isPageId } from "../members/api";
+import { type MoneyApi, moneyApi } from "../money/api";
 import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
 import {
@@ -471,6 +472,7 @@ export type StoryRowAccount = { readonly account: string; readonly newestStoryId
 export interface AccountApi {
   readonly organisations: OrganisationsApi;
   readonly projects: ProjectsApi;
+  readonly money: MoneyApi;
   /** The account id, 32 lowercase hex digits. */
   readonly account: string;
   /** The account's profile, or `null` if it has none yet. */
@@ -2167,6 +2169,7 @@ export class SessionController {
     const api: AccountApi = {
       organisations: organisationsApi(hub),
       projects: projectsApi(hub),
+      money: moneyApi(hub),
       account,
       readProfile: async () => {
         const answer = await hub.get("/profiles/me");

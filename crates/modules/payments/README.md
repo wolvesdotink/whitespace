@@ -2,7 +2,7 @@
 
 The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), the transfer worker of step 11, the export and deletion of step 15, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
 
-No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the two pages to which the provider sends a browser back, and the two caps on support.
+No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app; the page after a payment does not exist yet), and the two caps on support.
 
 | Route | Does | Answers |
 |---|---|---|
@@ -36,7 +36,7 @@ The three routes under `/payments/onboarding` are signed, answer about the calle
 >
 > Ich bin 18 oder älter. Ich weiß, dass das Gesetz von mir ein Impressum verlangen kann, wenn ich hier Geld erhalte.
 
-The screen that shows it takes its text from the app's translations. Other words, which the lawyer's answers can bring (questions 6 and 8), need a new version in `WORDS` and a decision whether everybody states them again.
+The app's screen (`/receive-money`) takes its text from the app's translations. Other words, which the lawyer's answers can bring (questions 6 and 8), need a new version in `WORDS` and a decision whether everybody states them again.
 
 **The state** is `null` before the statement, then `pending` (a link leads to the provider's questions, at first or again), `in_review` (wait), `enabled` (money can arrive) or `disabled` (the provider closed the account). The app has a sentence for each; nothing of the provider's text passes through. The hub reads the account when the provider says that it changed. Each read takes a number before it asks, and an answer older than the stored one is dropped, so an account that was disabled does not come back as able.
 

@@ -471,6 +471,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "report.organisationTitle" }) }}
         />
         <Stack.Screen
+          name="receive-money"
+          options={{ title: intl.formatMessage({ id: "money.receive.title" }) }}
+        />
+        <Stack.Screen
           name="new-story"
           options={{ title: intl.formatMessage({ id: "storyWriter.title" }) }}
         />
@@ -537,10 +541,11 @@ function Routes({
         />
       </Stack.Protected>
       {/* The platform's costs, its operator's legal texts, a report without
-          an account, the licences and an invitation link are public: open in
-          every state. A guard that closes falls back to the first open route
-          in the router's order (groups, then shorter names), so a public
-          route needs a name longer than "welcome". */}
+          an account, the licences, an invitation link and the way back from
+          the payment provider are public: open in every state. A guard that
+          closes falls back to the first open route in the router's order
+          (groups, then shorter names), so a public route needs a name longer
+          than "welcome". */}
       <Stack.Screen
         name="platform-costs"
         options={{ title: intl.formatMessage({ id: "costs.title" }) }}
@@ -553,6 +558,10 @@ function Routes({
       <Stack.Screen
         name="report-content"
         options={{ title: intl.formatMessage({ id: "openReport.title" }) }}
+      />
+      <Stack.Screen
+        name="from-provider/receiving"
+        options={{ title: intl.formatMessage({ id: "money.title" }) }}
       />
       <Stack.Screen
         name="free-software"
