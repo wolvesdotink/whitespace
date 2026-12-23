@@ -11636,7 +11636,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_a_member`, also when the account left or there is no such group. In a direct chat `not_reachable`, when one of the two blocks the other. */
+            /** @description `not_a_member`, also when the account left or there is no such group. In a direct chat `not_reachable`, when one of the two blocks the other, or the other account is closed. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

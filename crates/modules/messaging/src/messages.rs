@@ -67,8 +67,13 @@ pub async fn send(
     for other in direct.unwrap_or_default() {
         let other = <[u8; 16]>::try_from(&other[..]).map(AccountId::from_bytes);
         let other = other.map_err(|_| Failure::Internal("a stored account id is broken"))?;
-        // Nobody blocks themselves, so the caller may be among the two.
-        if blocks.blocked_between(&mut tx, &account, &other).await? {
+        // Nobody blocks themselves, and `begin` refused a closed caller, so the
+        // caller may be among the two.
+        let blocked = blocks.blocked_between(&mut tx, &account, &other).await?;
+        // A closed account cannot read its queue. The same answer keeps a
+        // block from being the one reason for it.
+        let hidden = store::standing(state)?.hidden(&mut tx, &[other]).await?;
+        if blocked || !hidden.is_empty() {
             return Err(groups::not_reachable(&other));
         }
     }

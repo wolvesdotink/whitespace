@@ -748,6 +748,12 @@ async fn who_left_or_is_blocked_neither_sends_nor_receives(pool: PgPool) {
         let detail = refused.body["detail"].as_str().expect("a detail");
         assert!(detail.contains(&hex(&[other; 16])), "{detail}");
     }
+    let blocked = say(&site, &mut alice, 8).await;
+    site.others.world().blocks.clear();
+    site.others.world().closed.insert(account(3));
+    assert_eq!(say(&site, &mut alice, 8).await, blocked);
+    site.others.world().closed.clear();
+    site.others.world().blocks.insert((account(3), account(1)));
     for device in [&mut alice, &mut bob, &mut carol] {
         open(device, 7);
     }

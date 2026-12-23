@@ -38,7 +38,7 @@ A message whose answer was lost is encrypted again, so the hub cannot tell it fr
 | `too_many_devices` | 409 | Ten other devices of the account hold packages |
 | `account_deleted` | 410 | The hub deleted the caller's account |
 | `invalid_key_package` | 422 | A package failed a check. The detail says which package and why, and `pointer` names the entry, such as `/key_packages/3`. Also when the device key was revoked while the request ran; then there is no `pointer` |
-| `not_reachable` | 403 | A block lies between two accounts that the commit would bring together, or between the two of the direct chat that a message is for, or the hub knows no such account or closed it. The detail names the account and not why |
+| `not_reachable` | 403 | A block lies between two accounts that the commit would bring together, or between the two of the direct chat that a message is for, or the hub knows no such account, or deleted or closed it. The detail names the account and not why |
 | `welcome_not_found` | 404 | No welcome with this number waits in the queue: the device acknowledged it, or a later commit overtook it. The device reads its queue again |
 | `direct_chat_full` | 409 | The commit brings a third account into a group created with two |
 | `fell_behind` | 409 | The device sends a message to a group of which it missed entries, and among them may be the notice of a revoked device. Another member has to add it again |
@@ -87,7 +87,7 @@ A creation, a commit or a leave loads the stored group, parses it and checks wha
 6. Entries and messages, the messages in the order of their ids.
 7. The hub clock, for the time of the entries.
 
-A message takes the same steps with its caller alone. After step 3 it reads the epoch and the members, never the state, checks the message and looks for a block. Step 5 marks the devices whose queue is full. The check of a message parses a frame of at most 256 KiB, before a queue is locked.
+A message takes the same steps with its caller alone. After step 3 it reads the epoch and the members, never the state, checks the message and, in a direct chat, looks for a block and for a closed account. Step 5 marks the devices whose queue is full. The check of a message parses a frame of at most 256 KiB, before a queue is locked.
 
 An acknowledgement takes step 1 for its own account, its own queue and then step 6. The expiry takes one device's queue per transaction, then steps 5 and 6.
 
