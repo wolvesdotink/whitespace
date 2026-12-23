@@ -262,7 +262,9 @@ export function bodyOf(
   const lawOk = fits(law, LAW_MAX) && !CONTROL.test(law) && !SEPARATOR.test(law);
   if (outcome === "removed" && ground === "illegal" && !lawOk) fields.push("law");
   if (outcome === "removed" && ground === "guideline" && rule === null) fields.push("rule");
-  const { sanction, closing } = draft;
+  const { closing } = draft;
+  // The page of an organisation names nobody the hub could suspend.
+  const sanction = content.kind === "organisation" ? null : draft.sanction;
   const until = sanction === "suspend" ? suspensionEnd(draft.days, now) : null;
   if (outcome === "removed" && ground === "illegal") {
     if (sanction === "suspend" && until === null) fields.push("suspend_until");

@@ -232,7 +232,9 @@ function WebsitePanel({
 
   const name = (wanted: string) =>
     change.run(
-      async (): Promise<Outcome<Pick<Organisation, "verifiedAt"> & WebsiteCode>> => {
+      async (): Promise<
+        Outcome<Pick<Organisation, "verifiedAt" | "pageRemoved"> & WebsiteCode>
+      > => {
         // Naming a website ends the verification of another one. So it may
         // go only over what the person saw, not over what another owner did
         // since the page was read.
@@ -249,7 +251,14 @@ function WebsitePanel({
         }
         const named = await organisations.setWebsite(page.id, wanted);
         return named.ok
-          ? { ok: true, value: { ...named.value, verifiedAt: same ? now.verifiedAt : null } }
+          ? {
+              ok: true,
+              value: {
+                ...named.value,
+                verifiedAt: same ? now.verifiedAt : null,
+                pageRemoved: now.pageRemoved,
+              },
+            }
           : named;
       },
       (named) => {
@@ -258,6 +267,7 @@ function WebsitePanel({
           ...current,
           website: named.website,
           verifiedAt: named.verifiedAt,
+          pageRemoved: named.pageRemoved,
         }));
         if (named.website === website) cancel();
       },

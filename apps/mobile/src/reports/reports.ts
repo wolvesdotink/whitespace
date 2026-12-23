@@ -168,20 +168,7 @@ export function reportText(report: OwnReport): ReportText {
     known.push(false);
   }
   status.push({ id: decision.automated ? "reports.automated" : "reports.byPerson" });
-  const said = complaintText(decision.complaint);
-  known.push(said !== null);
-  const own = decision.complaint;
-  const upheldThenReversed =
-    reversedAt !== null && own.state === "decided" && own.outcome === "upheld";
-  const complaint: ComplaintText | null =
-    said !== null && upheldThenReversed
-      ? {
-          ...said,
-          after: [
-            ...said.after,
-            { id: "reports.reversedBesideAnswer", values: { date: dateOf(reversedAt) } },
-          ],
-        }
-      : said;
+  const complaint = complaintText(decision.complaint, reversedAt);
+  known.push(complaint !== null);
   return { status, complaint, redress: REDRESS, complete: known.every(Boolean) };
 }

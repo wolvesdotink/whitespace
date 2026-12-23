@@ -231,6 +231,12 @@ describe("the sentences of a statement", () => {
       ["statements.complaintPossible", "statements.complaintUpheld"],
     ],
     [
+      "a complaint upheld before another owner's reversed the removal",
+      { ...REVERSED, ...ABOUT_PAGE, complaint: decided("upheld") },
+      ["statements.complaintUpheld", "reports.reversedBesideAnswer"],
+      ["statements.organisationWayBack"],
+    ],
+    [
       "a reversed removal that kept the photos",
       { ...REVERSED, media_delisted: false },
       ["statements.reversed", "statements.mediaKept"],

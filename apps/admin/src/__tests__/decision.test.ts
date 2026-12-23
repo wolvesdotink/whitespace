@@ -153,8 +153,8 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
     aProfile,
   ],
   [
-    "an organisation's removal against the law, which holds no delisting",
-    draft({ ...illegal, delist: true }),
+    "an organisation's removal against the law, which holds no delisting and no suspension",
+    draft({ ...illegal, ...suspends, delist: true }),
     { ok: true, body: { ...illegal, explanation: why } },
     anOrganisation,
   ],
@@ -705,6 +705,7 @@ test.each<[string, OrganisationRead, OrganisationWords | null, RegExp, boolean]>
   ],
   ["that closed", organisation("gone", null), null, /^The organisation has closed/, false],
   ["not read", { ok: false, error: new ApiNetworkError(false) }, null, withholds, true],
+  ["without its words", { ok: true, data: {} } as OrganisationRead, null, withholds, true],
 ])("an organisation %s shows as such", (_, read, changed, removing, unseen) => {
   const shown = organisationShown(read);
   const content = { kind: "organisation", shown } as const;

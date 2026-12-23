@@ -312,6 +312,10 @@ describe("making the page public", () => {
     await nameWebsite("https://new.example", en["organisation.changeWebsite"]);
     expect(await screen.findByTestId("organisation-missing")).toBeOnTheScreen();
     expect(screen.queryByText(en["organisation.isPublic"])).toBeNull();
+    // What naming a website reads also says that a moderator removed the page since.
+    Object.assign(stored(memory), { pageRemoved: true });
+    await nameWebsite("https://third.example", en["organisation.changeWebsite"]);
+    expect(await screen.findByText(en["organisation.pageRemoved"])).toBeOnTheScreen();
   });
 
   it("takes down no page that another owner made public since it was read", async () => {

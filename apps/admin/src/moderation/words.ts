@@ -360,6 +360,8 @@ export function organisationShown(
 ): OrganisationShown {
   if (!read.ok) return { kind: "failed", refusal: refusalOf(read.error) };
   const { state, reported } = read.data;
+  // The hub always sends the words. An answer without them is no read.
+  if (reported == null) return { kind: "failed", refusal: "refusal.other" };
   const now = read.data.now ?? null;
   const said = (words: OrganisationWords) => JSON.stringify(organisationRows(words));
   const changed = now !== null && said(now) !== said(reported) ? now : null;

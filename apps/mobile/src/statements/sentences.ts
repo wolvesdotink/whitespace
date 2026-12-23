@@ -112,11 +112,15 @@ export type ComplaintText = {
  * the moderation protocol allows: no last day, no promise of when or how
  * it is decided; once decided, the outcome, the reasons and that the
  * decision of the complaint is final, never a second complaint and never
- * automated means. Null for a state or an outcome this version has no
- * words for. The one place for these words, for the author and the
+ * automated means. When somebody else's complaint reversed the decision at
+ * `reversedAt` after this one was upheld, that comes last. Null for a state or
+ * an outcome this version has no words for. The one place for these words, for the author and the
  * reporter alike.
  */
-export function complaintText(complaint: ComplaintState): ComplaintText | null {
+export function complaintText(
+  complaint: ComplaintState,
+  reversedAt: number | null,
+): ComplaintText | null {
   const only = (line: Line): ComplaintText => ({ lines: [line], reasons: null, after: [] });
   // A newer hub may send a state the generated types do not name: it falls through.
   switch (complaint.state) {
@@ -143,7 +147,17 @@ export function complaintText(complaint: ComplaintState): ComplaintText | null {
       return {
         lines: [{ id, values: { date: dateOf(complaint.decided_at) } }],
         reasons: complaint.reasons,
-        after: [{ id: "statements.complaintFinal" }],
+        after: [
+          { id: "statements.complaintFinal" },
+          ...(outcome === "upheld" && reversedAt !== null
+            ? [
+                {
+                  id: "reports.reversedBesideAnswer",
+                  values: { date: dateOf(reversedAt) },
+                } as const,
+              ]
+            : []),
+        ],
       };
     }
   }
@@ -224,7 +238,7 @@ export function statementText(statement: Statement): StatementText {
     decision.push({ id, values: { date: dateOf(statement.decided_at) } });
     known.push(startedBy === "appeal");
     if (startedBy === "appeal") facts.push({ id: "statements.startedByAppeal" });
-    const complaint = complaintText(statement.complaint);
+    const complaint = complaintText(statement.complaint, reversedAt);
     known.push(complaint !== null);
     return {
       decision,
@@ -326,7 +340,7 @@ export function statementText(statement: Statement): StatementText {
       }
     }
   }
-  const complaint = complaintText(statement.complaint);
+  const complaint = complaintText(statement.complaint, reversedAt);
   known.push(complaint !== null);
   return {
     decision,
