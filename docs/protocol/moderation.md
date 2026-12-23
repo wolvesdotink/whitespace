@@ -1,8 +1,8 @@
 # Whitespace moderation requests, version 1
 
-What a client sends to report content, what staff who moderate read and decide, what the author of removed content reads, what the reporter reads of the decision, how either complains about it, and how a moderator decides the complaint. A report, a read of the statements, a read of one's own reports and a complaint are an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report, case, complaint and organisation ids 32 digits, post, comment and story ids 66. Times are seconds since the Unix epoch.
+What a client sends to report content, what staff who moderate read and decide, what the author of removed content reads, what the reporter reads of the decision, how either complains about it, and how a moderator decides the complaint. A report, a read of the statements, a read of one's own reports and a complaint are an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report, case, complaint, organisation and project ids 32 digits, post, comment and story ids 66. Times are seconds since the Unix epoch.
 
-## 1. Reporting a post, a comment, a story, a profile or an organisation
+## 1. Reporting a post, a comment, a story, a profile, an organisation or a project
 
 `POST /moderation/reports`, signed by the reporter's account:
 
@@ -16,6 +16,7 @@ What a client sends to report content, what staff who moderate read and decide, 
 - `story_id` is sent for a report of a story only, and then without `post_id` and `comment_id`: `{"story_id": "01b3...7d", "category": "hate", ...}`. `post_id` is required for a post and a comment.
 - `account` is sent for a report of a profile only, and then without another id: `{"account": "6a1d...0f", "category": "harassment", ...}`, the account whose profile it is.
 - `organisation_id` is sent for a report of an organisation only, and then without another id: `{"organisation_id": "c4d2...90", "category": "fraud", ...}`.
+- `project_id` is sent for a report of a project only, and then without another id: `{"project_id": "b3e1...47", "category": "fraud", ...}`.
 - `category` is one of `violence_or_threat`, `harassment`, `hate`, `sexual_content`, `child_sexual_abuse`, `self_harm`, `fraud`, `intellectual_property`, `privacy`, `spam`, `other`.
 - `ground` is `illegal` or `guideline`.
 - `explanation` is 1 to 2000 characters, not only white space, with no control character but line feed and tab.
@@ -29,6 +30,8 @@ The hub takes a report of a story that is live when the report arrives: publishe
 The hub takes a report of a profile that everyone can read when the report arrives. The report is about the words the profile has at that moment, its handle, display name and bio: a profile is not signed, and its owner can change it at any time. The hub keeps these words with the case, so a change after the report takes nothing from it. A report after a change is about other words and opens a case of its own, also by an account whose report of the earlier words is still open.
 
 The hub takes a report of an organisation whose page everyone with an account can read when the report arrives, a verified one. As for a profile, the report is about the words the page has at that moment, its name, description, website and legal notice. The hub keeps them with the case, and a report after a change opens a case of its own.
+
+The hub takes a report of a project that is public. A project has a name and a description, and neither a website nor a legal notice. Apart from that this document means a project too where it speaks of an organisation without a voice key, under the names that section 3.6 lists.
 
 The answer, 201 for a new report and 200 when the account reported this content in its open case before (the first report, unchanged):
 
@@ -48,6 +51,7 @@ A person without an account sends the same body to `POST /moderation/open-report
 | `story_not_found` | 404 | For a report of a story: no live story has this id. One that ended, was deleted, is withheld, or is of a deleted or closed account all get this same answer |
 | `profile_not_found` | 404 | For a report of a profile: the hub shows no profile of this account. An account without a profile, one whose profile a moderator removed, a deleted or closed account and an id no account has all get this same answer |
 | `organisation_not_found` | 404 | For a report of an organisation: no organisation with this id has a public page. An unverified one, one whose page a moderator removed, one that closed and an id no organisation has all get this same answer |
+| `project_not_found` | 404 | For a report of a project: no project with this id has a public page. One that is not public, one whose page a moderator removed and an id no project has all get this same answer |
 | `account_deleted` | 410 | The hub deleted the reporter's account |
 | `invalid_report` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/good_faith`, `/name` or `/email` |
 
@@ -227,6 +231,14 @@ A case of an organisation names it as `{"kind": "organisation", "author": null, 
 - `reported` holds the words the page had when the case opened. A client MUST show them as the reported words, and MUST say so when `now` differs; a removal then still withholds the page (section 4). They stay with the case when the organisation closes.
 
 `malformed`, `case_not_found`, the staff refusals and the entry `case_read` are those of section 3; a case of anything else answers `organisation_not_found` (404).
+
+### 3.6 The project a case names
+
+A case of a project names it as `{"kind": "project", "author": null, "project_id": "b3e1...47"}`, and `GET /moderation/cases/{case_id}/project` answers as section 3.5 says, with `project_id` in place of `organisation_id`, and `project_not_found` (404) for a case of anything else. In `reported` and `now`, `website` and `legal_notice` are null.
+
+- A removal withholds the page and the list of members from everyone but the members: `GET /projects/{id}` and `GET /projects/{id}/members` answer everyone else as for an unknown id. A member reads the cases there in `removed_by_cases`, and `is_private` is true.
+- The owner alone gets a notification of kind `project_removed`. An archived project can have no owner: then nobody is told, and nobody can complain. Whoever owns the project at the time of the read finds the statement in `project_statements`, with the reported words in `project`: `{"name": "Fern Film", "description": "The reported words"}`.
+- One's own reports of projects are in `project_reports`, each with `project_id`.
 
 ## 4. Deciding a case
 

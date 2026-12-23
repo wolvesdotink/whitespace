@@ -213,7 +213,7 @@ pub use message_tagger::MessageTagger;
 pub use migrate::{Migration, migrate, migrate_core_through};
 pub use moderation::{
     AccountSuspended, CommentRemoved, ComplaintDecided, OrganisationRemoved, PostRemoved,
-    ProfileRemoved, ReportDecided, StoryRemoved, SuspensionEnded,
+    ProfileRemoved, ProjectRemoved, ReportDecided, StoryRemoved, SuspensionEnded,
 };
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
@@ -237,11 +237,11 @@ pub use records::{
     AccountBlocked, AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY,
     BlockCheck, CommentOf, CommentStanding, ConnectedNodes, ContentCases, DecidedComment,
     DerivationView, DeviceKeyRecord, FollowGraph, HUB_KEY_UNUSABLE, HeldComment, HeldContent,
-    HeldManifest, HeldOrganisation, HeldPost, HeldProfile, HeldStory, HubDirectory, ImageHints,
+    HeldManifest, HeldPage, HeldPost, HeldProfile, HeldStory, HubDirectory, ImageHints,
     KeyDirectory, KeyRecords, LegalNotice, LocationView, LookupError, LookupFuture,
     ManifestReceipt, ManifestRecords, ManifestUse, ManifestUsers, MediaDelisting, NodeAddress,
-    ObjectHints, OrganisationStanding, OrganisationWords, PostStanding, ProfileField, ProfileWords,
-    PublishedComments, PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories,
+    ObjectHints, PageStanding, PageWords, PostStanding, ProfileField, ProfileWords,
+    PublishedComments, PublishedPages, PublishedPosts, PublishedProfiles, PublishedStories,
     RecordedDevice, RecordedRevocation, RecordedRootKey, Recording, SignedAnswers, Standing,
     StoryStanding, without_blocked,
 };

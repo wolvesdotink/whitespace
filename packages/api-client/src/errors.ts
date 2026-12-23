@@ -701,6 +701,7 @@ export const moderationProblemCodes = [
   "image_not_found",
   "profile_not_found",
   "organisation_not_found",
+  "project_not_found",
   "report_not_found",
 ] as const;
 

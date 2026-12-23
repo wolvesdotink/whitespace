@@ -71,7 +71,7 @@ pub(super) async fn remove_on_reversal(
     // and before the row of the comment, the profile or the organisation, for the case a
     // removal may insert below.
     let (withheld, author) = match (reversal.removal, &content.named) {
-        (Some(removal), Named::Comment { .. } | Named::Profile(_) | Named::Organisation { .. }) => {
+        (Some(removal), Named::Comment { .. } | Named::Profile(_) | Named::Page { .. }) => {
             let author = lock_author(tx, with.standing, content.author).await?;
             let withheld = with.withhold(tx, content, &removal.fields, case_id).await?;
             (withheld, author)
@@ -88,10 +88,7 @@ pub(super) async fn remove_on_reversal(
     // decision one after the other. A post id locks whatever became of the
     // post, and a reversal that names no removal makes none.
     let locks_nothing = match content.named {
-        Named::Comment { .. }
-        | Named::Story(_)
-        | Named::Profile(_)
-        | Named::Organisation { .. } => true,
+        Named::Comment { .. } | Named::Story(_) | Named::Profile(_) | Named::Page { .. } => true,
         Named::Post(_) => false,
     };
     if locks_nothing && reversal.removal.is_some() {

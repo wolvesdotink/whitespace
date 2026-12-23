@@ -16,24 +16,24 @@ use serde::Serialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AppState, LimitClass, ProfileWords, PublishedComments, PublishedOrganisations,
-    PublishedPosts, PublishedProfiles, PublishedStories, StaffLog, limited, open_to_closed,
+    AccountStanding, AppState, LimitClass, ProfileWords, PublishedComments, PublishedPosts,
+    PublishedProfiles, PublishedStories, StaffLog, limited, open_to_closed,
 };
 
 use crate::error::Failure;
 use crate::hex;
-use crate::store::{self, Named, Written};
+use crate::store::{self, Named, PageOf, PageSources, Written};
 
 pub use bodies::{
     AppealReceived, AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList,
     CaseOrganisation, CaseOrganisationState, CasePost, CasePostState, CaseProfile,
-    CaseProfileState, CaseProfileWords, CaseStory, CaseStoryState, CaseSummary, CaseView,
-    ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView,
-    Contact, ContentRef, CountedRemoval, DecisionView, NewAppeal, NewComplaint,
+    CaseProfileState, CaseProfileWords, CaseProject, CaseStory, CaseStoryState, CaseSummary,
+    CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary,
+    ComplaintView, Contact, ContentRef, CountedRemoval, DecisionView, NewAppeal, NewComplaint,
     NewComplaintDecision, NewDecision, NewOpenComplaint, NewRemoval, NewReport, NewSuspensionEnd,
-    OtherRead, OwnOrganisationReport, OwnProfileReport, OwnReport, OwnReportDecision,
-    OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView,
-    Statement, StatementList, StatementOrganisation, SuspensionEnd,
+    OtherRead, OwnOrganisationReport, OwnProfileReport, OwnProjectReport, OwnReport,
+    OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived,
+    ReportView, Statement, StatementList, StatementOrganisation, StatementProject, SuspensionEnd,
 };
 pub use parse::EXPLANATION_MAX_CHARS;
 
@@ -81,6 +81,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             LimitClass::Staff,
             routes!(staff::get_case_organisation),
         ))
+        .routes(limited(LimitClass::Staff, routes!(staff::get_case_project)))
         .routes(limited(LimitClass::Staff, routes!(staff::decide_case)))
         .routes(limited(LimitClass::Staff, routes!(staff::end_suspension)))
         .routes(open_to_closed(limited(
@@ -128,11 +129,17 @@ fn profiles(state: &AppState) -> Result<&dyn PublishedProfiles, Failure> {
     )
 }
 
-fn organisations(state: &AppState) -> Result<&dyn PublishedOrganisations, Failure> {
-    wired(
-        state.published_organisations(),
-        "the app has no published organisations",
-    )
+fn pages(state: &AppState) -> Result<PageSources<'_>, Failure> {
+    Ok(PageSources {
+        organisations: wired(
+            state.published_organisations(),
+            "the app has no published organisations",
+        )?,
+        projects: wired(
+            state.published_projects(),
+            "the app has no published projects",
+        )?,
+    })
 }
 
 fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
@@ -149,7 +156,7 @@ fn reporting(state: &AppState) -> Result<store::Reporting<'_>, Failure> {
         comments: comments(state)?,
         stories: stories(state)?,
         profiles: profiles(state)?,
-        organisations: organisations(state)?,
+        pages: pages(state)?,
         standing: standing(state)?,
     })
 }
@@ -160,7 +167,7 @@ fn restrictions(state: &AppState) -> Result<store::Restrictions<'_>, Failure> {
         comments: comments(state)?,
         stories: stories(state)?,
         profiles: profiles(state)?,
-        organisations: organisations(state)?,
+        pages: pages(state)?,
         delisting: wired(state.media_delisting(), "the app has no delist list")?,
         standing: standing(state)?,
         blocks: wired(state.block_check(), "the app has no block check")?,
@@ -199,6 +206,7 @@ fn content_ref(content: &store::Content) -> ContentRef {
         comment_id: None,
         story_id: None,
         organisation_id: None,
+        project_id: None,
     };
     match &content.named {
         Named::Post(id) => named.post_id = Some(id.to_text()),
@@ -211,7 +219,10 @@ fn content_ref(content: &store::Content) -> ContentRef {
         }
         Named::Story(id) => named.story_id = Some(id.to_text()),
         Named::Profile(_) => {}
-        Named::Organisation { id, .. } => named.organisation_id = Some(hex(id)),
+        Named::Page { of, id, .. } => match of {
+            PageOf::Organisation => named.organisation_id = Some(hex(id)),
+            PageOf::Project => named.project_id = Some(hex(id)),
+        },
     }
     named
 }

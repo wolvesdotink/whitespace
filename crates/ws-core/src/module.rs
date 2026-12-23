@@ -23,7 +23,7 @@ use crate::record_signer::{DerivationSigner, HubRecordSigner};
 use crate::records::{
     AccountStanding, AccountSuspension, BlockCheck, ConnectedNodes, ContentCases, FollowGraph,
     HubDirectory, KeyDirectory, KeyRecords, ManifestRecords, ManifestUsers, MediaDelisting,
-    PublishedComments, PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories,
+    PublishedComments, PublishedPages, PublishedPosts, PublishedProfiles, PublishedStories,
 };
 use crate::review::CommentReviewer;
 use crate::staff::{StaffLog, StaffRequestVerifier};
@@ -69,7 +69,8 @@ pub struct AppState {
     published_comments: Option<Arc<dyn PublishedComments>>,
     published_stories: Option<Arc<dyn PublishedStories>>,
     published_profiles: Option<Arc<dyn PublishedProfiles>>,
-    published_organisations: Option<Arc<dyn PublishedOrganisations>>,
+    published_organisations: Option<Arc<dyn PublishedPages>>,
+    published_projects: Option<Arc<dyn PublishedPages>>,
     content_cases: Option<Arc<dyn ContentCases>>,
     media_delisting: Option<Arc<dyn MediaDelisting>>,
     hub_directory: Option<Arc<dyn HubDirectory>>,
@@ -112,6 +113,7 @@ impl AppState {
             published_stories: None,
             published_profiles: None,
             published_organisations: None,
+            published_projects: None,
             content_cases: None,
             media_delisting: None,
             hub_directory: None,
@@ -287,11 +289,14 @@ impl AppState {
     }
 
     /// Sets the source of the pages of organisations.
-    pub fn with_published_organisations(
-        mut self,
-        organisations: impl PublishedOrganisations,
-    ) -> Self {
+    pub fn with_published_organisations(mut self, organisations: impl PublishedPages) -> Self {
         self.published_organisations = Some(Arc::new(organisations));
+        self
+    }
+
+    /// Sets the source of the pages of projects.
+    pub fn with_published_projects(mut self, projects: impl PublishedPages) -> Self {
+        self.published_projects = Some(Arc::new(projects));
         self
     }
 
@@ -482,8 +487,13 @@ impl AppState {
     }
 
     /// The source of the pages of organisations, if one is set.
-    pub fn published_organisations(&self) -> Option<&dyn PublishedOrganisations> {
+    pub fn published_organisations(&self) -> Option<&dyn PublishedPages> {
         self.published_organisations.as_deref()
+    }
+
+    /// The source of the pages of projects, if one is set.
+    pub fn published_projects(&self) -> Option<&dyn PublishedPages> {
+        self.published_projects.as_deref()
     }
 
     /// The source of which content a moderation case needs, if one is set.
@@ -556,6 +566,7 @@ impl fmt::Debug for AppState {
                 "published_organisations",
                 &self.published_organisations.is_some(),
             )
+            .field("published_projects", &self.published_projects.is_some())
             .field("content_cases", &self.content_cases.is_some())
             .field("media_delisting", &self.media_delisting.is_some())
             .field("hub_directory", &self.hub_directory.is_some())

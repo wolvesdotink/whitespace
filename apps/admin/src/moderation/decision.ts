@@ -206,7 +206,7 @@ export function suspensionBasisOf(
  * outcomes, for the removal of a post that is gone, for that of a story,
  * which takes nothing down once the story ended, for the removal of a
  * profile, which hides the parts chosen and leaves the account, and for that
- * of an organisation's page, which touches no account. Where the
+ * of the page of an organisation or a project, which touches no account. Where the
  * removal of a post or a story leaves its author without a statement,
  * `suspends`, whether the form offers a suspension or a closing now, adds
  * that either brings a statement. Nothing of a removal once no action is `chosen`.
@@ -227,10 +227,10 @@ export function outcomeHintOf(
     const state = shown?.kind === "profile" ? shown.state : (shown?.kind ?? "loading");
     return t("decide.outcome_removed_profile_hint", { state });
   }
-  if (content.kind === "organisation") {
+  if (content.kind === "organisation" || content.kind === "project") {
     const { shown } = content;
-    const state = shown?.kind === "organisation" ? shown.state : (shown?.kind ?? "loading");
-    return t("decide.outcome_removed_organisation_hint", { state });
+    const state = shown?.kind === "page" ? shown.state : (shown?.kind ?? "loading");
+    return t(`decide.outcome_removed_${content.kind}_hint`, { state });
   }
   const suspend = suspends ? "yes" : "no";
   if (content.kind === "post" && content.read?.kind === "not_found") {
@@ -257,7 +257,8 @@ function takesNothing(content: Shown): boolean {
       );
     }
     case "organisation":
-      return content.shown?.kind === "organisation" && content.shown.state === "gone";
+    case "project":
+      return content.shown?.kind === "page" && content.shown.state === "gone";
   }
 }
 
@@ -273,7 +274,7 @@ export function staysInternal(draft: Draft, content: Shown): boolean {
 
 /**
  * Whether the form offers to delist the media of `content`. Not for a
- * comment, a profile or an organisation, which have none, nor for a post or a
+ * comment, a profile or a page, which have none, nor for a post or a
  * story the page knows to hold none, or to have ended or gone: the hub then
  * delists nothing. A part of a post this version cannot show may be media.
  */
@@ -288,6 +289,7 @@ export function offersDelisting(content: Shown): boolean {
     case "comment":
     case "profile":
     case "organisation":
+    case "project":
       return false;
     case "story": {
       const { shown } = content;
@@ -347,8 +349,9 @@ export function bodyOf(
   if (outcome === "removed" && ground === "illegal" && !lawOk) fields.push("law");
   if (outcome === "removed" && ground === "guideline" && rule === null) fields.push("rule");
   const { closing } = draft;
-  // The page of an organisation names nobody the hub could suspend.
-  const sanction = content.kind === "organisation" ? null : draft.sanction;
+  // A page names nobody the hub could suspend.
+  const sanction =
+    content.kind === "organisation" || content.kind === "project" ? null : draft.sanction;
   const until = sanction === "suspend" ? suspensionEnd(draft.days, now) : null;
   if (outcome === "removed") {
     if (sanction === "suspend" && until === null) fields.push("suspend_until");
@@ -514,6 +517,7 @@ export function unseenImagesOf(content: Shown): number {
     case "comment":
     case "profile":
     case "organisation":
+    case "project":
       return 0;
     case "story": {
       const { shown, seen } = content;
@@ -553,6 +557,7 @@ export function unseenOf(t: Format, content: Shown): string | null {
         ? null
         : t("decide.unseen_post", { kind });
     case "organisation":
+    case "project":
       return content.shown?.kind === "failed" ? t("decide.unseen_post", { kind }) : null;
   }
   const images = unseenImagesOf(content);

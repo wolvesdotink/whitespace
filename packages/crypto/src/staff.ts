@@ -402,6 +402,17 @@ export class StaffClient {
     });
   }
 
+  /** `GET /moderation/cases/{case_id}/project`: the same for a project's case. */
+  caseProject(
+    caseId: string,
+    signal?: AbortSignal,
+  ): Answer<"get", "/moderation/cases/{case_id}/project"> {
+    return this.#client.get("/moderation/cases/{case_id}/project", {
+      path: { case_id: caseId },
+      ...withSignal(signal),
+    });
+  }
+
   /**
    * `POST /moderation/cases/{case_id}/decision`: decides an open case and
    * closes it. The same moderator sending the same decision again gets the

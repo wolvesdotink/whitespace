@@ -4,13 +4,14 @@ use std::collections::HashMap;
 
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
-use ws_core::{AccountStanding, PublishedOrganisations};
+use ws_core::AccountStanding;
 use ws_protocol::AccountId;
 
 use super::complaints::{ComplaintDecided, Lodged, complaint_decided};
 use super::decisions::{Decided, decided};
 use super::{
-    Content, PAGE, Person, Received, begin, content, content_columns, id16, pages_of, received,
+    Content, PAGE, PageSources, Person, Received, begin, content, content_columns, id16, pages_of,
+    received,
 };
 use crate::error::Failure;
 use crate::{Category, Complaint, Ground, Outcome, Party, StartedBy, hex};
@@ -45,12 +46,12 @@ pub(crate) type TimePosition = (i64, [u8; 16]);
 /// nothing.
 pub(crate) async fn statements(
     pool: &PgPool,
-    organisations: &dyn PublishedOrganisations,
+    sources: PageSources<'_>,
     standing: &dyn AccountStanding,
     author: &AccountId,
     after: Option<TimePosition>,
 ) -> Result<Vec<Statement>, Failure> {
-    let pages = pages_of(&mut *begin(pool).await?, organisations, standing, author).await?;
+    let pages = pages_of(&mut *begin(pool).await?, sources, standing, author).await?;
     let (decided_at, case_id) = after.unzip();
     let rows = sqlx::query(concat!(
         "SELECT ",
@@ -62,7 +63,7 @@ pub(crate) async fn statements(
                 d.counted_removals, d.fields, d.withheld_fields, d.suspension_ended_at,
                 d.suspension_end_reasons, d.suspension_end_staff
          FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
-         WHERE (c.author = $1 OR c.organisation = ANY($5))
+         WHERE (c.author = $1 OR c.organisation = ANY($5) OR c.project = ANY($5))
            AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL
                 OR d.fields <> '{}' OR c.started_by = 'appeal')
            AND ($2::bigint IS NULL OR (d.decided_at, d.case_id) < ($2, $3))

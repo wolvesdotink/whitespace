@@ -14,7 +14,9 @@
 //! [`About::ProfileRemoved`] and `moderation.profile_removed`
 //! ([`ws_core::ProfileRemoved`]) for the account's profile,
 //! [`About::OrganisationRemoved`] and `moderation.organisation_removed`
-//! ([`ws_core::OrganisationRemoved`]) for an organisation the account owns, and
+//! ([`ws_core::OrganisationRemoved`]) for an organisation the account owns,
+//! [`About::ProjectRemoved`] and `moderation.project_removed`
+//! ([`ws_core::ProjectRemoved`]) for a project it owns, and
 //! [`About::AccountSuspended`] and `moderation.account_suspended`
 //! ([`ws_core::AccountSuspended`]) for a decision that suspended the account,
 //! or [`About::AccountClosed`] for one that closed it.
@@ -93,8 +95,8 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AccountInvited, AccountSuspended, AppState, CommentDecided, CommentPublished,
     CommentRemoved, ComplaintDecided, Followed, Migration, Module, OrganisationRemoved,
-    PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ReportDecided,
-    StoryRemoved, Subscription, SupportReceived, SuspensionEnded, Task,
+    PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved,
+    ReportDecided, StoryRemoved, Subscription, SupportReceived, SuspensionEnded, Task,
 };
 
 pub use push::{NewPushTarget, PushSettings, wake_due};
@@ -199,6 +201,11 @@ impl Module for Notifications {
                 "support",
                 include_str!("../migrations/0016_support.sql"),
             ),
+            Migration::new(
+                17,
+                "project_removed",
+                include_str!("../migrations/0017_project_removed.sql"),
+            ),
         ]
     }
 
@@ -215,6 +222,7 @@ impl Module for Notifications {
             events::notify::<StoryRemoved>("notify_story_removed"),
             events::notify::<ProfileRemoved>("notify_profile_removed"),
             events::notify::<OrganisationRemoved>("notify_organisation_removed"),
+            events::notify::<ProjectRemoved>("notify_project_removed"),
             events::notify::<AccountSuspended>("notify_account_suspended"),
             events::notify::<SuspensionEnded>("notify_suspension_ended"),
             events::notify::<CommentPublished>("notify_post_commented"),

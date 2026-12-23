@@ -3,8 +3,7 @@
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use ws_core::{
-    AccountStanding, PublishedOrganisations, StaffAction, StaffCaller, StaffId, StaffLog,
-    StaffLogEntry, StaffResource,
+    AccountStanding, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource,
 };
 use ws_protocol::AccountId;
 
@@ -13,8 +12,8 @@ use super::decisions::{
 };
 use super::reversal::{Removed, Reversal, remove_on_reversal};
 use super::{
-    Content, PAGE, Person, Written, begin, content, content_columns, db_now, id16, lock_active,
-    pages_of, random_id,
+    Content, PAGE, PageSources, Person, Written, begin, content, content_columns, db_now, id16,
+    lock_active, pages_of, random_id,
 };
 use crate::error::{Code, Failure};
 use crate::{ComplaintOutcome, Outcome, Party, hex};
@@ -76,7 +75,7 @@ pub(crate) enum Contested {
 pub(crate) async fn complain(
     mut tx: Transaction<'static, Postgres>,
     standing: &dyn AccountStanding,
-    organisations: &dyn PublishedOrganisations,
+    sources: PageSources<'_>,
     complainant: &AccountId,
     contested: Contested,
     explanation: &str,
@@ -88,13 +87,13 @@ pub(crate) async fn complain(
             sqlx::query_scalar(
                 "SELECT d.case_id
                  FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
-                 WHERE d.case_id = $1 AND (c.author = $2 OR c.organisation = ANY($3))
+                 WHERE d.case_id = $1 AND (c.author = $2 OR c.organisation = ANY($3) OR c.project = ANY($3))
                    AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL
                         OR d.fields <> '{}')",
             )
             .bind(&case_id[..])
             .bind(&complainant.as_bytes()[..])
-            .bind(pages_of(&mut tx, organisations, standing, complainant).await?),
+            .bind(pages_of(&mut tx, sources, standing, complainant).await?),
         ),
         Contested::Report(report_id) => (
             Party::Reporter,

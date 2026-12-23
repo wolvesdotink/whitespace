@@ -32,6 +32,7 @@ pub(crate) enum Code {
     StoryNotFound,
     ProfileNotFound,
     OrganisationNotFound,
+    ProjectNotFound,
     ReportNotFound,
     ImageNotFound,
 }
@@ -63,6 +64,7 @@ impl Code {
             Self::ImageNotFound => "image_not_found",
             Self::ProfileNotFound => "profile_not_found",
             Self::OrganisationNotFound => "organisation_not_found",
+            Self::ProjectNotFound => "project_not_found",
             Self::ReportNotFound => "report_not_found",
         }
     }
@@ -85,6 +87,7 @@ impl Code {
             | Self::ImageNotFound
             | Self::ProfileNotFound
             | Self::OrganisationNotFound
+            | Self::ProjectNotFound
             | Self::ReportNotFound
             | Self::CaseNotFound
             | Self::DecisionNotFound

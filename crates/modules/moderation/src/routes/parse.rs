@@ -9,7 +9,9 @@ use ws_protocol::{AccountId, ContentId};
 
 use super::bodies::{NewComplaint, NewDecision, NewRemoval, NewReport};
 use crate::error::{Code, Failure};
-use crate::store::{self, Basis, Person, Position, Reported, Ruling, Sanction, TimePosition};
+use crate::store::{
+    self, Basis, PageOf, Person, Position, Reported, Ruling, Sanction, TimePosition,
+};
 use crate::{Category, Closing, Ground, Outcome, hex};
 
 /// The most characters, Unicode scalar values, an explanation may have.
@@ -98,7 +100,7 @@ pub(super) fn parse_report(body: NewReport) -> Result<store::Report, Failure> {
             .map(|text| parse_hex::<16>(text.as_bytes()))
             .map(|id| {
                 id.ok_or_else(|| {
-                    malformed("The id of an account or an organisation is 32 lowercase hex digits.")
+                    malformed("The id of an account or a page is 32 lowercase hex digits.")
                 })
             })
             .transpose()
@@ -109,21 +111,23 @@ pub(super) fn parse_report(body: NewReport) -> Result<store::Report, Failure> {
         id(&body.story_id)?,
         short(&body.account)?,
         short(&body.organisation_id)?,
+        short(&body.project_id)?,
     ) {
-        (Some(post_id), None, None, None, None) => Reported::Post(post_id),
-        (Some(post_id), Some(comment_id), None, None, None) => Reported::Comment {
+        (Some(post_id), None, None, None, None, None) => Reported::Post(post_id),
+        (Some(post_id), Some(comment_id), None, None, None, None) => Reported::Comment {
             comment_id,
             post_id,
         },
-        (None, None, Some(story_id), None, None) => Reported::Story(story_id),
-        (None, None, None, Some(account), None) => {
+        (None, None, Some(story_id), None, None, None) => Reported::Story(story_id),
+        (None, None, None, Some(account), None, None) => {
             Reported::Profile(AccountId::from_bytes(account))
         }
-        (None, None, None, None, Some(id)) => Reported::Organisation(id),
+        (None, None, None, None, Some(id), None) => Reported::Page(PageOf::Organisation, id),
+        (None, None, None, None, None, Some(id)) => Reported::Page(PageOf::Project, id),
         _ => {
             return Err(malformed(
                 "A report names a post, a comment with its post, a story, a profile's \
-                 account, or an organisation.",
+                 account, an organisation, or a project.",
             ));
         }
     };

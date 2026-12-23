@@ -24,7 +24,7 @@
 //! | `GET /projects/{id}` | One project the caller is a member of, or one that is public |
 //! | `PUT /projects/{id}` | The owner or an admin changes the name and the description |
 //! | `GET /projects` | The projects the caller is a member of, in pages |
-//! | `GET /projects/{id}/members` | The members, for every member, and for everyone once the project is public, in pages |
+//! | `GET /projects/{id}/members` | The members, for every member, and for everyone while the page is public, in pages |
 //! | `PUT /projects/{id}/members/{account}` | The owner or an admin sets a role, a member steps down, or the owner hands the project over |
 //! | `DELETE /projects/{id}/members/{account}` | The owner or an admin removes a member |
 //! | `POST /projects/{id}/leave` | The caller ends their own membership |
@@ -40,7 +40,7 @@
 //! # Who sees what
 //!
 //! A member sees the projects it belongs to, and everyone with an account
-//! one that is public: its page, and all its members with their roles. For
+//! one that is public and whose page no moderator removed: its page, and all its members with their roles. For
 //! anyone else, and for an id that does not exist, the same 404, so the
 //! route tells nobody whether a project exists. No count of members
 //! anywhere. An invited person sees the project's name and id, the role, who
@@ -172,6 +172,11 @@ impl Module for Projects {
                 5,
                 "going public",
                 include_str!("../migrations/0005_public.sql"),
+            ),
+            Migration::new(
+                6,
+                "removals of the page",
+                include_str!("../migrations/0006_removed_by.sql"),
             ),
         ]
     }

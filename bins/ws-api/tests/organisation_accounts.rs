@@ -596,3 +596,84 @@ async fn a_moderator_sees_what_a_persons_organisations_had_removed(pool: PgPool)
     site.run_outbox().await;
     assert_eq!(owners().await, 0);
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_removed_project_page_is_for_its_members_until_a_reversal(pool: PgPool) {
+    let site = moderated(pool.clone()).await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let member = setup.device().await;
+    let body = json!({"name": "Moss Film", "creation_key": "02".repeat(16)});
+    let project = tell(setup, owner, "POST", "/projects", &body).await;
+    let project = project.json()["id"].as_str().unwrap().to_owned();
+    let path = format!("/projects/{project}");
+    let membership = join(setup, owner, &member, &path, "admin").await;
+    let named = || json!({"project_id": project});
+    let report = async |named: Value| {
+        let reply = site.report_of(stranger, named).await;
+        reply.assert_problem(StatusCode::NOT_FOUND)
+    };
+    let unknown = report(json!({"project_id": "0f".repeat(16)})).await;
+    assert_eq!(unknown["code"], "project_not_found");
+    assert_eq!(report(named()).await, unknown);
+
+    sqlx::query("UPDATE projects.projects SET public_at = now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let list = format!("{path}/members");
+    let reads = async |by: &Device| {
+        let page = setup.call(by, "GET", &path).await.status;
+        let members = setup.call(by, "GET", &list).await.status;
+        let follows = follow_page(setup, by, &project).await.0;
+        [page, members, follows]
+    };
+    let began = [StatusCode::OK, StatusCode::OK, StatusCode::CREATED];
+    assert_eq!(reads(stranger).await, began);
+    let content = json!({"kind": "project", "author": null, "project_id": project});
+    let removal = site.case_of(named(), content).await;
+    assert_eq!(site.decide(&removal, removed()).await["withheld"], true);
+    site.run_outbox().await;
+
+    let hidden = [StatusCode::NOT_FOUND; 3];
+    assert_eq!(reads(stranger).await, hidden);
+    assert_eq!(reads(&member).await[..2], [StatusCode::OK; 2]);
+    let kept = site.own(&member, &path).await;
+    assert_eq!(kept["is_private"], true);
+    assert_eq!(kept["removed_by_cases"], json!([removal]));
+    assert_eq!(report(named()).await, unknown);
+    let staff_read = format!("/moderation/cases/{removal}/project");
+    let words = json!({"name": "Moss Film", "description": "", "website": null,
+                       "legal_notice": null});
+    assert_eq!(
+        site.staff("GET", &staff_read, None).await,
+        json!({"project_id": project, "state": "withheld", "reported": words, "now": words})
+    );
+    let sent = site.own(stranger, "/moderation/reports").await;
+    assert_eq!(sent["project_reports"][0]["project_id"], json!(project));
+    let exported = format!("\"project_id\":\"{project}\"");
+    assert!(site.export(stranger).await.contains(&exported));
+    let other = format!("/moderation/cases/{removal}/organisation");
+    let (status, _) = site.try_staff("GET", &other, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Its owner alone is told, and whoever owns it now contests it.
+    let row = json!({"kind": "project_removed", "case_id": removal}).to_string();
+    assert!(told(&site, owner, NOTIFICATIONS).await.contains(&row));
+    assert!(!told(&site, &member, NOTIFICATIONS).await.contains(&row));
+    let handed = json!({"role": "owner"});
+    let handed = tell(setup, owner, "PUT", &membership, &handed).await;
+    assert_eq!(handed.status, StatusCode::OK, "{:?}", handed.body);
+    let statements = site.own(owner, STATEMENTS).await;
+    assert_eq!(statements["project_statements"], json!([]));
+    let statements = site.own(&member, STATEMENTS).await;
+    let statement = &statements["project_statements"][0];
+    assert_eq!(statement["case_id"], json!(removal));
+    assert_eq!(statement["project"]["name"], "Moss Film");
+    let complaint = json!({"case_id": removal, "explanation": "It mocks nobody."});
+    let refused = site.send(owner, "POST", COMPLAINTS, &complaint).await;
+    refused.assert_problem(StatusCode::NOT_FOUND);
+    site.reverse(&member, json!({"case_id": removal}), None)
+        .await;
+    // Whoever followed it still does.
+    assert_eq!(reads(stranger).await, [StatusCode::OK; 3]);
+}

@@ -259,7 +259,7 @@ export async function decideComplaint(
  */
 export async function createOrganisation(
   client: ApiClient,
-  words: Required<components["schemas"]["OrganisationWords"]> & {
+  words: Required<components["schemas"]["PageWords"]> & {
     readonly website: string;
     readonly legal_notice: components["schemas"]["LegalNotice"];
   },

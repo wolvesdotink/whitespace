@@ -1,12 +1,15 @@
-//! The public pages of projects, for the modules that show or follow them.
+//! The public pages of projects, for the modules that show or follow them and
+//! for the one that keeps cases about them.
 
 use sqlx::PgConnection;
-use ws_core::{LookupError, LookupFuture, PageKind, Pages};
+use ws_core::{
+    HeldPage, LookupError, LookupFuture, PageKind, PageStanding, PageWords, Pages, PublishedPages,
+};
 use ws_protocol::AccountId;
 
 use crate::PlaceRecords;
 use crate::error::Failure;
-use crate::store::{id, membership};
+use crate::store::{ROLE_OWNER, id, membership};
 
 pub(crate) async fn has_member(
     conn: &mut PgConnection,
@@ -31,11 +34,8 @@ impl Pages for PlaceRecords {
         page: &'a AccountId,
     ) -> LookupFuture<'a, bool> {
         Box::pin(async move {
-            let public = sqlx::query(
-                "SELECT 1 FROM projects.projects WHERE id = $1 AND public_at <= now() FOR SHARE",
-            );
-            let public = public.bind(id(page)).fetch_optional(conn).await?;
-            Ok(public.is_some())
+            let words = PublishedPages::lock_shown(self, conn, page.as_bytes()).await?;
+            Ok(words.is_some())
         })
     }
 
@@ -47,7 +47,8 @@ impl Pages for PlaceRecords {
         Box::pin(async move {
             let ids: Vec<&[u8]> = ids.iter().map(id).collect();
             let found: Vec<([u8; 16], bool)> = sqlx::query_as(
-                "SELECT id, coalesce(public_at <= now(), FALSE) FROM projects.projects
+                "SELECT id, coalesce(public_at <= now(), FALSE) AND removed_by = '{}'
+                 FROM projects.projects
                  WHERE id = ANY($1)",
             )
             .bind(ids)
@@ -67,5 +68,135 @@ impl Pages for PlaceRecords {
         person: &'a AccountId,
     ) -> LookupFuture<'a, bool> {
         Box::pin(has_member(conn, page.as_bytes(), person))
+    }
+}
+
+fn words((name, description): (String, String)) -> PageWords {
+    PageWords {
+        name,
+        description,
+        website: None,
+        legal_notice: None,
+    }
+}
+
+impl PublishedPages for PlaceRecords {
+    fn lock_shown<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<PageWords>> {
+        Box::pin(async move {
+            let found: Option<(String, String)> = sqlx::query_as(
+                "SELECT name, description FROM projects.projects
+                 WHERE id = $1 AND public_at <= now() AND removed_by = '{}' FOR SHARE",
+            )
+            .bind(&project[..])
+            .fetch_optional(conn)
+            .await?;
+            Ok(found.map(words))
+        })
+    }
+
+    fn held_page<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<HeldPage>> {
+        Box::pin(async move {
+            let found: Option<(String, String, bool, bool)> = sqlx::query_as(
+                "SELECT name, description, removed_by <> '{}', coalesce(public_at <= now(), FALSE)
+                 FROM projects.projects WHERE id = $1",
+            )
+            .bind(&project[..])
+            .fetch_optional(conn)
+            .await?;
+            Ok(
+                found.map(|(name, description, removed, is_public)| HeldPage {
+                    words: words((name, description)),
+                    standing: match (removed, is_public) {
+                        (true, _) => PageStanding::Withheld,
+                        (false, true) => PageStanding::Shown,
+                        (false, false) => PageStanding::Unverified,
+                    },
+                }),
+            )
+        })
+    }
+
+    fn withhold<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+        _: Option<&'a str>,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, Option<Vec<AccountId>>> {
+        Box::pin(async move {
+            let found = sqlx::query(
+                "UPDATE projects.projects
+                 SET removed_by = array_append(array_remove(removed_by, $2), $2) WHERE id = $1",
+            )
+            .bind(&project[..])
+            .bind(&case_id[..])
+            .execute(&mut *conn)
+            .await?;
+            if found.rows_affected() == 0 {
+                return Ok(None);
+            }
+            Ok(Some(self.owners(conn, project).await?))
+        })
+    }
+
+    fn lift<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            sqlx::query(
+                "UPDATE projects.projects SET removed_by = array_remove(removed_by, $2)
+                 WHERE id = $1",
+            )
+            .bind(&project[..])
+            .bind(&case_id[..])
+            .execute(conn)
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn owned<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Vec<[u8; 16]>> {
+        Box::pin(async move {
+            Ok(sqlx::query_scalar(
+                "SELECT project FROM projects.members
+                 WHERE member = $1 AND member_kind = 0 AND role = $2",
+            )
+            .bind(id(account))
+            .bind(ROLE_OWNER)
+            .fetch_all(conn)
+            .await?)
+        })
+    }
+
+    fn owners<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async move {
+            let owners: Vec<[u8; 16]> = sqlx::query_scalar(
+                "SELECT member FROM projects.members WHERE project = $1 AND role = $2",
+            )
+            .bind(&project[..])
+            .bind(ROLE_OWNER)
+            .fetch_all(conn)
+            .await?;
+            Ok(owners.into_iter().map(AccountId::from_bytes).collect())
+        })
     }
 }

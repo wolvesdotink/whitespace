@@ -14,7 +14,7 @@ Every route is signed. The account that acts or reads is always the signer, and 
 | `GET /projects/{id}` | One project the caller is a member of, or one that is public | 200, 400, 401, 404, 410, 413 |
 | `PUT /projects/{id}` | The owner or an admin changes the name and the description | 200, 400, 401, 403, 404, 409, 410, 413 |
 | `GET /projects` | The projects the caller is a member of, newest membership first, in pages | 200, 400, 401, 410, 413 |
-| `GET /projects/{id}/members` | The members of the project with their roles, for any member, and for everyone once it is public, newest first, in pages. Who is no member is not shown an account that is deleted or closed, so a page can be short before the last one | 200, 400, 401, 404, 410, 413 |
+| `GET /projects/{id}/members` | The members of the project with their roles, for any member, and for everyone once it is public and no moderator removed its page, newest first, in pages. Who is no member is not shown an account that is deleted or closed, so a page can be short before the last one | 200, 400, 401, 404, 410, 413 |
 | `POST /projects/{id}/invitations` | The owner or an admin invites a person as contributor or admin. A repeat while the invitation is open returns it unchanged | 201 created, 200 already open, 400, 401, 403, 404, 409, 410, 413, 422 |
 | `GET /projects/{id}/invitations` | The open invitations of the project (admin or owner), newest first, in pages | 200, 400, 401, 403, 404, 410, 413 |
 | `DELETE /projects/{id}/invitations/{invitation_id}` | The invited person declines, or the owner or an admin withdraws. A caller who is not a member always gets 204, a contributor 403 | 204, 400, 401, 403, 410, 413 |
@@ -50,7 +50,7 @@ The codes of these routes: `forbidden` (403, the caller's role does not allow th
 
 ## Who sees what
 
-A member sees the projects it belongs to, and everyone with an account one that is public. For anyone else, and for an id that does not exist, the same 404 with the same body and headers, so the route tells nobody whether a project exists. No count of members anywhere.
+A member sees the projects it belongs to, and everyone with an account one that is public and whose page no moderator removed. For anyone else, and for an id that does not exist, the same 404 with the same body and headers, so the route tells nobody whether a project exists. No count of members anywhere.
 
 Every member sees the members. Only the owner and admins see the open invitations. An invited person sees their invitation, with the project's name and id, the role, who invited and when the project goes public, and nothing else of the project until they accept. Someone who is neither gets from every route the answer a project that does not exist gives, and never waits for a project's lock, which would tell of it by a late answer.
 
@@ -62,6 +62,8 @@ Stored as an integer: 0 = contributor, 1 = admin, 2 = owner. Each includes the r
 
 The owner announces it, and 7 days later the project is public, for good, archived or not. From then on everyone with an account reads its page and who its members are, with their roles, and can follow it. No member of a public project can be left out of the list, so whoever does not want to be named there leaves before: the announcement publishes `projects.announced` for each member, and for whoever joins later, and the notifications module tells them. The owner is told as well, whose stolen phone may have announced it. The owner may call it off until the project is public, also while their account is suspended. Archiving calls it off too.
 
+A moderator's decision can remove the page of a public project. Until every such decision is reversed, only members read the page and the list of members, nobody new follows the project, and to everyone else it answers as an unknown id. As `ws_core::PublishedPages`, `PlaceRecords` withholds and restores the page for the moderation module, and names its owner. Who followed it still does once it is back. A member reads the case ids in `removed_by_cases` meanwhile, and `is_private` is true. The owner and admins can still invite, and the invitation shows the name a moderator removed; the app opens projects only once that is decided (step 16 of [decision 0007](../../../docs/decisions/0007-organisation-voice.md)).
+
 No hub publishes a project before step 16 of [decision 0007](../../../docs/decisions/0007-organisation-voice.md): without `ws_core::ProjectsOpen` in its state, the `PUT` refuses everybody with 403 `projects_closed`.
 
 A device that signed in less than 14 days ago announces nothing, archives no project and hands none over, and the owner leaves an archived one from no such device: 403 `device_too_new`, from the identity module. It can call off.
@@ -72,7 +74,7 @@ The owner archives a project, and so does the deletion of the owner's account wh
 
 ## Storage
 
-Four tables in the `projects` schema: `projects` with the id, name, description, creation time, when it goes or went public and when it was archived (both nullable); `creation_keys` with the account, the client key and the project it made, keyed by `(account, client_key)`; `members` with the project, `member_kind` (0 person, 1 organisation), `member` (the id), role and join time, keyed by `(project, member_kind, member)`; and `invitations` with the id, project, invited account, role, inviter (nullable) and creation time, unique on `(project, account)`. Only persons are written today. A partial unique index on `members (project) WHERE role = 2` enforces one owner per project.
+Four tables in the `projects` schema: `projects` with the id, name, description, creation time, when it goes or went public and when it was archived (both nullable), and the cases whose decisions remove its page; `creation_keys` with the account, the client key and the project it made, keyed by `(account, client_key)`; `members` with the project, `member_kind` (0 person, 1 organisation), `member` (the id), role and join time, keyed by `(project, member_kind, member)`; and `invitations` with the id, project, invited account, role, inviter (nullable) and creation time, unique on `(project, account)`. Only persons are written today. A partial unique index on `members (project) WHERE role = 2` enforces one owner per project.
 
 Locks are taken in this order: account standings (shared), project rows (`FOR UPDATE` to set the name and the description, to invite, to change or end a membership, to announce, to call off, to archive and to erase, `FOR SHARE` to accept, and for a caller of `may_post` or `lock_public`), invitation rows. A write reads the caller's role after it holds the project's lock, but for a withdrawal of an invitation, which takes no project lock: one that crosses with the caller's demotion counts as made before it. An erasure takes project rows in ascending id order, so two never deadlock.
 

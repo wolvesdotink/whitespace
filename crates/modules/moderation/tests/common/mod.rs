@@ -37,12 +37,12 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tower::ServiceExt;
 use ws_core::{
-    AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldOrganisation, HeldPost,
-    HeldProfile, HeldStory, LookupFuture, ManifestRecords, MediaDelisting, ModuleRegistry,
-    OrganisationWords, Problem, ProfileField, ProfileWords, PublishedComments,
-    PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories, RequestVerifier,
-    StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture,
-    StaffRequestVerifier, StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
+    AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldPage, HeldPost, HeldProfile,
+    HeldStory, LookupFuture, ManifestRecords, MediaDelisting, ModuleRegistry, PageWords, Problem,
+    ProfileField, ProfileWords, PublishedComments, PublishedPages, PublishedPosts,
+    PublishedProfiles, PublishedStories, RequestVerifier, StaffAction, StaffCaller, StaffId,
+    StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture, Standing,
+    UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
@@ -490,20 +490,20 @@ impl PublishedProfiles for NoProfiles {
 /// the cases of organisations against the real module.
 pub struct NoOrganisations;
 
-impl PublishedOrganisations for NoOrganisations {
+impl PublishedPages for NoOrganisations {
     fn lock_shown<'a>(
         &'a self,
         _: &'a mut PgConnection,
         _: &'a [u8; 16],
-    ) -> LookupFuture<'a, Option<OrganisationWords>> {
+    ) -> LookupFuture<'a, Option<PageWords>> {
         Box::pin(async { Ok(None) })
     }
 
-    fn held_organisation<'a>(
+    fn held_page<'a>(
         &'a self,
         _: &'a mut PgConnection,
         _: &'a [u8; 16],
-    ) -> LookupFuture<'a, Option<HeldOrganisation>> {
+    ) -> LookupFuture<'a, Option<HeldPage>> {
         Box::pin(async { Ok(None) })
     }
 
@@ -726,6 +726,7 @@ impl Site {
             .with_published_stories(NoStories)
             .with_published_profiles(NoProfiles)
             .with_published_organisations(NoOrganisations)
+            .with_published_projects(NoOrganisations)
             .with_media_delisting(Delisting)
             .with_account_standing(Standings)
             .with_block_check(TestBlockCheck)

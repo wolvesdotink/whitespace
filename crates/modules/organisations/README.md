@@ -69,7 +69,7 @@ Someone who is neither a member nor invited gets the answer an organisation that
 
 ## Reports
 
-Anyone can report a public page. The [moderation module](../moderation/README.md) asks for its words through `PublishedOrganisations` of ws-core, which `OrganisationRecords` implements, and keeps a copy with the case. A decision there can remove the page: then members alone read it, until a moderator reversed every decision that removed it. The moderation module learns the owners, whom it tells, and nothing of the other members.
+Anyone can report a public page. The [moderation module](../moderation/README.md) asks for its words through `PublishedPages` of ws-core, which `OrganisationRecords` implements, and keeps a copy with the case. A decision there can remove the page: then members alone read it, until a moderator reversed every decision that removed it. Owners and admins can still invite, and the invitation shows the name a moderator removed. The moderation module learns the owners, whom it tells, and nothing of the other members.
 
 ## Roles
 

@@ -3,15 +3,15 @@
 
 use sqlx::PgConnection;
 use ws_core::{
-    AccountStanding, HeldOrganisation, LookupError, LookupFuture, OrganisationStanding,
-    OrganisationWords, PageKind, Pages, PublishedOrganisations,
+    AccountStanding, HeldPage, LookupError, LookupFuture, PageKind, PageStanding, PageWords, Pages,
+    PublishedPages,
 };
 use ws_protocol::AccountId;
 
 use crate::error::Failure;
 use crate::store::{Organisation, ROLE_OWNER, id, load, membership, with_open_owner};
 
-/// The module's [`PublishedOrganisations`] and [`Pages`], with the standing of
+/// The module's [`PublishedPages`] and [`Pages`], with the standing of
 /// the owners.
 pub struct OrganisationRecords(pub Box<dyn AccountStanding>);
 
@@ -25,8 +25,8 @@ fn lookup_error(failure: Failure) -> LookupError {
     }
 }
 
-fn words(org: Organisation) -> OrganisationWords {
-    OrganisationWords {
+fn words(org: Organisation) -> PageWords {
+    PageWords {
         name: org.name,
         description: org.description,
         website: org.website,
@@ -34,12 +34,12 @@ fn words(org: Organisation) -> OrganisationWords {
     }
 }
 
-impl PublishedOrganisations for OrganisationRecords {
+impl PublishedPages for OrganisationRecords {
     fn lock_shown<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         organisation: &'a [u8; 16],
-    ) -> LookupFuture<'a, Option<OrganisationWords>> {
+    ) -> LookupFuture<'a, Option<PageWords>> {
         Box::pin(async move {
             // Asked before the lock too, which a page nobody is shown must not
             // wait for.
@@ -70,20 +70,20 @@ impl PublishedOrganisations for OrganisationRecords {
         })
     }
 
-    fn held_organisation<'a>(
+    fn held_page<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         organisation: &'a [u8; 16],
-    ) -> LookupFuture<'a, Option<HeldOrganisation>> {
+    ) -> LookupFuture<'a, Option<HeldPage>> {
         Box::pin(async move {
             let found = load(conn, None, organisation).await.map_err(lookup_error)?;
-            Ok(found.map(|org| HeldOrganisation {
+            Ok(found.map(|org| HeldPage {
                 standing: if org.shown() {
-                    OrganisationStanding::Shown
+                    PageStanding::Shown
                 } else if org.removed_by.is_empty() {
-                    OrganisationStanding::Unverified
+                    PageStanding::Unverified
                 } else {
-                    OrganisationStanding::Withheld
+                    PageStanding::Withheld
                 },
                 words: words(org),
             }))

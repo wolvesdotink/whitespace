@@ -43,12 +43,13 @@ import {
   commentSentence,
   commentShown,
   fieldValues,
-  type OrganisationShown,
-  type OrganisationWords,
-  organisationRows,
-  organisationShown,
+  type PageKind,
+  type PageShown,
+  type PageWords,
   type ProfileShown,
   type ProfileWords,
+  pageRows,
+  pageShown,
   plain,
   postNotice,
   postParts,
@@ -411,15 +412,19 @@ export function useProfile(
   );
 }
 
-/** The reported organisation of `view`, an organisation's case, as `useCaseRead` reads it. */
-export function useOrganisation(
+/** The reported page of `view`, the case of an organisation or a project, as `useCaseRead` reads it. */
+export function usePage(
   staff: StaffClient,
   hub: Hub,
   view: CaseView | null,
   reversed: boolean,
-): CaseRead<OrganisationShown> {
-  return useCaseRead(hub, view, reversed, async ({ case_id }, { signal }) =>
-    organisationShown(await staff.caseOrganisation(case_id, signal)),
+): CaseRead<PageShown> {
+  return useCaseRead(hub, view, reversed, async ({ case_id, content }, { signal }) =>
+    pageShown(
+      await (content.kind === "project"
+        ? staff.caseProject(case_id, signal)
+        : staff.caseOrganisation(case_id, signal)),
+    ),
   );
 }
 
@@ -606,39 +611,43 @@ function Words({ words }: { words: ProfileWords }) {
 }
 
 /**
- * The page of the reported organisation as the hub's staff read gave it: the
+ * The page of the reported organisation or project as the hub's staff read gave it: the
  * words the case is about, who sees the page, and what it says now when that
  * differs; or why it shows none.
  */
-export function ReportedOrganisation({
+export function ReportedPage({
+  kind,
   view,
-  organisation: { shown, outdated, retry },
+  page: { shown, outdated, retry },
 }: {
+  kind: PageKind;
   view: CaseView;
-  organisation: CaseRead<OrganisationShown>;
+  page: CaseRead<PageShown>;
 }) {
   const t = useText();
   return (
     <>
       <Text variant="title" level={2}>
-        {t("case.organisation")}
+        {t(`case.${kind}`)}
       </Text>
       <Panel>
         <Text>
-          {t("case.organisation_id", { organisation: view.content.organisation_id ?? "" })}
+          {kind === "project"
+            ? t("case.project_id", { project: view.content.project_id ?? "" })
+            : t("case.organisation_id", { organisation: view.content.organisation_id ?? "" })}
         </Text>
         {shown === null && <Text>{t("loading")}</Text>}
-        {shown?.kind === "organisation" && (
+        {shown?.kind === "page" && (
           <>
-            <PageWords words={shown.reported} />
-            {!outdated && <Text>{t("case.organisation_state", { state: shown.state })}</Text>}
+            <PageText kind={kind} words={shown.reported} />
+            {!outdated && <Text>{t(`case.${kind}_state`, { state: shown.state })}</Text>}
             {shown.changed !== null && (
               <>
                 <Notice text={t("case.organisation_changed")} />
                 <Text variant="title" level={3}>
                   {t("case.organisation_now")}
                 </Text>
-                <PageWords words={shown.changed} />
+                <PageText kind={kind} words={shown.changed} />
               </>
             )}
           </>
@@ -654,10 +663,10 @@ export function ReportedOrganisation({
   );
 }
 
-/** The words of an organisation's page, each under its label. */
-function PageWords({ words }: { words: OrganisationWords }) {
+/** The words of a page, each under its label. */
+function PageText({ kind, words }: { kind: PageKind; words: PageWords }) {
   const t = useText();
-  return organisationRows(words).map(([label, text]) =>
+  return pageRows(kind, words).map(([label, text]) =>
     text === null ? (
       <Text key={label}>{t(label)}</Text>
     ) : (

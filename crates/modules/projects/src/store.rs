@@ -433,6 +433,8 @@ pub(crate) struct Project {
     pub(crate) is_private: bool,
     /// Since when it is public, or when it goes public.
     pub(crate) public_at: Option<OffsetDateTime>,
+    /// The moderation cases that removed its page.
+    pub(crate) removed_by: Vec<Vec<u8>>,
     pub(crate) archived_at: Option<OffsetDateTime>,
     /// The caller's role, if they are a member.
     pub(crate) role: Option<i16>,
@@ -531,6 +533,7 @@ pub(crate) async fn create(
         created_at,
         is_private: true,
         public_at: None,
+        removed_by: Vec::new(),
         archived_at: None,
         role: Some(ROLE_OWNER),
     };
@@ -544,43 +547,49 @@ type Row = (
     OffsetDateTime,
     bool,
     Option<OffsetDateTime>,
+    Vec<Vec<u8>>,
     Option<OffsetDateTime>,
     Option<i16>,
 );
 
-/// The project, if `caller` is a member or it is public.
+/// The project, if `caller` is a member, or if it is public and no moderator
+/// removed its page.
 pub(crate) async fn read(
     conn: &mut PgConnection,
     caller: &AccountId,
     project: &[u8; 16],
 ) -> Result<Option<Project>, Failure> {
     let row: Option<Row> = sqlx::query_as(
-        "SELECT p.name, p.description, p.created_at, coalesce(p.public_at > now(), TRUE),
-                p.public_at, p.archived_at, m.role
+        "SELECT p.name, p.description, p.created_at,
+                coalesce(p.public_at > now(), TRUE) OR p.removed_by <> '{}',
+                p.public_at, p.removed_by, p.archived_at, m.role
          FROM projects.projects p
          LEFT JOIN projects.members m
              ON m.project = p.id AND m.member = $2 AND m.member_kind = 0
-         WHERE p.id = $1 AND (m.member IS NOT NULL OR p.public_at <= now())",
+         WHERE p.id = $1 AND (m.member IS NOT NULL OR p.public_at <= now() AND p.removed_by = '{}')",
     )
     .bind(&project[..])
     .bind(id(caller))
     .fetch_optional(conn)
     .await?;
     Ok(row.map(
-        |(name, description, created_at, is_private, public_at, archived_at, role)| Project {
-            id: *project,
-            name,
-            description,
-            created_at,
-            is_private,
-            public_at,
-            archived_at,
-            role,
+        |(name, description, created_at, is_private, public_at, removed_by, archived_at, role)| {
+            Project {
+                id: *project,
+                name,
+                description,
+                created_at,
+                is_private,
+                public_at,
+                removed_by,
+                archived_at,
+                role,
+            }
         },
     ))
 }
 
-/// Reads one project for a member, or for anyone once it is public.
+/// Reads one project for whom [`read`] shows it.
 pub(crate) async fn get(
     pool: &PgPool,
     standing: &dyn AccountStanding,
