@@ -25,15 +25,19 @@ pub use bodies::*;
 use crate::error::{Code, Failure};
 use crate::{store, text};
 
-/// The largest body a route that takes one reads: above a name of 60 and a
-/// description of 300 grapheme clusters of 16 characters of 4 bytes, with
-/// the creation key.
-const BODY_LIMIT: usize = 24_000;
+/// The largest body a route that takes one reads: above two names of 60 and
+/// two descriptions of 300 grapheme clusters of 16 characters of 4 bytes, the
+/// new ones and those they replace.
+const BODY_LIMIT: usize = 48_000;
 
 /// The routes.
 pub(crate) fn router() -> OpenApiRouter<AppState> {
     let with_body = OpenApiRouter::default()
         .routes(limited(LimitClass::ProjectWrite, routes!(create_project)))
+        .routes(limited(
+            LimitClass::ProjectWrite,
+            routes!(set_project_words),
+        ))
         .routes(limited(
             LimitClass::InvitationWrite,
             routes!(invitations::invite_to_project),
@@ -277,6 +281,53 @@ async fn get_project(
     let caller = signed.caller().account();
     let found = store::get(state.pool(), standing(&state)?, &caller, &id).await?;
     Ok(Json(view(found)))
+}
+
+/// Change the name and the description.
+///
+/// The owner or an admin replaces both, by the rules of a new project. If
+/// neither the words named in `replaces` nor the new ones stand, nothing
+/// changes.
+#[utoipa::path(
+    put,
+    path = "/{id}",
+    tag = "projects",
+    params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),
+    request_body = ProjectWordsInput,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The project after the change.", body = ProjectViewResponse),
+        (status = 400, description = "`malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: the caller is a contributor.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`words_changed`, `project_archived`.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn set_project_words(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<Json<ProjectViewResponse>, Failure> {
+    let id = project_id(path)?;
+    no_query::<Code>(&signed)?;
+    let input: ProjectWordsInput = serde_json::from_slice(signed.body()).map_err(|_| {
+        malformed("The body is not a valid JSON object with name, description and replaces.")
+    })?;
+    let name = text::name(&input.name)?;
+    let description = text::description(&input.description)?;
+    let changed = store::set_words(
+        state.pool(),
+        standing(&state)?,
+        &signed.caller().account(),
+        &id,
+        (&name, &description),
+        (&input.replaces.name, &input.replaces.description),
+    )
+    .await?;
+    Ok(Json(view(changed)))
 }
 
 /// Archive a project.

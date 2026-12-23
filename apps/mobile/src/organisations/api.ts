@@ -8,7 +8,6 @@ import {
   pagesApi,
   type SentEntry,
   type SentPage,
-  type Words,
 } from "../members/api";
 import type { Outcome } from "../session/controller";
 import { type Problem, problemOf, searchProblemOf } from "../session/problems";
@@ -75,8 +74,6 @@ export interface OrganisationsApi extends PagesApi<Role, OrganisationEntry, Orga
     cursor: string | null,
     signal: AbortSignal,
   ): Promise<Outcome<Page<FoundOrganisation>>>;
-  /** Sets the name and the description, unless others than `replaced` stand. A public page stays public. */
-  setWords(id: string, words: Words, replaced: Words): Promise<Outcome<Organisation>>;
   /** Ends the organisation for everyone. Doing it twice is safe. */
   delete(id: string): Promise<Outcome<null>>;
   setLegalNotice(id: string, notice: LegalNotice): Promise<Outcome<Organisation>>;
@@ -94,8 +91,6 @@ const failed = (problem: Problem) => ({ ok: false, problem }) as const;
 /** The hub tells members alone of a removal, by the cases that decided it. */
 const removed = ({ removed_by_cases }: Pick<SentPage, "removed_by_cases">) =>
   (removed_by_cases ?? []).length > 0;
-
-const wordsOf = ({ name, description }: Words): Words => ({ name, description });
 
 const entryOf = ({ id, name, on_account_deletion }: SentEntry, role: Role): OrganisationEntry => ({
   id,
@@ -149,13 +144,6 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
         return failed({ kind: "unexpected" });
       return { ok: true, value: { items, nextCursor: next_cursor ?? null } };
     },
-    setWords: async (id, words, replaced) =>
-      changed(
-        await hub.put("/organisations/{id}", {
-          path: { id },
-          body: { ...wordsOf(words), replaces: wordsOf(replaced) },
-        }),
-      ),
     delete: async (id) => {
       const answer = await hub.delete("/organisations/{id}", { path: { id } });
       return answer.ok

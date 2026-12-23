@@ -22,6 +22,7 @@
 //! |---|---|
 //! | `POST /projects` | The caller creates a project and becomes its owner |
 //! | `GET /projects/{id}` | One project the caller is a member of |
+//! | `PUT /projects/{id}` | The owner or an admin changes the name and the description |
 //! | `GET /projects` | The projects the caller is a member of, in pages |
 //! | `GET /projects/{id}/members` | The members, for every member, in pages |
 //! | `PUT /projects/{id}/members/{account}` | The owner or an admin sets a role, a member steps down, or the owner hands the project over |
@@ -60,16 +61,17 @@
 //!
 //! The owner archives a project, for good. It keeps its members and who
 //! can read it, and takes no invitation, no removal and no change of
-//! roles. Its members may leave, the owner too. A project that is not
-//! archived has an owner.
+//! roles or of its words. Its members may leave, the owner too. A project
+//! that is not archived has an owner.
 //!
 //! # Deleted accounts
 //!
 //! When an account is deleted, its memberships and the invitations it
 //! received go. The invitations it sent stay, with no inviter. A
 //! project with no member left goes. When the owner goes and others
-//! remain, the longest-serving admin becomes the owner; with no admin
-//! the project is archived.
+//! remain, the longest-serving admin becomes the owner, one whose account
+//! is open before one whose account a moderator closed; with no admin the
+//! project is archived.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -110,8 +112,8 @@ pub use error::Code;
 pub use invitations::PlaceRecords;
 pub use routes::{
     CreateProjectInput, ProjectAcceptView, ProjectEntry, ProjectInvitation, ProjectInvitationPage,
-    ProjectInviteInput, ProjectMemberEntry, ProjectMemberPage, ProjectPage, ProjectSetRoleInput,
-    ProjectViewResponse,
+    ProjectInviteInput, ProjectMemberEntry, ProjectMemberPage, ProjectPage, ProjectReplacedWords,
+    ProjectSetRoleInput, ProjectViewResponse, ProjectWordsInput,
 };
 
 /// The projects module.

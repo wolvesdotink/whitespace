@@ -5,7 +5,7 @@ import { MemberScreen, type Tools } from "../members/MemberScreen";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import type { Project, ProjectEntry, Role } from "./api";
-import { invites, offers, ROLE_WORDS } from "./roles";
+import { editsWords, invites, offers, ROLE_WORDS } from "./roles";
 
 const WORDS = {
   loading: "project.loading",
@@ -62,6 +62,7 @@ export function ProjectScreen({ api, id }: { api: AccountApi; id: string }) {
       offers={offers}
       handOver={HAND_OVER}
       note={({ archived }) => (archived ? "project.archived" : "project.private")}
+      editable={(page) => (editsWords(page) ? "project.wordsShow" : null)}
       actions={actions}
     />
   );

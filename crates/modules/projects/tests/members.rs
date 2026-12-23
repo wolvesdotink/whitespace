@@ -101,10 +101,14 @@ async fn the_owner_stays_until_the_project_is_handed_over(pool: PgPool) {
     ] {
         reply.assert_refused(StatusCode::CONFLICT, "last_owner");
     }
-    // The erasure of this account has not run, so it is still a member.
+    // The erasure of the first account has not run, so it is still a member,
+    // as is the second, which a moderator closed.
     TestStanding::delete(&site.pool, account(5)).await;
-    let reply = site.set_role(1, &project, 5, "owner").await;
-    reply.assert_refused(StatusCode::NOT_FOUND, "not_found");
+    TestStanding::close(&site.pool, account(2)).await;
+    for gone in [5, 2] {
+        let reply = site.set_role(1, &project, gone, "owner").await;
+        reply.assert_refused(StatusCode::NOT_FOUND, "not_found");
+    }
 
     site.set_role(1, &project, 4, "owner")
         .await
@@ -205,6 +209,7 @@ async fn an_archived_project_only_loses_members_who_leave(pool: PgPool) {
             site.invite(account(1), &project, account(9), "admin").await,
         ),
         ("hand over", site.set_role(1, &project, 2, "owner").await),
+        ("words", site.set_words(1, &project, "Beta", "").await),
         ("lower", site.set_role(2, &project, 2, "contributor").await),
         (
             "remove",

@@ -1,10 +1,10 @@
-import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { type FocusTarget, focus } from "../components/focus";
 import { useUnloadGuard } from "../compose/UnloadGuard";
+import { FormButtons, Warning } from "../members/form";
 import { Section } from "../members/Section";
 import { type Change, useRefusedField } from "../members/useChange";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -17,7 +17,7 @@ import { organisationPageHref } from "./routes";
 import { NoticeText } from "./WebsiteMark";
 
 /** What the parts an owner changes the page in take. */
-export type PartProps = {
+type PartProps = {
   api: AccountApi;
   page: Organisation;
   change: Change;
@@ -128,21 +128,6 @@ function NoticePanel({ api, page, change, edit }: PartProps) {
   );
 }
 
-/**
- * What a form will do to the public page. It takes focus when the form opens,
- * so a screen reader says it before the person comes to the first field.
- */
-export function Warning({ id, testID }: { id: MessageId; testID: string }) {
-  const intl = useIntl();
-  const start = useRef<FocusTarget>(null);
-  useEffect(() => focus(start.current), []);
-  return (
-    <View ref={start} tabIndex={-1} testID={testID}>
-      <Text>{intl.formatMessage({ id })}</Text>
-    </View>
-  );
-}
-
 function NoticeForm({
   notice,
   change,
@@ -184,36 +169,6 @@ function NoticeForm({
         cancel={cancel}
       />
     </>
-  );
-}
-
-/** The end of a form. Closing it also forgets why its last change failed. */
-export function FormButtons({
-  label,
-  send,
-  change,
-  cancel,
-}: {
-  label: string;
-  send: () => void;
-  change: Change;
-  cancel: () => void;
-}) {
-  const intl = useIntl();
-  const theme = useTheme();
-  const close = () => {
-    change.clear();
-    cancel();
-  };
-  return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
-      <PillButton
-        label={intl.formatMessage({ id: "common.cancel" })}
-        onPress={close}
-        disabled={change.busy}
-      />
-      <PillButton label={label} onPress={send} disabled={change.busy} />
-    </View>
   );
 }
 

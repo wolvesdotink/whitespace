@@ -4,7 +4,6 @@ import { storesFor } from "../state/accountStores";
 import { isPublic, type Organisation, type OrganisationEntry, type Role } from "./api";
 import { PublicPart } from "./PublicPart";
 import { invites, offers, ROLE_WORDS } from "./roles";
-import { WordsPanel } from "./WordsPanel";
 
 const WORDS = {
   loading: "organisation.loading",
@@ -26,13 +25,15 @@ export function OrganisationScreen({ api, id }: { api: AccountApi; id: string })
       invites={invites}
       offers={offers}
       note={(page) => (isPublic(page) ? null : "organisation.private")}
+      editable={(page) =>
+        page.role !== "owner"
+          ? null
+          : isPublic(page)
+            ? "organisation.wordsShow"
+            : "organisation.wordsShowMembers"
+      }
       part={(page, change, edit) => (
-        <>
-          {page.role === "owner" && (
-            <WordsPanel api={api} page={page} change={change} edit={edit} />
-          )}
-          <PublicPart api={api} page={page} change={change} edit={edit} />
-        </>
+        <PublicPart api={api} page={page} change={change} edit={edit} />
       )}
       actions={({ role }, { leave, end }) => [
         { label: "organisation.leave", question: "organisation.leaveConfirm", act: leave },

@@ -744,6 +744,7 @@ export const projectProblemCodes = [
   "invalid_role",
   "last_owner",
   "project_archived",
+  "words_changed",
 ] as const;
 
 /** A `code` of the projects module, for `/projects/...`. */

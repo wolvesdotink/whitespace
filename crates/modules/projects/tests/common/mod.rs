@@ -30,6 +30,14 @@ impl Site {
         self.tell("POST", caller, "", body).await
     }
 
+    /// `PUT /projects/{id}` as `caller`, who read the words of [`Site::project_of`].
+    pub async fn set_words(&self, caller: u8, project: &str, name: &str, about: &str) -> Reply {
+        let old = json!({"name": "Alpha", "description": ""});
+        let body = json!({"name": name, "description": about, "replaces": old});
+        self.tell("PUT", account(caller), &format!("/{project}"), body)
+            .await
+    }
+
     /// The id of a new project of a new account `owner`.
     pub async fn project_of(&self, owner: u8) -> String {
         let owner = self.person(owner).await;

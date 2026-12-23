@@ -4,8 +4,8 @@
 //!
 //! 1. Account standings (shared, through `AccountStanding::lock_standing`).
 //! 2. Project rows: `FOR UPDATE` in [`lock_for_member`], which archiving,
-//!    every change of a project's members and an invite go through, and in
-//!    both erasures, in ascending id order there. `FOR SHARE` in
+//!    every change of a project's words or members and an invite go through,
+//!    and in both erasures, in ascending id order there. `FOR SHARE` in
 //!    [`crate::invitations::accept`].
 //! 3. Invitation rows: `FOR UPDATE` in an accept, through the unique
 //!    constraint in an invite, through the delete in a removal and in
@@ -20,6 +20,7 @@ use ws_core::{
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
+use crate::members::write_role;
 
 /// An account that owns this many projects creates no other: 25. A
 /// hand-over and the deletion handler can still make it the owner of more. A person may run
@@ -192,6 +193,47 @@ pub(crate) async fn lock_to_change(
         )),
         locked => Ok(locked.map(|locked| (locked.name, locked.role))),
     }
+}
+
+/// The owner or an admin sets the name and the description, in this order in
+/// `new` and `replaced`, unless others than `replaced` stand.
+pub(crate) async fn set_words(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    project: &[u8; 16],
+    new: (&str, &str),
+    replaced: (&str, &str),
+) -> Result<Project, Failure> {
+    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
+    let (_, role) = lock_to_change(&mut tx, project, caller)
+        .await?
+        .ok_or_else(not_a_member)?;
+    if role < ROLE_ADMIN {
+        return Err(below_admin());
+    }
+    let old = read(&mut tx, caller, project)
+        .await?
+        .ok_or_else(not_a_member)?;
+    // The new words may stand already, after an answer that was lost.
+    if ![replaced, new].contains(&(&old.name, &old.description)) {
+        return Err(Failure::refuse(
+            Code::WordsChanged,
+            "The name or the description changed since the caller read them.",
+        ));
+    }
+    sqlx::query("UPDATE projects.projects SET name = $2, description = $3 WHERE id = $1")
+        .bind(&project[..])
+        .bind(new.0)
+        .bind(new.1)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Project {
+        name: new.0.to_owned(),
+        description: new.1.to_owned(),
+        ..old
+    })
 }
 
 /// The owner archives the project. A repeat changes nothing.
@@ -436,14 +478,19 @@ pub(crate) async fn list(
 
 /// Removes the memberships of a deleted account. When a project has
 /// no members left, its rows go. When the owner goes and others remain,
-/// the longest-serving admin becomes the owner; with no admin the project
-/// is archived. In an archived project nobody follows the owner.
+/// the longest-serving admin becomes the owner, one whose account is open
+/// before one whose account a moderator closed; with no admin the project is
+/// archived. In an archived project nobody follows the owner.
 ///
 /// Works in batches, in `ORDER BY project` to avoid deadlocks with
 /// another concurrent erasure. Locks project rows `FOR UPDATE` before
 /// counting members. The account's creation keys go last.
 /// Idempotent: if the rows are gone, does nothing.
-pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
+pub(crate) async fn erase(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+) -> Result<(), Failure> {
     let me = id(account);
     loop {
         let mut tx = begin_write(pool).await?;
@@ -489,22 +536,21 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         .fetch_all(&mut *tx)
         .await?;
         for project_id in &owned {
-            let promoted: Option<Vec<u8>> = sqlx::query_scalar(
-                "UPDATE projects.members SET role = $2
-                 WHERE project = $1 AND member_kind = 0 AND member = (
-                     SELECT member FROM projects.members
-                     WHERE project = $1 AND member_kind = 0 AND role = $3
-                     ORDER BY joined_at, member
-                     LIMIT 1)
-                 RETURNING member",
+            let admins: Vec<[u8; 16]> = sqlx::query_scalar(
+                "SELECT member FROM projects.members
+                 WHERE project = $1 AND member_kind = 0 AND role = $2
+                 ORDER BY joined_at, member",
             )
             .bind(project_id)
-            .bind(ROLE_OWNER)
             .bind(ROLE_ADMIN)
-            .fetch_optional(&mut *tx)
+            .fetch_all(&mut *tx)
             .await?;
-            if let Some(owner) = promoted {
-                tell(&mut tx, project_id, &owner, true).await?;
+            let admins: Vec<AccountId> = admins.into_iter().map(AccountId::from_bytes).collect();
+            let hidden = standing.hidden(&mut tx, &admins).await?;
+            let open = admins.iter().find(|admin| !hidden.contains(admin));
+            if let Some(owner) = open.or(admins.first()) {
+                write_role(&mut tx, project_id, owner, ROLE_OWNER).await?;
+                tell(&mut tx, project_id, id(owner), true).await?;
             } else {
                 write_archived(&mut tx, project_id).await?;
             }

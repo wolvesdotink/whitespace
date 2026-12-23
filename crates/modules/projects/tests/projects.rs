@@ -57,6 +57,44 @@ async fn a_repeat_makes_no_second_project_after_the_first_is_gone(pool: PgPool) 
     repeat.assert_refused(StatusCode::NOT_FOUND, "not_found");
 }
 
+/// Who may, what the rules of a new project refuse, and that nobody replaces
+/// words they did not read.
+#[sqlx::test]
+async fn the_owner_or_an_admin_replaces_the_words_they_read(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let project = site.project_of(1).await;
+    site.join(&project, 2, 1).await;
+    site.join(&project, 3, 0).await;
+    // The cases run one after the other on the same project.
+    for (label, caller, name, about, status, code) in [
+        ("a contributor", 3, "Beta", "", 403, "forbidden"),
+        ("no name", 1, " ", "", 400, "name_too_short"),
+        (
+            "too many lines",
+            1,
+            "Beta",
+            "a\n\n\n\n\n\nb",
+            400,
+            "too_many_line_breaks",
+        ),
+        ("an admin", 2, "Beta", "Boats", 200, ""),
+        ("the same after a lost answer", 2, "Beta", "Boats", 200, ""),
+        ("other words since", 1, "Gamma", "", 409, "words_changed"),
+        ("the owner", 1, "Beta", "Boats", 200, ""),
+    ] {
+        let reply = site.set_words(caller, &project, name, about).await;
+        assert_eq!(reply.status.as_u16(), status, "{label}: {:#}", reply.body);
+        assert!(
+            code.is_empty() || reply.body["code"] == code,
+            "{label}: {:#}",
+            reply.body
+        );
+    }
+    let stored = site.ask("GET", account(3), &format!("/{project}")).await;
+    assert_eq!(stored.body["name"], "Beta");
+    assert_eq!(stored.body["description"], "Boats");
+}
+
 #[sqlx::test]
 async fn the_list_holds_exactly_the_callers_projects(pool: PgPool) {
     let site = Site::start(pool).await;

@@ -25,6 +25,7 @@ import type { Offers, RoleWords } from "./roles";
 import { LIST_PATHS } from "./routes";
 import { Section } from "./Section";
 import { type Change, ChangeNotice, useChange } from "./useChange";
+import { WordsPanel } from "./WordsPanel";
 
 const MEMBER_WORDS = {
   loading: "people.loading",
@@ -85,6 +86,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   offers,
   handOver,
   note,
+  editable,
   part,
   actions,
 }: {
@@ -107,6 +109,8 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   handOver?: HandOver<R>;
   /** Who sees the page, or null where there is nothing to say. */
   note: (page: P) => MessageId | null;
+  /** Who will see a new name and description, for whoever may change them, otherwise null. */
+  editable: (page: P) => MessageId | null;
   /** What only this kind of page has, between the note and the members. `edit` shows what a change made of the page. */
   part?: (page: P, change: Change, edit: (edit: (current: P) => P) => void) => ReactNode;
   actions: (page: P, tools: Tools<E>) => readonly AskedAction[];
@@ -230,6 +234,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
       setEnded(said);
     });
   const said = note(shown);
+  const warning = editable(shown);
   const offered = invites(shown);
   return (
     <ActionScreen
@@ -267,6 +272,20 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
         </View>
       )}
       {failedRead}
+      {warning !== null && (
+        <WordsPanel
+          kind={kind}
+          page={shown}
+          warning={warning}
+          change={change}
+          send={(words, replaced) => requests.setWords(id, words, replaced)}
+          saved={(now) => {
+            page.update(id, () => now);
+            entries.update(id, () => now);
+            announcer.say("organisation.wordsSaved");
+          }}
+        />
+      )}
       {part?.(shown, change, (edit) => page.update(id, edit))}
       {offered.length > 0 && (
         <InvitationsPart

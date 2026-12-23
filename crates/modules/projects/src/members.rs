@@ -5,8 +5,7 @@
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, Page, Position, Standing, begin_read_as, begin_write_as, begin_write_on,
-    one_more,
+    AccountStanding, Page, Position, begin_read_as, begin_write_as, begin_write_on, one_more,
 };
 use ws_protocol::AccountId;
 
@@ -74,7 +73,7 @@ pub(crate) async fn set_role(
     role: i16,
 ) -> Result<OffsetDateTime, Failure> {
     let refuse = |code, detail| Err(Failure::refuse(code, detail));
-    let (mut tx, target_standing) = begin_write_on::<Code>(pool, standing, caller, target).await?;
+    let (mut tx, _) = begin_write_on::<Code>(pool, standing, caller, target).await?;
     let (_, caller_role) = lock_to_change(&mut tx, project, caller)
         .await?
         .ok_or_else(not_a_member)?;
@@ -83,16 +82,9 @@ pub(crate) async fn set_role(
     if caller != target && caller_role < ROLE_ADMIN {
         return Err(below_admin());
     }
-    let member = membership(&mut tx, project, target).await?;
-    // Nobody hands the project to an account the hub deleted, also before
-    // the erasure removed the member: the project would lose its owner.
-    let Some((current, joined_at)) =
-        member.filter(|_| role != ROLE_OWNER || target_standing == Standing::Active)
-    else {
-        return refuse(
-            Code::NotFound,
-            "The account is not a member of this project.",
-        );
+    let no_member = "The account is not a member of this project.";
+    let Some((current, joined_at)) = membership(&mut tx, project, target).await? else {
+        return refuse(Code::NotFound, no_member);
     };
     if role == current {
         return Ok(joined_at);
@@ -113,6 +105,12 @@ pub(crate) async fn set_role(
         );
     }
     if role == ROLE_OWNER {
+        // An account that the hub deleted or a moderator closed cannot act
+        // for the project, also before an erasure removed the member.
+        let hidden = standing.hidden(&mut tx, &[*target]).await?;
+        if !hidden.is_empty() {
+            return refuse(Code::NotFound, no_member);
+        }
         // First, because the database allows no second owner.
         write_role(&mut tx, project, caller, ROLE_ADMIN).await?;
         tell(&mut tx, project, id(target), true).await?;
@@ -122,9 +120,10 @@ pub(crate) async fn set_role(
     Ok(joined_at)
 }
 
-async fn write_role(
+/// Sets the role of a member. The caller holds the project `FOR UPDATE`.
+pub(crate) async fn write_role(
     conn: &mut PgConnection,
-    project: &[u8; 16],
+    project: &[u8],
     account: &AccountId,
     role: i16,
 ) -> Result<(), Failure> {
@@ -132,7 +131,7 @@ async fn write_role(
         "UPDATE projects.members SET role = $3
          WHERE project = $1 AND member_kind = 0 AND member = $2",
     )
-    .bind(&project[..])
+    .bind(project)
     .bind(id(account))
     .bind(role)
     .execute(conn)
