@@ -56,9 +56,9 @@ function signedIn(state: SessionState) {
 
 describe("start", () => {
   it("reports a build that cannot hold an account", async () => {
-    const controller = new SessionController({ kind: "unavailable", reason: "native_binding" });
+    const controller = new SessionController({ kind: "unavailable", reason: "no_hub" });
     await controller.start();
-    expect(controller.getState()).toEqual({ status: "unavailable", reason: "native_binding" });
+    expect(controller.getState()).toEqual({ status: "unavailable", reason: "no_hub" });
   });
 
   it("reports a client core that did not load, and loads it on a retry", async () => {
@@ -410,19 +410,29 @@ describe("creating an account", () => {
     });
   });
 
-  it("starts over without asking when the hub refuses the terms, and takes the new ones", async () => {
+  it.each([
+    [409, "terms_not_current", { kind: "terms_changed" }],
+    [403, "invitation_over", { kind: "invitation", why: "over" }],
+  ])(
+    "starts over without asking after %i %s, which closed the reservation",
+    async (status, code, why) => {
+      const { device, hub } = setup();
+      hub.queue("POST /identity/accounts", problem(status, code));
+      const controller = await start(device, hub);
+      await controller.create();
+      expect(controller.getState()).toEqual({ status: "none", busy: false, problem: why });
+      expect(await device.store.get("account")).toBeNull();
+      await controller.create();
+      expect(signedIn(controller.getState()).step).toBe("recovery");
+    },
+  );
+
+  it("keeps the keys when the creation gets a refusal that only a reservation can get", async () => {
     const { device, hub } = setup();
-    hub.queue("POST /identity/accounts", problem(409, "terms_not_current"));
+    hub.queue("POST /identity/accounts", problem(403, "invitation_unknown"));
     const controller = await start(device, hub);
     await controller.create();
-    expect(controller.getState()).toEqual({
-      status: "none",
-      busy: false,
-      problem: { kind: "terms_changed" },
-    });
-    expect(await device.store.get("account")).toBeNull();
-    await controller.create();
-    expect(signedIn(controller.getState()).step).toBe("recovery");
+    expect(controller.getState().status).toBe("pending");
   });
 
   it("goes on with an account another tab got while the hub refused the terms here", async () => {

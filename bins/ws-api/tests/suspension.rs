@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use axum::http::StatusCode;
@@ -13,6 +14,7 @@ use common::hub::{certificates, settings};
 use common::staff::{enrolled_owner, staff_call};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use utoipa::openapi::security::SecurityRequirement;
 use ws_api::config::Limits;
 use ws_core::{AccountSuspension, Dispatcher, DispatcherConfig};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
@@ -89,9 +91,27 @@ impl Site {
     /// Removes the content of the case as illegal with its media, and
     /// suspends its author until `until`, if given.
     async fn remove(&self, case_id: &str, until: Option<u64>) -> (StatusCode, Value) {
-        let decision = json!({"outcome": "removed", "ground": "illegal", "law": "Section 130",
-                              "explanation": "It calls for violence.", "delist_media": true,
-                              "suspend_until": until});
+        self.sanction(
+            case_id,
+            json!({"delist_media": true, "suspend_until": until}),
+        )
+        .await
+    }
+
+    /// Removes the content of the case as illegal and closes its author's
+    /// account, which rests on `closing`.
+    async fn close(&self, case_id: &str, closing: &str) -> (StatusCode, Value) {
+        self.sanction(case_id, json!({ "close_account": closing }))
+            .await
+    }
+
+    /// Removes the content of the case as illegal, with the members `more`.
+    async fn sanction(&self, case_id: &str, more: Value) -> (StatusCode, Value) {
+        let mut decision = json!({"outcome": "removed", "ground": "illegal", "law": "Section 130",
+                                  "explanation": "It calls for violence."});
+        for (name, value) in more.as_object().into_iter().flatten() {
+            decision[name] = value.clone();
+        }
         let path = format!("/moderation/cases/{case_id}/decision");
         self.staff("POST", &path, Some(decision)).await
     }
@@ -117,10 +137,11 @@ impl Site {
         assert_eq!(status, StatusCode::CREATED, "{answer}");
     }
 
-    /// Suspends the author without a decision.
-    async fn suspend(&self, pool: &PgPool) {
+    /// Suspends the author for `secs`, or closes the account, without a decision.
+    async fn suspend(&self, pool: &PgPool, secs: Option<u64>) {
         let identity = IdentityDirectory::with_clock(self.clock.clone());
-        let until = UnixTime::from_secs(self.setup.now().as_secs() + DAY);
+        let now = self.setup.now().as_secs();
+        let until = secs.map(|secs| UnixTime::from_secs(now + secs));
         let mut tx = ok(pool.begin().await);
         let suspended = identity.suspend(&mut tx, &self.author.account, [7; 16], until);
         assert!(matches!(suspended.await, Ok(true)));
@@ -146,6 +167,15 @@ impl Site {
 
 fn ok<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
     result.unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// Returns once `n` transactions wait for a lock.
+async fn waiting(pool: &PgPool, n: i64) {
+    let waiting = "SELECT count(*) FROM pg_stat_activity
+                   WHERE datname = current_database() AND wait_event_type = 'Lock'";
+    while ok(sqlx::query_scalar::<_, i64>(waiting).fetch_one(pool).await) < n {
+        tokio::task::yield_now().await;
+    }
 }
 
 fn id(device: &Device) -> String {
@@ -279,12 +309,8 @@ async fn a_publication_under_way_fails_after_the_decision(pool: PgPool) {
     let configuration = sqlx::query("SELECT 1 FROM directory.configuration FOR UPDATE");
     ok(configuration.execute(&mut *held).await);
     let decision = async {
-        let waiting = "SELECT count(*) FROM pg_stat_activity
-                       WHERE datname = current_database() AND wait_event_type = 'Lock'";
-        while ok(sqlx::query_scalar::<_, i64>(waiting).fetch_one(&pool).await) < 2 {
-            tokio::task::yield_now().await;
-        }
-        site.suspend(&pool).await;
+        waiting(&pool, 2).await;
+        site.suspend(&pool, Some(DAY)).await;
         ok(held.commit().await);
     };
     let (posted, commented, ()) = tokio::join!(
@@ -357,10 +383,160 @@ async fn a_suspended_admin_takes_back_only_what_is_their_own(pool: PgPool) {
             (format!("{group}/members/{}", id(author)), 204),
         ]);
     }
-    site.suspend(&pool).await;
+    site.suspend(&pool, Some(DAY)).await;
     for (path, status) in removals {
         let reply = setup.call(author, "DELETE", &path).await;
         assert_eq!(reply.status, status, "{path}: {:?}", reply.body);
         assert!(status == 204 || reply.json()["code"] == "account_suspended");
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_account_closes_after_a_suspension_or_as_grave_until_its_complaint_is_upheld(
+    pool: PgPool,
+) {
+    let site = Site::start(pool.clone()).await;
+    let until = site.setup.now().as_secs() + 7 * DAY;
+    let (_, second) = site.warned().await;
+    let unsuspended = async |case_id: &str, step: &str| {
+        let (_, refused) = site.close(case_id, "after_suspension").await;
+        assert_eq!(refused["code"], "no_prior_suspension", "{step}: {refused}");
+    };
+    unsuspended(&second, "a warning alone").await;
+    for wrong in [
+        json!({"close_account": "grave", "suspend_until": until}),
+        json!({"close_account": "grave", "ground": "guideline", "law": null, "rule": "hate"}),
+    ] {
+        let (_, refused) = site.sanction(&second, wrong).await;
+        assert_eq!(refused["pointer"], "/close_account", "{refused}");
+    }
+    let suspended = site.remove(&second, Some(until)).await;
+    assert_eq!(suspended.0, StatusCode::CREATED);
+    site.clock.set(until);
+    let (_, third) = site.reported("The third call for violence.").await;
+    let (_, fourth) = site.reported("The fourth call for violence.").await;
+
+    let (status, decided) = site.close(&third, "after_suspension").await;
+    assert_eq!(status, StatusCode::CREATED, "{decided}");
+    assert_eq!(decided["account_closed"], "after_suspension");
+    site.clock.set(until + 200 * DAY);
+    assert!(!site.follows().await);
+    site.reverse(&third).await;
+    assert!(site.follows().await);
+
+    site.reverse(&second).await;
+    unsuspended(&fourth, "a reversed suspension").await;
+    assert_eq!(site.close(&fourth, "grave").await.0, StatusCode::CREATED);
+    assert!(!site.follows().await);
+
+    // The person reads that it is closed and why, and the log says it too.
+    let state = ws_app::handler_state(pool.clone());
+    let worker = Dispatcher::new(state, &ok(ws_app::registry()), DispatcherConfig::default());
+    ok(ok(worker).run_until_idle().await);
+    let told = site.own("/notifications/mine").await;
+    let about = json!({"kind": "account_closed", "case_id": fourth});
+    assert!(told.to_string().contains(&about.to_string()), "{told}");
+    assert_eq!(site.stated(&fourth, "account_closed").await, "grave");
+    let (_, log) = site.staff("GET", "/staff/log", None).await;
+    let entries = log["entries"].as_array().into_iter().flatten();
+    let closings: BTreeSet<_> = entries
+        .filter_map(|entry| Some((entry["action"].as_str()?, entry["resource"].as_str()?)))
+        .filter(|(action, _)| action.starts_with("account_close"))
+        .collect();
+    let expected = [
+        ("account_close", third.as_str()),
+        ("account_close_grave", fourth.as_str()),
+    ];
+    assert_eq!(closings, BTreeSet::from(expected));
+}
+
+/// The reversal took its complaint and waits for the staff log, which the
+/// test holds, when the closing looks for the earlier suspension.
+#[sqlx::test(migrations = false)]
+async fn a_closing_does_not_rest_on_a_suspension_whose_reversal_is_under_way(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let until = site.setup.now().as_secs() + 7 * DAY;
+    let (_, second) = site.warned().await;
+    assert_eq!(
+        site.remove(&second, Some(until)).await.0,
+        StatusCode::CREATED
+    );
+    site.clock.set(until);
+    let (_, third) = site.reported("The third call for violence.").await;
+    let mut held = ok(pool.begin().await);
+    let log = sqlx::query("LOCK TABLE staff.log IN EXCLUSIVE MODE");
+    ok(log.execute(&mut *held).await);
+    let closing = async {
+        waiting(&pool, 1).await;
+        site.close(&third, "after_suspension").await
+    };
+    let release = async {
+        waiting(&pool, 2).await;
+        ok(held.commit().await);
+    };
+    let ((), (_, refused), ()) = tokio::join!(site.reverse(&second), closing, release);
+    assert_eq!(refused["code"], "no_prior_suspension", "{refused}");
+}
+
+/// Fails also when a new signed route is open to a closed account.
+#[sqlx::test(migrations = false)]
+async fn a_closed_account_reaches_only_what_it_reads_contests_and_leaves_with(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let post = publish(&site.setup, &site.author, "A harmless post.").await;
+    let account = id(&site.author);
+    site.suspend(&pool, None).await;
+    let doc = ok(ws_api::openapi(&ok(ws_app::registry())));
+    let mut open = BTreeSet::new();
+    for (path, item) in &doc.paths.paths {
+        for (method, operation) in ws_core::operations(item) {
+            let staff = ws_core::operation_class(operation) == Ok(Some(ws_core::LimitClass::Staff));
+            let security = operation.security.as_ref();
+            let unsigned = SecurityRequirement::default();
+            if staff || security.is_none_or(|all| all.contains(&unsigned)) {
+                continue;
+            }
+            let target: String = path
+                .split_inclusive('/')
+                .map(|part| match part.strip_prefix('{') {
+                    Some(name) => {
+                        let value = if name.starts_with("account") {
+                            &account
+                        } else {
+                            &post
+                        };
+                        value.clone() + if name.ends_with('/') { "/" } else { "" }
+                    }
+                    None => part.to_owned(),
+                })
+                .collect();
+            let reply = site.setup.call(&site.author, method, &target).await;
+            let code = serde_json::from_slice::<Value>(&reply.body).unwrap_or_default();
+            if code["code"] != "account_closed" {
+                open.insert(format!("{method} {path}"));
+            }
+        }
+    }
+    let expected = [
+        "GET /comments/withheld/{comment_id}",
+        "GET /identity/accounts/{account}/keys",
+        "GET /moderation/statements",
+        "GET /notifications/mine",
+        "GET /posts/withheld/{post_id}",
+        "GET /profiles/me",
+        // These two check the keys of a new account or device by themselves.
+        "POST /identity/accounts",
+        "POST /identity/accounts/{account}/certificates",
+        "POST /identity/accounts/{account}/deletion",
+        "POST /identity/accounts/{account}/export",
+        "POST /identity/accounts/{account}/revocations",
+        "POST /identity/accounts/{account}/root-key-changes",
+        "POST /moderation/complaints",
+    ];
+    assert_eq!(open, BTreeSet::from(expected.map(str::to_owned)));
+    let (reply, bundle) = site.setup.export(&site.author).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    let bundle = String::from_utf8_lossy(&bundle.unwrap_or_default()).into_owned();
+    assert!(bundle.contains("\"ends_at\":null"), "{bundle}");
+    let deleted = site.setup.send(site.setup.deletion(&site.author)).await;
+    assert_eq!(deleted.status, StatusCode::ACCEPTED, "{:?}", deleted.body);
 }

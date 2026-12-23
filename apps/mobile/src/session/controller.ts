@@ -4,6 +4,7 @@
 
 import {
   type ApiClient,
+  type ApiError,
   type components,
   createApiClient,
   type FetchFunction,
@@ -50,6 +51,7 @@ import type { LegalText } from "../legal/useLegalText";
 import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
 import {
+  type FileBytes,
   type PhotoEncoder,
   type PhotoPrep,
   type PickedPhoto,
@@ -81,10 +83,13 @@ import {
   searchProblemOf,
 } from "./problems";
 import type { Ended, GoneReason, OnboardingStep } from "./progress";
+import { uncached } from "./transport";
 
 export type OwnProfile = components["schemas"]["OwnProfileView"];
 export type ProfileInput = components["schemas"]["ProfileInput"];
 /** The account's own numbers, which only it may see. */
+/** Who can see what an account publishes: `everybody`, or people who are `signed_in`. */
+export type Readers = components["schemas"]["Readers"];
 export type OwnNumbers = components["schemas"]["CountsView"];
 
 /** A profile as anyone sees it. */
@@ -176,6 +181,8 @@ export type ReportsPage = {
   readonly commentReports: readonly OwnReport[];
   /** The reports of stories on the same page, newest first, each with `story_id`. */
   readonly storyReports: readonly OwnReport[];
+  /** The reports of profiles on the same page, newest first, each with `account`. */
+  readonly profileReports: readonly OwnReport[];
   readonly nextCursor: string | null;
 };
 
@@ -429,7 +436,7 @@ export type PhotoKit = {
   /** The platform's picker, for one file with `multiple` false: the files chosen, in their order, or none. */
   pick(multiple?: boolean): Promise<readonly PickedPhoto[]>;
   /** The copy of a picked file in the frame `aspect`, or in the nearest one (`preparePhoto`). */
-  prepare(source: Blob, aspect: AspectRatioCode | null): Promise<PhotoPrep>;
+  prepare(source: FileBytes, aspect: AspectRatioCode | null): Promise<PhotoPrep>;
 };
 
 export type Outcome<T> =
@@ -496,6 +503,11 @@ export interface AccountApi {
   reportPost(report: NewReport): Promise<Outcome<ReportReceipt>>;
   /** One page of another account's posts, newest first. */
   readPostsOf(account: string, cursor: string | null): Promise<Outcome<PostsPage>>;
+  /**
+   * One post, verified as the feed's posts are. An id that is not a post id
+   * gets the answer of a post that is gone without a request. Unsigned.
+   */
+  readPost(postId: string, signal: AbortSignal): Promise<Outcome<Post>>;
   /** One page of the explore sample, the same for everyone. Unsigned. */
   readExplore(cursor: string | null): Promise<Outcome<PostsPage>>;
   /** One page of the following feed, newest first. */
@@ -524,8 +536,8 @@ export interface AccountApi {
   readBlock(account: string): Promise<Outcome<boolean>>;
   /** Blocks `account`, or lifts the block. Doing it twice changes nothing. */
   setBlock(account: string, on: boolean): Promise<Outcome<null>>;
-  /** One page of the accounts this account blocks, newest block first. */
-  readBlocks(cursor: string | null): Promise<Outcome<AccountsPage>>;
+  /** One page of the accounts this account blocks, newest block first, of `limit` at most 100. */
+  readBlocks(cursor: string | null, limit?: number): Promise<Outcome<AccountsPage>>;
   /** One page of one of the account's own lists. */
   readPeople(list: PeopleList, cursor: string | null): Promise<Outcome<AccountsPage>>;
   /** Removes `account` from the accounts that follow this one. */
@@ -705,7 +717,7 @@ export interface AccountApi {
   /** What the hub can wake, and whether it wakes this device. */
   readPush(): Promise<Outcome<components["schemas"]["PushSettings"]>>;
   /** Registers a browser's `endpoint` for this device. `false`: the hub takes none of that service. */
-  registerPush(endpoint: string): Promise<Outcome<boolean>>;
+  registerPush(target: components["schemas"]["NewPushTarget"]): Promise<Outcome<boolean>>;
   removePush(): Promise<Outcome<null>>;
   /** What the person chose about pushes on this device (`push/push.ts`). */
   pushChoice(): AccountValue<string>;
@@ -731,9 +743,13 @@ export interface AccountApi {
    * not reused yet. Those last until they are reused or the tab closes.
    * `signal` stops it.
    */
+  /** Who can see what the account publishes, as the hub holds it. Signed. */
+  readReaders(): Promise<Outcome<Readers>>;
+  /** Changes it, and answers what the hub then holds. Repeating it is safe. */
+  setReaders(readers: Readers): Promise<Outcome<Readers>>;
   /** One page of the account's usage per finished UTC day, newest first. Signed. */
   readUsage(before: string | null): Promise<Outcome<components["schemas"]["UsagePage"]>>;
-  exportAccount(signal?: AbortSignal): Promise<Outcome<ExportSummary>>;
+  exportAccount(signal?: AbortSignal): Promise<Outcome<ExportSummary | null>>;
   /**
    * Downloads an image of a verified post from the providers its signed
    * manifest names and decodes it on this platform, only once its bytes
@@ -744,6 +760,25 @@ export interface AccountApi {
    */
   readImage(image: PostImage, signal: AbortSignal, gate: ProviderGate): Promise<ImageRead>;
 }
+
+/**
+ * What a person without an account can read: an account's page and a post
+ * with its comments, verified by the same code as for an account and pinned
+ * in memory only. Nothing here signs, and nothing is written to the device.
+ */
+export type VisitorApi = Pick<
+  AccountApi,
+  | "readProfileByHandle"
+  | "readProfileOf"
+  | "readDeleted"
+  | "readPostsOf"
+  | "readPost"
+  | "readComments"
+  | "readImage"
+> & { readonly account: null };
+
+/** Whoever reads a public page. */
+export type ReaderApi = AccountApi | VisitorApi;
 
 type Busy = { readonly busy: boolean; readonly problem: Problem | null };
 
@@ -858,6 +893,8 @@ export class SessionController {
    * root key first hand. In memory only: see `#verifyOthers`.
    */
   #othersPins: ViewerState | undefined;
+  /** The reads of a person without an account, the same object for the controller's lifetime. */
+  #visitor: VisitorApi | undefined;
   /** Root key statements being fetched, by account. */
   readonly #pinning = new Map<string, Promise<void>>();
   #running = false;
@@ -907,7 +944,7 @@ export class SessionController {
     ) {
       this.#forget(before.account);
     }
-    // However the account left, no push to this browser has a reader any
+    // However the account left, no push to this device has a reader any
     // more. The hub ends its own part with the sign-out or the deletion.
     if (before.status !== state.status && ["none", "signed_out"].includes(state.status)) {
       this.#ready?.push?.end().catch(() => {});
@@ -1011,6 +1048,30 @@ export class SessionController {
   }
 
   /**
+   * The reads of a person without an account, or `null` before the client
+   * core is there. They answer only while the state is `none`.
+   */
+  visitorApi(): VisitorApi | null {
+    const env = this.#ready;
+    if (env === undefined || this.#crypto === undefined) return null;
+    if (this.#visitor === undefined) {
+      // No signer and no reading passes: the hub answers as it does anybody.
+      const client = createApiClient({ baseUrl: env.hub.baseUrl, fetch: uncached(env.fetch) });
+      const api = this.#accountApi(env, this.#crypto, client, null);
+      this.#visitor = {
+        ...api,
+        account: null,
+        readProfileByHandle: forVisitor(api.readProfileByHandle),
+        readProfileOf: forVisitor(api.readProfileOf),
+        readPostsOf: forVisitor(api.readPostsOf),
+        readPost: forVisitor(api.readPost),
+        readComments: forVisitor(api.readComments),
+      };
+    }
+    return this.#visitor;
+  }
+
+  /**
    * Tries again after the client core did not load, or the store did not
    * answer. Does nothing in any other state.
    */
@@ -1050,9 +1111,10 @@ export class SessionController {
   /**
    * Creates an account: the root key, the device key and the registration
    * with the hub. `terms` is the text the person accepted, and is missing
-   * only when the hub publishes none.
+   * only when the hub publishes none. `invitation` is the code they typed,
+   * where the hub asks for one.
    */
-  create(terms?: LegalText): Promise<void> {
+  create(terms?: LegalText, invitation?: string): Promise<void> {
     return this.#action("none", async (env, crypto) => {
       this.#set({ status: "none", busy: true, problem: null });
       let result: CreateAccountResult;
@@ -1060,6 +1122,7 @@ export class SessionController {
         result = await env.core.createAccount(crypto, {
           ...this.#options(env),
           ...(terms && { terms: { text: terms, minimumAge: MINIMUM_AGE } }),
+          ...(invitation !== undefined && { invitation }),
         });
       } catch (error: unknown) {
         // Another tab created a record first, or the store failed. The
@@ -1660,6 +1723,7 @@ export class SessionController {
     if (!result.ok) {
       // A failed reservation kept nothing: the person is back at the start.
       // A failed creation kept the record, which `#settle` reads as pending.
+      const creation = result.step === "account" && result.record.rootKey === "held";
       const problem =
         result.step === "deleted"
           ? problemOfSignIn(result)
@@ -1667,16 +1731,16 @@ export class SessionController {
             ? problemOfThrown(result.error)
             : problemOf(
                 result.error,
-                result.step === "reservation"
-                  ? undefined
-                  : result.record.rootKey === "held"
-                    ? "creation"
-                    : "sign_in",
+                result.step === "reservation" ? undefined : creation ? "creation" : "sign_in",
               );
       // The hub's refusal closed the reservation, so these keys can never
-      // have an account, and the person reads the terms again. If another tab
-      // got the account first, the app goes on with it.
-      if (problem.kind === "terms_changed" && result.step === "account") {
+      // have an account, and the person reads the terms again or needs another
+      // invitation. If another tab got the account first, the app goes on
+      // with it.
+      const closed =
+        problem.kind === "terms_changed" ||
+        (creation && problem.kind === "invitation" && problem.why === "over");
+      if (closed && result.step === "account") {
         if (result.record.state !== "pending") {
           await this.#settle({ resumePending: false });
           return;
@@ -1723,7 +1787,9 @@ export class SessionController {
     const env = this.#ready;
     const crypto = this.#crypto;
     if (env === undefined || crypto === undefined) return;
-    this.#releaseKeys();
+    // A visitor's page stays open under a creation that failed, and the
+    // images it shows need the keys they were verified with.
+    if (this.#state.status !== "none") this.#releaseKeys();
     let record: AccountRecord | null;
     try {
       record = await env.core.readAccountRecord(env.store);
@@ -1749,6 +1815,7 @@ export class SessionController {
       });
       return;
     }
+    this.#releaseKeys();
     switch (record.state) {
       case "pending":
         if (resumePending) {
@@ -1940,25 +2007,30 @@ export class SessionController {
     }
   }
 
+  /** The API of the account of `record`, or with `null` the one whose reads `visitorApi` hands out. */
   #accountApi(
     env: Available,
     crypto: WhitespaceCrypto,
     hub: ApiClient,
-    record: AccountRecord,
+    record: AccountRecord | null,
   ): AccountApi {
-    const account = record.account;
+    // No account id is empty, so nothing a visitor reads counts as their own.
+    const account = record?.account ?? "";
     const live = () => {
       const state = this.#state;
+      if (record === null) return state.status === "none";
       return state.status === "signed_in" && state.record === record.id;
     };
     /**
-     * Whether the store still holds the record this API belongs to. Another
+     * Whether the store still holds the record this API belongs to, or none
+     * for a visitor. Another
      * tab can replace it at any time, and this tab hears of it only later.
      * The viewer state's slot then belongs to the new account.
      */
     const stored = async () => {
       try {
         const current = await env.core.readAccountRecord(env.store);
+        if (record === null) return current === null;
         return current?.id === record.id && current.state === "finalized";
       } catch {
         return false;
@@ -2015,7 +2087,7 @@ export class SessionController {
       return lookup;
     };
     /** Verifies a page of other accounts' posts: the list of one account, or `null` for a mix. */
-    const verifyOthers = (page: PostPage, list: string | null) =>
+    const verifyOthers = (page: PostsToVerify, list: string | null) =>
       this.#verifyOthers(env, crypto, hub, page, { own: account, list }, live, stored, lookupOf);
     /**
      * A value of this device that a session which ended no longer writes,
@@ -2090,14 +2162,16 @@ export class SessionController {
           query: cursor === null ? {} : { cursor },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        const { reports, comment_reports, story_reports, next_cursor } = answer.data;
+        const { reports, comment_reports, story_reports, profile_reports, next_cursor } =
+          answer.data;
         return {
           ok: true,
           value: {
             reports,
             commentReports: comment_reports,
-            // As for the statements about stories.
+            // As for the statements about stories and profiles.
             storyReports: story_reports ?? [],
+            profileReports: profile_reports ?? [],
             nextCursor: next_cursor ?? null,
           },
         };
@@ -2129,10 +2203,14 @@ export class SessionController {
       reportPost: async (report) => {
         // Comment and story ids have the form of a post id (moderation protocol section 1).
         const story = report.story_id ?? null;
+        const profile = report.account ?? null;
         if (story !== null && !isPostId(story)) {
           return { ok: false, problem: { kind: "story_gone" } };
         }
-        if (story === null && !isPostId(report.post_id ?? "")) {
+        if (profile !== null && !isAccountId(profile)) {
+          return { ok: false, problem: { kind: "profile_gone" } };
+        }
+        if (story === null && profile === null && !isPostId(report.post_id ?? "")) {
           return { ok: false, problem: { kind: "post_gone" } };
         }
         const comment = report.comment_id ?? null;
@@ -2211,6 +2289,17 @@ export class SessionController {
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
         return verifyOthers(answer.data, other);
+      },
+      readPost: async (postId, signal) => {
+        if (!isPostId(postId)) return { ok: false, problem: { kind: "post_gone" } };
+        const answer = await hub.get("/posts/{post_id}", { path: { post_id: postId }, signal });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
+        const { directory } = answer.data;
+        const page = await verifyOthers({ posts: [answer.data], directory }, null);
+        if (!page.ok) return page;
+        // Only the post asked for stands for it.
+        const post = page.value.posts.find((shown) => shown.id === postId);
+        return { ok: true, value: post ?? { id: postId, kind: "unverified" } };
       },
       readExplore: async (cursor) => {
         const answer = await hub.get("/posts/explore", {
@@ -2304,8 +2393,8 @@ export class SessionController {
           ? { ok: true, value: null }
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
-      readBlocks: async (cursor) => {
-        const query = cursor === null ? {} : { cursor };
+      readBlocks: async (cursor, limit = 50) => {
+        const query = cursor === null ? { limit } : { cursor, limit };
         const answer = await hub.get("/social/blocks", { query });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
         return checkedAccounts(answer.data);
@@ -2757,8 +2846,8 @@ export class SessionController {
           ? { ok: true, value: answer.data }
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
-      registerPush: async (endpoint) => {
-        const answer = await hub.put("/notifications/push", { body: { kind: "web", endpoint } });
+      registerPush: async (target) => {
+        const answer = await hub.put("/notifications/push", { body: target });
         if (answer.ok) return { ok: true, value: true };
         const error = answer.error;
         return error.kind === "problem" &&
@@ -2784,6 +2873,9 @@ export class SessionController {
         }
         return { ok: false, problem: problemOf(answer.error, "signed") };
       },
+      readReaders: async () => readersOf(await hub.get("/identity/readers")),
+      setReaders: async (readers) =>
+        readersOf(await hub.put("/identity/readers", { body: { readers } })),
       readUsage: async (before) => {
         const answer = await hub.get("/costs/usage", {
           ...(before !== null && { query: { before } }),
@@ -2845,9 +2937,13 @@ export class SessionController {
             hub: env.core.toHex(crypto.hubAudience(env.hub.hubRootKey)),
           });
           if (checked === null) return { ok: false, problem: { kind: "export_failed" } };
+          // The person can have left the screen or the account meanwhile.
+          if (!live() || signal?.aborted === true) {
+            return { ok: false, problem: { kind: "unexpected" } };
+          }
           const name = exportFileName(account, checked.exportedAt);
-          await save({ name, mediaType: EXPORT_MEDIA_TYPE, bytes: bundle });
-          return { ok: true, value: { name, ...checked } };
+          const saved = await save({ name, mediaType: EXPORT_MEDIA_TYPE, bytes: bundle });
+          return { ok: true, value: saved === false ? null : { name, ...checked } };
         } catch (error: unknown) {
           return { ok: false, problem: problemOfThrown(error) };
         } finally {
@@ -3075,7 +3171,7 @@ export class SessionController {
     env: Available,
     crypto: WhitespaceCrypto,
     hub: ApiClient,
-    page: PostPage,
+    page: PostsToVerify,
     { own, list }: { own: string; list: string | null },
     live: () => boolean,
     stored: () => Promise<boolean>,
@@ -3324,6 +3420,16 @@ function isNamed(error: unknown, name: string): boolean {
   return error instanceof Error && error.name === name;
 }
 
+function readersOf(
+  answer:
+    | { readonly ok: true; readonly data: components["schemas"]["ReadersSetting"] }
+    | { readonly ok: false; readonly error: ApiError },
+): Outcome<Readers> {
+  return answer.ok
+    ? { ok: true, value: answer.data.readers }
+    : { ok: false, problem: problemOf(answer.error, "signed") };
+}
+
 function isWrongHub(error: unknown): boolean {
   return (
     error instanceof Error &&
@@ -3335,7 +3441,7 @@ function isWrongHub(error: unknown): boolean {
 
 type PostPage = components["schemas"]["PostPage"];
 /** Posts and the directory answers that verify them: a page, or one post as a page of one. */
-type PostsToVerify = Pick<PostPage, "posts" | "directory">;
+type PostsToVerify = Pick<PostPage, "posts" | "directory"> & Partial<Pick<PostPage, "next_cursor">>;
 
 /** Adds the page's hub key certificates to `viewer`. */
 function addCertificates(core: CryptoCore, viewer: ViewerState, page: PostsToVerify): void {
@@ -3608,6 +3714,17 @@ export function constructText(text: string): string {
 }
 
 export type { HubConfig };
+
+/** `read` for a visitor: what they cannot read, they can once they have an account. */
+function forVisitor<A extends readonly unknown[], T>(
+  read: (...args: A) => Promise<Outcome<T>>,
+): (...args: A) => Promise<Outcome<T>> {
+  return async (...args) => {
+    const answer = await read(...args);
+    if (answer.ok || answer.problem.kind !== "sign_in_required") return answer;
+    return { ok: false, problem: { kind: "signed_in_only" } };
+  };
+}
 
 /** What `#readComments` reads: a page of the comments under `postId`, for `account`. */
 type CommentsRead = {

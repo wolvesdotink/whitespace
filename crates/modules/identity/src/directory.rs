@@ -123,8 +123,8 @@ impl KeyDirectory for IdentityDirectory {
             let standing = self.lock_device_key(&mut *conn, key_id).await?;
             if standing.as_ref().is_some_and(|key| key.account == *caller) {
                 let now = self.peek_hub_clock(&mut *conn).await?;
-                let until = store::suspended_until(conn, caller, now).await;
-                if until.map_err(lookup_error)?.is_some() {
+                let suspended = store::suspended(conn, caller, now).await;
+                if suspended.map_err(lookup_error)?.is_some() {
                     return Err(LookupError::Busy);
                 }
             }
@@ -198,6 +198,18 @@ impl ws_core::AccountStanding for IdentityDirectory {
                 .map_err(lookup_error)
         })
     }
+
+    fn hidden<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [ws_protocol::AccountId],
+    ) -> LookupFuture<'a, Vec<ws_protocol::AccountId>> {
+        Box::pin(async move {
+            store::hidden_among(conn, accounts)
+                .await
+                .map_err(lookup_error)
+        })
+    }
 }
 
 impl ws_core::AccountSuspension for IdentityDirectory {
@@ -206,7 +218,7 @@ impl ws_core::AccountSuspension for IdentityDirectory {
         conn: &'a mut PgConnection,
         account: &'a AccountId,
         case_id: [u8; 16],
-        ends_at: UnixTime,
+        ends_at: Option<UnixTime>,
     ) -> LookupFuture<'a, bool> {
         Box::pin(async move {
             let suspended = store::suspend(conn, account, case_id, ends_at).await;

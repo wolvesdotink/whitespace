@@ -3,9 +3,9 @@
 mod common;
 
 use axum::http::StatusCode;
+use common::site::lock_waiters;
 use common::{
-    MODERATOR, Site, account, delisting, guideline, hex, illegal, lock_waiters, of_comment, post,
-    removal, unhex,
+    MODERATOR, Site, account, delisting, guideline, hex, illegal, of_comment, post, removal, unhex,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -271,6 +271,13 @@ async fn a_decision_that_breaks_a_rule_is_refused_and_its_edges_pass(pool: PgPoo
             invalid,
             Some("invalid_decision"),
             Some("/delist_media"),
+        ),
+        (
+            "a field of a post",
+            with(json!({"fields": ["bio"]})),
+            invalid,
+            Some("invalid_decision"),
+            Some("/fields"),
         ),
         (
             "unknown case",

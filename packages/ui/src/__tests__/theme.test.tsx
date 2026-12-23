@@ -1,12 +1,12 @@
 import { render, renderHook, screen } from "@testing-library/react-native";
-import { useFonts } from "expo-font";
+import { isLoaded, useFonts } from "expo-font";
 import * as ReactNative from "react-native";
 import { Text } from "../components/Text";
 import { ThemeProvider, type ThemeProviderProps, useTheme } from "../theme/ThemeProvider";
 import { palettes } from "../tokens/colors";
 import { typeface, typeScale } from "../tokens/typography";
 
-jest.mock("expo-font", () => ({ useFonts: jest.fn() }));
+jest.mock("expo-font", () => ({ useFonts: jest.fn(), isLoaded: jest.fn(() => false) }));
 const mockUseFonts = jest.mocked(useFonts);
 
 beforeEach(() => {
@@ -70,6 +70,16 @@ describe("Text and the typeface", () => {
       fontWeight: typeScale.title.fontWeight,
       fontSize: typeScale.title.fontSize,
     });
+  });
+
+  it("renders at once in a typeface the app has built in", async () => {
+    jest.mocked(isLoaded).mockReturnValueOnce(true);
+    await render(
+      <ThemeProvider>
+        <Text>{sample}</Text>
+      </ThemeProvider>,
+    );
+    expect(screen.getByText(sample)).toHaveStyle({ fontFamily: typeface.fontFamily });
   });
 
   it("renders in the system font while the typeface loads", async () => {

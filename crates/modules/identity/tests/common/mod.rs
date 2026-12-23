@@ -19,7 +19,9 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use ws_core::{AppState, ExportHeaderSigner, ModuleRegistry};
 use ws_crypto::{ContentHash, DecapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey};
-use ws_identity::{CurrentTerms, Identity, IdentityDirectory, IdentityVerifier, ManualClock};
+use ws_identity::{
+    CurrentTerms, Identity, IdentityDirectory, IdentityVerifier, ManualClock, SignUp,
+};
 use ws_protocol::directory::{HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring};
 use ws_protocol::identity::{
     AccountDeletion, Audience, DeviceCertificate, DeviceRevocation, DeviceState, ExpectedExport,
@@ -222,6 +224,17 @@ impl Reply {
     }
 }
 
+/// The account id in the answer to a reservation.
+pub fn account_of(reservation: &Value) -> AccountId {
+    let text = reservation["account"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{reservation}"));
+    let bytes: Vec<u8> = (0..16)
+        .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap_or_default())
+        .collect();
+    AccountId::from_bytes(bytes.try_into().unwrap_or_else(|_| panic!("{text}")))
+}
+
 /// An account created through the routes, with its keys.
 pub struct Account {
     pub id: AccountId,
@@ -313,7 +326,15 @@ impl Hub {
     /// This hub after a restart with the terms `texts`, none for none.
     pub fn publishing(&self, texts: &[&str]) -> Self {
         let texts = texts.iter().map(|text| (*text).to_owned());
-        let state = self.state.clone().with_extension(CurrentTerms::new(texts));
+        self.restarted(self.state.clone().with_extension(CurrentTerms::new(texts)))
+    }
+
+    /// This hub after a restart that opens it to `sign_up`.
+    pub fn open_to(&self, sign_up: SignUp) -> Self {
+        self.restarted(self.state.clone().with_extension(sign_up))
+    }
+
+    fn restarted(&self, state: AppState) -> Self {
         let mut registry = ModuleRegistry::new();
         registry
             .register(Identity::with_clock(self.clock.clone()))
@@ -558,12 +579,7 @@ impl Hub {
                 json!({"root_key": b64(root.verifying_key().as_bytes())}),
             )
             .await;
-        let body = reply.assert_status(StatusCode::CREATED);
-        let text = body["account"].as_str().unwrap_or_else(|| panic!("{body}"));
-        let bytes: Vec<u8> = (0..16)
-            .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap_or_default())
-            .collect();
-        AccountId::from_bytes(bytes.try_into().unwrap_or_else(|_| panic!("{text}")))
+        account_of(reply.assert_status(StatusCode::CREATED))
     }
 
     /// The request that creates `account` with `certificate`, signed by

@@ -135,6 +135,17 @@ describe("posts of other accounts", () => {
     expect(await api.readFeed(null)).toMatchObject(verified);
   });
 
+  it("take no other post for the one that was asked for", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    const { posts, directory } = signedPage();
+    hub.queue("GET /posts/{post_id}", { status: 200, body: { ...posts[0], directory } });
+    expect(await api.readPost(IMAGE_POST_ID, new AbortController().signal)).toEqual({
+      ok: true,
+      value: { id: IMAGE_POST_ID, kind: "unverified" },
+    });
+  });
+
   it("show a post signed by a revoked device key as unverified, in its place", async () => {
     const { hub, api } = await signedIn();
     hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
@@ -472,6 +483,7 @@ describe("profiles", () => {
     bio: null,
     created_at: SIGNED_AT,
     updated_at: SIGNED_AT,
+    removed_fields: [],
     held_handles: [],
     next_handle_change_at: null,
   });
@@ -531,6 +543,7 @@ describe("searchProfiles", () => {
       bio: null,
       created_at: SIGNED_AT,
       updated_at: SIGNED_AT,
+      removed_fields: [],
       held_handles: [],
       next_handle_change_at: null,
     });
@@ -592,6 +605,17 @@ it("reads the reports and the statements of a hub from before reports of stories
   for (const read of [readReportsPage, readStatementsPage]) {
     expect(await read(api, null)).toEqual({ ok: true, value: { items: [], nextCursor: null } });
   }
+});
+
+it("sends a report of a profile by its account alone, and none for an id that is not one", async () => {
+  const { hub, api } = await signedIn();
+  const report = { category: "fraud", ground: "guideline", explanation: "Not them." } as const;
+  expect(await api.reportPost({ ...report, account: B })).toMatchObject({ ok: true });
+  expect(await api.reportPost({ ...report, account: "x" })).toEqual({
+    ok: false,
+    problem: { kind: "profile_gone" },
+  });
+  expect(hub.requests.filter(({ path }) => path === "/moderation/reports")).toHaveLength(1);
 });
 
 describe("a malformed answer", () => {

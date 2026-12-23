@@ -331,7 +331,11 @@ export class AccountRecordDamagedError extends Error {
  */
 export async function createAccount(
   crypto: WhitespaceCrypto,
-  options: CreateAccountOptions & { readonly terms?: AcceptedTerms },
+  options: CreateAccountOptions & {
+    readonly terms?: AcceptedTerms;
+    /** The invitation code as the person typed it, for a hub that asks for one. */
+    readonly invitation?: string;
+  },
 ): Promise<CreateAccountResult> {
   checkHubKey(crypto, options.hubRootKey);
   await checkSlotFree(options.store);
@@ -342,7 +346,10 @@ export async function createAccount(
   let held: Held;
   try {
     const reserved = await unsigned.post("/identity/reservations", {
-      body: rootKey.reservationBody(),
+      body: {
+        ...rootKey.reservationBody(),
+        ...(options.invitation !== undefined && { invitation: options.invitation }),
+      },
     });
     if (!reserved.ok) return { ok: false, step: "reservation", error: reserved.error };
 
@@ -441,8 +448,9 @@ function acceptanceOf(crypto: WhitespaceCrypto, { text, minimumAge }: AcceptedTe
 
 async function checkSlotFree(store: SecretStore): Promise<void> {
   const existing = await store.get("account");
-  if (existing === null) return;
-  existing.fill(0);
+  // No new root key is sealed under a key that is due to end.
+  if (existing === null && (await store.forgetRootKey?.(null)) !== false) return;
+  existing?.fill(0);
   throw new StoreOccupiedError();
 }
 
@@ -571,9 +579,25 @@ export async function resumeAccount(
  * Returns the record without its keys, or `null` if the slot is empty. It
  * checks the record's structure and checksum. It loads no key, so a record
  * whose keys do not load still reads here.
+ *
+ * If no root key is in the slot, it also has the store make old copies of
+ * one unreadable. A start reads the record first, so this catches up on a
+ * run that ended after the record lost its root key and before the store
+ * followed. It reads again if another write came between the two, and throws
+ * `AccountRecordChangedError` if that never ends.
  */
 export async function readAccountRecord(store: SecretStore): Promise<AccountRecord | null> {
-  return withRecord(store, (parsed) => parsed.info);
+  for (let round = 0; round < maxWriteRounds; round++) {
+    const bytes = await store.get("account");
+    try {
+      const record = bytes === null ? null : parseRecord(bytes).info;
+      if (record?.rootKey === "held") return record;
+      if ((await store.forgetRootKey?.(bytes)) !== false) return record;
+    } finally {
+      bytes?.fill(0);
+    }
+  }
+  throw new AccountRecordChangedError();
 }
 
 /**
@@ -705,13 +729,17 @@ export async function forgetRootKey(
   store: SecretStore,
   record: AccountRecord,
 ): Promise<AccountRecord | "removed" | null> {
-  return rewrite(store, record, (parsed) => {
+  const forgotten = await rewrite(store, record, (parsed) => {
     const { state, rootKey } = parsed.info;
     if (state === "pending") return { done: null };
     if (rootKey === "phrase_only") return { done: parsed.info };
     if (state === "signed_out") return { write: null };
     return { write: reencode(parsed, { rootPublic: rootPublicOf(crypto, parsed) }) };
   });
+  // The record is first: the other way round, a crash between the two would
+  // leave a record whose root key no longer opens.
+  if (store.forgetRootKey !== undefined) await readAccountRecord(store);
+  return forgotten;
 }
 
 /**

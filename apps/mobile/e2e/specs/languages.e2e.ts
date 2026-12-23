@@ -80,7 +80,7 @@ test("a right-to-left name shows in full and fits 360 wide", async ({ page, shoo
 test.describe("the feed screens in German", () => {
   test.use({ locale: "de-DE" });
 
-  test("posting, Explore, Messages and the lists read in German and fit 360 wide", async ({
+  test("posting, Explore and the lists read in German and fit 360 wide", async ({
     page,
     shoot,
   }) => {
@@ -124,12 +124,6 @@ test.describe("the feed screens in German", () => {
     ).toBeVisible();
     await expectNoHorizontalOverflow(page, "explore");
     await shoot(page, "explore");
-    await openTab(page, "tabs.messages", de);
-    await expect(
-      page.getByRole("heading", { name: text("messages.title", undefined, de) }),
-    ).toBeVisible();
-    await expectNoHorizontalOverflow(page, "messages");
-
     await openTab(page, "tabs.profile", de);
     await page.getByRole("link", { name: text("ownProfile.followersLink", undefined, de) }).click();
     await expect(

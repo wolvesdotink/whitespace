@@ -1,7 +1,7 @@
 //! The events of the moderation module that other modules consume.
 //!
 //! [`PostRemoved`], [`CommentRemoved`], [`StoryRemoved`], [`ProfileRemoved`],
-//! [`AccountSuspended`], [`ReportDecided`] and [`ComplaintDecided`] live here, like [`PostDeleted`](crate::PostDeleted),
+//! [`OrganisationRemoved`], [`AccountSuspended`], [`ReportDecided`] and [`ComplaintDecided`] live here, like [`PostDeleted`](crate::PostDeleted),
 //! so that the posts and notifications modules can subscribe to them without
 //! depending on the moderation module.
 
@@ -143,12 +143,12 @@ impl Event for StoryRemoved {
 }
 
 /// `moderation.profile_removed`: a moderator decided in the case `case_id`
-/// that the profile of `account` is no longer shown.
+/// that the profile of `account`, or a part of it, is no longer shown.
 ///
 /// The moderation module publishes it in the transaction that records the
-/// decision and withholds the profile through
+/// decision and withholds the fields through
 /// [`PublishedProfiles::withhold`](crate::PublishedProfiles::withhold), so
-/// the event exists if and only if a decision withheld a profile. It holds
+/// the event exists if and only if a decision withheld a field. It holds
 /// none of the profile's words: the owner reads the statement with this
 /// case id at `GET /moderation/statements`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,18 +176,56 @@ impl Event for ProfileRemoved {
     }
 }
 
+/// `moderation.organisation_removed`: a moderator decided in the case
+/// `case_id` that the page of an organisation `account` owns is no longer
+/// shown.
+///
+/// The moderation module publishes one for each owner in the transaction that
+/// records the decision and withholds the page through
+/// [`PublishedOrganisations::withhold`](crate::PublishedOrganisations::withhold).
+/// It does not name the organisation: the owner reads the statement with this
+/// case id at `GET /moderation/statements`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganisationRemoved {
+    /// The case id, as 32 lowercase hex digits.
+    pub case_id: String,
+    /// The owner's account, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl OrganisationRemoved {
+    /// The case id, or `None` if the payload does not hold one.
+    pub fn case(&self) -> Option<[u8; 16]> {
+        crate::usage::parse_account(&self.case_id).map(|id| *id.as_bytes())
+    }
+}
+
+impl Event for OrganisationRemoved {
+    const TOPIC: &'static str = "moderation.organisation_removed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        crate::usage::parse_account(&self.account)
+            .into_iter()
+            .collect()
+    }
+}
+
 /// `moderation.account_suspended`: a moderator decided in the case
-/// `case_id` to suspend `account` for a time.
+/// `case_id` to suspend `account` for a time, or to close it.
 ///
 /// The moderation module publishes it in the decision's transaction. The
-/// account reads until when, and why, in the statement with this case id at
+/// account reads which, until when, and why, in the statement with this case id at
 /// `GET /moderation/statements`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountSuspended {
     /// The case id, as 32 lowercase hex digits.
     pub case_id: String,
-    /// The suspended account, as 32 lowercase hex digits.
+    /// The suspended or closed account, as 32 lowercase hex digits.
     pub account: String,
+    /// Whether the decision closed the account. An event of an earlier
+    /// version does not say so and is of a suspension.
+    #[serde(default)]
+    pub closed: bool,
 }
 
 impl AccountSuspended {

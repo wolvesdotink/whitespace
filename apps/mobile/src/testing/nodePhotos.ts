@@ -350,7 +350,7 @@ export function nodePhotoEncoder(written: Uint8Array[] = []): PhotoEncoder {
   let copies = 0;
   return async (source, mediaType, crop) => {
     if (mediaType !== "image/png") return null;
-    const decoded = decodePng(new Uint8Array(await source.arrayBuffer()));
+    const decoded = decodePng(source);
     if (decoded === null) return null;
     const plan = crop(decoded.width, decoded.height);
     const rgb = new Uint8Array(plan.outWidth * plan.outHeight * 3);

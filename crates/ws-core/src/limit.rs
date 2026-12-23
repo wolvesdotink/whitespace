@@ -146,7 +146,7 @@ classes! {
     MediaManifest = "media_manifest",
     /// The platform's public cost numbers.
     CostRead = "cost_read",
-    /// The operator's legal texts.
+    /// The operator's legal texts, and who can create an account.
     LegalRead = "legal_read",
     /// Sending and deleting comments. Each comment sent costs a review.
     CommentWrite = "comment_write",
@@ -349,6 +349,24 @@ where
 {
     let (schemas, paths, router) = routes;
     (schemas, paths, router.layer(Extension(OpenToPaused)))
+}
+
+/// [`open_to_closed`] puts it into the extensions of a request that a
+/// closed account may send. Without it the request is closed to one.
+#[derive(Debug, Clone, Copy)]
+pub struct OpenToClosed;
+
+/// Opens the routes of `routes` to an account that a moderator's decision
+/// closed. Every other signed route refuses it with 403 `account_closed`,
+/// whatever its class, so a new route is open to one only where its module
+/// says so. It is for what the account needs to sign in, to read and contest
+/// decisions, and to export its data.
+pub fn open_to_closed<S>(routes: UtoipaMethodRouter<S>) -> UtoipaMethodRouter<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let (schemas, paths, router) = routes;
+    (schemas, paths, router.layer(Extension(OpenToClosed)))
 }
 
 impl fmt::Display for LimitClass {

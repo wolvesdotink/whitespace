@@ -3,9 +3,14 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{MODERATOR, Site, account, guideline, hex, illegal, post, unhex};
+use common::{
+    MODERATOR, Site, account, decide_complaint, guideline, hex, illegal, post, removal,
+    reversal_removing, send_complaint_decision, unhex,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use ws_moderation::{ContactRetention, clear_contacts_now};
+use ws_protocol::AccountId;
 
 #[sqlx::test(migrations = false)]
 async fn reports_of_a_post_gather_in_one_open_case_and_a_reporter_converges(pool: PgPool) {
@@ -268,30 +273,62 @@ async fn a_report_that_breaks_a_rule_is_refused_and_its_edges_pass(pool: PgPool)
 }
 
 #[sqlx::test(migrations = false)]
-async fn the_queue_needs_moderate_puts_illegal_first_and_pages_oldest_first(pool: PgPool) {
+async fn the_queue_puts_urgent_then_illegal_first_and_a_new_case_disturbs_no_pass(pool: PgPool) {
     let site = Site::start(pool).await;
-    // One more of each kind than a page holds, in turns, so one page ends
-    // among the illegal ones and one among the others.
-    let (mut posts, mut others) = (Vec::new(), Vec::new());
+    let urgent = |id, category: &str| {
+        let mut body = guideline(id);
+        body["category"] = json!(category);
+        body
+    };
+    // In turns, so one page ends among the illegal ones and one among the
+    // others.
+    let (mut first, mut second, mut third) = (Vec::new(), Vec::new(), Vec::new());
     for i in 0..102 {
         let id = post(&format!("post {i}"));
         site.publish(id, account(1)).await;
-        let (body, list) = match i % 2 {
-            0 => (guideline(id), &mut others),
-            _ => (illegal(id), &mut posts),
+        let (body, list) = match i % 6 {
+            0 | 3 => (guideline(id), &mut third),
+            1 | 4 => (illegal(id), &mut second),
+            2 => (urgent(id, "self_harm"), &mut first),
+            _ => (urgent(id, "child_sexual_abuse"), &mut first),
         };
-        let (status, answer) = site.report(account(10), &body).await;
-        assert_eq!(status, StatusCode::CREATED, "{answer}");
+        site.report(account(10), &body).await;
         list.push(json!(id.to_text()));
     }
-    posts.append(&mut others);
-    let queued: Vec<Value> = site
-        .queue()
-        .await
-        .iter()
-        .map(|case| case["content"]["post_id"].clone())
-        .collect();
-    assert_eq!(queued, posts);
+    // Later reports make the oldest case urgent.
+    for (by, category) in [(11, "violence_or_threat"), (12, "spam")] {
+        let body = urgent(post("post 0"), category);
+        site.report(account(by), &body).await;
+    }
+    first.insert(0, third.remove(0));
+    second.append(&mut third);
+
+    let ids = |cases: Vec<Value>| -> Vec<Value> {
+        let id = |case: &Value| case["content"]["post_id"].clone();
+        cases.iter().map(id).collect()
+    };
+    let from = |cursor: &Value| {
+        let cursor = cursor.as_str().unwrap_or_default();
+        site.queue_from(format!("/moderation/cases?cursor={cursor}"))
+    };
+    let (_, page) = site.staff_get("/moderation/cases", "staff moderate").await;
+    assert_eq!(
+        json!([
+            page["open_count"],
+            page["urgent_count"],
+            page["cases"][0]["categories"]
+        ]),
+        json!([102, 35, ["violence_or_threat", "spam"]])
+    );
+    // An urgent case arrives while a moderator reads the first page.
+    let id = post("new");
+    site.publish(id, account(1)).await;
+    site.report(account(10), &urgent(id, "self_harm")).await;
+    let mut pass = ids(page["cases"].as_array().cloned().unwrap_or_default());
+    pass.extend(ids(from(&page["next_cursor"]).await));
+    assert_eq!(pass, [first, second.clone()].concat());
+    // However many are urgent, one read reaches the others.
+    assert_eq!(ids(from(&page["after_urgent"]).await), second);
     for (signature, status, code) in [
         ("staff none", StatusCode::FORBIDDEN, "missing_permission"),
         (
@@ -309,7 +346,7 @@ async fn the_queue_needs_moderate_puts_illegal_first_and_pages_oldest_first(pool
     }
     let (got, answer) = site
         .staff_get(
-            "/moderation/cases?cursor=02ffffffffffffffff",
+            "/moderation/cases?cursor=0002ffffffffffffffff",
             "staff moderate",
         )
         .await;
@@ -333,9 +370,10 @@ async fn a_case_read_shows_the_notice_never_the_reporter_and_writes_the_log(pool
         .to_owned();
     let path = format!("/moderation/cases/{case_id}");
     let comment_path = format!("{path}/comment");
-    // Nobody but staff with `moderate` reads it or the comment it names,
+    let post_path = format!("{path}/post");
+    // Nobody but staff with `moderate` reads it or the content it names,
     // and a refused read logs nothing.
-    for read in [&path, &comment_path] {
+    for read in [&path, &comment_path, &post_path] {
         for (signature, status) in [
             ("staff none", StatusCode::FORBIDDEN),
             (
@@ -381,6 +419,7 @@ async fn a_case_read_shows_the_notice_never_the_reporter_and_writes_the_log(pool
 
     let (status, case) = site.staff_get(&path, "staff moderate").await;
     assert_eq!(status, StatusCode::OK, "{case}");
+    assert_eq!(case["read_by_other"], Value::Null);
     assert_eq!(
         (&case["content"], &case["state"]),
         (
@@ -426,4 +465,109 @@ async fn a_case_read_shows_the_notice_never_the_reporter_and_writes_the_log(pool
             unhex(&case_id).unwrap_or_default()
         )]
     );
+    // The next moderator learns who has the case open, and reads it all the same.
+    let (status, case) = site.staff_get(&path, "staff second").await;
+    assert_eq!(
+        (status, &case["read_by_other"]),
+        (
+            StatusCode::OK,
+            &json!({"staff": hex(&MODERATOR), "read_at": 240})
+        )
+    );
+}
+
+/// The report keeps its contact data while its case is open, while the last
+/// decision, of the case or of a complaint, is within the time, and while a
+/// complaint is open. Then only the name and the email address go.
+#[sqlx::test(migrations = false)]
+async fn a_reporters_contact_data_goes_once_nobody_can_contest_the_decision(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (reporter, reported) = (account(10), post("reported"));
+    site.publish(reported, account(1)).await;
+    let (_, report) = site.report(reporter, &illegal(reported)).await;
+    let case_id = site.first_case().await;
+    let read = async || {
+        let path = format!("/moderation/cases/{case_id}");
+        let (_, case) = site.staff_get(&path, "staff moderate").await;
+        case["reports"][0].clone()
+    };
+    let before = read().await;
+    // Moves the decision of `table` to `days` ago.
+    let decided = async |table: &str, days: i64| {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE moderation.{table}
+             SET decided_at = floor(extract(epoch FROM now()))::bigint - $1 * 86400"
+        )))
+        .bind(days)
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    };
+    let kept = async |why: &str| {
+        assert_eq!(clear_contacts_now(&site.state).await, Ok(0), "{why}");
+        assert_eq!(read().await, before, "{why}");
+    };
+
+    kept("an open case").await;
+    site.decide(&case_id, "staff moderate", &removal()).await;
+    decided("decisions", 183).await;
+    kept("a decision within the time").await;
+    decided("decisions", 185).await;
+    let body = json!({"report_id": report["report_id"], "explanation": "Too little."});
+    let (_, complaint) = site.complain(reporter, &body).await;
+    kept("an open complaint").await;
+    let id = complaint["complaint_id"].as_str().unwrap_or_default();
+    decide_complaint(&site, id, "staff moderate", "upheld", "It stands.").await;
+    decided("complaints", 183).await;
+    kept("a complaint decided within the time").await;
+    decided("complaints", 185).await;
+    let longer = ContactRetention::from_days(186).unwrap_or_default();
+    let state = site.state.clone().with_extension(longer);
+    assert_eq!(clear_contacts_now(&state).await, Ok(0), "a longer setting");
+
+    assert_eq!(clear_contacts_now(&site.state).await, Ok(1));
+    let mut cleared = before.clone();
+    cleared["contact"] = Value::Null;
+    assert_eq!(read().await, cleared);
+}
+
+/// A reporter's complaint can bring a removal in a case of its own, which
+/// rests on that reporter's notice. The author's complaint against it holds
+/// the contact data too.
+#[sqlx::test(migrations = false)]
+async fn a_complaint_against_a_reversals_removal_keeps_the_contact_data(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (author, reporter, reported) = (account(1), account(10), post("reported"));
+    site.publish(reported, author).await;
+    let (_, report) = site.report(reporter, &illegal(reported)).await;
+    let case_id = site.first_case().await;
+    let fine = json!({"outcome": "no_action", "explanation": "Satire."});
+    site.decide(&case_id, "staff moderate", &fine).await;
+    let complain = async |by: AccountId, body: Value| {
+        let (_, complaint) = site.complain(by, &body).await;
+        complaint["complaint_id"].as_str().map(str::to_owned)
+    };
+    let body = json!({"report_id": report["report_id"], "explanation": "Too little."});
+    let first = complain(reporter, body).await.unwrap_or_default();
+    let (_, reversed) =
+        send_complaint_decision(&site, &first, "staff second", &reversal_removing()).await;
+    let body = json!({"case_id": reversed["removal_case_id"], "explanation": "It is satire."});
+    let second = complain(author, body).await.unwrap_or_default();
+    let long_ago = async || {
+        for table in ["decisions", "complaints"] {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE moderation.{table} SET decided_at = 0 WHERE decided_at IS NOT NULL"
+            )))
+            .execute(&site.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        }
+    };
+
+    long_ago().await;
+    assert_eq!(clear_contacts_now(&site.state).await, Ok(0), "it is open");
+    decide_complaint(&site, &second, "staff moderate", "upheld", "It stands.").await;
+    assert_eq!(clear_contacts_now(&site.state).await, Ok(0), "just decided");
+    long_ago().await;
+    assert_eq!(clear_contacts_now(&site.state).await, Ok(1));
 }

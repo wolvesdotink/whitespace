@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use ws_core::LegalNotice;
 
 /// The body of `POST /organisations`.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -18,7 +19,7 @@ pub struct CreateInput {
 }
 
 /// One organisation: as a member sees it, or its public page, which leaves
-/// out `created_at` and `role`.
+/// out `created_at`, `role` and `removed_by_cases`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct OrganisationView {
     /// The id, 32 lowercase hex digits.
@@ -42,25 +43,17 @@ pub struct OrganisationView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub created_at: Option<i64>,
+    /// The ids of the moderation cases whose decisions removed the page, so
+    /// that only members read it. An owner reads why in the statement with the
+    /// case id at `GET /moderation/statements`. Only for a member, and absent
+    /// while there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_by_cases: Vec<String>,
     /// The caller's role: `owner`, `admin`, `editor` or `member`. Only for a
     /// member.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub role: Option<String>,
-}
-
-/// Who answers for an organisation, in its owner's words. The body of
-/// `PUT /organisations/{id}/legal-notice`.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct LegalNotice {
-    /// The name of the legal entity: one line, 1 to 300 grapheme clusters.
-    pub entity: String,
-    /// The postal address: 1 to 300 grapheme clusters, at most 5 line
-    /// breaks.
-    pub address: String,
-    /// How to reach it, such as an email address and a phone number: 1 to
-    /// 300 grapheme clusters, at most 5 line breaks.
-    pub contact: String,
 }
 
 /// The body of `PUT /organisations/{id}/website`.

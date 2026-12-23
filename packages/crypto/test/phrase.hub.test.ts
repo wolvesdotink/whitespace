@@ -321,7 +321,7 @@ test("a reader who pinned the replaced root key verifies what a device with the 
   const author = session.accountText;
   const pinned = async () => {
     const viewer = crypto.createViewerState(hub.rootKey);
-    const read = await readPost({ client, viewer, postId: old.postIdText, author });
+    const read = await readPost({ client, viewer, postId: old.postIdText });
     expect(read).toMatchObject({ kind: "verified" });
     return viewer;
   };
@@ -339,7 +339,7 @@ test("a reader who pinned the replaced root key verifies what a device with the 
   expect(await sendComment({ client: device.client, comment })).toMatchObject({ ok: true });
 
   const postId = device.post.postIdText;
-  const read = await readPost({ client, viewer: readers[0], postId, author });
+  const read = await readPost({ client, viewer: readers[0], postId });
   expect(read).toMatchObject({ kind: "verified" });
   const stories = await readAccountStories({ client, viewer: readers[1], account: author });
   expect(stories).toMatchObject({ failed: 0, stories: [{}] });

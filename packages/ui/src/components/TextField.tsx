@@ -12,6 +12,7 @@ export type TextFieldProps = Pick<
   | "blurOnSubmit"
   | "autoCorrect"
   | "inputMode"
+  | "keyboardType"
   | "onSubmitEditing"
   | "returnKeyType"
   | "rows"
@@ -29,6 +30,8 @@ export type TextFieldProps = Pick<
    * colour, which the monochrome UI does not have anyway.
    */
   error?: string;
+  /** Another value says the same `error` anew, as after the same mistake twice. */
+  errorKey?: number;
   /** Several lines, for a bio or other running text. */
   multiline?: boolean;
   /** Turns the field off while a change is being saved. */
@@ -76,6 +79,7 @@ export function TextField({
   onChangeText,
   hint,
   error,
+  errorKey,
   multiline = false,
   disabled = false,
   testID,
@@ -149,7 +153,7 @@ export function TextField({
         <View style={{ flexDirection: "row", gap: theme.space.xs, alignItems: "flex-start" }}>
           <Icon name="warning" size="small" decorative />
           <View style={{ flexShrink: 1 }}>
-            <Text variant="caption" role="alert" nativeID={errorId}>
+            <Text key={errorKey} variant="caption" role="alert" nativeID={errorId}>
               {error}
             </Text>
           </View>

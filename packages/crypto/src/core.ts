@@ -25,8 +25,54 @@ export type NewSignOutBody = Schemas["NewSignOut"];
 export type NewAccountDeletionBody = Schemas["NewAccountDeletion"];
 export type NewExportBody = Schemas["NewExport"];
 
-/** The module's exports that this file uses. */
-export type Module = typeof wasm;
+/** Arguments of the module. wasm-bindgen takes plain arrays as bytes too, which nothing here passes. */
+export type Given<A> = {
+  [I in keyof A]: Exclude<A[I], number[]>;
+};
+type Calls<T> = {
+  readonly [K in keyof T]: T[K] extends (...given: infer A) => infer R
+    ? (...given: Given<A>) => R
+    : T[K];
+};
+
+/**
+ * What this file uses of the module: the WebAssembly one of the web, or the
+ * native one of the phone builds (nativeModule.ts).
+ */
+export type Module = Calls<
+  Pick<
+    typeof wasm,
+    | "contentId"
+    | "contentIdText"
+    | "sha256Text"
+    | "postIdText"
+    | "hubAudience"
+    | "checkPostDraft"
+    | "mediaTypeCode"
+    | "mediaTypeMime"
+    | "hubImageTypes"
+    | "hubImageMaxBytes"
+    | "errorCodes"
+  >
+> & {
+  readonly RootKey: Calls<Pick<typeof wasm.RootKey, "generate" | "restore" | "fromPhrase">>;
+  /** What `RootKey.fromPhrase` throws. */
+  readonly PhraseFault: Pick<typeof wasm.PhraseFault, "prototype"> & {
+    [Symbol.hasInstance](value: unknown): boolean;
+  };
+  readonly Session: Calls<Pick<typeof wasm.Session, "generate" | "restore">>;
+  readonly StaffKey: Calls<Pick<typeof wasm.StaffKey, "generate" | "restore">>;
+  readonly ExportRequest: Calls<Pick<typeof wasm.ExportRequest, "generate">>;
+  readonly ViewerState: Calls<Pick<typeof wasm.ViewerState, "restore">> &
+    (new (
+      hubRootKey: Uint8Array,
+    ) => wasm.ViewerState);
+  readonly ObjectCheck: new (contentId: Uint8Array, size: number) => wasm.ObjectCheck;
+  readonly PostDraft: new (
+    language: string | null | undefined,
+    paidPartnership: boolean,
+  ) => wasm.PostDraft;
+};
 
 declare const unixSecondsBrand: unique symbol;
 
@@ -1481,14 +1527,18 @@ export class ExportRequest {
   }
 }
 
+function isPhraseFault(module: Module, thrown: unknown): thrown is wasm.PhraseFault {
+  return thrown instanceof module.PhraseFault;
+}
+
 /** The loaded client core. Get it from `loadCrypto()`. */
 export class WhitespaceCrypto {
   #module: Module;
-  /** @internal The module as the browser compiled it, for a worker of its own. */
-  readonly compiled: WebAssembly.Module;
+  /** @internal The module as the browser compiled it, for a worker of its own. `null` on a phone. */
+  readonly compiled: WebAssembly.Module | null;
 
   /** @internal */
-  constructor(given: symbol, module: Module, compiled: WebAssembly.Module) {
+  constructor(given: symbol, module: Module, compiled: WebAssembly.Module | null) {
     check(given);
     this.#module = module;
     this.compiled = compiled;
@@ -1522,7 +1572,7 @@ export class WhitespaceCrypto {
       const key = this.#module.RootKey.fromPhrase(phrase);
       return { ok: true, rootKey: new RootKey(token, key) };
     } catch (thrown: unknown) {
-      if (!(thrown instanceof this.#module.PhraseFault)) throw new CryptoError("unexpected");
+      if (!isPhraseFault(this.#module, thrown)) throw new CryptoError("unexpected");
       const { kind, position } = thrown;
       thrown.free();
       if (position !== undefined) return { ok: false, fault: { kind: "wrong_word", position } };
@@ -1726,11 +1776,11 @@ export class WhitespaceCrypto {
 }
 
 /** @internal Makes the one `WhitespaceCrypto` of a loaded module. */
-export function wrapModule(module: Module, compiled: WebAssembly.Module): WhitespaceCrypto {
+export function wrapModule(module: Module, compiled: WebAssembly.Module | null): WhitespaceCrypto {
   const codes = module.errorCodes();
   const same =
     codes.length === errorCodes.length &&
     codes.every((code, i) => code === (errorCodes[i] satisfies ErrorCode | undefined));
-  if (!same) throw new Error("the WebAssembly module does not match this package");
+  if (!same) throw new Error("the module does not match this package");
   return new WhitespaceCrypto(token, module, compiled);
 }

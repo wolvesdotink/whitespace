@@ -9,10 +9,11 @@ name: iOS
 # repository's jobs ran one at a time, and a job that waited 15 minutes for a
 # runner was dropped. So it runs only for a change that
 # can reach the native build: the app's and the packages' files outside their
-# sources, tests, messages and documents (app.json, each package.json, the
+# sources, tests and documents (app.json, each package.json, the
 # assets prebuild reads), the lockfile and this file. The Debug build below
-# skips the JavaScript bundle, so a change of TypeScript sources, tests,
-# messages or documents alone cannot change what this job compiles. The lists
+# skips the JavaScript bundle, so a change of TypeScript sources, tests or
+# documents alone cannot change what this job compiles. The app's messages can:
+# prebuild writes the texts that the phone itself shows. The lists
 # leave folders out, they do not name what is in: a new folder or file starts
 # the job until someone decides it cannot matter. A package that gains native
 # sources under its src folder must take that folder off the exclusions.
@@ -25,11 +26,23 @@ on:
       - packages/**
       - "!packages/*/src/**"
       - "!packages/*/test/**"
-      - "!packages/i18n/messages/**"
+      - "!packages/i18n/messages/admin/**"
       - "!**/*.md"
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
+      # ws-native and the crates it is built from (`cargo tree -p ws-native
+      # --target all`), so a change of the hub alone starts no build.
+      - crates/ws-native/**
+      - crates/ws-ffi/**
+      - crates/ws-crypto/**
+      - crates/ws-protocol/**
+      - crates/ws-video/**
+      - "!crates/*/tests/**"
+      - "!crates/**/*.md"
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
       - .github/workflows/ios.yml
   push:
     branches: [main]
@@ -40,11 +53,23 @@ on:
       - packages/**
       - "!packages/*/src/**"
       - "!packages/*/test/**"
-      - "!packages/i18n/messages/**"
+      - "!packages/i18n/messages/admin/**"
       - "!**/*.md"
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
+      # ws-native and the crates it is built from (`cargo tree -p ws-native
+      # --target all`), so a change of the hub alone starts no build.
+      - crates/ws-native/**
+      - crates/ws-ffi/**
+      - crates/ws-crypto/**
+      - crates/ws-protocol/**
+      - crates/ws-video/**
+      - "!crates/*/tests/**"
+      - "!crates/**/*.md"
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
       - .github/workflows/ios.yml
 
 permissions:
@@ -106,6 +131,17 @@ jobs:
           pod --version
           node --version
       - run: pnpm install --frozen-lockfile
+      # crates/ws-native, for the one target the build below takes. The
+      # toolchain is the one rust-toolchain.toml pins.
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build the native client core
+        run: apps/mobile/scripts/build-native.sh ios
+        env:
+          IOS_TARGETS: aarch64-apple-ios-sim
       # The ios folder is not committed. Prebuild creates it from app.json:
       # the project and the scheme are named after the app's name,
       # "Whitespace". --no-install skips pod install, which the step after

@@ -1,0 +1,148 @@
+//! What a moderation case reads of an organisation, and what its decision does.
+
+use sqlx::PgConnection;
+use ws_core::{
+    HeldOrganisation, LookupError, LookupFuture, OrganisationStanding, OrganisationWords,
+    PublishedOrganisations,
+};
+use ws_protocol::AccountId;
+
+use crate::error::Failure;
+use crate::store::{Organisation, ROLE_OWNER, id, load};
+
+/// The module's [`PublishedOrganisations`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OrganisationRecords;
+
+fn lookup_error(failure: Failure) -> LookupError {
+    match failure {
+        Failure::Database(err) => LookupError::Database(err),
+        Failure::Internal(what) => LookupError::Internal(what),
+        Failure::Refused { .. } | Failure::Suspended(_) => {
+            LookupError::Internal("a lookup of an organisation was refused")
+        }
+    }
+}
+
+fn words(org: Organisation) -> OrganisationWords {
+    OrganisationWords {
+        name: org.name,
+        description: org.description,
+        website: org.website,
+        legal_notice: org.legal_notice,
+    }
+}
+
+impl PublishedOrganisations for OrganisationRecords {
+    fn lock_shown<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<OrganisationWords>> {
+        Box::pin(async move {
+            // Every write of the page locks this row first. Without the lock
+            // there are no words, also when the page became public since.
+            let locked = sqlx::query(
+                "SELECT 1 FROM organisations.organisations o
+                 WHERE o.id = $1 AND o.removed_by = '{}' AND EXISTS (
+                     SELECT 1 FROM organisations.verified_websites v WHERE v.organisation = o.id)
+                 FOR SHARE OF o",
+            )
+            .bind(&organisation[..])
+            .execute(&mut *conn)
+            .await?;
+            if locked.rows_affected() == 0 {
+                return Ok(None);
+            }
+            let found = load(conn, None, organisation).await.map_err(lookup_error)?;
+            Ok(found.filter(Organisation::shown).map(words))
+        })
+    }
+
+    fn held_organisation<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<HeldOrganisation>> {
+        Box::pin(async move {
+            let found = load(conn, None, organisation).await.map_err(lookup_error)?;
+            Ok(found.map(|org| HeldOrganisation {
+                standing: if org.shown() {
+                    OrganisationStanding::Shown
+                } else if org.removed_by.is_empty() {
+                    OrganisationStanding::Unverified
+                } else {
+                    OrganisationStanding::Withheld
+                },
+                words: words(org),
+            }))
+        })
+    }
+
+    fn withhold<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a [u8; 16],
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, Option<Vec<AccountId>>> {
+        Box::pin(async move {
+            let found = sqlx::query(
+                "UPDATE organisations.organisations
+                 SET removed_by = array_append(array_remove(removed_by, $2), $2) WHERE id = $1",
+            )
+            .bind(&organisation[..])
+            .bind(&case_id[..])
+            .execute(&mut *conn)
+            .await?;
+            if found.rows_affected() == 0 {
+                return Ok(None);
+            }
+            let owners: Vec<[u8; 16]> = sqlx::query_scalar(
+                "SELECT account FROM organisations.members
+                 WHERE organisation = $1 AND role = $2 ORDER BY account",
+            )
+            .bind(&organisation[..])
+            .bind(ROLE_OWNER)
+            .fetch_all(conn)
+            .await?;
+            Ok(Some(
+                owners.into_iter().map(AccountId::from_bytes).collect(),
+            ))
+        })
+    }
+
+    fn lift<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a [u8; 16],
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            sqlx::query(
+                "UPDATE organisations.organisations SET removed_by = array_remove(removed_by, $2)
+                 WHERE id = $1",
+            )
+            .bind(&organisation[..])
+            .bind(&case_id[..])
+            .execute(conn)
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn owned<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Vec<[u8; 16]>> {
+        Box::pin(async move {
+            Ok(sqlx::query_scalar(
+                "SELECT organisation FROM organisations.members WHERE account = $1 AND role = $2",
+            )
+            .bind(id(account))
+            .bind(ROLE_OWNER)
+            .fetch_all(conn)
+            .await?)
+        })
+    }
+}

@@ -25,6 +25,7 @@ use crate::error::{ErrorCode, Result};
 /// opens or not; a second call fails with
 /// [`InvalidInput`](ErrorCode::InvalidInput). A failed export needs a new
 /// request, and so a new `ExportRequest`.
+#[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
 pub struct ExportRequest {
     account: AccountId,
     hub_root_key: VerifyingKey,
@@ -33,6 +34,7 @@ pub struct ExportRequest {
     key: Mutex<Option<DecapsulationKey>>,
 }
 
+#[cfg_attr(feature = "uniffi", uniffi::export)]
 impl ExportRequest {
     /// A new key pair from the platform's secure random source, for the
     /// export of `account` from the hub whose root key is `hub_root_key`.
@@ -44,6 +46,7 @@ impl ExportRequest {
     /// [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm) for a hub
     /// root key that is not ML-DSA-87, and
     /// [`Randomness`](ErrorCode::Randomness).
+    #[cfg_attr(feature = "uniffi", uniffi::constructor)]
     pub fn generate(account: &[u8], hub_root_key: &[u8]) -> Result<Self> {
         let account = encoding::account(account)?;
         let hub_root_key = encoding::hub_root_key(hub_root_key)?;
@@ -66,7 +69,10 @@ impl ExportRequest {
             base64url(&self.encapsulation_key)
         )
     }
+}
 
+// Not for bindings: UniFFI returns no wiped buffer, so crates/ws-native wraps it.
+impl ExportRequest {
     /// Opens the hub's whole answer, `sealed`, and returns the bundle it
     /// carries: the checks of section 10.9 in its order, against the hub
     /// root key, this account, this key pair and the request whose

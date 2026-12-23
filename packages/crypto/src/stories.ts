@@ -315,7 +315,7 @@ export interface ImageStoryOptions
    * The bytes of the original, upright: a JPEG whose orientation tag turns
    * it by a quarter does not have the size `image` states.
    */
-  readonly bytes: () => Promise<Uint8Array | Blob>;
+  readonly bytes: () => Promise<Uint8Array | Pick<Blob, "arrayBuffer">>;
   readonly language?: string;
   readonly paidPartnership?: boolean;
   /** What the call before returned. Its signed story, if set, goes out as it is. */

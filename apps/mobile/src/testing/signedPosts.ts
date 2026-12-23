@@ -25,12 +25,17 @@ export const PROVIDER_ADDRESSES: readonly string[] = fixture.provider.addresses;
 export const ROOT_KEY_STATEMENT = b64(fixture.root_key_statement);
 /** The hub's statement once another root key has taken the author's account over. */
 export const SUCCESSOR_STATEMENT = b64(fixture.successor_statement);
+function rootKeyOf(crypto: WhitespaceCrypto, phrase: string) {
+  const read = crypto.readPhrase(phrase);
+  if (!read.ok) throw new Error(read.fault.kind);
+  return read.rootKey;
+}
 /** The change to that root key, which keeps the device that signed the active post. */
 export function rootKeyChange(crypto: WhitespaceCrypto): string {
-  const change = crypto.restoreRootKey(fromHex(fixture.stored_root_key)).change({
+  const change = rootKeyOf(crypto, fixture.account_phrase).change({
     account: fromHex(AUTHOR),
     hubRootKey: HUB_ROOT_KEY,
-    newRootKey: crypto.restoreRootKey(fromHex(fixture.successor_root_key)),
+    newRootKey: rootKeyOf(crypto, fixture.successor_phrase),
     previous: null,
     keep: [fromHex(fixture.active.device_key_id)],
     end: [],

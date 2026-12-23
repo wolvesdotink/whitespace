@@ -14,19 +14,24 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::fs::PermissionsExt;
+use std::process::{Command, Output, Stdio};
 
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::comments;
 use common::devices::{Device, Setup, hex, now};
+use common::hub::{TempDir, root};
 use common::scan::{every_column, places, scan};
+use common::staff::{enrolled_owner, staff_call};
 use common::storage::{grant, start_hosted, upload_and_register};
-use common::{Reply, get};
+use common::{Reply, database_url, get};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_api::config::STORAGE_PATH;
 use ws_core::{Dispatcher, DispatcherConfig};
+use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::post::{Block, Post, TextBlock};
 use ws_protocol::story::{Story, StoryContent};
 use ws_protocol::{ContentId, KeyId};
@@ -430,6 +435,69 @@ async fn run_outbox(pool: &PgPool) {
         .unwrap_or_else(|err| panic!("{err}"));
 }
 
+/// The operator on the hub's server.
+struct Operator {
+    url: String,
+    /// The staff id of a current owner.
+    staff: String,
+    /// The staff ids of a moderator and of a revoked owner.
+    others: [String; 2],
+    dir: TempDir,
+}
+
+impl Operator {
+    async fn of(setup: &Setup) -> Self {
+        let key =
+            || SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
+        let owner = key();
+        let staff = enrolled_owner(setup, &owner).await;
+        let by = (&owner, staff.as_str());
+        let mut others = [String::new(), String::new()];
+        for (other, role) in others.iter_mut().zip(["moderator", "owner"]) {
+            let public = URL_SAFE_NO_PAD.encode(key().verifying_key().as_bytes());
+            let body = json!({"key": public, "roles": [role]});
+            let (_, member) = staff_call(setup, by, "POST", "/staff/members", Some(body)).await;
+            *other = member["staff"].as_str().unwrap_or_default().to_owned();
+        }
+        let path = format!("/staff/members/{}", others[1]);
+        let (status, _) = staff_call(setup, by, "DELETE", &path, None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let dir = TempDir::new();
+        dir.write("root.public", root().verifying_key().as_bytes());
+        Self {
+            url: database_url(setup.state.pool()),
+            staff,
+            others,
+            dir,
+        }
+    }
+
+    /// Runs `ws-api` with `command` on the account `named`, without a
+    /// terminal.
+    fn run(&self, [command, named]: [&str; 2], owner: &str, reason: &str, rest: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_ws-api"))
+            .args([command, named, "--by", owner, "--reason", reason])
+            .args(rest)
+            .env_clear()
+            .env("DATABASE_URL", &self.url)
+            .env("WS_HUB_ROOT_KEY_FILE", self.dir.path().join("root.public"))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"))
+    }
+}
+
+/// The operator's entries of the staff log: "action actor account: reason".
+async fn operator_entries(pool: &PgPool) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT format('%s %s %s: %s', action, encode(actor, 'hex'), encode(resource, 'hex'), reason)
+         FROM staff.log JOIN identity.operator_reasons ON entry = seq ORDER BY seq",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"))
+}
+
 /// How many key standing answers and root key statements the directory
 /// stores about the account.
 async fn directory_answers(pool: &PgPool, gone: &Device) -> (i64, i64) {
@@ -486,6 +554,52 @@ async fn assert_retained(pool: &PgPool, gone: &Device, deleted_at: i64) {
 
 #[sqlx::test(migrations = false)]
 async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
+    deletion_leaves_only_what_it_keeps(pool, false).await;
+}
+
+/// The same state, and the operator's entry in the staff log.
+#[sqlx::test(migrations = false)]
+async fn a_deletion_by_the_operator_ends_as_the_persons_own(pool: PgPool) {
+    deletion_leaves_only_what_it_keeps(pool, true).await;
+}
+
+/// Refused with a wrong handle, without a terminal to ask at, for staff who
+/// are no current owner and without a reason, the command changes nothing.
+/// Then it deletes.
+async fn delete_as_operator(setup: &Setup, gone: &Device) {
+    let operator = Operator::of(setup).await;
+    let staff = operator.staff.as_str();
+    let delete = |owner: &str, reason: &str, confirm: &[&str]| {
+        operator.run(["--delete-account", HANDLE], owner, reason, confirm)
+    };
+    let [moderator, revoked] = &operator.others;
+    let right = &["--confirm", HANDLE][..];
+    let wrong = &["--confirm", "stays.here"][..];
+    for (owner, reason, confirm, why) in [
+        (staff, "File 14", wrong, "that is not gone.account"),
+        (staff, "File 14", &[], "no terminal to ask at"),
+        (moderator, "File 14", right, "no current owner"),
+        (revoked, "File 14", right, "no current owner"),
+        (staff, " ", right, "--reason takes"),
+    ] {
+        let refused = delete(owner, reason, confirm);
+        assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(stderr.contains(why), "{stderr}");
+        let mine = setup.call(gone, "GET", "/profiles/me").await;
+        assert_status(&mine, StatusCode::OK);
+        assert!(operator_entries(setup.state.pool()).await.is_empty());
+    }
+    let deleted = delete(staff, "File 14", right);
+    assert!(deleted.status.success(), "{deleted:?}");
+    let entry = format!(
+        "account_delete {staff} {}: File 14",
+        hex(gone.account.as_bytes())
+    );
+    assert_eq!(operator_entries(setup.state.pool()).await, [entry]);
+}
+
+async fn deletion_leaves_only_what_it_keeps(pool: PgPool, by_operator: bool) {
     let (setup, hosted, _dir) = start_hosted(&pool, None).await;
     let filled = fill(&setup).await;
     let Filled {
@@ -596,8 +710,14 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         hex(gone.account.as_bytes())
     );
 
-    let reply = setup.send(setup.deletion(gone)).await;
-    assert_status(&reply, StatusCode::ACCEPTED);
+    let mut logged = BTreeMap::new();
+    if by_operator {
+        delete_as_operator(&setup, gone).await;
+        logged = places(&[("staff.log.resource", &["account id"])]);
+    } else {
+        let reply = setup.send(setup.deletion(gone)).await;
+        assert_status(&reply, StatusCode::ACCEPTED);
+    }
 
     // From the moment the hub accepted it, before any handler ran.
     let status = setup.send(get(&deletion_path(gone))).await;
@@ -677,7 +797,7 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
     // its list of ended accounts until its sweep removes the entry, 4200
     // seconds after the reading of the first sweep that found it.
     let grants: &[&str] = &["unused grant id", "used grant id"];
-    let kept = places(&[
+    let mut kept = places(&[
         ("identity.account_ids.account", &["account id"]),
         ("identity.deleted_accounts.account", &["account id"]),
         (
@@ -695,6 +815,7 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         ("storage.grant_records.grant_id", &["used grant id"]),
         ("storage.revoked_grants.grant_id", grants),
     ]);
+    kept.extend(logged.clone());
     assert_eq!(scan(&pool, needles).await, kept);
     // The costs module keeps the platform's total, which names nobody, and
     // the ledger and the closed month as they were.
@@ -753,7 +874,7 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         .send(setup.signed(other, "PUT", "/profiles/me", &profile.to_string()))
         .await;
     assert_status(&reply, StatusCode::OK);
-    let kept = places(&[
+    let mut kept = places(&[
         ("identity.account_ids.account", &["account id"]),
         ("identity.deleted_accounts.account", &["account id"]),
         (
@@ -770,8 +891,82 @@ async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
         ("storage.grant_records.grant_id", &["used grant id"]),
         ("storage.revoked_grants.grant_id", grants),
     ]);
+    kept.extend(logged);
     assert_eq!(scan(&pool, needles).await, kept);
     assert!(!hosted.stopped());
+}
+
+/// The operator's file holds what the person's own export holds, for its
+/// owner only. A refused export writes nothing, and one that fails leaves no
+/// file, only its entry in the staff log.
+#[sqlx::test(migrations = false)]
+async fn the_operators_export_is_the_persons_own(pool: PgPool) {
+    let setup = Setup::start(pool.clone()).await;
+    let filled = fill(&setup).await;
+    let operator = Operator::of(&setup).await;
+    let account = hex(filled.gone.account.as_bytes());
+    let file = operator.dir.path().join("export.jsonl");
+    let export = |named: &str, owner: &str, reason: &str, confirm: &[&str]| {
+        let to = ["--to", file.to_str().unwrap_or_default()];
+        let rest = [&to[..], confirm].concat();
+        operator.run(["--export-account", named], owner, reason, &rest)
+    };
+    let right = &["--confirm", HANDLE][..];
+    let staff = operator.staff.as_str();
+    let wrong = &["--confirm", "stays.here"][..];
+    for (named, owner, reason, confirm) in [
+        (HANDLE, operator.others[0].as_str(), "File 14", right),
+        (HANDLE, staff, "", right),
+        ("nobody.here", staff, "File 14", right),
+        (HANDLE, staff, "File 14", wrong),
+        (HANDLE, staff, "File 14", &[]),
+    ] {
+        let refused = export(named, owner, reason, confirm);
+        assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+        assert!(!file.exists(), "{refused:?}");
+    }
+    assert!(operator_entries(&pool).await.is_empty());
+
+    let (_, own) = setup.export(&filled.gone).await;
+    let exported = export(HANDLE, staff, "File 14", right);
+    assert!(exported.status.success(), "{exported:?}");
+    let stdout = String::from_utf8_lossy(&exported.stdout);
+    assert!(
+        stdout.contains(&account) && stdout.contains(HANDLE),
+        "{stdout}"
+    );
+    let mode = std::fs::metadata(&file).unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(mode.permissions().mode() & 0o777, 0o600);
+    let written = std::fs::read(&file).unwrap_or_else(|err| panic!("{err}"));
+    let lines = |bundle: &[u8]| -> Vec<Value> {
+        let mut lines: Vec<Value> = String::from_utf8_lossy(bundle)
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap_or_else(|err| panic!("{err}")))
+            .collect();
+        lines[0]["exported_at"] = Value::Null;
+        lines
+    };
+    assert_eq!(lines(&written), lines(&own.unwrap_or_default()));
+
+    let again = export(&account, staff, "File 14", right);
+    assert_eq!(again.status.code(), Some(1), "{again:?}");
+    assert_eq!(std::fs::read(&file).ok(), Some(written));
+    assert_eq!(operator_entries(&pool).await.len(), 1);
+
+    // The file is there when a timer of the server ends the preparation,
+    // which reads as busy.
+    std::fs::remove_file(&file).unwrap_or_else(|err| panic!("{err}"));
+    let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("LOCK TABLE identity.clock IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let failed = export(&account, staff, "File 14", right);
+    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(stderr.contains("Retry later"), "{stderr}");
+    assert!(!file.exists(), "{failed:?}");
+    assert_eq!(operator_entries(&pool).await.len(), 2);
 }
 
 /// The bundle of one account: a header naming every module, records of

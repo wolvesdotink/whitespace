@@ -148,7 +148,7 @@ async fn a_suspension_waits_for_a_publication_and_shows_to_no_stranger(pool: PgP
     let mut decision = begin(&pool).await;
     let until = UnixTime::from_secs(T0 + 86_400);
     let (suspended, published) = tokio::join!(
-        directory.suspend(&mut decision, &account.id, [7; 16], until),
+        directory.suspend(&mut decision, &account.id, [7; 16], Some(until)),
         async {
             hub.wait_for_lock_waiters(1).await;
             publisher.commit().await

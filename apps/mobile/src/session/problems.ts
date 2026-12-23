@@ -2,6 +2,7 @@
 // problem through its message id and never a raw code, status or stack.
 
 import {
+  ACCOUNT_CLOSED,
   ACCOUNT_SUSPENDED,
   type ApiError,
   type OrganisationProblemCode,
@@ -28,6 +29,7 @@ export const FIELD_CODES = [
   "handle_held",
   "handle_change_too_soon",
   "handle_removed",
+  "value_removed",
 ] as const;
 
 export type FieldCode = (typeof FIELD_CODES)[number];
@@ -167,6 +169,8 @@ export type Problem =
    * `sign_in_required`), and the read went without a reading pass.
    */
   | { readonly kind: "sign_in_required" }
+  /** The same refusal to a person without an account, whom only an account helps. */
+  | { readonly kind: "signed_in_only" }
   /**
    * The hub answered 429 `rate_limited`: too many requests from this
    * address or this account. `retryAt` is when a new request can pass, in
@@ -187,6 +191,13 @@ export type Problem =
   | { readonly kind: "creation_refused" }
   /** 409 `terms_not_current`: no account, because the terms the person accepted changed. */
   | { readonly kind: "terms_changed" }
+  /**
+   * 403 `invitation_unknown` or `invitation_over`: no account, because the
+   * hub does not know the code, or because it is used up or has ended.
+   */
+  | { readonly kind: "invitation"; readonly why: "unknown" | "over" }
+  /** 403 `sign_up_closed`: the hub creates no accounts now. */
+  | { readonly kind: "sign_up_closed" }
   /** The text is no recovery phrase (identity protocol section 6.1). */
   | { readonly kind: "phrase"; readonly fault: PhraseFault }
   /**
@@ -206,6 +217,8 @@ export type Problem =
    * the Unix epoch, where the answer reached the screen whole.
    */
   | { readonly kind: "account_suspended"; readonly until?: number }
+  /** A moderator closed the account (403 `account_closed`). */
+  | { readonly kind: "account_closed" }
   /**
    * The hub answered 404 `unknown_account` to a request about an account:
    * it says it has none with this id. The answer is unsigned.
@@ -308,6 +321,11 @@ export type Problem =
   | { readonly kind: "story_photo"; readonly fault: PhotoFault | "no_room" }
   /** The post's author turned comments off (409 `comments_closed`). Nothing was stored. */
   | { readonly kind: "comments_closed" }
+  /**
+   * The hub takes no comment or no like of this account under the post (409
+   * `comment_not_allowed`, `like_not_allowed`), and says no more.
+   */
+  | { readonly kind: "comment_not_allowed" | "like_not_allowed" }
   /**
    * The account has as many comments waiting for review as the hub allows
    * (409 `too_many_waiting`). Nothing was stored.
@@ -427,6 +445,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       }
       if (CLOCK_CODES.has(code)) return { kind: "clock" };
       if (error.status === 410 && code === "account_deleted") return { kind: "account_deleted" };
+      if (code === ACCOUNT_CLOSED) return { kind: "account_closed" };
       if (code === ACCOUNT_SUSPENDED) {
         return { kind: "account_suspended", ...(data.until !== null && { until: data.until }) };
       }
@@ -490,11 +509,13 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       }
       if (context === "comment") {
         if (error.status === 409 && code === "comments_closed") return { kind: "comments_closed" };
+        if (error.status === 409 && code === "comment_not_allowed") return { kind: code };
         if (error.status === 409 && code === "comment_deleted") return { kind: "comment_deleted" };
         if (error.status === 409 && code === "not_replaceable") return { kind: "not_replaceable" };
         if (error.status === 404 && code === "comment_not_found")
           return { kind: "not_replaceable" };
       }
+      if (error.status === 409 && code === "like_not_allowed") return { kind: code };
       if (error.status === 409 && code === "following_limit_reached") {
         return { kind: "following_limit" };
       }
@@ -503,6 +524,11 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       }
       if (context === "creation" && error.status === 409 && code === "terms_not_current") {
         return { kind: "terms_changed" };
+      }
+      if (error.status === 403) {
+        if (code === "sign_up_closed") return { kind: "sign_up_closed" };
+        if (code === "invitation_unknown") return { kind: "invitation", why: "unknown" };
+        if (code === "invitation_over") return { kind: "invitation", why: "over" };
       }
       if (
         (context === "creation" || context === "sign_in") &&
@@ -639,6 +665,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.refused" };
     case "sign_in_required":
       return { id: "problem.signInRequired" };
+    case "signed_in_only":
+      return { id: "visitor.signedInOnly" };
     case "rate_limited":
       return problem.retryAt === undefined
         ? { id: "problem.rateLimited" }
@@ -655,6 +683,10 @@ export function messageOf(problem: Problem): {
       return { id: "problem.creationRefused" };
     case "terms_changed":
       return { id: "problem.termsChanged" };
+    case "invitation":
+      return { id: `problem.invitation.${problem.why}` };
+    case "sign_up_closed":
+      return { id: "welcome.closed" };
     case "phrase":
       return problem.fault.kind === "wrong_word"
         ? { id: "signIn.error.wrong_word", values: { number: problem.fault.position } }
@@ -665,6 +697,8 @@ export function messageOf(problem: Problem): {
       return { id: `signIn.error.${problem.why}` };
     case "account_deleted":
       return { id: "problem.accountDeleted" };
+    case "account_closed":
+      return { id: "problem.accountClosed" };
     case "account_suspended":
       return problem.until === undefined
         ? { id: "problem.accountSuspended" }
@@ -725,6 +759,10 @@ export function messageOf(problem: Problem): {
       return { id: REPORT_FIELD_MESSAGES[problem.field] };
     case "comments_closed":
       return { id: "comments.closed" };
+    case "comment_not_allowed":
+      return { id: "comments.error.notAllowed" };
+    case "like_not_allowed":
+      return { id: "like.notAllowed" };
     case "too_many_waiting":
       return { id: "comments.error.tooManyWaiting" };
     case "comment_deleted":
@@ -732,8 +770,8 @@ export function messageOf(problem: Problem): {
     case "not_replaceable":
       return { id: "comments.error.notReplaceable" };
     case "costs_unreadable":
-      // A browser tab gets the newest version by a reload; an installed app
-      // only by an update.
+      // The web app gets the newest version when it loads again; a native
+      // app only by an update.
       return { id: Platform.OS === "web" ? "costs.unreadableWeb" : "costs.unreadableApp" };
     case "query_too_short":
       return { id: "search.error.tooShort" };
@@ -784,6 +822,10 @@ function fieldMessage(
       return { id: "profileForm.error.handleReserved" };
     case "handle_removed":
       return { id: "profileForm.error.handleRemoved" };
+    case "value_removed":
+      return {
+        id: field === "bio" ? "profileForm.error.bioRemoved" : "profileForm.error.nameRemoved",
+      };
     case "handle_change_too_soon":
       return retryAt === undefined
         ? { id: "profileForm.error.handleTooSoon" }

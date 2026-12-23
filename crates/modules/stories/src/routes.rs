@@ -464,6 +464,7 @@ async fn account_stories(
             directory(&state)?,
             hub(&state)?,
             records,
+            standing(&state)?,
             &reader,
             account,
         )

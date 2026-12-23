@@ -3,6 +3,7 @@
 // retry. It runs against the account API in memory with a clock the test
 // moves, and each test checks what the hub and the provider received.
 
+import { ApiProblem } from "@whitespace/api-client";
 import { png } from "@whitespace/crypto/test-png";
 import type { MessageId } from "@whitespace/i18n";
 import type { PhotoPrep } from "../photos/prepare";
@@ -292,6 +293,9 @@ describe("an edit of a kept post", () => {
 });
 
 describe("before a sign-out", () => {
+  const none = { type: "about:blank", title: null, detail: null, instance: null, pointer: null };
+  const closed = { ...none, code: "account_closed", block: null, objects: null, until: null };
+  const CLOSED = new ApiProblem(403, closed, {}, new Headers());
   const unfinished = async () => {
     const context = setup();
     context.memory.publishSteps({ kind: "stored_then_lost" });
@@ -345,10 +349,13 @@ describe("before a sign-out", () => {
     expect(draft.getSnapshot()).toMatchObject({ text: "", publishing: { kind: "published" } });
   });
 
-  it("lets the sign-out go on when the hub no longer accepts the device", async () => {
+  it.each<[string, AbandonStep]>([
+    ["no longer accepts the device", { kind: "device_not_accepted" }],
+    ["closed the account", { kind: "retry", error: CLOSED }],
+  ])("lets the sign-out go on when the hub %s", async (_, step) => {
     const { memory, draft } = setup();
     memory.publishSteps({ kind: "refused", code: "unexpected", signed: true });
-    memory.abandonSteps({ kind: "device_not_accepted" });
+    memory.abandonSteps(step);
     draft.setText("Too late");
     await draft.publish(null);
     expect(await draft.beforeSignOut()).toEqual({ ok: true });
@@ -530,6 +537,26 @@ describe("photos", () => {
     await ended.draft.addPhotos([picked("a.png", 1), picked("b.png", 2)]);
     ended.draft.end();
     expect(ended.kit.revoked).toEqual(["memory-copy:1", "memory-copy:2"]);
+  });
+
+  it("lets go of each picked file once no copy can be made from it any more", async () => {
+    const { draft } = setup({ photos: true });
+    const gone: string[] = [];
+    const held = (name: string, shade: number) => {
+      const file = picked(name, shade, 64, 64);
+      return { ...file, blob: Object.assign(file.blob, { release: () => gone.push(name) }) };
+    };
+    const files = Array.from({ length: MAX_PHOTOS }, (_, i) => held(`${i}`, i + 2));
+    await draft.addPhotos([held("first", 1), held("again", 1), ...files]);
+    // Past the limit, then the same photo twice.
+    expect(gone).toEqual([`${MAX_PHOTOS - 2}`, `${MAX_PHOTOS - 1}`, "again"]);
+    draft.removePhoto("photo-1");
+    expect(gone.slice(3)).toEqual(["first"]);
+    await draft.publish(null);
+    expect(gone).toHaveLength(MAX_PHOTOS + 2);
+    draft.end();
+    await draft.addPhotos([held("after the end", 1)]);
+    expect(gone.at(-1)).toBe("after the end");
   });
 
   it("frees a copy that arrives after its photo left the draft", async () => {

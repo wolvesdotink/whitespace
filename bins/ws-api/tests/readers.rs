@@ -7,7 +7,9 @@ mod common;
 use std::collections::BTreeSet;
 
 use axum::http::StatusCode;
-use common::comments::{comment, publish, review, send};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use common::comments::{comment, comment_id, publish, review, send};
 use common::devices::{Device, Setup, hex, request};
 use common::scan::base64_forms;
 use common::staff::{enrolled_owner, staff_call};
@@ -15,6 +17,7 @@ use common::{Reply, stories};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use utoipa::openapi::security::SecurityRequirement;
+use ws_core::AccountSuspension;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::post::TextBlock;
 use ws_protocol::story::StoryContent;
@@ -32,6 +35,7 @@ const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
     "GET /directory/key-standings/{key_id}",
     "GET /directory/providers/{provider_id}",
     "GET /identity/accounts/{account}/deletion",
+    "GET /identity/sign-up",
     "GET /healthz",
     "GET /legal/{document}/{language}",
     "GET /readyz",
@@ -261,6 +265,162 @@ async fn the_pass_is_the_same_for_everybody_and_ends(pool: PgPool) {
     // So is one of an hour to come, which a clock that went back leaves.
     run(&pool, "UPDATE identity.reading_passes SET hour = hour + 4").await;
     refused().await;
+}
+
+/// Also to people who are signed in, and with everything back after a
+/// reversal. The account shows its content only to them, which the hub says
+/// of an open account and not of a closed one.
+#[sqlx::test(migrations = false)]
+async fn what_a_closed_account_published_is_shown_to_nobody(pool: PgPool) {
+    let site = Site::start(&pool).await;
+    site.set("signed_in").await;
+    let pass = site.pass(&site.setup, 0).await;
+    let closed = hex(site.people[1].account.as_bytes());
+    let answer = comment(&site.people[0], &site.posts[1], "An answer.");
+    send(&site.setup, &site.people[0], &answer).await;
+    assert_eq!(review(&site.setup).await.decided, 1);
+    let follow = format!("/social/following/{closed}");
+    let followed = site.setup.call(&site.people[0], "PUT", &follow).await;
+    assert!(followed.status.is_success(), "{:?}", followed.body);
+    let identity = ws_identity::IdentityDirectory::new();
+    let case_id = [7; 16];
+    for shown in [false, true] {
+        let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+        if shown {
+            assert!(identity.lift(&mut tx, case_id).await.is_ok());
+        } else {
+            let closing = identity.suspend(&mut tx, &site.people[1].account, case_id, None);
+            assert!(matches!(closing.await, Ok(true)));
+        }
+        tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+        for pass in [None, Some(pass.as_str())] {
+            let open = shown && pass.is_some();
+            for (route, names, member) in site.lists() {
+                let items = site.walk(&target(route, &names), member, pass).await;
+                assert_eq!(
+                    items,
+                    if open { (3, 1) } else { (2, 0) },
+                    "{route} {pass:?}"
+                );
+            }
+            for (route, names) in site.direct(1) {
+                let answer = site.read(&target(route, &names), pass).await;
+                let member = route.split('/').nth(1).unwrap_or_default();
+                let empty = answer.json()[member] == json!([]);
+                let found = answer.status == StatusCode::OK && !empty;
+                assert!(shown || empty || answer.status == StatusCode::NOT_FOUND);
+                assert_eq!(found, open, "{route} {pass:?}: {:?}", answer.body);
+            }
+        }
+        for (path, member) in [("/posts/feed", "posts"), ("/stories/following", "accounts")] {
+            let list = site.setup.call(&site.people[0], "GET", path).await.json();
+            let items = list[member].as_array().map(Vec::len);
+            assert_eq!(items, Some(usize::from(shown)), "{path}: {list}");
+        }
+        // The root key still finds the account, for a sign-in on a new device.
+        let key = URL_SAFE_NO_PAD.encode(site.people[1].root.verifying_key().as_bytes());
+        let body = json!({"root_key": key}).to_string();
+        let lookup = request("POST", "/identity/account-lookups", body, None);
+        assert_eq!(site.setup.send(lookup).await.json()["account"], closed);
+    }
+}
+
+/// A report without an account goes the same way, so one of a post shows it.
+/// A block between the two changes no answer.
+#[sqlx::test(migrations = false)]
+async fn nobody_acts_anew_on_what_a_closed_account_published(pool: PgPool) {
+    let site = Site::start(&pool).await;
+    let (setup, [first, closed, third]) = (&site.setup, &site.people[..]) else {
+        panic!("not three people");
+    };
+    let [other, post, _] = &site.posts[..] else {
+        panic!("not three posts");
+    };
+    let account = hex(closed.account.as_bytes());
+    let stories = stories::ids(&stories::live(setup, closed).await);
+    let theirs = comment(closed, other, "By them.");
+    let under = comment(third, post, "Under theirs.");
+    for (by, comment) in [(closed, &theirs), (third, &under)] {
+        assert_eq!(send(setup, by, comment).await.status, StatusCode::ACCEPTED);
+    }
+    assert_eq!(review(setup).await.decided, 2);
+    let (follow, like) = (
+        format!("/social/following/{account}"),
+        format!("/social/post-likes/{post}"),
+    );
+    for path in [&follow, &like] {
+        let done = setup.call(first, "PUT", path).await;
+        assert!(done.status.is_success(), "{path}: {:?}", done.body);
+    }
+    let reports = [
+        ("post_not_found", json!({"post_id": post})),
+        ("story_not_found", json!({"story_id": stories.first()})),
+        ("profile_not_found", json!({"account": account})),
+        (
+            "comment_not_found",
+            json!({"post_id": other, "comment_id": comment_id(&theirs)}),
+        ),
+        (
+            "comment_not_found",
+            json!({"post_id": post, "comment_id": comment_id(&under)}),
+        ),
+    ];
+    let identity = ws_identity::IdentityDirectory::new();
+    let case_id = [7; 16];
+    for open in [false, true] {
+        let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+        if open {
+            assert!(identity.lift(&mut tx, case_id).await.is_ok());
+        } else {
+            let closing = identity.suspend(&mut tx, &closed.account, case_id, None);
+            assert!(matches!(closing.await, Ok(true)));
+        }
+        tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+        let mut answers = Vec::new();
+        for (code, body) in &reports {
+            let mut body = body.clone();
+            body["category"] = json!("hate");
+            body["ground"] = json!("guideline");
+            body["explanation"] = json!("It calls for violence.");
+            let path = "/moderation/reports";
+            let report = setup.signed(third, "POST", path, &body.to_string());
+            answers.push((*code, setup.send(report).await));
+            if *code == "post_not_found" {
+                body["request_id"] = json!("01".repeat(32));
+                let path = "/moderation/open-reports";
+                answers.push((
+                    *code,
+                    setup
+                        .send(request("POST", path, body.to_string(), None))
+                        .await,
+                ));
+            }
+        }
+        let new = comment(third, post, "A new one.");
+        let block = format!("/social/blocks/{account}");
+        for blocked in if open { &[false][..] } else { &[true, false] } {
+            let method = if *blocked { "PUT" } else { "DELETE" };
+            let done = setup.call(third, method, &block).await;
+            assert!(done.status.is_success(), "{method}: {:?}", done.body);
+            answers.push(("post_not_found", send(setup, third, &new).await));
+            answers.push(("post_not_found", setup.call(third, "PUT", &like).await));
+            answers.push(("account_deleted", setup.call(third, "PUT", &follow).await));
+        }
+        for (code, answer) in answers {
+            if open {
+                assert!(answer.status.is_success(), "{code}: {:?}", answer.body);
+            } else {
+                assert_eq!(answer.json()["code"], code, "{:?}", answer.body);
+            }
+        }
+        // What stands is still taken back.
+        for path in [&follow, &like] {
+            let done = setup.call(first, "DELETE", path).await;
+            assert_eq!(done.status, StatusCode::NO_CONTENT, "{path}");
+        }
+        let numbers = setup.call(first, "GET", "/social/me").await.json();
+        assert_eq!(numbers["following_count"], 0, "{numbers}");
+    }
 }
 
 /// Both bounds are 1000. The open items come after more than that.

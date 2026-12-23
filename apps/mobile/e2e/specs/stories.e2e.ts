@@ -215,6 +215,7 @@ test("a follower opens an account's new story from the row above the feed, and t
       "GET /identity/reading-pass",
       "GET /posts/feed",
       "GET /stories/following",
+      "GET /social/blocks?limit=100",
       "GET /profiles/by-account/{account}",
       "GET /stories/by-account/{account}",
       "GET /directory/accounts/{account}/root-key",

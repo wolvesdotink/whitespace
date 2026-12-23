@@ -462,6 +462,17 @@ describe("exporting the account", () => {
     expect(files).toEqual([]);
   });
 
+  it("says neither saved nor failed when the person closes the file dialog", async () => {
+    const memory = memoryApi();
+    memory.queue("exportAccount", { ok: true, value: null });
+    await renderScreens(memory.api, { index: () => <ExportScreen api={memory.api} /> });
+    await fireEvent.press(await button(en["exportData.export"]));
+    await waitFor(() => expect(memory.count("POST /identity/accounts/")).toBe(1));
+    expect(await button(en["exportData.export"])).toBeEnabled();
+    expect(screen.queryByTestId("export-saved")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("says that another export runs", async () => {
     const memory = memoryApi();
     memory.queue("exportAccount", refused({ kind: "export_busy" }));

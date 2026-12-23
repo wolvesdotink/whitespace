@@ -1,4 +1,4 @@
-// What a case names, on the case screen: the reads of its post, its
+// What a case names, on the case screen: the staff reads of its post, its
 // comment and its story, each verified, and of its profile, which nothing
 // signs, and the panels that show them. Their strings are other people's
 // words, shown as plain text and kept in state only.
@@ -10,6 +10,7 @@ import {
   type ReadingPasses,
 } from "@whitespace/api-client";
 import {
+  type CasePostRead,
   directoryAddresses,
   downloadImage,
   imagesOf,
@@ -34,9 +35,11 @@ import {
   authorOf,
   type CaseView,
   type CommentShown,
+  changedOf,
   closed,
   commentSentence,
   commentShown,
+  fieldValues,
   type ProfileShown,
   type ProfileWords,
   plain,
@@ -44,7 +47,6 @@ import {
   postParts,
   profileSentence,
   profileShown,
-  reversedOf,
   type StoryShown,
   storySentence,
   storyShown,
@@ -69,9 +71,6 @@ export function Quoted({ label, text }: { label: string; text: string }) {
     </View>
   );
 }
-
-/** The post's read and how to open its images: both `null` while the read runs. */
-type PostState = { readonly read: PostRead | null; readonly open: Open | null };
 
 /** A fetch that bypasses the browser's HTTP cache, for every read of a case's content. */
 const noStore: FetchFunction = (input, init) => fetch(input, { ...init, cache: "no-store" });
@@ -127,61 +126,57 @@ function readContent<T>(
 }
 
 /**
- * The post `postId` the case names, or the post its comment stands under,
- * read through the public route, unsigned with the staff's reading pass, and verified as the post of
- * `author`, or with `author` null as the post of the account it names
- * itself; nothing is read for a `postId` of `null`. The viewer state that verified it also checks
- * the provider entries its images are fetched by, so it lives as long as
- * the case screen. Every read bypasses the browser's HTTP cache: the
+ * The post `postId` a reported comment stands under, read through the public
+ * route, unsigned with the staff's reading pass, and verified as the post of
+ * the account it names itself; nothing is read for a `postId` of `null`. The
+ * viewer state that verified it also checks the provider entries its images are fetched by, so it lives as
+ * long as the case screen. Every read bypasses the browser's HTTP cache: the
  * author's root key is cacheable for hours and its address names the
  * author, and an image's bytes are the moderator's to see and drop.
  */
-export function usePost(
+export function usePostUnder(
   staff: StaffClient,
   hub: Hub,
   postId: string | null,
-  author: string | null,
-  reversed: boolean,
-): PostState {
-  const [state, setState] = useState<PostState>({ read: null, open: null });
-  // A reversal serves the post again, or removes it, so the screen reads it again.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `reversed` starts a new read.
+): Reading<PostRead> {
+  const [state, setState] = useState<Reading<PostRead>>(UNREAD);
   useEffect(() => {
     if (postId === null) return;
     return readContent(
       hub,
-      ({ client, viewer, signal }) => readPost({ client, viewer, postId, author, signal }),
-      (read, open) => setState({ read, open }),
+      ({ client, viewer, signal }) => readPost({ client, viewer, postId, signal }),
+      (shown, open) => setState({ shown, open }),
       staff.readingPasses,
     );
-  }, [staff, hub, postId, author, reversed]);
+  }, [staff, hub, postId]);
   return state;
 }
 
+/**
+ * The post a case is about, with what the hub's staff read says of its
+ * `state`, or, with a `state` of `null`, the post a reported comment stands
+ * under. `retry` reads it again after a failed read.
+ */
 export function ReportedPost({
-  view,
   post,
+  state,
   frames,
   heading,
   author,
+  retry,
 }: {
-  view: CaseView;
   post: PostRead | null;
+  state: string | null;
   frames: ImageFrames;
   /** The reported post, or the post a reported comment stands under. */
   heading: "case.post" | "case.comment_post";
   /** The author's account as `authorOf` gives it, or `null` while the post has not verified. */
   author: string | null;
+  retry?: () => void;
 }) {
   const t = useText();
   const theme = useTheme();
-  // A comment's case decides about the comment: its decision says nothing
-  // of why the post the comment stands under is not served.
-  const decided = heading === "case.post";
-  const notice =
-    post === null
-      ? null
-      : postNotice(post, decided ? (view.decision ?? null) : null, decided && reversedOf(view));
+  const notice = post === null ? null : postNotice(post, state);
   const { texts, unsupported } = postParts(post?.kind === "verified" ? post.post.blocks : []);
   const images = post?.kind === "verified" ? imagesOf(post.post) : [];
   return (
@@ -197,7 +192,16 @@ export function ReportedPost({
         )}
         {author !== null && <Text>{t("case.author", { author })}</Text>}
         {post === null && <Text>{t("loading")}</Text>}
-        {notice !== null && <Notice text={t(notice)} />}
+        {notice !== null && (
+          <Notice
+            text={t(notice)}
+            {...(post?.kind === "failed" &&
+              retry && { action: { label: t("moderation.retry"), onPress: retry } })}
+          />
+        )}
+        {post?.kind === "verified" && state !== null && (
+          <Text>{t("case.post_state", { state })}</Text>
+        )}
         {texts.length > 0 && (
           <View>
             <Text variant="caption" tone="muted">
@@ -218,11 +222,14 @@ export function ReportedPost({
   );
 }
 
-/** What shows of what a comment's, a story's or a profile's case names, and how to read it again after a failed read. */
-interface CaseRead<S> {
-  /** `null` while the read runs, as is `open`. */
+/** What a read of content shows and how to open its images: both `null` while the read runs. */
+interface Reading<S> {
   readonly shown: S | null;
   readonly open: Open | null;
+}
+
+/** What shows of what a case names, and how to read it again after a failed read. */
+interface CaseRead<S> extends Reading<S> {
   readonly retry: () => void;
 }
 
@@ -242,7 +249,7 @@ function useCaseRead<S>(
 ): CaseRead<S> {
   const caseId = view?.case_id ?? null;
   const author = view?.content.author ?? null;
-  const [state, setState] = useState<Pick<CaseRead<S>, "shown" | "open">>(UNREAD);
+  const [state, setState] = useState<Reading<S>>(UNREAD);
   const [attempt, setAttempt] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a case names one content, whose author alone can go; `reversed` and `attempt` start a new read.
   useEffect(() => {
@@ -258,6 +265,24 @@ function useCaseRead<S>(
 }
 
 const UNREAD = { shown: null, open: null } as const;
+
+/** The reported post of `view`, a post case, as `useCaseRead` reads it. */
+export function usePost(
+  staff: StaffClient,
+  hub: Hub,
+  view: CaseView | null,
+  reversed: boolean,
+): CaseRead<CasePostRead> {
+  return useCaseRead(hub, view, reversed, ({ case_id, content }, { client, ...tools }) =>
+    staff.casePost({
+      ...tools,
+      caseId: case_id,
+      postId: content.post_id ?? "",
+      author: content.author ?? null,
+      directory: client,
+    }),
+  );
+}
 
 /** The reported comment of `view`, a comment case, as `useCaseRead` reads it. */
 export function useComment(
@@ -445,6 +470,7 @@ export function ReportedProfile({
 }) {
   const t = useText();
   const { shown } = profile;
+  const changed = shown?.kind === "profile" ? changedOf(shown) : null;
   return (
     <>
       <Text variant="title" level={2}>
@@ -457,13 +483,16 @@ export function ReportedProfile({
           <>
             <Words words={shown.reported} />
             <Text>{t(...profileSentence(shown))}</Text>
-            {shown.changed !== null && (
+            {shown.withheld.length > 0 && (
+              <Text>{t("case.profile_withheld", fieldValues(t, shown.withheld))}</Text>
+            )}
+            {changed !== null && (
               <>
                 <Notice text={t("case.profile_changed")} />
                 <Text variant="title" level={3}>
                   {t("case.profile_now")}
                 </Text>
-                <Words words={shown.changed} />
+                <Words words={changed} />
               </>
             )}
           </>

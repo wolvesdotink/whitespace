@@ -12,8 +12,8 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AppState, LimitClass, Problem, SignableRequest, SignedRequest, limited, open_to_paused,
-    signature_rejection,
+    AppState, LimitClass, Problem, SignableRequest, SignedRequest, limited, open_to_closed,
+    open_to_paused, signature_rejection,
 };
 use ws_crypto::{ContentHash, VerifyingKey};
 use ws_protocol::identity::{
@@ -24,6 +24,7 @@ use ws_protocol::{AccountId, KeyId, StructureType};
 
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
+use crate::invitations::{self, SignUp};
 use crate::readers;
 use crate::store::{self, Creation, Device, NewDevice, NewRevocationRecord, RevocationKind};
 use crate::terms::{self, TermsAcceptance};
@@ -40,32 +41,39 @@ pub(crate) struct Shared {
 pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         // Rate limit classes, see the README.
+        .routes(limited(LimitClass::LegalRead, routes!(sign_up)))
         .routes(limited(LimitClass::AccountCreation, routes!(reserve)))
         .routes(limited(LimitClass::KeyDirectory, routes!(find_account)))
         .routes(limited(
             LimitClass::AccountCreation,
             routes!(create_account),
         ))
-        .routes(open_to_paused(limited(
+        .routes(open_to_closed(open_to_paused(limited(
             LimitClass::OwnKeys,
             routes!(account_keys),
-        )))
-        .routes(open_to_paused(limited(
+        ))))
+        .routes(open_to_closed(open_to_paused(limited(
             LimitClass::OwnKeys,
             routes!(change_root_key),
-        )))
+        ))))
         .routes(limited(LimitClass::DeviceKeys, routes!(add_certificate)))
-        .routes(limited(LimitClass::OwnKeys, routes!(revoke)))
+        .routes(open_to_closed(limited(
+            LimitClass::OwnKeys,
+            routes!(revoke),
+        )))
         .routes(limited(LimitClass::DeviceKeys, routes!(sign_out)))
-        .routes(limited(LimitClass::OwnKeys, routes!(delete_account)))
+        .routes(open_to_closed(limited(
+            LimitClass::OwnKeys,
+            routes!(delete_account),
+        )))
         .routes(limited(
             LimitClass::AccountDeletion,
             routes!(deletion_status),
         ))
-        .routes(limited(
+        .routes(open_to_closed(limited(
             LimitClass::AccountExport,
             routes!(crate::export_route::export),
-        ))
+        )))
         .routes(limited(
             LimitClass::AccountRead,
             routes!(readers::get_readers),
@@ -80,12 +88,23 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
 
 // Request and response bodies.
 
+/// Who can create an account at this hub now.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct SignUpView {
+    /// Who can create an account.
+    pub sign_up: SignUp,
+}
+
 /// The root key that a new account will have.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ReservationRequest {
     /// The root key's encoded ML-DSA-87 verifying key, tag byte `0x41`
     /// included, in base64url without padding.
     pub root_key: String,
+    /// The invitation code, as the person typed it. Required while
+    /// `GET /identity/sign-up` says `invited`, and ignored otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invitation: Option<String>,
 }
 
 /// An account id the hub handed out for a root key.
@@ -488,6 +507,22 @@ fn created_or_ok(created: bool) -> StatusCode {
 
 // Handlers.
 
+/// Read who can create an account.
+///
+/// The same for every caller, without a signature. Signing in to an account
+/// that exists works whatever this says.
+#[utoipa::path(
+    get,
+    path = "/sign-up",
+    tag = "identity",
+    responses((status = 200, description = "Who can create an account now.", body = SignUpView)),
+)]
+async fn sign_up(State(state): State<AppState>) -> Json<SignUpView> {
+    Json(SignUpView {
+        sign_up: SignUp::of(&state),
+    })
+}
+
 /// Reserve an account id for a root key.
 ///
 /// The first of two steps to create an account. The hub draws a random
@@ -498,6 +533,10 @@ fn created_or_ok(created: bool) -> StatusCode {
 /// Not signed: there is no device key yet. A reservation binds nothing to
 /// anyone: only the holder of this root key can complete it, and the id is
 /// random, so no one can pick or squat a particular id.
+///
+/// This is where the hub decides whether it is open to one more account. An
+/// invitation keeps its use until the account is created, so of two people
+/// who reserve with the last one, the first to create an account gets it.
 ///
 /// There is no email verification yet. When it comes, this request will
 /// carry the email address and the account will be created only after the
@@ -516,6 +555,15 @@ fn created_or_ok(created: bool) -> StatusCode {
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (
+            status = 403,
+            description = "`sign_up_closed`: the hub creates no accounts now. \
+                           `invitation_unknown`: a new account needs an invitation, and the \
+                           request has no code or one the hub does not know. \
+                           `invitation_over`: the invitation is used up or has ended.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
     ),
 )]
 async fn reserve(
@@ -525,7 +573,10 @@ async fn reserve(
 ) -> Result<impl IntoResponse, Problem> {
     let request: ReservationRequest = json(&body)?;
     let bytes = root_key_bytes(&request.root_key)?;
-    let (account, expires_at) = store::reserve(state.pool(), &bytes, &shared.env).await?;
+    let typed = request.invitation.as_deref();
+    let invitation = invitations::admit(&state, typed, &shared.env).await?;
+    let (account, expires_at) =
+        store::reserve(state.pool(), &bytes, invitation, &shared.env).await?;
     Ok((
         StatusCode::CREATED,
         Json(Reservation {
@@ -600,6 +651,8 @@ async fn find_account(
 /// accepted a text of them that it serves now, and records that text, the
 /// age and this signed request with the account. Its refusal is final: it
 /// closes the reservation, so no copy of the request creates the account.
+/// The same holds for an invitation that others used up since the
+/// reservation. The account spends one use of it, and a retry spends none.
 ///
 /// Signed by the device key that the certificate certifies, with the
 /// reserved account id in the signature, as section 10.8 of the identity
@@ -648,7 +701,9 @@ async fn find_account(
         (
             status = 403,
             description = "The certificate is not signed by the reserved root key (`wrong_signer`, \
-                           `bad_signature`) or names another account (`wrong_account`).",
+                           `bad_signature`) or names another account (`wrong_account`). \
+                           `invitation_over`: the invitation was used up since the reservation, \
+                           which is closed.",
             body = Problem,
             content_type = "application/problem+json",
         ),

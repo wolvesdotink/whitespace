@@ -40,6 +40,8 @@
 //! - [`PublishedProfiles`]: the words of an account's profile, from the
 //!   profiles module, which also withholds a profile for a moderation
 //!   decision through it and lifts that again on a reversal.
+//! - [`PublishedOrganisations`]: the words of an organisation's page, from
+//!   the organisations module.
 //! - [`StoryCases`]: which stories a moderation case still needs, from the
 //!   moderation module, so that the stories module keeps them past their
 //!   end.
@@ -51,10 +53,13 @@ use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
 
+use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, Postgres, Transaction};
+use utoipa::ToSchema;
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
-use crate::AppState;
+use crate::usage::parse_account;
+use crate::{AppState, Event};
 
 /// Why a call into another module's records failed.
 #[derive(Debug, thiserror::Error)]
@@ -244,7 +249,8 @@ pub enum Standing {
 /// [`lock_standing`](Self::lock_standing) first, before it takes any lock
 /// of its own, and writes nothing for a deleted account. A route that
 /// serves an account's data asks [`deleted`](Self::deleted) and serves
-/// nothing for a deleted account.
+/// nothing for a deleted account. One that shows others what an account
+/// published asks [`hidden`](Self::hidden) instead.
 pub trait AccountStanding: Any + Send + Sync + 'static {
     /// The standing of each account in `accounts`, in the same order.
     ///
@@ -268,16 +274,31 @@ pub trait AccountStanding: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         accounts: &'a [AccountId],
     ) -> LookupFuture<'a, Vec<AccountId>>;
+
+    /// The accounts in `accounts` whose profile, posts, comments and stories
+    /// nobody is shown, in no particular order: those the hub deleted, and
+    /// those a moderator's decision closed. Locks nothing. An implementation
+    /// that knows of no closed accounts leaves the default.
+    fn hidden<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        self.deleted(conn, accounts)
+    }
 }
 
-/// Suspends accounts for moderation decisions, and lifts that. A suspended
-/// account sends only requests of the routes open to it, see
+/// Suspends and closes accounts for moderation decisions, and lifts that. A
+/// suspended account sends only requests of the routes open to it, see
 /// [`LimitClass::open_to_suspended`](crate::LimitClass::open_to_suspended),
-/// until the hub clock reaches the end. The identity module implements it,
+/// until the hub clock reaches the end. A closed one sends only those of
+/// [`open_to_closed`](crate::open_to_closed), without an end, and
+/// [`AccountStanding::hidden`] names it. The identity module implements it,
 /// on the caller's connection and inside the caller's transaction.
 pub trait AccountSuspension: Any + Send + Sync + 'static {
-    /// Suspends `account` until `ends_at` for the case `case_id`. Returns
-    /// false, and records nothing, for an account that does not exist.
+    /// Suspends `account` until `ends_at`, or closes it with `None`, for the
+    /// case `case_id`. Returns false, and records nothing, for an account
+    /// that does not exist.
     ///
     /// Waits for every holder of [`KeyDirectory::lock_publishing_key`] of
     /// the account. Call it before any reading of
@@ -287,11 +308,11 @@ pub trait AccountSuspension: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         account: &'a AccountId,
         case_id: [u8; 16],
-        ends_at: UnixTime,
+        ends_at: Option<UnixTime>,
     ) -> LookupFuture<'a, bool>;
 
-    /// Ends the suspension for the case `case_id`, if there is one. One for
-    /// another case stands.
+    /// Ends the suspension or closing for the case `case_id`, if there is one.
+    /// One for another case stands.
     fn lift<'a>(&'a self, conn: &'a mut PgConnection, case_id: [u8; 16]) -> LookupFuture<'a, ()>;
 }
 
@@ -300,8 +321,9 @@ pub trait AccountSuspension: Any + Send + Sync + 'static {
 /// organisations module does before an invitation.
 ///
 /// The social module implements it. The methods run on the caller's
-/// connection, inside the caller's transaction, and lock nothing: a block
-/// can commit between the check and the caller's own write.
+/// connection, inside the caller's transaction. Only
+/// [`lock_blocked_between`](Self::lock_blocked_between) locks: after any
+/// other, a block can commit between the check and the caller's own write.
 pub trait BlockCheck: Any + Send + Sync + 'static {
     /// The accounts of `others` that `account` blocks or that block
     /// `account`, in no particular order. A page of rows asks once for all
@@ -324,6 +346,45 @@ pub trait BlockCheck: Any + Send + Sync + 'static {
             let blocked = self.blocked_among(conn, a, std::slice::from_ref(b)).await?;
             Ok(!blocked.is_empty())
         })
+    }
+
+    /// Whether `a` blocks `b`, and whether `b` blocks `a`. The answer holds
+    /// until the caller's transaction ends: it waits for a block or a lift
+    /// in progress between the two, and a later one waits for the caller.
+    ///
+    /// Call it at `READ COMMITTED`, right after
+    /// [`AccountStanding::lock_standing`] of both accounts, and only if the
+    /// hub deleted neither: it may add a row for each.
+    fn lock_blocked_between<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        a: &'a AccountId,
+        b: &'a AccountId,
+    ) -> LookupFuture<'a, [bool; 2]>;
+}
+
+/// `social.blocked`: `blocker` blocked `blocked`. The block may be lifted
+/// when a handler runs: ask [`BlockCheck`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountBlocked {
+    /// The account that blocked, as 32 lowercase hex digits.
+    pub blocker: String,
+    /// The account that was blocked, as 32 lowercase hex digits.
+    pub blocked: String,
+}
+
+impl AccountBlocked {
+    /// The two accounts, or `None` if the payload does not hold their ids.
+    pub fn both(&self) -> Option<(AccountId, AccountId)> {
+        Some((parse_account(&self.blocker)?, parse_account(&self.blocked)?))
+    }
+}
+
+impl Event for AccountBlocked {
+    const TOPIC: &'static str = "social.blocked";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        self.both().map(|(a, b)| vec![a, b]).unwrap_or_default()
     }
 }
 
@@ -642,6 +703,33 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         post_id: &'a ContentId,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, ()>;
+
+    /// `post_id` as the hub holds it now, with its manifest from
+    /// `manifests`, for a moderator who reads the case that names it, or
+    /// `None` when its author or the account deletion removed it. Answers a
+    /// post no public read serves too, for whatever reason: the caller
+    /// serves it through the case alone. Locks nothing.
+    fn held_post<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+        manifests: &'a dyn ManifestRecords,
+    ) -> LookupFuture<'a, Option<HeldPost>>;
+}
+
+/// What the moderation decisions about a post left of it, as
+/// [`PublishedPosts::held_post`] answers it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PostStanding {
+    /// No removal withholds the post itself. Whether anyone can read it also
+    /// depends on its account and its keys, which this does not say.
+    Published,
+    /// A moderator's removal withholds it.
+    Withheld,
+    /// A removal withholds it, and its author deleted it since: the hub
+    /// keeps it for a complaint, and
+    /// [`lift`](PublishedPosts::lift) deletes it.
+    WithheldDeleted,
 }
 
 /// A published comment as [`PublishedComments`] answers it.
@@ -826,7 +914,7 @@ pub enum StoryStanding {
     Ended,
 }
 
-/// A manifest a story names, as [`HeldStory`] holds it.
+/// The manifest a post or a story names, as [`HeldContent`] holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldManifest {
     /// The manifest envelope, as received.
@@ -837,14 +925,40 @@ pub struct HeldManifest {
     pub delisted: Vec<ContentId>,
 }
 
-/// A story the hub holds, as [`PublishedStories::held_story`] answers it:
-/// its signed bytes, and the keys a viewer needs directory answers for.
-/// Never the picture of an image story, whose bytes the hub does not hold.
+impl HeldManifest {
+    /// The manifest `manifest_id` as `records` holds it, or `None` once its
+    /// account deleted it or went.
+    pub async fn read(
+        records: &dyn ManifestRecords,
+        conn: &mut PgConnection,
+        manifest_id: ContentId,
+    ) -> Result<Option<Self>, LookupError> {
+        let receipts = records.manifests(conn, &[manifest_id]).await?;
+        let delisted = records.delisted(conn, &[manifest_id]).await?;
+        Ok(receipts.into_iter().find_map(|(_, receipt)| {
+            Some(Self {
+                envelope: receipt.envelope?,
+                signer_key_id: receipt.signer,
+                delisted: delisted.iter().map(|(_, object)| *object).collect(),
+            })
+        }))
+    }
+}
+
+/// A post the hub holds, as [`PublishedPosts::held_post`] answers it.
+pub type HeldPost = HeldContent<PostStanding>;
+
+/// A story the hub holds, as [`PublishedStories::held_story`] answers it.
+pub type HeldStory = HeldContent<StoryStanding>;
+
+/// A post or a story the hub holds, for a moderator: its signed bytes, and
+/// the keys a viewer needs directory answers for. Never the picture, whose
+/// bytes the hub does not hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeldStory {
-    /// Whether the hub serves the story now.
-    pub standing: StoryStanding,
-    /// The story envelope, as received.
+pub struct HeldContent<S> {
+    /// Whether the hub serves it now.
+    pub standing: S,
+    /// The post or story envelope, as received.
     pub envelope: Vec<u8>,
     /// The publication record the hub media key signed.
     pub record: Vec<u8>,
@@ -852,8 +966,8 @@ pub struct HeldStory {
     pub signer_key_id: KeyId,
     /// The hub media key that signed the record.
     pub media_key_id: KeyId,
-    /// The manifest of an image story, `None` for a text story and for a
-    /// manifest its creator deleted after the story ended.
+    /// The manifest of its images, `None` for one without images, and once
+    /// the creator deleted the manifest after a story's end.
     pub manifest: Option<HeldManifest>,
 }
 
@@ -912,6 +1026,39 @@ pub trait PublishedStories: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, ()>;
 }
 
+/// A field of a profile: what an event says changed, and what a removal
+/// takes away. The order is the one in which lists of fields name them.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileField {
+    /// The handle.
+    Handle,
+    /// The display name.
+    DisplayName,
+    /// The bio.
+    Bio,
+}
+
+impl ProfileField {
+    /// The stable name of the field, as JSON and the database hold it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Handle => "handle",
+            Self::DisplayName => "display_name",
+            Self::Bio => "bio",
+        }
+    }
+
+    /// The field with the name `name`, or `None`.
+    pub fn parse(name: &str) -> Option<Self> {
+        [Self::Handle, Self::DisplayName, Self::Bio]
+            .into_iter()
+            .find(|field| field.as_str() == name)
+    }
+}
+
 /// The words of a profile that a case can be about: everything a public
 /// read of the profile shows of what its owner wrote.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -924,14 +1071,26 @@ pub struct ProfileWords {
     pub bio: Option<String>,
 }
 
+impl ProfileWords {
+    /// What `field` says, or `None` for a missing bio.
+    pub fn of(&self, field: ProfileField) -> Option<&str> {
+        match field {
+            ProfileField::Handle => Some(&self.handle),
+            ProfileField::DisplayName => Some(&self.display_name),
+            ProfileField::Bio => self.bio.as_deref(),
+        }
+    }
+}
+
 /// The profile of an account as [`PublishedProfiles::held_profile`]
 /// answers it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldProfile {
-    /// What the profile says now.
+    /// What the profile says now, withheld fields included.
     pub words: ProfileWords,
-    /// Whether a decision withholds it, so that only its owner reads it.
-    pub withheld: bool,
+    /// The fields that a decision withholds, so that only their owner reads
+    /// them, in order. With the handle the whole profile is withheld.
+    pub withheld: Vec<ProfileField>,
 }
 
 /// The profiles of accounts, for the moderation module, which keeps cases
@@ -945,8 +1104,8 @@ pub struct HeldProfile {
 /// methods that lock come after [`AccountStanding::lock_standing`] of the
 /// account and before any lock of the caller's own schema.
 pub trait PublishedProfiles: Any + Send + Sync + 'static {
-    /// The words of the profile of `account`, or `None` when it has no
-    /// profile or a decision withholds it. Every change of the profile
+    /// The words of the profile of `account` as the public routes show
+    /// them, or `None` when they show none. Every change of the profile
     /// waits until the caller's transaction ends.
     fn lock_shown<'a>(
         &'a self,
@@ -962,25 +1121,27 @@ pub trait PublishedProfiles: Any + Send + Sync + 'static {
         account: &'a AccountId,
     ) -> LookupFuture<'a, Option<HeldProfile>>;
 
-    /// Withholds the profile of `account` for the decision of the case
-    /// `case_id`, if it says exactly `words`: once the caller commits, no
-    /// public read shows it, and nobody, its owner included, can take its
-    /// handle. The owner shows a profile again by saving one with another
-    /// handle. Returns whether the profile is withheld, by this case or an
-    /// earlier one; false when the profile says something else or is gone.
+    /// Withholds each of `fields` of the profile of `account` that still
+    /// says what `words` says, for the decision of the case `case_id`: once
+    /// the caller commits, no public read shows the value and its owner
+    /// cannot save it again. Without its handle the whole profile is shown
+    /// to nobody, and nobody can take the handle. The owner replaces a
+    /// withheld value by saving another. Returns the fields that are
+    /// withheld, by this case or an earlier one, in the order of `fields`;
+    /// none of a profile that is gone.
     fn withhold<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         account: &'a AccountId,
         words: &'a ProfileWords,
+        fields: &'a [ProfileField],
         case_id: [u8; 16],
-    ) -> LookupFuture<'a, bool>;
+    ) -> LookupFuture<'a, Vec<ProfileField>>;
 
     /// Lifts the withholding by the case `case_id`, once a moderator
-    /// reversed that case's decision: once the caller commits, the profile
-    /// is shown again, unless its owner saved another one or deleted it
-    /// meanwhile; then the handle is held for its owner, as after a change.
-    /// A second call changes nothing.
+    /// reversed that case's decision: once the caller commits, each value
+    /// the profile still has is shown again. A handle it no longer has is
+    /// held for its owner, as after a change. A second call changes nothing.
     fn lift<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -1214,6 +1375,114 @@ pub trait HubDirectory: Any + Send + Sync + 'static {
     /// the configuration row, or that decides again by the answers of a
     /// later call that passed the check, gets the retained set.
     fn certified_hub_keys(&self, ids: &[KeyId]) -> Vec<KeyId>;
+}
+
+/// Who answers for an organisation, in its owner's words. The body of
+/// `PUT /organisations/{id}/legal-notice`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LegalNotice {
+    /// The name of the legal entity: one line, 1 to 300 grapheme clusters.
+    pub entity: String,
+    /// The postal address: 1 to 300 grapheme clusters, at most 5 line
+    /// breaks.
+    pub address: String,
+    /// How to reach it, such as an email address and a phone number: 1 to
+    /// 300 grapheme clusters, at most 5 line breaks.
+    pub contact: String,
+}
+
+/// The words of an organisation's page: what its owners wrote and its public
+/// page shows. The hub vouches for them, since a page is not signed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct OrganisationWords {
+    /// The name.
+    pub name: String,
+    /// The description, empty when there is none.
+    pub description: String,
+    /// The website, an https origin, or null.
+    pub website: Option<String>,
+    /// Who answers for the organisation, or null.
+    pub legal_notice: Option<LegalNotice>,
+}
+
+/// Who reads the page of an organisation now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrganisationStanding {
+    /// Everyone with an account.
+    Shown,
+    /// Its members alone: it is not verified, or no longer.
+    Unverified,
+    /// Its members alone: a decision removed it.
+    Withheld,
+}
+
+/// An organisation as [`PublishedOrganisations::held_organisation`]
+/// answers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldOrganisation {
+    /// What its page says now.
+    pub words: OrganisationWords,
+    /// Who reads it.
+    pub standing: OrganisationStanding,
+}
+
+/// The pages of organisations, for the moderation module, which keeps cases
+/// about them. As with [`PublishedProfiles`], a case is about the words the
+/// page had. The answers tell who owns an organisation, for the statement of
+/// reasons, and nothing of its other members.
+///
+/// The organisations module implements it. Every method runs on the caller's
+/// connection, inside the caller's transaction, at `READ COMMITTED`. The
+/// methods that lock come after [`AccountStanding::lock_standing`] and before
+/// any lock of the caller's own schema.
+pub trait PublishedOrganisations: Any + Send + Sync + 'static {
+    /// The words of the public page of `organisation`, or `None` when it has
+    /// none or does not exist. Every change of the page waits until the
+    /// caller's transaction ends. Without a public page the call never waits
+    /// for a lock, so its time tells nobody that the organisation exists.
+    fn lock_shown<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<OrganisationWords>>;
+
+    /// `organisation` as it is now, for a moderator who reads the case about
+    /// it, or `None` once it closed. Locks nothing.
+    fn held_organisation<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<HeldOrganisation>>;
+
+    /// Withholds the page of `organisation` for the decision of the case
+    /// `case_id`, whatever it says by now: once the caller commits, its
+    /// members alone read it, until [`lift`](Self::lift) for every case that
+    /// withheld it. No change of the page or of its owners shows it again.
+    /// Returns the owners, whose erasure waits until the caller's transaction
+    /// ends, or `None` when the organisation closed.
+    fn withhold<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a [u8; 16],
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, Option<Vec<AccountId>>>;
+
+    /// Lifts the withholding by the case `case_id`, once a moderator reversed
+    /// that case's decision. A second call changes nothing.
+    fn lift<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a [u8; 16],
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()>;
+
+    /// The organisations `account` owns now, who may read and contest the
+    /// decisions about them. Locks nothing.
+    fn owned<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Vec<[u8; 16]>>;
 }
 
 #[cfg(test)]

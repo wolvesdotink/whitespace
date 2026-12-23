@@ -39,14 +39,14 @@ it("mounts the app under the opening, lets the first touch through and never pla
   expect(opening()).toBeOnTheScreen();
   // Hidden from screen readers, so only the hidden query finds it.
   expect(screen.queryByTestId("opening")).toBeNull();
-  expect(screen.getByRole("button", { name: "Home, tab, 1 of 5" })).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Home, tab, 1 of 4" })).toBeOnTheScreen();
 
   // The overlay never becomes the touch target.
   expect(opening()).toHaveProp("pointerEvents", "none");
 
   // The root ends the opening without claiming the gesture. Without an
   // account the home tab has no action of its own, so the touch goes to a tab.
-  const action = screen.getByRole("button", { name: "Explore, tab, 2 of 5" });
+  const action = screen.getByRole("button", { name: "Explore, tab, 2 of 4" });
   const capture = captureAbove(action);
   let claimed: boolean | undefined;
   await act(async () => {
@@ -58,7 +58,7 @@ it("mounts the app under the opening, lets the first touch through and never pla
   await fireEvent.press(action);
   expect(screen).toHavePathname("/explore");
   // The tab layer over the bar takes a press as well.
-  await fireEvent.press(screen.getByRole("button", { name: "Profile, tab, 5 of 5" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Profile, tab, 4 of 4" }));
   expect(screen).toHavePathname("/profile");
 
   await screen.unmount();
