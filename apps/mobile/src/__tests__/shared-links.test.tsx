@@ -212,7 +212,6 @@ it("keeps a link that reaches the running app while the 24 words are still to co
   await act(async () => {
     for (const [, opened] of links.mock.calls) opened({ url: `https://app.example.org${PAGE}` });
   });
-  links.mockRestore();
   await typePhrase(en);
   await press("button", en["recovery.finish"]);
   await fillProfile(en, "quill", "Quill");
