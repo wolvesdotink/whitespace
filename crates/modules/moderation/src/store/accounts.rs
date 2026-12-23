@@ -22,7 +22,8 @@ pub(crate) async fn export_page(
         "SELECT ",
         content_columns!(),
         ", r.report_id, r.received_at, r.category, r.ground, r.explanation, r.name,
-                    r.email, false AS without_account
+                    r.email, r.unfounded, r.set_aside_until, r.unfounded_lifted_at,
+                    false AS without_account
              FROM moderation.reports r JOIN moderation.cases c USING (case_id)
              WHERE r.reporter = $1 AND r.report_id > $2
              ORDER BY r.report_id LIMIT $3",

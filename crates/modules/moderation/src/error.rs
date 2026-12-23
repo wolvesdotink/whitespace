@@ -38,6 +38,7 @@ pub(crate) enum Code {
     ImageNotFound,
     YearNotCounted,
     YearNotOver,
+    ReportsSetAside,
 }
 
 impl Code {
@@ -72,6 +73,7 @@ impl Code {
             Self::ReportNotFound => "report_not_found",
             Self::YearNotCounted => "year_not_counted",
             Self::YearNotOver => "year_not_over",
+            Self::ReportsSetAside => "reports_set_aside",
         }
     }
 
@@ -79,7 +81,8 @@ impl Code {
     /// 400, a report, a decision or a complaint that parses but breaks a
     /// rule 422, as does a reversal this version cannot make,
     /// what does not exist 404, a case or a complaint decided before and a
-    /// decision the records do not allow 409, and a deleted account 410.
+    /// decision the records do not allow 409, a deleted account 410,
+    /// and a report of an account whose reports are set aside 403.
     pub(crate) const fn status(self) -> StatusCode {
         match self {
             Self::Malformed | Self::InvalidCursor => StatusCode::BAD_REQUEST,
@@ -109,6 +112,7 @@ impl Code {
             | Self::SuspensionNotRunning
             | Self::YearNotOver => StatusCode::CONFLICT,
             Self::AccountDeleted => StatusCode::GONE,
+            Self::ReportsSetAside => StatusCode::FORBIDDEN,
         }
     }
 }

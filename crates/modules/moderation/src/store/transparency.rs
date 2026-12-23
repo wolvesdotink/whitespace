@@ -68,11 +68,17 @@ pub(crate) async fn numbers(
              SELECT 'measures', coalesce('closed_' || closed, 'suspended_' || ground), NULL
              FROM decided WHERE closed IS NOT NULL OR suspended_until IS NOT NULL
              UNION ALL
+             SELECT 'measures',
+                    CASE unfounded WHEN 'warned' THEN 'reports_warned' ELSE 'reports_set_aside' END,
+                    NULL
+             FROM decided JOIN moderation.reports USING (case_id)
+             WHERE unfounded IN ('warned', 'set_aside')
+             UNION ALL
              SELECT 'complaints', party, NULL
              FROM moderation.complaints, span WHERE received_at >= first AND received_at < next
              UNION ALL
              SELECT 'complaint_decisions',
-                    party || CASE outcome WHEN 'reversed' THEN '_reversed' ELSE '_stands' END,
+                    party || CASE outcome WHEN 'upheld' THEN '_stands' ELSE '_' || outcome END,
                     decided_at - received_at
              FROM moderation.complaints, span WHERE decided_at >= first AND decided_at < next
              UNION ALL

@@ -278,6 +278,8 @@ export type Problem =
    * the Unix epoch, where the answer reached the screen whole.
    */
   | { readonly kind: "account_suspended"; readonly until?: number }
+  /** The hub takes no report from the account for a time but of a danger (403 `reports_set_aside`). */
+  | { readonly kind: "reports_set_aside" }
   /** A moderator closed the account (403 `account_closed`). */
   | { readonly kind: "account_closed" }
   /**
@@ -564,6 +566,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
           return { kind: "complaint_text" };
         if (error.status === 404 && code === "decision_not_found") return { kind: "decision_gone" };
       }
+      if (context === "report" && error.status === 403 && code === "reports_set_aside") {
+        return { kind: "reports_set_aside" };
+      }
       if (context === "report" && error.status === 422 && code === "invalid_report") {
         const field = data.pointer === null ? undefined : REPORT_FIELDS[data.pointer];
         if (field !== undefined) return { kind: "report_field", field };
@@ -809,6 +814,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.accountDeleted" };
     case "account_closed":
       return { id: "problem.accountClosed" };
+    case "reports_set_aside":
+      return { id: "problem.reportsSetAside" };
     case "account_suspended":
       return problem.until === undefined
         ? { id: "problem.accountSuspended" }

@@ -1,5 +1,7 @@
 //! What a body, a path and a cursor may hold, and its refusal otherwise.
 
+use std::collections::BTreeMap;
+
 use axum::extract::Path;
 use axum::extract::rejection::PathRejection;
 use serde::de::DeserializeOwned;
@@ -10,7 +12,7 @@ use ws_protocol::{AccountId, ContentId};
 use super::bodies::{NewComplaint, NewDecision, NewRemoval, NewReport};
 use crate::error::{Code, Failure};
 use crate::store::{
-    self, Basis, PageOf, Person, Position, Reported, Ruling, Sanction, TimePosition,
+    self, Basis, Marks, PageOf, Person, Position, Reported, Ruling, Sanction, TimePosition,
 };
 use crate::{Category, Closing, Ground, Outcome, hex};
 
@@ -228,6 +230,21 @@ pub(super) fn unsigned_json<T: DeserializeOwned>(body: &[u8]) -> Result<T, Failu
     serde_json::from_slice(body).map_err(|_| malformed("The body is not JSON of this shape."))
 }
 
+/// Takes the unfounded reports out of the decision `body` states.
+pub(super) fn parse_unfounded(body: &mut NewDecision) -> Result<Marks, Failure> {
+    let unfounded = std::mem::take(&mut body.unfounded);
+    if !unfounded.is_empty() && body.outcome != Outcome::NoAction {
+        let detail = "Only a decision of no action calls reports unfounded.";
+        return Err(Failure::invalid_decision("/unfounded", detail));
+    }
+    let id = |id: &str| parse_hex(id.as_bytes());
+    let marks = unfounded
+        .into_iter()
+        .map(|(report, measure)| Some((id(&report)?, measure)));
+    let marks = marks.collect::<Option<_>>();
+    marks.ok_or_else(|| malformed("A report id is 32 lowercase hex digits."))
+}
+
 /// The decision a body states, or the refusal of its first broken rule.
 pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failure> {
     if !bounded(&body.explanation, EXPLANATION_MAX_CHARS) {
@@ -361,6 +378,7 @@ pub(super) fn parse_removal(body: NewRemoval) -> Result<store::Decision, Failure
         suspend_until: None,
         close_account: None,
         fields: body.fields,
+        unfounded: BTreeMap::new(),
     };
     parse_decision(decision).map_err(|failure| match failure {
         Failure::Refused {

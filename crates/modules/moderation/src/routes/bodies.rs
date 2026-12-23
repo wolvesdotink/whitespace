@@ -1,12 +1,14 @@
 //! The bodies the routes read and answer.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use ws_core::{DerivationView, PageWords, ProfileField};
 
 use crate::{
     CaseState, Category, Closing, Complaint, ComplaintOutcome, ContentKind, Ground, Outcome, Party,
-    Reach, StartedBy,
+    Reach, StartedBy, UnfoundedMeasure,
 };
 
 /// A report of a post, of a comment under a post, of a story, of a profile,
@@ -213,6 +215,44 @@ pub struct ReportView {
     pub contact: Option<Contact>,
     /// Whether the reporter sent it without an account.
     pub without_account: bool,
+    /// What the decision said of this report, if it is manifestly unfounded.
+    /// Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfounded: Option<Unfounded>,
+    /// What the decision can say of this report as manifestly unfounded, and
+    /// what counts for that. Absent when it can say nothing: for a closed
+    /// case, a report without an account or of a deleted one, and a report in
+    /// an urgent category.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reporter_record: Option<ReporterRecord>,
+}
+
+/// A report that a moderator found manifestly unfounded, and what followed for
+/// its reporter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Unfounded {
+    /// What followed.
+    pub measure: UnfoundedMeasure,
+    /// For `set_aside`, until when the hub sets their reports aside, in
+    /// seconds since the Unix epoch; otherwise null.
+    pub until: Option<i64>,
+    /// When a complaint lifted it, in seconds since the Unix epoch, or null
+    /// while it stands. Nothing of it holds or counts from then on.
+    pub lifted_at: Option<i64>,
+}
+
+/// What a moderator reads of the reporter of a report beside it: numbers of
+/// the last 184 days, of cases other than this one, and no name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ReporterRecord {
+    /// How many of their reports were decided.
+    pub reports: i64,
+    /// How many of these were manifestly unfounded and still count.
+    pub unfounded: i64,
+    /// What the decision can say of this report: `counted` always, `warned`
+    /// after an unfounded one that counts, and `set_aside` once a warning was
+    /// decided before they sent this one.
+    pub measures: Vec<UnfoundedMeasure>,
 }
 
 /// Who the comment a case names is served to now.
@@ -581,6 +621,10 @@ pub struct ComplaintView {
     pub explanation: String,
     /// Whether it came with the code of a report without an account.
     pub without_account: bool,
+    /// Whether the decision calls the complainant's report manifestly
+    /// unfounded, which `unfounded_lifted` takes back. Absent when it does not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unfounded: bool,
     /// The moderator's decision of the complaint, or null while it is open.
     pub decision: Option<ComplaintDecisionView>,
 }
@@ -617,7 +661,8 @@ pub struct ComplaintList {
 #[serde(deny_unknown_fields)]
 pub struct NewComplaintDecision {
     /// Whether the decision stands or is reversed. A reporter's complaint
-    /// against a removal cannot be reversed in this version.
+    /// against a removal cannot be reversed in this version. `unfounded_lifted`
+    /// is for a reporter's complaint with `unfounded` alone.
     pub outcome: ComplaintOutcome,
     /// Why, in plain text, for the complainant: 1 to 2000 characters, not
     /// only white space, no control characters but line feed and tab.
@@ -776,6 +821,11 @@ pub struct NewDecision {
     /// goal has none to name.
     #[serde(default)]
     pub fields: Vec<ProfileField>,
+    /// For `no_action` only: the reports that are manifestly unfounded, by
+    /// report id, 32 lowercase hex digits, each with what follows for its
+    /// reporter, of the `measures` its `reporter_record` offers.
+    #[serde(default)]
+    pub unfounded: BTreeMap<String, UnfoundedMeasure>,
 }
 
 /// A decision as the hub holds it: what the moderator gave, and what the
@@ -1048,6 +1098,11 @@ pub struct OwnReportDecision {
     /// reversed: the removal of the post. Null while the decision stands,
     /// and for a reversed removal, which no decision replaces.
     pub replaced_by: Option<ReplacingRemoval>,
+    /// What the decision said of the caller's report, if a moderator found it
+    /// manifestly unfounded. Absent otherwise. A complaint about the decision
+    /// contests it too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfounded: Option<Unfounded>,
 }
 
 /// The removal that holds in place of a reversed decision of no action.

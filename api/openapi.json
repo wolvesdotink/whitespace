@@ -7987,7 +7987,7 @@
           "moderation"
         ],
         "summary": "Decide a case. Requires `moderate`.",
-        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname, bio or goal is shown to its owner alone, with the handle in place of the\nname, and with a removed handle the whole profile is, until its owner saves\nanother value. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted.\n\nA removal with `suspend_until` also suspends the content's author, once\nearlier removals warned them, until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. A removal with `close_account`\ncloses the author's account instead: nobody is shown its profile, posts,\ncomments and stories, and the account only signs in, reads and contests its\ndecisions, exports its data and is deleted, until a complaint reverses the\ndecision, which shows everything again. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, one that closes an account\n`account_close` or, as grave, `account_close_grave`, and one\nof a profile `handle_remove`, `display_name_remove`, `bio_remove` or `goal_remove` for each\nfield it withheld. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
+        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname, bio or goal is shown to its owner alone, with the handle in place of the\nname, and with a removed handle the whole profile is, until its owner saves\nanother value. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted.\n\nA removal with `suspend_until` also suspends the content's author, once\nearlier removals warned them, until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. A removal with `close_account`\ncloses the author's account instead: nobody is shown its profile, posts,\ncomments and stories, and the account only signs in, reads and contests its\ndecisions, exports its data and is deleted, until a complaint reverses the\ndecision, which shows everything again. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, one that closes an account\n`account_close` or, as grave, `account_close_grave`, and one\nof a profile `handle_remove`, `display_name_remove`, `bio_remove` or `goal_remove` for each\nfield it withheld. A decision of no action can call reports manifestly\nunfounded, with what follows for their reporters, and one that sets their\nreports aside writes `reports_set_aside`. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
         "operationId": "decide_case",
         "parameters": [
           {
@@ -8082,7 +8082,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9112,7 +9112,7 @@
           "moderation"
         ],
         "summary": "Decide a complaint. Requires `moderate`.",
-        "description": "The moderator decides whether the decision the complaint contests\nstands (`upheld`) or is reversed (`reversed`), and gives the reasons\nthe complainant reads. Reversing the author's complaint against a\nremoval serves the post again from the answer on, where it was served\nbefore, and ends a suspension or closure of their account that the\ndecision made; media the removal delisted stays delisted, and a post its\nauthor deleted while it was withheld is deleted instead. On a\ncomment's case it serves the comment again in its place, hidden if the\npost's author had hidden it, unless its writer deleted it meanwhile. A\nstory is served again until it ends, and one that ended is not. A profile\nis shown again unless its owner saved another or deleted it meanwhile.\nReversing a reporter's complaint against no action removes the content\nwith the `removal` it names, as a decision of a case\nremoves it: it decides the content's open case, or a new case closed\nat once, whose id the answer gives; the author or the writer reads its\nstatement of reasons and can complain about it. A later reversal of\nanother complaint against the same decision names no removal and makes\nnone. A reporter's complaint against a removal can only be upheld in\nthis version, as can one against no action while another case's\nremoval of the content stands or once the removal an earlier complaint\nmade was reversed. The contested\ncase and its decision stay as they are. Each decision writes an entry\n`complaint_decide` to the staff log, after the entries of the removal's\ndecision. The same moderator sending the same decision again gets the\nfirst, unchanged; any other decision of a decided complaint is refused.\nWhoever made the contested decision is refused while another member can\ndecide the complaint; `complaints_left_to` of the case names who can.",
+        "description": "The moderator decides whether the decision the complaint contests\nstands (`upheld`) or is reversed (`reversed`), and gives the reasons\nthe complainant reads. Reversing the author's complaint against a\nremoval serves the post again from the answer on, where it was served\nbefore, and ends a suspension or closure of their account that the\ndecision made; media the removal delisted stays delisted, and a post its\nauthor deleted while it was withheld is deleted instead. On a\ncomment's case it serves the comment again in its place, hidden if the\npost's author had hidden it, unless its writer deleted it meanwhile. A\nstory is served again until it ends, and one that ended is not. A profile\nis shown again unless its owner saved another or deleted it meanwhile.\nReversing a reporter's complaint against no action removes the content\nwith the `removal` it names, as a decision of a case\nremoves it: it decides the content's open case, or a new case closed\nat once, whose id the answer gives; the author or the writer reads its\nstatement of reasons and can complain about it. A later reversal of\nanother complaint against the same decision names no removal and makes\nnone. A reporter's complaint against a removal can only be upheld in\nthis version, as can one against no action while another case's\nremoval of the content stands or once the removal an earlier complaint\nmade was reversed. Reversing a reporter's complaint also lifts what the\ndecision said of unfounded reports, and `unfounded_lifted` does that for the\ncomplainant alone, while the decision stands. The contested\ncase and its decision stay as they are. Each decision writes an entry\n`complaint_decide` to the staff log, after the entries of the removal's\ndecision. The same moderator sending the same decision again gets the\nfirst, unchanged; any other decision of a decided complaint is refused.\nWhoever made the contested decision is refused while another member can\ndecide the complaint; `complaints_left_to` of the case names who can.",
         "operationId": "decide_complaint",
         "parameters": [
           {
@@ -9207,7 +9207,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`); `unfounded_lifted` on a complaint without `unfounded` (`/outcome`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9622,6 +9622,16 @@
           },
           "401": {
             "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`reports_set_aside`: a moderator found reports of this account manifestly unfounded, warned it, and set its reports aside until the time in the member `until`. A report in the category `child_sexual_abuse`, `violence_or_threat` or `self_harm` still goes through.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24175,7 +24185,8 @@
         "description": "What a moderator decided of a complaint.",
         "enum": [
           "upheld",
-          "reversed"
+          "reversed",
+          "unfounded_lifted"
         ]
       },
       "ComplaintReceived": {
@@ -24269,6 +24280,10 @@
             "type": "integer",
             "format": "int64",
             "description": "When the hub received it, in seconds since the Unix epoch."
+          },
+          "unfounded": {
+            "type": "boolean",
+            "description": "Whether the decision calls the complainant's report manifestly\nunfounded, which `unfounded_lifted` takes back. Absent when it does not."
           },
           "without_account": {
             "type": "boolean",
@@ -26730,7 +26745,7 @@
         "properties": {
           "outcome": {
             "$ref": "#/components/schemas/ComplaintOutcome",
-            "description": "Whether the decision stands or is reversed. A reporter's complaint\nagainst a removal cannot be reversed in this version."
+            "description": "Whether the decision stands or is reversed. A reporter's complaint\nagainst a removal cannot be reversed in this version. `unfounded_lifted`\nis for a reporter's complaint with `unfounded` alone."
           },
           "reasons": {
             "type": "string",
@@ -26828,6 +26843,16 @@
           "terrorist": {
             "type": "boolean",
             "description": "For the ground `illegal` only: it is terrorist content (article 2(7) of\nRegulation (EU) 2021/784). The hub then keeps what it removes for 184\ndays, for nobody but an authority or a court, also when the author\ndeletes it or their account, until a complaint reverses the decision.\nAbsent means false."
+          },
+          "unfounded": {
+            "type": "object",
+            "description": "For `no_action` only: the reports that are manifestly unfounded, by\nreport id, 32 lowercase hex digits, each with what follows for its\nreporter, of the `measures` its `reporter_record` offers.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/UnfoundedMeasure"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false
@@ -27418,7 +27443,6 @@
           "authority_orders",
           "media_checks",
           "trusted_flaggers",
-          "unfounded_reports",
           "out_of_court_disputes",
           "monthly_users",
           "automation_accuracy"
@@ -28228,6 +28252,17 @@
             ],
             "format": "int64",
             "description": "When a moderator reversed the decision on a complaint, in seconds\nsince the Unix epoch, or null while it stands. It never says who\ncomplained."
+          },
+          "unfounded": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Unfounded",
+                "description": "What the decision said of the caller's report, if a moderator found it\nmanifestly unfounded. Absent otherwise. A complaint about the decision\ncontests it too."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -30132,9 +30167,59 @@
             "type": "string",
             "description": "The report id, 32 lowercase hex digits."
           },
+          "reporter_record": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReporterRecord",
+                "description": "What the decision can say of this report as manifestly unfounded, and\nwhat counts for that. Absent when it can say nothing: for a closed\ncase, a report without an account or of a deleted one, and a report in\nan urgent category."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unfounded": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Unfounded",
+                "description": "What the decision said of this report, if it is manifestly unfounded.\nAbsent otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "without_account": {
             "type": "boolean",
             "description": "Whether the reporter sent it without an account."
+          }
+        }
+      },
+      "ReporterRecord": {
+        "type": "object",
+        "description": "What a moderator reads of the reporter of a report beside it: numbers of\nthe last 184 days, of cases other than this one, and no name.",
+        "required": [
+          "reports",
+          "unfounded",
+          "measures"
+        ],
+        "properties": {
+          "measures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnfoundedMeasure"
+            },
+            "description": "What the decision can say of this report: `counted` always, `warned`\nafter an unfounded one that counts, and `set_aside` once a warning was\ndecided before they sent this one."
+          },
+          "reports": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of their reports were decided."
+          },
+          "unfounded": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of these were manifestly unfounded and still count."
           }
         }
       },
@@ -30597,6 +30682,7 @@
           "media_delist",
           "account_suspend",
           "suspension_end",
+          "reports_set_aside",
           "account_close",
           "account_close_grave",
           "handle_remove",
@@ -31557,7 +31643,7 @@
           },
           "complaint_decisions": {
             "$ref": "#/components/schemas/Tally",
-            "description": "Complaints decided: the decision contested `stands` or is `reversed`."
+            "description": "Complaints decided: the decision contested `stands` or is\n`reversed`, or stands with `unfounded_lifted`."
           },
           "complaints": {
             "$ref": "#/components/schemas/Tally",
@@ -31569,7 +31655,7 @@
           },
           "measures": {
             "$ref": "#/components/schemas/Tally",
-            "description": "Suspensions and closures of accounts by removals, also those reversed\nor ended early later."
+            "description": "Suspensions and closures of accounts by removals, and the reporters\nwarned or whose reports were set aside, also those reversed, lifted or\nended early later."
           },
           "not_counted": {
             "type": "array",
@@ -31632,6 +31718,44 @@
             "description": "Newest first. A year that is missing is not published."
           }
         }
+      },
+      "Unfounded": {
+        "type": "object",
+        "description": "A report that a moderator found manifestly unfounded, and what followed for\nits reporter.",
+        "required": [
+          "measure"
+        ],
+        "properties": {
+          "lifted_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When a complaint lifted it, in seconds since the Unix epoch, or null\nwhile it stands. Nothing of it holds or counts from then on."
+          },
+          "measure": {
+            "$ref": "#/components/schemas/UnfoundedMeasure",
+            "description": "What followed."
+          },
+          "until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "For `set_aside`, until when the hub sets their reports aside, in\nseconds since the Unix epoch; otherwise null."
+          }
+        }
+      },
+      "UnfoundedMeasure": {
+        "type": "string",
+        "description": "What follows for a reporter whose report is manifestly unfounded.",
+        "enum": [
+          "counted",
+          "warned",
+          "set_aside"
+        ]
       },
       "UsageDay": {
         "type": "object",

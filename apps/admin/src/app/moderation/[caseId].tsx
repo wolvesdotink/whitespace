@@ -18,6 +18,7 @@ import { ComplaintForm } from "../../moderation/ComplaintForm";
 import {
   type ComplaintDecision,
   type ComplaintView,
+  liftsUnfounded,
   outcomesFor,
   reversalOf,
   sanctionOf,
@@ -107,6 +108,13 @@ function CaseScreen({ caseId }: { caseId: string }) {
     setRead(answer.data);
     return answer.data;
   };
+  // After an answer that changed what the case says of its reports, which the
+  // answer does not hold: one more logged read, which keeps the screen. When
+  // it fails, the page says so and offers to try again.
+  const readReports = async () => {
+    const again = await readAgain(new AbortController().signal);
+    if (again === null) setAttempt((n) => n + 1);
+  };
   const back = (
     <View style={{ alignItems: "flex-start" }}>
       <PillButton
@@ -145,14 +153,17 @@ function CaseScreen({ caseId }: { caseId: string }) {
                     caseId={caseId}
                     content={content}
                     startedBy={read.started_by}
+                    reports={read.reports}
                     record={read.author_record ?? null}
                     ownerRemovals={read.owner_removals ?? 0}
-                    onDecided={(decision) => {
+                    onDecided={(decision, unfounded) => {
                       // The hub's answer is the decision the case now holds:
-                      // no second read, which the staff log would record.
+                      // no second read, which the staff log would record,
+                      // unless it called reports unfounded.
                       setRead({ ...read, state: "closed", decision });
                       setDecided("here");
                       announce("decide.done");
+                      if (unfounded) void readReports();
                     }}
                     onClosedFirst={() => {
                       setDecided("first");
@@ -188,6 +199,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
                 );
                 setComplaintDone({ id, first: false });
                 announce("complaint.done");
+                if (liftsUnfounded(read, complaint.party, decision.outcome)) void readReports();
               };
               return (
                 <ComplaintPanel
@@ -370,6 +382,16 @@ function CaseBody({
               <Quoted label={t("case.email")} text={report.contact.email} />
             </>
           )}
+          {report.unfounded != null && (
+            <Text>
+              {report.unfounded.lifted_at == null
+                ? t("case.unfounded", {
+                    measure: report.unfounded.measure,
+                    until: (report.unfounded.until ?? 0) * 1000,
+                  })
+                : t("case.unfounded_lifted", { lifted: report.unfounded.lifted_at * 1000 })}
+            </Text>
+          )}
         </Panel>
       ))}
       {view.decision != null && (
@@ -534,6 +556,7 @@ function ComplaintPanel({
       </View>
       {complaint.without_account && <Text>{t("case.without_account")}</Text>}
       <Quoted label={t("complaint.text")} text={complaint.explanation} />
+      {complaint.unfounded === true && <Text>{t("complaint.unfounded")}</Text>}
       {first && <Notice text={t("complaint.decided_first")} />}
       {decision != null && (
         <>

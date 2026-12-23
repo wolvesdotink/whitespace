@@ -85,6 +85,8 @@ const LODGED_SENTENCE = intl.formatMessage(
 const REASONS = "The post does not break the law.";
 const UPHELD = { ...LODGED, state: "decided", outcome: "upheld", decided_at: DECIDED + 2 * 86_400 };
 const REVERSED_AT = DECIDED + 3 * 86_400;
+/** When the reader looks at the sentences, before `REVERSED_AT`. */
+const NOW = DECIDED + 2 * 86_400;
 /** A decision of no action that a complaint reversed, with a removal in its place. */
 const replaced = (replacing: object = {}, complaint: object = { state: "possible" }) =>
   decided({
@@ -95,6 +97,9 @@ const replaced = (replacing: object = {}, complaint: object = { state: "possible
 const REVERSED = "On January 18, 2027, Whitespace reversed this decision. It no longer applies.";
 const REPLACED = [REVERSED, "In its place, Whitespace removed the post on January 18, 2027."];
 const REPLACED_ILLEGAL = "The removal says the post breaks the law.";
+const UNFOUNDED = { measure: "counted", until: null, lifted_at: null };
+const NO_GROUND = "The moderator also found that your report had no ground at all";
+const CONTEST = "If that is wrong, complain about this decision.";
 const NO_ACTION = [
   "On January 15, 2027, Whitespace decided to take no action on the post.",
   en["reports.byPerson"],
@@ -254,6 +259,67 @@ describe("the sentences of a report", () => {
         ...REDRESS,
       ],
     ],
+    ...(
+      [
+        [
+          {},
+          `${NO_GROUND}. If it happens again within 184 days of this decision, Whitespace can warn you.`,
+        ],
+        [
+          { measure: "warned" },
+          `${NO_GROUND}. This is a warning: if you send another one like it within 184 days of this decision, Whitespace can stop taking your reports for a time.`,
+        ],
+        [
+          { measure: "set_aside", until: NOW },
+          expect.stringMatching(
+            /Until January 17, 2027, .+, Whitespace took no report from you, .+ That is over\. If you send another report like it within 184 days/,
+          ),
+        ],
+        [
+          { measure: "set_aside", until: REVERSED_AT },
+          expect.stringMatching(
+            /after an earlier warning. Until January 18, 2027, .+, Whitespace takes no report from you, except of violence or a threat, of self-harm and of child sexual abuse/,
+          ),
+        ],
+        [
+          { lifted_at: REVERSED_AT },
+          "The moderator had also found that your report had no ground at all. Whitespace took that back on January 18, 2027, and it counts no more.",
+        ],
+      ] as const
+    ).map(([change, sentence]): [string, Record<string, unknown>, string[]] => [
+      `without ground (${JSON.stringify(change)})`,
+      decided({ unfounded: { ...UNFOUNDED, ...change } }),
+      [
+        ...NO_ACTION,
+        sentence,
+        ...("lifted_at" in change ? [] : [CONTEST]),
+        en["statements.complaintPossible"],
+        ...REDRESS,
+      ],
+    ]),
+    [
+      "without ground, whose complaint was upheld",
+      decided({ unfounded: UNFOUNDED, complaint: { ...UPHELD, reasons: REASONS } }),
+      [
+        ...NO_ACTION,
+        `${NO_GROUND}. If it happens again within 184 days of this decision, Whitespace can warn you.`,
+        "On January 17, 2027, Whitespace looked at your complaint and decided that the decision stands.",
+        REASONS,
+        en["statements.complaintFinal"],
+        ...REDRESS,
+      ],
+    ],
+    [
+      "of no action that stands, although it was not without ground",
+      decided({ complaint: { ...UPHELD, outcome: "unfounded_lifted", reasons: REASONS } }),
+      [
+        ...NO_ACTION,
+        "On January 17, 2027, Whitespace looked at your complaint and decided that the decision stands, but that your report was not without ground.",
+        REASONS,
+        en["statements.complaintFinal"],
+        ...REDRESS,
+      ],
+    ],
     [
       "decided, with a newer member that says nothing",
       decided({ withdrawn_at: null }),
@@ -266,7 +332,7 @@ describe("the sentences of a report", () => {
     ],
     // The default keeps the function at three parameters, so jest passes no `done` for a row of three.
   ])("say a report %s in order, and no more", (_, decision, sentences, named = undefined) => {
-    const text = reportText(report(decision, REPORT, named));
+    const text = reportText(report(decision, REPORT, named), NOW);
     expect(said(text)).toEqual(sentences);
     expect(text.complete).toBe(true);
   });
@@ -316,7 +382,7 @@ describe("the sentences of a report", () => {
   ])(
     "show an unknown %s as nothing else, and say the decision is not whole",
     (_, change, sentences) => {
-      const text = reportText(report(decided(change)));
+      const text = reportText(report(decided(change)), NOW);
       expect(said(text)).toEqual([...sentences, ...REDRESS]);
       expect(text.complete).toBe(false);
     },

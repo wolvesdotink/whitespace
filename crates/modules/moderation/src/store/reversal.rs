@@ -197,6 +197,16 @@ pub(super) async fn remove_on_reversal(
     if !locked {
         return Ok(Removed::Changed);
     }
+    // The removal tells the reporters of its case, and the reversal then lifts
+    // what the contested decision said of the reports of the other: all of
+    // them are locked here at once, by report id, as `unlink` locks them.
+    sqlx::query(
+        "SELECT FROM moderation.reports WHERE case_id IN ($1, $2) ORDER BY report_id FOR UPDATE",
+    )
+    .bind(&case_id[..])
+    .bind(&reversal.case_id[..])
+    .execute(&mut **tx)
+    .await?;
     record_decision(tx, with, caller, case_id, content, removal, &withheld).await?;
     Ok(Removed::Now(Made {
         case_id,

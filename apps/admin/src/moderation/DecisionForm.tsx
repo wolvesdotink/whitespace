@@ -24,7 +24,9 @@ import {
   offersDelisting,
   outcomeHintOf,
   questionOf,
+  type ReportView,
   RULES,
+  SET_ASIDE_DAYS,
   SUSPENSION_DAYS,
   sentOf,
   staysInternal,
@@ -41,6 +43,7 @@ export function DecisionForm({
   caseId,
   content,
   startedBy,
+  reports,
   record,
   ownerRemovals,
   onDecided,
@@ -52,11 +55,13 @@ export function DecisionForm({
   content: Shown;
   /** What started the case: `report` or `appeal`. */
   startedBy: string;
+  reports: readonly ReportView[];
   /** What counts against the author, or `null` without an account to suspend or close. */
   record: AuthorRecord | null;
   /** What organisations of the author or the owners had removed, on which no measure rests. */
   ownerRemovals: number;
-  onDecided: (decision: Decision) => void;
+  /** The hub took the decision; `unfounded` says that it called reports so. */
+  onDecided: (decision: Decision, unfounded: boolean) => void;
   /** Another moderator decided first (`case_closed`). */
   onClosedFirst: () => void;
 }) {
@@ -68,7 +73,15 @@ export function DecisionForm({
   const sending = useSending(
     (body: Parameters<StaffClient["decide"]>[1], signal) => client.decide(caseId, body, signal),
     sentOf,
-    { done: onDecided, first: onClosedFirst, field: (field) => setErrors([field]) },
+    {
+      done: (decision) =>
+        onDecided(
+          decision,
+          draft.outcome === "no_action" && Object.keys(draft.unfounded).length > 0,
+        ),
+      first: onClosedFirst,
+      field: (field) => setErrors([field]),
+    },
   );
 
   const change = (next: Partial<Draft>, field: Field) => {
@@ -166,6 +179,15 @@ export function DecisionForm({
               locked={locked}
             />
           )}
+          {outcome === "no_action" && (
+            <UnfoundedReports
+              reports={reports}
+              draft={draft}
+              change={(unfounded) => change({ unfounded }, "unfounded")}
+              error={errorOf("unfounded")}
+              locked={locked}
+            />
+          )}
           {outcome !== null && (
             <Explanation
               content={content}
@@ -227,6 +249,74 @@ export function Explanation({
       multiline
       disabled={locked}
     />
+  );
+}
+
+/**
+ * Which reports are manifestly unfounded, one choice for each that the hub
+ * lets the decision call so, with what counts against its reporter and only
+ * the measures it allows. No choice is made at the start.
+ */
+function UnfoundedReports({
+  reports,
+  draft: { unfounded },
+  change,
+  error,
+  locked,
+}: {
+  reports: readonly ReportView[];
+  draft: Draft;
+  change: (unfounded: Draft["unfounded"]) => void;
+  error: string | undefined;
+  locked: boolean;
+}) {
+  const t = useText();
+  const theme = useTheme();
+  const offered = reports.flatMap(({ report_id: id, reporter_record: record, ...report }) =>
+    record == null ? [] : [{ id, record, ...report }],
+  );
+  if (offered.length === 0) return null;
+  const without = (id: string) =>
+    Object.fromEntries(Object.entries(unfounded).filter(([other]) => other !== id));
+  return (
+    <View style={{ gap: theme.space.md }}>
+      <View style={{ gap: theme.space.xs }}>
+        <Text variant="label">{t("decide.unfounded")}</Text>
+        <Text variant="caption">{t("decide.unfounded_hint")}</Text>
+      </View>
+      {offered.map(({ id, record, received_at, category }, at) => {
+        const which = t("decide.unfounded_report", {
+          received: received_at * 1000,
+          category: t(`category.${category}`),
+        });
+        return (
+          <View key={id} style={{ gap: theme.space.xs }}>
+            <Choice
+              label={which}
+              options={(["none", ...record.measures] as const).map((value) => ({
+                value,
+                label: t(`decide.unfounded_${value}`, { days: SET_ASIDE_DAYS }),
+              }))}
+              chosen={unfounded[id] ?? "none"}
+              onChoose={(value) =>
+                change(value === "none" ? without(id) : { ...unfounded, [id]: value })
+              }
+              error={at === offered.length - 1 ? error : undefined}
+              disabled={locked}
+              name={(text) =>
+                text === which ? text : t("complaint.name", { action: text, who: which })
+              }
+            />
+            <Text variant="caption">
+              {t("decide.unfounded_record", {
+                reports: record.reports,
+                unfounded: record.unfounded,
+              })}
+            </Text>
+          </View>
+        );
+      })}
+    </View>
   );
 }
 

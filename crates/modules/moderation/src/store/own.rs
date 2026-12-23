@@ -10,12 +10,13 @@ use ws_protocol::{AccountId, ContentId};
 use super::cases::COMPLAINT_SECS;
 use super::complaints::{ComplaintDecided, Lodged, complaint_decided};
 use super::decisions::{Decided, decided};
+use super::unfounded::unfounded;
 use super::{
     Content, PAGE, PageSources, Person, Received, begin, content, content_columns, id16, pages_of,
     received,
 };
 use crate::error::Failure;
-use crate::{Category, Complaint, Ground, Outcome, Party, StartedBy, hex};
+use crate::{Category, Complaint, Ground, Outcome, Party, StartedBy, Unfounded, hex};
 
 /// A decision that restricts content of its author, with what it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -204,6 +205,8 @@ pub(crate) struct OwnDecision {
     /// When a complaint reversed it, if one did.
     pub(crate) reversed_at: Option<i64>,
     pub(crate) replaced_by: Option<Replacement>,
+    /// What it said of the report, if that is manifestly unfounded.
+    pub(crate) unfounded: Option<Unfounded>,
 }
 
 /// A report as its reporter reads it.
@@ -235,6 +238,7 @@ pub(crate) async fn own_reports(
         "SELECT ",
         content_columns!(),
         ", r.report_id, r.received_at, r.category, r.case_id,
+                r.unfounded, r.set_aside_until, r.unfounded_lifted_at,
                 d.outcome, d.ground, d.automated, d.decided_at
          FROM moderation.reports r JOIN moderation.cases c USING (case_id)
               LEFT JOIN moderation.decisions d USING (case_id)
@@ -266,6 +270,7 @@ pub(crate) async fn own_reports(
                     complaint: complaint(lodged.get(case_id).cloned()),
                     reversed_at: reversed.get(case_id).copied(),
                     replaced_by: replaced.get(case_id).copied(),
+                    unfounded: unfounded(row)?,
                 }),
             };
             Ok(OwnReport {

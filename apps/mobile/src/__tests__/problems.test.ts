@@ -260,6 +260,7 @@ describe("reporting", () => {
     [404, "story_not_found", undefined, { kind: "story_gone" }],
     [404, "organisation_not_found", undefined, { kind: "organisation_gone" }],
     [410, "account_deleted", undefined, { kind: "account_deleted" }],
+    [403, "reports_set_aside", undefined, { kind: "reports_set_aside" }],
     [401, "wrong_signer", undefined, { kind: "device_not_accepted" }],
     [429, "rate_limited", undefined, { kind: "rate_limited" }],
   ])("reads the hub's %i %s (pointer %s) to a report", async (status, code, pointer, expected) => {
