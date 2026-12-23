@@ -107,8 +107,8 @@ use crate::error::{Code, Failure};
 use crate::{CaseState, ContentKind, StartedBy};
 
 pub(crate) use accounts::{
-    BATCH, clear_contacts, clear_owners, export_appeals, export_complaints, export_page,
-    export_removed_profiles, unlink,
+    BATCH, clear_contacts, clear_owners, export_appeals, export_complaints, export_owned_removals,
+    export_page, export_removed_profiles, unlink,
 };
 pub(crate) use appeals::appeal;
 pub(crate) use cases::{

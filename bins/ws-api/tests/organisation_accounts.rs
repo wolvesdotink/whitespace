@@ -1316,6 +1316,22 @@ async fn a_closed_owner_complains_for_an_organisation_that_then_ends(pool: PgPoo
     assert_eq!(left, 0);
 }
 
+/// The removals that the account's export says name it as an owner: the case
+/// and the organisation of each.
+async fn owned_removals(site: &Site, of: &Device) -> Vec<(String, Value)> {
+    let bundle = site.export(of).await;
+    let lines = bundle.lines().filter(|line| line.contains("owned_removal"));
+    lines
+        .map(|line| {
+            let data = &serde_json::from_str::<Value>(line).unwrap()["data"];
+            assert_eq!(data["kind"], "post");
+            assert!(data["decided_at"].is_i64());
+            let case_id = data["case_id"].as_str().unwrap().to_owned();
+            (case_id, data["organisation_id"].clone())
+        })
+        .collect()
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_moderator_sees_what_a_persons_organisations_had_removed(pool: PgPool) {
     let site = moderated(pool.clone()).await;
@@ -1343,6 +1359,14 @@ async fn a_moderator_sees_what_a_persons_organisations_had_removed(pool: PgPool)
     let decision = format!("{COMPLAINTS}/{lodged}/decision");
     site.staff("POST", &decision, Some(reversed(None))).await;
     assert_eq!(case(&site, &own).await["owner_removals"], 1);
+    let gone = [(removal.clone(), Value::Null), (other, json!(id(&second)))];
+    let mut listed = gone.to_vec();
+    listed.sort_by(|(a, _), (b, _)| a.cmp(b));
+    assert_eq!(owned_removals(&site, owner).await, listed);
+    // An owner of another organisation reads nothing of these.
+    let stranger = site.setup.device().await;
+    organisation(&site.setup, &stranger).await;
+    assert_eq!(owned_removals(&site, &stranger).await, []);
 
     // The hub forgets the owners with the time to complain, or their account.
     let owners = async || {
@@ -1358,6 +1382,7 @@ async fn a_moderator_sees_what_a_persons_organisations_had_removed(pool: PgPool)
         .unwrap();
     let cleared = ws_moderation::clear_contacts_now(&site.setup.state).await;
     assert_eq!((cleared, owners().await), (Ok(0), 1));
+    assert_eq!(owned_removals(&site, owner).await, gone[1..]);
     site.delete_account(owner).await;
     site.run_outbox().await;
     assert_eq!(owners().await, 0);

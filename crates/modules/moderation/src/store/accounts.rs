@@ -147,6 +147,30 @@ pub(crate) async fn export_removed_profiles(
     .await?)
 }
 
+/// A removal that names an owner, as they export it: the case id, the kind of
+/// what went, the organisation, null once its account is gone, and the time.
+pub(crate) type OwnedRemovalRow = (Vec<u8>, String, Option<Vec<u8>>, i64);
+
+/// The removals whose decisions name `account` as an owner of the organisation,
+/// after the case id `after`, by case id, at most [`BATCH`].
+pub(crate) async fn export_owned_removals(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    after: &[u8],
+) -> Result<Vec<OwnedRemovalRow>, Failure> {
+    Ok(sqlx::query_as(
+        "SELECT c.case_id, c.kind, coalesce(c.author, c.organisation), d.decided_at
+         FROM moderation.cases c JOIN moderation.decisions d USING (case_id)
+         WHERE d.owners <> '{}' AND $1 = ANY(d.owners) AND c.case_id > $2
+         ORDER BY c.case_id LIMIT $3",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(after)
+    .bind(BATCH)
+    .fetch_all(&mut *conn)
+    .await?)
+}
+
 /// Takes the account off the cases about its content, with the words of its
 /// profile, off its reports, off its complaints, off the decisions about an
 /// organisation it owned and off the orders that name its profile, in batches,
