@@ -41,10 +41,14 @@ test.use({ hubOrigin: "other" });
 const ONE = "Morning on the ridge.";
 const SET = "Three views from the walk.";
 
-/** Every object the page asked a provider for, by its content id, in order. */
+/**
+ * Every object the page read whole from a provider, by its content id, in
+ * order. A read that ends because the person left the screen, such as that
+ * of a post in Explore, does not count: the next screen starts it again.
+ */
 function objectReads(page: Page): string[] {
   const reads: string[] = [];
-  page.on("request", (request: Request) => {
+  page.on("requestfinished", (request: Request) => {
     const match = /\/v1\/objects\/([^/?]+)$/.exec(new URL(request.url()).pathname);
     if (match?.[1] !== undefined) reads.push(match[1]);
   });
