@@ -220,6 +220,30 @@ export class StaffClient {
   }
 
   /**
+   * `GET /moderation/orders`: a page of the orders of authorities, the one
+   * entered last first, after the page whose `next_cursor` is `cursor`, if
+   * given.
+   */
+  orders(cursor?: string, signal?: AbortSignal): Answer<"get", "/moderation/orders"> {
+    return this.#client.get("/moderation/orders", {
+      ...(cursor !== undefined && { query: { cursor } }),
+      ...withSignal(signal),
+    });
+  }
+
+  /**
+   * `POST /moderation/orders`: enters an order of an authority against
+   * content. The hub answers the same order again with the first, so sending
+   * it again after a lost answer changes nothing.
+   */
+  enterOrder(
+    body: components["schemas"]["NewOrder"],
+    signal?: AbortSignal,
+  ): Answer<"post", "/moderation/orders"> {
+    return this.#client.post("/moderation/orders", { body, ...withSignal(signal) });
+  }
+
+  /**
    * `GET /moderation/cases/{case_id}`: one case with its reports and its
    * decision. The hub writes each read to the staff log as `case_read`.
    */

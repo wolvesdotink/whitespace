@@ -5,6 +5,7 @@ use ws_core::StaffCaller;
 
 use super::decisions::{Decision, Made, Restrictions, Withheld, field_names, record_decision};
 use super::{Content, Named, id16, lock_author, open_case, random_id};
+use crate::StartedBy;
 use crate::error::{Code, Failure};
 
 /// A reversal of a reporter's complaint against a decision of no action.
@@ -191,7 +192,8 @@ pub(super) async fn remove_on_reversal(
                 (named, _) => named.clone(),
             };
             let content = Content { author, named };
-            open_case(tx, case_id, &content, Some(reversal.complaint_id), None).await? == case_id
+            let by = (StartedBy::Report, Some(reversal.complaint_id));
+            open_case(tx, case_id, &content, by.0, by.1, None).await? == case_id
         }
     };
     if !locked {

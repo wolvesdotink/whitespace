@@ -69,6 +69,8 @@
 //! | `POST /moderation/complaints` | The author or a reporter contests a decision |
 //! | `GET /moderation/complaints` | The open complaints, oldest first |
 //! | `POST /moderation/complaints/{complaint_id}/decision` | Decides a complaint |
+//! | `POST /moderation/orders` | Enters an order of an authority against content |
+//! | `GET /moderation/orders` | The orders, the one entered last first |
 //! | `GET /moderation/transparency` | The numbers of the years the operator published, for everybody |
 //! | `GET /moderation/transparency/{year}` | The numbers of any year, for staff who read the staff log |
 //! | `POST /moderation/transparency/{year}` | Publishes the numbers of a finished year |
@@ -122,12 +124,12 @@ pub use routes::{
     CaseProfileState, CaseProfileWords, CaseProject, CaseStory, CaseStoryState, CaseSummary,
     CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary,
     ComplaintView, Contact, ContentRef, CountedRemoval, DecisionView, EXPLANATION_MAX_CHARS,
-    NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewOpenComplaint, NewRemoval,
-    NewReport, NewSuspensionEnd, OtherRead, OwnOrganisationReport, OwnProfileReport,
-    OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport,
-    ReplacingRemoval, ReportCode, ReportReceived, ReportView, ReporterRecord, Statement,
-    StatementList, StatementOrganisation, StatementProject, SuspensionEnd, TransparencyDraft,
-    TransparencyYear, TransparencyYears, Unfounded,
+    NamedContent, NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewOpenComplaint,
+    NewOrder, NewRemoval, NewReport, NewSuspensionEnd, Order, OrderList, OrderView, OrderedContent,
+    OtherRead, OwnOrganisationReport, OwnProfileReport, OwnProjectReport, OwnReport,
+    OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived,
+    ReportView, ReporterRecord, Statement, StatementList, StatementOrganisation, StatementProject,
+    SuspensionEnd, TransparencyDraft, TransparencyYear, TransparencyYears, Unfounded,
 };
 pub use transparency::{SMALLEST_SHOWN, Tally, TransparencyNumbers};
 
@@ -266,12 +268,46 @@ closed_set! {
 }
 
 closed_set! {
+    /// What an order of an authority against content rests on.
+    OrderKind {
+        /// Terrorist content, by article 3 of Regulation (EU) 2021/784: within
+        /// one hour of the receipt.
+        Terrorist = "terrorist",
+        /// Other content, by article 9 of the Digital Services Act.
+        Content = "content",
+    }
+}
+
+closed_set! {
+    /// Why a moderator does not follow an order of an authority. All but
+    /// `not_an_order` are for an authority to read.
+    NotFollowed {
+        /// The content was gone before.
+        Gone = "gone",
+        /// The order has errors.
+        Errors = "errors",
+        /// The order does not say enough to follow it.
+        Unclear = "unclear",
+        /// It cannot be followed, for a reason that is not ours.
+        Impossible = "impossible",
+        /// An owner answers it, such as an order that holds in one country
+        /// alone.
+        Owner = "owner",
+        /// No authority ordered this: the mail was forged, or the entry a
+        /// mistake.
+        NotAnOrder = "not_an_order",
+    }
+}
+
+closed_set! {
     /// What started a case.
     StartedBy {
         /// A report of a person.
         Report = "report",
         /// An appeal of the comment's writer against the reviewer.
         Appeal = "appeal",
+        /// An order of an authority.
+        Order = "order",
     }
 }
 
@@ -369,7 +405,7 @@ closed_set! {
 closed_set! {
     /// Some of what a transparency report asks for and the hub does not count.
     NotCounted {
-        /// Orders of authorities: no part of the hub takes them.
+        /// Orders of authorities, which the hub takes and does not count yet.
         AuthorityOrders = "authority_orders",
         /// Pictures, videos and sounds the hub's own check refused.
         MediaChecks = "media_checks",
@@ -664,6 +700,11 @@ impl Module for Moderation {
                 "unfounded reports",
                 include_str!("../migrations/0031_unfounded_reports.sql"),
             ),
+            Migration::new(
+                32,
+                "orders of authorities",
+                include_str!("../migrations/0032_orders.sql"),
+            ),
         ]
     }
 
@@ -687,8 +728,8 @@ impl Module for Moderation {
 #[cfg(test)]
 mod tests {
     use super::{
-        CaseState, Category, Closing, ComplaintOutcome, ContentKind, Ground, NotCounted, Outcome,
-        Party, Reach, StartedBy,
+        CaseState, Category, Closing, ComplaintOutcome, ContentKind, Ground, NotCounted,
+        NotFollowed, OrderKind, Outcome, Party, Reach, StartedBy,
     };
 
     /// What serde sends for each value of a closed set, beside its text.
@@ -715,7 +756,9 @@ mod tests {
             ContentKind,
             ComplaintOutcome,
             Closing,
-            NotCounted
+            NotCounted,
+            NotFollowed,
+            OrderKind
         ) {
             assert_eq!(sent, Some(serde_json::Value::from(text)));
         }

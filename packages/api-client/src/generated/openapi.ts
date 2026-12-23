@@ -1805,13 +1805,14 @@ export interface paths {
         };
         /**
          * The open cases. Requires `moderate`.
-         * @description Cases with a report of child sexual abuse, of violence or a threat, or
-         *     of self-harm come first, because a person's life or safety may depend on
+         * @description Cases that an order of an authority names come first, the nearest deadline
+         *     first. Then come those with a report of child sexual abuse, of violence or
+         *     a threat, or of self-harm, because a person's life or safety may depend on
          *     it. Within these and within the others, those with a report that says
          *     `illegal` come first, because a notice of illegal content must be handled
          *     in a timely way, then the rest, oldest first. Pass `next_cursor` as
          *     `cursor` for the next page, or `after_urgent` for the first page after
-         *     the urgent cases.
+         *     the ordered and the urgent cases.
          */
         get: operations["list_cases"];
         put?: never;
@@ -2274,6 +2275,35 @@ export interface paths {
          *     account its own. A `POST`, so that the code stands in no address.
          */
         post: operations["read_open_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moderation/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The orders of authorities, the one entered last first. Requires
+         *     `moderate`.
+         */
+        get: operations["list_orders"];
+        put?: never;
+        /**
+         * Enter an order of an authority against content. Requires `moderate`.
+         * @description The hub cannot tell whether the order is real: the entry and who made it
+         *     are in `GET /moderation/orders` and, as `order_enter`, in the staff log.
+         *     Content that is shown to people opens a case, or the order joins the open
+         *     one, by the check of a report; nothing else about it is answered. An order
+         *     changes nothing by itself: a moderator decides each case. The same order
+         *     again gets the first.
+         */
+        post: operations["enter_order"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5086,9 +5116,10 @@ export interface components {
              */
             after_urgent?: string | null;
             /**
-             * @description Open cases, those with a report in an urgent category first; within
-             *     these and within the others, those with an `illegal` report first,
-             *     then oldest first. At most 50.
+             * @description Open cases, those an order names first, by their deadline, then those
+             *     with a report in an urgent category; within these and within the
+             *     others, those with an `illegal` report first, then oldest first. At
+             *     most 50.
              */
             cases: components["schemas"]["CaseSummary"][];
             /**
@@ -5274,6 +5305,12 @@ export interface components {
             categories: components["schemas"]["ReportCategory"][];
             /** @description What the case names. */
             content: components["schemas"]["ContentRef"];
+            /**
+             * Format: int64
+             * @description By when the first of these orders must be met, in seconds since the
+             *     Unix epoch, or null without an order or a deadline.
+             */
+            deadline_at?: number | null;
             /** @description Whether a report of the case says `illegal`. */
             illegal: boolean;
             /**
@@ -5281,13 +5318,15 @@ export interface components {
              * @description When the case opened, in seconds since the Unix epoch.
              */
             opened_at: number;
+            /** @description Whether an order of an authority names the content. */
+            ordered: boolean;
             /**
              * Format: int64
              * @description How many reports the case holds. Only the queue, which requires
              *     `moderate`, shows it. Zero for an appeal case.
              */
             report_count: number;
-            /** @description What started the case: `report` or `appeal`. */
+            /** @description What started the case: `report`, `appeal` or `order`. */
             started_by: components["schemas"]["StartedBy"];
         };
         /** @description A case with its reports. */
@@ -5324,6 +5363,11 @@ export interface components {
              */
             opened_at: number;
             /**
+             * @description The orders of authorities that name the content, the one entered last
+             *     first.
+             */
+            orders: components["schemas"]["OrderView"][];
+            /**
              * Format: int64
              * @description How many removals of the last 184 days that stand took something that
              *     an organisation published in its own name: the one this case is about,
@@ -5335,7 +5379,7 @@ export interface components {
             read_by_other?: components["schemas"]["OtherRead"] | null;
             /** @description The reports, oldest first. Empty for an appeal case. */
             reports: components["schemas"]["ReportView"][];
-            /** @description What started the case: `report` or `appeal`. */
+            /** @description What started the case: `report`, `appeal` or `order`. */
             started_by: components["schemas"]["StartedBy"];
             /** @description Where the case stands. */
             state: components["schemas"]["CaseState"];
@@ -6018,6 +6062,7 @@ export interface components {
             ground?: components["schemas"]["Ground"] | null;
             /** @description For the ground `illegal`, the law; otherwise null. */
             law?: string | null;
+            not_followed?: components["schemas"]["NotFollowed"] | null;
             /** @description What the moderator decided. */
             outcome: components["schemas"]["Outcome"];
             /** @description How far the decision reaches. */
@@ -6961,6 +7006,28 @@ export interface components {
             next_cursor?: string | null;
         };
         /**
+         * @description What an order names: a post by `post_id`, a comment by `post_id` and
+         *     `comment_id`, and with one member alone a story, a profile by the id of its
+         *     account, an organisation or a project.
+         */
+        NamedContent: {
+            /**
+             * @description The account id, 32 lowercase hex digits. The deletion of the account
+             *     takes it off the orders entered until then.
+             */
+            account?: string | null;
+            /** @description The comment id, 66 lowercase hex digits. */
+            comment_id?: string | null;
+            /** @description The organisation's id, 32 lowercase hex digits. */
+            organisation_id?: string | null;
+            /** @description The post id, 66 lowercase hex digits. */
+            post_id?: string | null;
+            /** @description The project's id, 32 lowercase hex digits. */
+            project_id?: string | null;
+            /** @description The story id, 66 lowercase hex digits. */
+            story_id?: string | null;
+        };
+        /**
          * @description A reserved account id and the first device certificate for it.
          *
          *     The request is signed by the device key the certificate certifies, with
@@ -7091,6 +7158,7 @@ export interface components {
              *     content breaks, 1 to 200 characters on one line.
              */
             law?: string | null;
+            not_followed?: components["schemas"]["NotFollowed"] | null;
             /** @description What the moderator decides. */
             outcome: components["schemas"]["Outcome"];
             rule?: components["schemas"]["ReportCategory"] | null;
@@ -7206,6 +7274,19 @@ export interface components {
              *     control characters but line feed and tab.
              */
             explanation: string;
+        };
+        /** @description An order to enter. */
+        NewOrder: {
+            /** @description The content it names, 1 to 50. */
+            content: components["schemas"]["NamedContent"][];
+            /** @description The order. */
+            order: components["schemas"]["Order"];
+            /**
+             * Format: int64
+             * @description Until when the authority forbids to tell the person. This version
+             *     cannot keep silent and refuses it.
+             */
+            silent_until?: number | null;
         };
         /** @description A post to publish. */
         NewPost: {
@@ -7464,6 +7545,12 @@ export interface components {
          * @enum {string}
          */
         NotCounted: "authority_orders" | "media_checks" | "trusted_flaggers" | "out_of_court_disputes" | "monthly_users" | "automation_accuracy";
+        /**
+         * @description Why a moderator does not follow an order of an authority. All but
+         *     `not_an_order` are for an authority to read.
+         * @enum {string}
+         */
+        NotFollowed: "gone" | "errors" | "unclear" | "impossible" | "owner" | "not_an_order";
         /** @description One notification of the caller. */
         Notification: {
             /** @description What it points to. */
@@ -7554,6 +7641,101 @@ export interface components {
             /** @description Where a person or an organisation can receive money, ISO 3166-1 alpha-2. */
             countries: string[];
             state?: components["schemas"]["AccountStatus"] | null;
+        };
+        /** @description An order as the authority wrote it. */
+        Order: {
+            /**
+             * @description The office that ordered it, never an official's name: 1 to 200
+             *     characters on one line.
+             */
+            authority: string;
+            category?: components["schemas"]["ReportCategory"] | null;
+            /** @description The country of the authority, two capital letters (ISO 3166-1). */
+            country: string;
+            /** @description Whether that is another country than the operator's. */
+            cross_border: boolean;
+            /**
+             * Format: int64
+             * @description By when it must be met, in seconds since the Unix epoch. For `content`
+             *     what the order says, at most 366 days after `received_at`, or null for
+             *     none. For `terrorist` the hub sets one hour after `received_at`, and
+             *     refuses an entry that gives another time.
+             */
+            deadline_at?: number | null;
+            /** @description What it orders, and by which rules. */
+            kind: components["schemas"]["OrderKind"];
+            /** @description The law the order rests on, 1 to 200 characters on one line. */
+            legal_basis: string;
+            /**
+             * Format: int64
+             * @description When the mail arrived, in seconds since the Unix epoch, not in the
+             *     future. An order entered again after the authority cleared it up has the
+             *     time of the new mail.
+             */
+            received_at: number;
+            /**
+             * @description How they can contest it with the authority or a court: 1 to 2000
+             *     characters of plain text.
+             */
+            redress: string;
+            /**
+             * @description The authority's own reference, 1 to 200 characters on one line. A
+             *     further part of an order that names more than 50 pieces of content adds
+             *     its number.
+             */
+            reference: string;
+            /**
+             * @description Where the order holds, for the person whose content it is: 1 to 2000
+             *     characters of plain text.
+             */
+            territory: string;
+        };
+        /**
+         * @description What an order of an authority against content rests on.
+         * @enum {string}
+         */
+        OrderKind: "terrorist" | "content";
+        /** @description A page of orders. */
+        OrderList: {
+            /**
+             * @description The cursor of the next page, or null on the last page. Treat it as
+             *     opaque.
+             */
+            next_cursor?: string | null;
+            /** @description The orders, the one entered last first, at most 50. */
+            orders: components["schemas"]["OrderView"][];
+        };
+        /** @description An order the hub holds. */
+        OrderView: {
+            /** @description The content it names. */
+            content: components["schemas"]["OrderedContent"][];
+            /**
+             * Format: int64
+             * @description When, in seconds since the Unix epoch.
+             */
+            entered_at: number;
+            /** @description The order. */
+            order: components["schemas"]["Order"];
+            /** @description The order id, 32 lowercase hex digits. */
+            order_id: string;
+            /**
+             * Format: int64
+             * @description Its number, in the order of entry.
+             */
+            seq: number;
+            /** @description Who entered it: a staff id, 32 lowercase hex digits. */
+            staff: string;
+        };
+        /** @description Content an order names, and what the hub did with it. */
+        OrderedContent: {
+            /**
+             * @description The case the order opened or joined, 32 lowercase hex digits, or null
+             *     if nobody was shown the content when it was entered.
+             */
+            case_id?: string | null;
+            /** @description The content, as it was entered. */
+            named: components["schemas"]["NamedContent"];
+            not_followed?: components["schemas"]["NotFollowed"] | null;
         };
         /** @description One invitation from the organisation's side. */
         OrgInvitationEntry: {
@@ -9207,12 +9389,12 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "transparency_publish";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "order_enter" | "transparency_publish";
         /**
          * @description What started a case.
          * @enum {string}
          */
-        StartedBy: "report" | "appeal";
+        StartedBy: "report" | "appeal" | "order";
         /**
          * @description A statement of reasons (article 17(3) of the Digital Services Act)
          *     about content the caller wrote: what the decision stores, without
@@ -9222,7 +9404,7 @@ export interface components {
             account_closed?: components["schemas"]["Closing"] | null;
             /**
              * @description Whether automated means decided, or found the content. Always
-             *     false: a person reported it and a person decided.
+             *     false: a person or an authority named it and a person decided.
              */
             automated: boolean;
             /**
@@ -9304,8 +9486,8 @@ export interface components {
             reversed_at?: number | null;
             rule?: components["schemas"]["ReportCategory"] | null;
             /**
-             * @description What started the case: `report`, a person's report, not the
-             *     platform's own check.
+             * @description What started the case: `report`, a person's report, `order`, an order
+             *     of an authority, or `appeal`, never the platform's own check.
              */
             started_by: components["schemas"]["StartedBy"];
             /**
@@ -9855,8 +10037,9 @@ export interface components {
         Unfounded: {
             /**
              * Format: int64
-             * @description When a complaint lifted it, in seconds since the Unix epoch, or null
-             *     while it stands. Nothing of it holds or counts from then on.
+             * @description When a complaint or a removal of the content lifted it, in seconds
+             *     since the Unix epoch, or null while it stands. Nothing of it holds or
+             *     counts from then on.
              */
             lifted_at?: number | null;
             /** @description What followed. */
@@ -14723,7 +14906,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -15515,6 +15698,113 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_orders: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of orders. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["OrderList"];
+                };
+            };
+            /** @description `malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    enter_order: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewOrder"];
+            };
+        };
+        responses: {
+            /** @description The same order was entered before: the first, unchanged. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["OrderView"];
+                };
+            };
+            /** @description The hub recorded the order now. */
+            201: {
+                content: {
+                    "application/json": components["schemas"]["OrderView"];
+                };
+            };
+            /** @description `malformed`: the body is not JSON of this shape, names an unknown kind or category, or content by no id, by more than one or by one that does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the log entry. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `order_entered`: another order with this country, reference and time of receipt was entered before. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `invalid_order`: a member breaks a rule; `pointer` names it. At `/silent_until`: this version cannot keep silent towards the person. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

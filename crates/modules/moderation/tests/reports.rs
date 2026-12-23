@@ -346,7 +346,7 @@ async fn the_queue_puts_urgent_then_illegal_first_and_a_new_case_disturbs_no_pas
     }
     let (got, answer) = site
         .staff_get(
-            "/moderation/cases?cursor=0002ffffffffffffffff",
+            "/moderation/cases?cursor=7fffffffffffffff0002ffffffffffffffff",
             "staff moderate",
         )
         .await;

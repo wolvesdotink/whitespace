@@ -14,13 +14,13 @@ use ws_protocol::{AccountId, ContentId, UnixTime};
 use super::earlier::{Footing, earlier, names};
 use super::preserved::preserve;
 use super::suspension::ended;
-use super::unfounded::{Marks, mark, marks_of};
+use super::unfounded::{Marks, lift_of_removed, mark, marks_of};
 use super::{
     Content, Named, PageOf, PageSources, Written, author, begin, case_content, id16, started_by,
 };
 use crate::error::{Code, Failure};
 use crate::{
-    CaseState, Category, Closing, Ground, Outcome, Reach, StartedBy, SuspensionEnd,
+    CaseState, Category, Closing, Ground, NotFollowed, Outcome, Reach, StartedBy, SuspensionEnd,
     UnfoundedMeasure, hex,
 };
 
@@ -54,8 +54,9 @@ pub(crate) enum Basis {
 /// What a moderator decided, with what it rests on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Ruling {
-    /// No action.
-    NoAction,
+    /// No action, and why an order of an authority is not followed, if one
+    /// names the content.
+    NoAction(Option<NotFollowed>),
     /// The content is no longer shown, and the removal does this to the
     /// author's account too, if anything.
     Removed(Basis, Option<Sanction>),
@@ -70,7 +71,7 @@ impl Ruling {
     /// answered.
     pub(crate) fn columns(&self) -> (Outcome, Option<Ground>, Option<&str>, Option<Category>) {
         match self {
-            Self::NoAction => (Outcome::NoAction, None, None, None),
+            Self::NoAction(_) => (Outcome::NoAction, None, None, None),
             Self::Removed(Basis::Illegal { law, .. }, _) => {
                 (Outcome::Removed, Some(Ground::Illegal), Some(law), None)
             }
@@ -114,7 +115,7 @@ impl Ruling {
     fn sanction(&self) -> Option<Sanction> {
         match self {
             Self::Removed(_, sanction) => *sanction,
-            Self::NoAction | Self::AppealUpheld | Self::AppealRejected => None,
+            Self::NoAction(_) | Self::AppealUpheld | Self::AppealRejected => None,
         }
     }
 
@@ -125,6 +126,14 @@ impl Ruling {
             None => (None, None),
             Some(Sanction::Suspend(until)) => (Some(until), None),
             Some(Sanction::Close(closing)) => (None, Some(closing)),
+        }
+    }
+
+    /// Why an order of an authority is not followed, as stored and answered.
+    pub(crate) fn not_followed(&self) -> Option<NotFollowed> {
+        match self {
+            Self::NoAction(reason) => *reason,
+            Self::Removed(..) | Self::AppealUpheld | Self::AppealRejected => None,
         }
     }
 
@@ -195,7 +204,7 @@ pub(super) async fn decision_of(
         "SELECT outcome, ground, law, rule, explanation, started_by, automated, reach, ends_at,
                 staff, decided_at, delist_media, withheld, suspended_until, closed, fields,
                 withheld_fields, counted_removals, suspension_ended_at, suspension_end_reasons,
-                suspension_end_staff, terrorist
+                suspension_end_staff, terrorist, not_followed
          FROM moderation.decisions WHERE case_id = $1",
     )
     .bind(&case_id[..])
@@ -223,11 +232,15 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
         .map(|closed| Closing::parse(closed).ok_or_else(inconsistent))
         .transpose()?;
     let suspended: Option<i64> = row.try_get("suspended_until")?;
+    let not_followed = row
+        .try_get::<Option<&str>, _>("not_followed")?
+        .map(|reason| NotFollowed::parse(reason).ok_or_else(inconsistent))
+        .transpose()?;
     let sanction = closed
         .map(Sanction::Close)
         .or(suspended.map(Sanction::Suspend));
     let ruling = match (Outcome::parse(row.try_get("outcome")?), ground, law, rule) {
-        (Some(Outcome::NoAction), None, None, None) => Ruling::NoAction,
+        (Some(Outcome::NoAction), None, None, None) => Ruling::NoAction(not_followed),
         (Some(Outcome::Removed), Some(Ground::Illegal), Some(law), None) => {
             let basis = Basis::Illegal {
                 law,
@@ -454,9 +467,13 @@ impl Restrictions<'_> {
 /// lists nothing. A comment, a profile and an organisation have no media, so
 /// `delist_media` on their cases is refused, and only a removal of a profile names fields.
 /// The reports in `unfounded` are marked, see [`mark`], and one that sets
-/// reports aside has an entry of its own in the staff log. If
+/// reports aside has an entry of its own in the staff log. A removal lifts the
+/// earlier marks of the same content, see [`lift_of_removed`]. If
 /// the case is decided already, answers that decision when `caller` sent the
-/// same one, and refuses with `case_closed` otherwise, changing nothing.
+/// same one, and refuses with `case_closed` otherwise, changing nothing. Refuses
+/// no action that does not say why an order of an authority is not followed
+/// while one names the content, so that nobody closes a case without having
+/// seen the order that joined it.
 pub(crate) async fn decide(
     pool: &PgPool,
     with: &Restrictions<'_>,
@@ -483,7 +500,7 @@ pub(crate) async fn decide(
             with.withhold(&mut tx, &content, &decision.fields, case_id)
                 .await?
         }
-        (Ruling::NoAction, _) => Withheld::default(),
+        (Ruling::NoAction(_), _) => Withheld::default(),
         (
             Ruling::AppealUpheld,
             Named::Comment {
@@ -514,7 +531,14 @@ pub(crate) async fn decide(
     if !of_appeal && let Some(earlier) = lock_case(&mut tx, case_id, caller, made).await? {
         return Ok(Written::Existing(earlier));
     }
+    // An order that joins the case has its row first, or finds it closed.
+    if let Ruling::NoAction(reason) = decision.ruling {
+        refuse_unsaid(&mut tx, case_id, caller, reason).await?;
+    }
     mark(&mut tx, case_id, unfounded).await?;
+    if let Ruling::Removed(..) = decision.ruling {
+        lift_of_removed(&mut tx, &case_id).await?;
+    }
     let decided_at = record_decision(
         &mut tx, with, caller, case_id, &content, decision, &withheld,
     )
@@ -678,6 +702,36 @@ async fn sanction_author(
         .map_err(|_| Failure::Internal("publishing an event failed"))?;
     with.directory.hub_clock_at_least(tx, now).await?;
     Ok(counted)
+}
+
+/// Refuses no action that says why an order is not followed if none names the
+/// content of the case, that does not say it if one does, and that says
+/// `not_an_order` for an order the caller entered: it takes a real one out of
+/// what the hub tells of orders, so two people stand for it.
+async fn refuse_unsaid(
+    conn: &mut PgConnection,
+    case_id: [u8; 16],
+    caller: StaffCaller,
+    reason: Option<NotFollowed>,
+) -> Result<(), Failure> {
+    let by_caller: Option<bool> = sqlx::query_scalar(
+        "SELECT bool_or(o.staff = $2)
+         FROM moderation.ordered n JOIN moderation.orders o USING (order_id)
+         WHERE n.case_id = $1",
+    )
+    .bind(&case_id[..])
+    .bind(&caller.staff().as_bytes()[..])
+    .fetch_one(conn)
+    .await?;
+    let detail = match (by_caller, reason) {
+        (Some(true), Some(NotFollowed::NotAnOrder)) => {
+            "Somebody else than who entered the order says that no authority ordered this."
+        }
+        (Some(_), None) => "An order names the content: say why it is not followed.",
+        (None, Some(_)) => "No order names the content.",
+        (Some(_), Some(_)) | (None, None) => return Ok(()),
+    };
+    Err(Failure::invalid_decision("/not_followed", detail))
 }
 
 /// Locks the row of `case_id`. Answers its decision if `caller` made the
@@ -856,19 +910,15 @@ pub(super) async fn record_decision(
     };
     let (outcome, ground, law, rule) = decision.ruling.columns();
     let (suspended_until, closed) = decision.ruling.sanction_columns();
-    let started_by = if decision.ruling.is_appeal() {
-        StartedBy::Appeal
-    } else {
-        StartedBy::Report
-    };
     let decided_at: i64 = sqlx::query_scalar(
         "INSERT INTO moderation.decisions
              (case_id, outcome, ground, law, rule, explanation, started_by, automated, reach,
               staff, decided_at, delist_media, withheld, suspended_until, fields,
-              withheld_fields, closed, owners, terrorist)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, false, $8, $9,
-                 greatest($16, $17, floor(extract(epoch FROM now()))::bigint), $10, $11, $12,
-                 $13, $14, $15, $18, $19)
+              withheld_fields, closed, owners, terrorist, not_followed)
+         VALUES ($1, $2, $3, $4, $5, $6,
+                 (SELECT started_by FROM moderation.cases WHERE case_id = $1), false, $7, $8,
+                 greatest($15, $16, floor(extract(epoch FROM now()))::bigint), $9, $10, $11,
+                 $12, $13, $14, $17, $18, $19)
          RETURNING decided_at",
     )
     .bind(&case_id[..])
@@ -877,7 +927,6 @@ pub(super) async fn record_decision(
     .bind(law)
     .bind(rule.map(Category::as_str))
     .bind(&decision.explanation)
-    .bind(started_by.as_str())
     .bind(Reach::Platform.as_str())
     .bind(&caller.staff().as_bytes()[..])
     .bind(decision.ruling.delists_media())
@@ -890,6 +939,7 @@ pub(super) async fn record_decision(
     .bind(profile_at)
     .bind(account_ids(&withheld.owners))
     .bind(decision.ruling.terrorist())
+    .bind(decision.ruling.not_followed().map(NotFollowed::as_str))
     .fetch_one(&mut **tx)
     .await?;
     if decision.ruling.terrorist() {

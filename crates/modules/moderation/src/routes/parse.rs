@@ -10,6 +10,7 @@ use ws_crypto::{ContentHash, derive_key};
 use ws_protocol::{AccountId, ContentId};
 
 use super::bodies::{NewComplaint, NewDecision, NewRemoval, NewReport};
+use super::orders::NamedContent;
 use crate::error::{Code, Failure};
 use crate::store::{
     self, Basis, Marks, PageOf, Person, Position, Reported, Ruling, Sanction, TimePosition,
@@ -68,7 +69,7 @@ pub(super) fn bounded(text: &str, max: usize) -> bool {
 
 /// A name: bounded text on one line, so with no control character at all
 /// and neither of Unicode's two line separators.
-fn one_line(text: &str, max: usize) -> bool {
+pub(super) fn one_line(text: &str, max: usize) -> bool {
     bounded(text, max)
         && !text
             .chars()
@@ -89,8 +90,8 @@ fn email_form(text: &str) -> bool {
         && !text.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
-/// The report a body states, or the refusal of its first broken rule.
-pub(super) fn parse_report(body: NewReport) -> Result<store::Report, Failure> {
+/// The one piece of content that `named` names.
+pub(super) fn parse_named(named: &NamedContent) -> Result<Reported, Failure> {
     let id = |text: &Option<String>| {
         text.as_deref()
             .map(ContentId::from_text)
@@ -107,32 +108,46 @@ pub(super) fn parse_report(body: NewReport) -> Result<store::Report, Failure> {
             })
             .transpose()
     };
-    let named = match (
-        id(&body.post_id)?,
-        id(&body.comment_id)?,
-        id(&body.story_id)?,
-        short(&body.account)?,
-        short(&body.organisation_id)?,
-        short(&body.project_id)?,
-    ) {
-        (Some(post_id), None, None, None, None, None) => Reported::Post(post_id),
-        (Some(post_id), Some(comment_id), None, None, None, None) => Reported::Comment {
-            comment_id,
-            post_id,
+    Ok(
+        match (
+            id(&named.post_id)?,
+            id(&named.comment_id)?,
+            id(&named.story_id)?,
+            short(&named.account)?,
+            short(&named.organisation_id)?,
+            short(&named.project_id)?,
+        ) {
+            (Some(post_id), None, None, None, None, None) => Reported::Post(post_id),
+            (Some(post_id), Some(comment_id), None, None, None, None) => Reported::Comment {
+                comment_id,
+                post_id,
+            },
+            (None, None, Some(story_id), None, None, None) => Reported::Story(story_id),
+            (None, None, None, Some(account), None, None) => {
+                Reported::Profile(AccountId::from_bytes(account))
+            }
+            (None, None, None, None, Some(id), None) => Reported::Page(PageOf::Organisation, id),
+            (None, None, None, None, None, Some(id)) => Reported::Page(PageOf::Project, id),
+            _ => {
+                return Err(malformed(
+                    "A report or an order names a post, a comment with its post, a story, a \
+                 profile's account, an organisation, or a project.",
+                ));
+            }
         },
-        (None, None, Some(story_id), None, None, None) => Reported::Story(story_id),
-        (None, None, None, Some(account), None, None) => {
-            Reported::Profile(AccountId::from_bytes(account))
-        }
-        (None, None, None, None, Some(id), None) => Reported::Page(PageOf::Organisation, id),
-        (None, None, None, None, None, Some(id)) => Reported::Page(PageOf::Project, id),
-        _ => {
-            return Err(malformed(
-                "A report names a post, a comment with its post, a story, a profile's \
-                 account, an organisation, or a project.",
-            ));
-        }
-    };
+    )
+}
+
+/// The report a body states, or the refusal of its first broken rule.
+pub(super) fn parse_report(body: NewReport) -> Result<store::Report, Failure> {
+    let named = parse_named(&NamedContent {
+        post_id: body.post_id,
+        comment_id: body.comment_id,
+        story_id: body.story_id,
+        account: body.account,
+        organisation_id: body.organisation_id,
+        project_id: body.project_id,
+    })?;
     if !bounded(&body.explanation, EXPLANATION_MAX_CHARS) {
         return Err(Failure::invalid(
             "/explanation",
@@ -265,7 +280,7 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
         }
     };
     let ruling = match (body.outcome, body.ground, body.law, body.rule) {
-        (Outcome::NoAction, None, None, None) => Ruling::NoAction,
+        (Outcome::NoAction, None, None, None) => Ruling::NoAction(body.not_followed),
         (Outcome::AppealUpheld, None, None, None) => Ruling::AppealUpheld,
         (Outcome::AppealRejected, None, None, None) => Ruling::AppealRejected,
         (Outcome::AppealUpheld | Outcome::AppealRejected, ..) => {
@@ -354,6 +369,12 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
             "Only a removal suspends an author or closes their account.",
         ));
     }
+    if body.not_followed != ruling.not_followed() {
+        return Err(Failure::invalid_decision(
+            "/not_followed",
+            "Only no action says why an order is not followed.",
+        ));
+    }
     let mut fields = body.fields;
     fields.sort_unstable();
     fields.dedup();
@@ -379,6 +400,7 @@ pub(super) fn parse_removal(body: NewRemoval) -> Result<store::Decision, Failure
         close_account: None,
         fields: body.fields,
         unfounded: BTreeMap::new(),
+        not_followed: None,
     };
     parse_decision(decision).map_err(|failure| match failure {
         Failure::Refused {
@@ -427,22 +449,31 @@ pub(super) fn next_cursor<T>(page: &[T], cursor: impl FnOnce(&T) -> String) -> O
         .map(cursor)
 }
 
-/// Whether the last case a page served is urgent and whether it is
-/// `illegal`, 1 byte each, 1 for yes, and the 8 bytes of its seq, in hex.
-pub(super) fn cursor((urgent, illegal, seq): Position) -> String {
-    let mut bytes = vec![u8::from(urgent), u8::from(illegal)];
+/// When the last case a page served is due, 8 bytes, whether it is urgent and
+/// whether it is `illegal`, 1 byte each, 1 for yes, and the 8 bytes of its seq,
+/// in hex.
+pub(super) fn cursor((due, urgent, illegal, seq): Position) -> String {
+    let mut bytes = due.to_be_bytes().to_vec();
+    bytes.extend([u8::from(urgent), u8::from(illegal)]);
     bytes.extend_from_slice(&seq.to_be_bytes());
     hex(&bytes)
 }
 
 pub(super) fn read_cursor(value: &[u8]) -> Result<Position, Failure> {
-    let [urgent, illegal, seq @ ..] = parse_hex::<10>(value).ok_or_else(invalid_cursor)?;
+    let (due, rest) = value.split_at_checked(16).ok_or_else(invalid_cursor)?;
+    let due = parse_hex::<8>(due).ok_or_else(invalid_cursor)?;
+    let [urgent, illegal, seq @ ..] = parse_hex::<10>(rest).ok_or_else(invalid_cursor)?;
     let flag = |byte| match byte {
         0 => Ok(false),
         1 => Ok(true),
         _ => Err(invalid_cursor()),
     };
-    Ok((flag(urgent)?, flag(illegal)?, i64::from_be_bytes(seq)))
+    Ok((
+        i64::from_be_bytes(due),
+        flag(urgent)?,
+        flag(illegal)?,
+        i64::from_be_bytes(seq),
+    ))
 }
 
 pub(super) fn case_id_of(path: Result<Path<String>, PathRejection>) -> Result<[u8; 16], Failure> {

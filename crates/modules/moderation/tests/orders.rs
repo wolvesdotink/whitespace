@@ -1,0 +1,367 @@
+//! Orders of authorities: entering them and their place in the queue.
+
+mod common;
+
+use std::collections::BTreeSet;
+
+use axum::http::StatusCode;
+use common::{
+    MODERATOR, SECOND, Site, account, guideline, hex, illegal, own_list, post, removal, statements,
+};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use ws_protocol::ContentId;
+
+const RECEIVED: i64 = 1_767_225_600;
+
+/// An order of the kind `terrorist` with the reference `reference` against
+/// `posts`.
+fn terrorist(reference: &str, posts: &[ContentId]) -> Value {
+    let content = posts.iter().map(|id| json!({"post_id": id.to_text()}));
+    json!({
+        "order": {
+            "kind": "terrorist", "authority": "Office of the Interior", "country": "DE",
+            "cross_border": false, "reference": reference,
+            "legal_basis": "Article 3 of Regulation (EU) 2021/784", "received_at": RECEIVED,
+            "territory": "All member states of the Union",
+            "redress": "An action before the administrative court within a month",
+        },
+        "content": content.collect::<Vec<_>>(),
+    })
+}
+
+/// One of the kind `content`, with a deadline or without.
+fn against(reference: &str, posts: &[ContentId], deadline_at: Option<i64>) -> Value {
+    let mut body = terrorist(reference, posts);
+    body["order"]["kind"] = json!("content");
+    body["order"]["category"] = json!("hate");
+    body["order"]["deadline_at"] = json!(deadline_at);
+    body
+}
+
+async fn enter(site: &Site, signature: &str, body: &Value) -> (StatusCode, Value) {
+    let body = body.to_string().into_bytes();
+    site.send("POST", "/moderation/orders", signature, body)
+        .await
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_order_opens_what_a_report_could_and_everybody_sees_who_entered_it(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (shown, reported, withheld) = (post("shown"), post("reported"), post("withheld"));
+    for id in [shown, reported, withheld] {
+        site.publish(id, account(1)).await;
+    }
+    site.report(account(10), &illegal(withheld)).await;
+    let removed = site.first_case().await;
+    site.decide(&removed, "staff moderate", &removal()).await;
+    site.report(account(10), &illegal(reported)).await;
+    let joined = site.first_case().await;
+
+    let mut body = terrorist("AO-1", &[shown, reported, withheld, post("never"), shown]);
+    let nobody = json!({"account": hex(account(9).as_bytes())});
+    if let Some(content) = body["content"].as_array_mut() {
+        content.push(nobody.clone());
+    }
+    let (status, order) = enter(&site, "staff moderate", &body).await;
+    assert_eq!(status, StatusCode::CREATED, "{order}");
+    let case_of = |named: Value| {
+        let content = order["content"].as_array().into_iter().flatten();
+        let cases: Vec<_> = content.filter(|c| c["named"] == named).collect();
+        assert_eq!(cases.len(), 1, "{named}: {order}");
+        cases[0]["case_id"].clone()
+    };
+    let of_post = |id: ContentId| case_of(json!({"post_id": id.to_text()}));
+    let opened = of_post(shown);
+    assert_eq!(of_post(reported), json!(joined));
+    for hidden in [of_post(withheld), of_post(post("never")), case_of(nobody)] {
+        assert_eq!(hidden, Value::Null);
+    }
+    assert_eq!(order["order"]["deadline_at"], json!(RECEIVED + 3600));
+
+    // Somebody else enters the same mail, then one that says other words.
+    let (status, again) = enter(&site, "staff second", &body).await;
+    assert_eq!((status, &again), (StatusCode::OK, &order));
+    body["order"]["redress"] = json!("None");
+    let (status, answer) = enter(&site, "staff second", &body).await;
+    let refused = (status, answer["code"].as_str());
+    assert_eq!(refused, (StatusCode::CONFLICT, Some("order_entered")));
+    let (_, other) = enter(&site, "staff second", &against("AO-2", &[shown], None)).await;
+    assert_eq!(other["content"][0]["case_id"], opened);
+
+    let (_, listed) = site.staff_get("/moderation/orders", "staff moderate").await;
+    assert_eq!(
+        listed,
+        json!({"orders": [other, order], "next_cursor": null})
+    );
+    let entries = [(MODERATOR, &order), (SECOND, &other)];
+    for (staff, view) in entries {
+        assert_eq!(view["staff"], json!(hex(&staff)));
+    }
+    let entered = site.logged().await.into_iter();
+    let entered = entered.filter(|(_, action, _)| action == "order_enter");
+    assert_eq!(
+        entered
+            .map(|(staff, _, id)| (staff, json!(hex(&id))))
+            .collect::<Vec<_>>(),
+        entries.map(|(staff, view)| (staff.to_vec(), view["order_id"].clone()))
+    );
+
+    // A later report joins the case, which shows its orders and says that an
+    // order started it, as the statement of its decision does.
+    site.report(account(10), &guideline(shown)).await;
+    let path = format!("/moderation/cases/{}", opened.as_str().unwrap_or_default());
+    let (_, case) = site.staff_get(&path, "staff moderate").await;
+    assert_eq!(
+        json!([
+            case["started_by"],
+            case["orders"],
+            case["reports"].as_array().map(Vec::len)
+        ]),
+        json!(["order", [other, order], 1])
+    );
+    for case_id in [opened.as_str().unwrap_or_default(), &joined] {
+        let (status, answer) = site.decide(case_id, "staff moderate", &removal()).await;
+        assert_eq!(status, StatusCode::CREATED, "{answer}");
+    }
+    let decided = statements(&site, account(1)).await;
+    let decided = decided
+        .iter()
+        .map(|s| json!([s["case_id"], s["started_by"]]));
+    let mut decided: Vec<_> = decided.map(|pair| pair.to_string()).collect();
+    decided.sort();
+    let mut expected = [
+        json!([opened, "order"]),
+        json!([joined, "report"]),
+        json!([removed, "report"]),
+    ]
+    .map(|pair| pair.to_string());
+    expected.sort();
+    assert_eq!(decided, expected);
+}
+
+#[sqlx::test(migrations = false)]
+async fn ordered_cases_come_first_and_the_nearest_deadline_before_the_others(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let ids = ["plain", "urgent", "without", "later", "hour", "both"].map(post);
+    let [plain, urgent, without, later, hour, both] = ids;
+    for id in ids {
+        site.publish(id, account(1)).await;
+    }
+    let mut body = guideline(urgent);
+    body["category"] = json!("self_harm");
+    site.report(account(10), &body).await;
+    site.report(account(10), &guideline(plain)).await;
+    let day = RECEIVED + 86_400;
+    for body in [
+        against("AO-1", &[without, both], None),
+        against("AO-2", &[later], Some(day)),
+        terrorist("AO-3", &[hour]),
+        against("AO-4", &[both], Some(day + 1)),
+    ] {
+        let (status, answer) = enter(&site, "staff moderate", &body).await;
+        assert_eq!(status, StatusCode::CREATED, "{answer}");
+    }
+    let place = |id: ContentId, ordered: bool, deadline_at: Option<i64>| {
+        json!([id.to_text(), ordered, deadline_at])
+    };
+    let queue = site.queue().await;
+    assert_eq!(
+        queue
+            .iter()
+            .map(|case| json!([
+                case["content"]["post_id"],
+                case["ordered"],
+                case["deadline_at"]
+            ]))
+            .collect::<Vec<_>>(),
+        [
+            place(hour, true, Some(RECEIVED + 3600)),
+            place(later, true, Some(day)),
+            place(both, true, Some(day + 1)),
+            place(without, true, None),
+            place(urgent, false, None),
+            place(plain, false, None),
+        ]
+    );
+    let (_, page) = site.staff_get("/moderation/cases", "staff moderate").await;
+    let after = page["after_urgent"].as_str().unwrap_or_default();
+    let rest = site.queue_from(format!("/moderation/cases?cursor={after}"));
+    assert_eq!(rest.await, queue[5..]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn every_ordered_case_is_on_one_page_of_the_queue(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let day = RECEIVED + 86_400;
+    for (reference, deadline_at) in [("AO-1", day + 1), ("AO-2", day)] {
+        let ids = (0..30).map(|i| post(&format!("{reference} {i}")));
+        let ids: Vec<_> = ids.collect();
+        for id in &ids {
+            site.publish(*id, account(1)).await;
+        }
+        let body = against(reference, &ids, Some(deadline_at));
+        let (status, answer) = enter(&site, "staff moderate", &body).await;
+        assert_eq!(status, StatusCode::CREATED, "{answer}");
+    }
+    let queue = site.queue().await;
+    let deadlines: Vec<_> = queue.iter().map(|case| &case["deadline_at"]).collect();
+    assert_eq!(deadlines, [[day; 30], [day + 1; 30]].concat());
+    let cases: BTreeSet<_> = queue.iter().map(|c| c["case_id"].as_str()).collect();
+    assert_eq!(cases.len(), 60);
+}
+
+#[sqlx::test(migrations = false)]
+async fn no_action_says_why_an_order_is_not_followed_and_only_then(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let id = post("reported");
+    site.publish(id, account(1)).await;
+    site.report(account(10), &guideline(id)).await;
+    let case_id = site.first_case().await;
+    let plain = json!({"outcome": "no_action", "explanation": "It breaks no rule."});
+    let mut reasoned = plain.clone();
+    reasoned["not_followed"] = json!("not_an_order");
+    let mut removed = removal();
+    removed["not_followed"] = json!("errors");
+    let refused = async |body: &Value| {
+        let (status, answer) = site.decide(&case_id, "staff second", body).await;
+        let got = (status, answer["code"].as_str(), answer["pointer"].as_str());
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
+        let expected = (status, Some("invalid_decision"), Some("/not_followed"));
+        assert_eq!(got, expected, "{body}");
+    };
+    refused(&reasoned).await;
+    enter(&site, "staff moderate", &terrorist("AO-1", &[id])).await;
+
+    refused(&plain).await;
+    refused(&removed).await;
+    // Who entered an order cannot say alone that there was none.
+    let (status, _) = site.decide(&case_id, "staff moderate", &reasoned).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(site.first_case().await, case_id);
+
+    for status in [StatusCode::CREATED, StatusCode::OK] {
+        let (got, answer) = site.decide(&case_id, "staff second", &reasoned).await;
+        assert_eq!(
+            (got, &answer["not_followed"]),
+            (status, &reasoned["not_followed"])
+        );
+    }
+    assert!(site.queue().await.is_empty());
+    let (_, listed) = site.staff_get("/moderation/orders", "staff moderate").await;
+    assert_eq!(
+        listed["orders"][0]["content"][0]["not_followed"],
+        reasoned["not_followed"]
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_report_of_ordered_content_is_not_unfounded_and_its_removal_lifts_what_was(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let ids = [post("ordered"), post("other")];
+    let unfounded = |report: &Value| {
+        let report = report.as_str().unwrap_or_default();
+        json!({"outcome": "no_action", "explanation": "Made up.", "unfounded": {report: "counted"}})
+    };
+    for id in ids {
+        site.publish(id, account(1)).await;
+        let (_, received) = site.report(account(10), &guideline(id)).await;
+        let body = unfounded(&received["report_id"]);
+        let (status, answer) = site
+            .decide(&site.first_case().await, "staff moderate", &body)
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{answer}");
+    }
+
+    enter(&site, "staff moderate", &terrorist("AO-1", &ids[..1])).await;
+    let (_, received) = site.report(account(11), &guideline(ids[0])).await;
+    let case_id = site.first_case().await;
+    let path = format!("/moderation/cases/{case_id}");
+    let (_, case) = site.staff_get(&path, "staff moderate").await;
+    assert_eq!(case["reports"][0]["reporter_record"], Value::Null);
+    let mut body = unfounded(&received["report_id"]);
+    body["not_followed"] = json!("not_an_order");
+    let (_, answer) = site.decide(&case_id, "staff second", &body).await;
+    assert_eq!(answer["pointer"], "/unfounded", "{answer}");
+
+    let (status, answer) = site.decide(&case_id, "staff second", &removal()).await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    let reports = own_list(&site, account(10), "reports").await;
+    let lifted = ids.map(|id| {
+        let of_post = |report: &&Value| report["post_id"] == id.to_text();
+        let report = reports.iter().find(of_post);
+        report.map(|report| report["decision"]["unfounded"]["lifted_at"].is_i64())
+    });
+    assert_eq!(lifted, [Some(true), Some(false)]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_order_that_breaks_a_rule_records_nothing(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let id = post("shown");
+    site.publish(id, account(1)).await;
+    let good = terrorist("AO-1", &[id]);
+    let with = |member: &str, value: Value| {
+        let mut body = good.clone();
+        body["order"][member] = value;
+        body
+    };
+    let top = |member: &str, value: Value| {
+        let mut body = good.clone();
+        body[member] = value;
+        body
+    };
+    let many: Vec<_> = (0..51).map(|i| post(&format!("post {i}"))).collect();
+    let (id, far) = (id.to_text(), 4_102_444_800_i64);
+    let both = json!([{"post_id": id, "account": hex(account(1).as_bytes())}]);
+    let mut without = against("AO-1", &[], None);
+    without["order"]["category"] = Value::Null;
+    for (body, pointer) in [
+        (with("authority", json!("two\nlines")), "/order/authority"),
+        (with("country", json!("de")), "/order/country"),
+        (with("reference", json!("")), "/order/reference"),
+        (
+            with("legal_basis", json!("§".repeat(201))),
+            "/order/legal_basis",
+        ),
+        (with("received_at", json!(far)), "/order/received_at"),
+        (
+            with("deadline_at", json!(RECEIVED + 7200)),
+            "/order/deadline_at",
+        ),
+        (against("AO-1", &[], Some(RECEIVED)), "/order/deadline_at"),
+        // A time in milliseconds.
+        (
+            against("AO-1", &[], Some(RECEIVED * 1000)),
+            "/order/deadline_at",
+        ),
+        (with("category", json!("hate")), "/order/category"),
+        (without, "/order/category"),
+        (with("territory", json!("")), "/order/territory"),
+        (with("redress", json!("a".repeat(2001))), "/order/redress"),
+        (top("silent_until", json!(far)), "/silent_until"),
+        (terrorist("AO-1", &many), "/content"),
+        (terrorist("AO-1", &[]), "/content"),
+        // No kind for one that asks for information about a person.
+        (with("kind", json!("information")), ""),
+        (top("content", json!([{}])), ""),
+        (top("content", both), ""),
+    ] {
+        let (status, answer) = enter(&site, "staff moderate", &body).await;
+        let expected = if pointer.is_empty() {
+            (StatusCode::BAD_REQUEST, Some("malformed"), None)
+        } else {
+            let status = StatusCode::UNPROCESSABLE_ENTITY;
+            (status, Some("invalid_order"), Some(pointer))
+        };
+        let got = (status, answer["code"].as_str(), answer["pointer"].as_str());
+        assert_eq!(got, expected, "{answer}");
+    }
+    let (status, _) = enter(&site, "staff none", &good).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = site.staff_get("/moderation/orders", "staff none").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (_, listed) = site.staff_get("/moderation/orders", "staff moderate").await;
+    assert_eq!(listed["orders"], json!([]));
+    assert!(site.queue().await.is_empty());
+}

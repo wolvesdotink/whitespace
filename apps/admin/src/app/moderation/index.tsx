@@ -39,6 +39,14 @@ export default function Queue() {
     <>
       <Heading>{t("moderation.title")}</Heading>
       <Text>{t("moderation.logged")}</Text>
+      <View style={{ alignItems: "flex-start" }}>
+        <PillButton
+          role="link"
+          href="/moderation/orders"
+          onPress={() => router.navigate("/moderation/orders")}
+          label={t("orders.title")}
+        />
+      </View>
       {queue.kind !== "refused" && (
         <View style={{ alignItems: "flex-start" }}>
           <PillButton

@@ -16,6 +16,7 @@ import { refusalOf } from "../staff/refusal";
 import {
   fieldValues,
   type Kind,
+  type OrderView,
   PROFILE_FIELDS,
   type ProfileField,
   postParts,
@@ -28,6 +29,8 @@ export type Outcome = components["schemas"]["Outcome"];
 /** What closing an account rests on. */
 export type Closing = components["schemas"]["Closing"];
 export type Ground = components["schemas"]["Ground"];
+/** Why a moderator does not follow an order of an authority. */
+export type NotFollowed = components["schemas"]["NotFollowed"];
 /** The earlier decisions about the author that count for a measure, as the hub says them. */
 export type AuthorRecord = components["schemas"]["AuthorRecord"];
 export type Rule = components["schemas"]["ReportCategory"];
@@ -36,13 +39,22 @@ export type Rule = components["schemas"]["ReportCategory"];
 export type UnfoundedMeasure = components["schemas"]["UnfoundedMeasure"];
 export type ReportView = components["schemas"]["ReportView"];
 
-/** The outcomes a report case offers. */
+/** The outcomes offered for a case that a report or an order started. */
 export const REPORT_OUTCOMES = ["no_action", "removed"] as const satisfies readonly Outcome[];
 /** The outcomes an appeal case offers. */
 export const APPEAL_OUTCOMES = [
   "appeal_upheld",
   "appeal_rejected",
 ] as const satisfies readonly Outcome[];
+/** Why an order is not followed, in the protocol's order. */
+const NOT_FOLLOWED = [
+  "gone",
+  "errors",
+  "unclear",
+  "impossible",
+  "owner",
+  "not_an_order",
+] as const satisfies readonly NotFollowed[];
 /** The ways to close an account. */
 const CLOSINGS = ["after_suspension", "grave"] as const satisfies readonly Closing[];
 /** The grounds and rules the form offers, in the protocol's order. */
@@ -88,6 +100,9 @@ const SUSPENSION_MARGIN = 900;
 /** What the moderator has chosen and typed so far. */
 export interface Draft {
   readonly outcome: Outcome | null;
+  /** Whether an order of an authority names the content, and why it is not followed. */
+  readonly ordered: boolean;
+  readonly notFollowed: NotFollowed | null;
   /** The parts of a profile chosen as at fault, in any order. */
   readonly fields: readonly ProfileField[];
   readonly ground: Ground | null;
@@ -108,6 +123,8 @@ export interface Draft {
 
 export const EMPTY_DRAFT: Draft = {
   outcome: null,
+  ordered: false,
+  notFollowed: null,
   fields: [],
   ground: null,
   law: "",
@@ -122,9 +139,25 @@ export const EMPTY_DRAFT: Draft = {
   unfounded: {},
 };
 
+/**
+ * The draft a case with `orders` starts with. The outcome and the ground stay
+ * for the moderator to choose. The law is the legal basis of the order that
+ * was entered last, and a removal as illegal keeps the copy that an order
+ * against terrorist content asks for.
+ */
+export function draftFor(orders: readonly OrderView[]): Draft {
+  return {
+    ...EMPTY_DRAFT,
+    ordered: orders.length > 0,
+    law: orders[0]?.order.legal_basis ?? "",
+    terrorist: orders.some(({ order }) => order.kind === "terrorist"),
+  };
+}
+
 /** A part of the form that a sentence can stand at. */
 export type Field =
   | "outcome"
+  | "not_followed"
   | "fields"
   | "ground"
   | "law"
@@ -138,6 +171,7 @@ export type Field =
 /** The sentence at each field, for the form's own check and for the hub's pointer alike. */
 export const FIELD_ERRORS = {
   outcome: "decide.error.outcome",
+  not_followed: "decide.error.not_followed",
   fields: "decide.error.fields",
   ground: "decide.error.ground",
   law: "decide.error.law",
@@ -166,8 +200,17 @@ export function explanationFits(text: string): boolean {
 /** The outcomes the form offers for a case that `startedBy` started, or none for an unknown kind. */
 export function caseOutcomesFor(startedBy: string, kind: string | null = null): readonly Outcome[] {
   if (startedBy === "appeal") return kind === "comment" ? APPEAL_OUTCOMES : [];
-  if (startedBy === "report") return REPORT_OUTCOMES;
+  if (startedBy === "report" || startedBy === "order") return REPORT_OUTCOMES;
   return [];
+}
+
+/**
+ * The reasons not to follow `orders` that the staff member `me` can give. That
+ * no authority ordered it, only somebody who entered none of them.
+ */
+export function notFollowedFor(orders: readonly OrderView[], me: string): readonly NotFollowed[] {
+  const own = orders.some(({ staff }) => staff === me);
+  return NOT_FOLLOWED.filter((reason) => reason !== "not_an_order" || !own);
 }
 
 /**
@@ -360,6 +403,8 @@ export function bodyOf(
   const offered = offeredFields(content);
   const atFault = offered.filter((field) => draft.fields.includes(field));
   if (outcome === null) fields.push("outcome");
+  const refuses = outcome === "no_action" && draft.ordered;
+  if (refuses && draft.notFollowed === null) fields.push("not_followed");
   if (outcome === "removed" && offered.length > 0 && atFault.length === 0) fields.push("fields");
   if (outcome === "removed" && ground === null) fields.push("ground");
   const lawOk = fits(law, LAW_MAX) && !CONTROL.test(law) && !SEPARATOR.test(law);
@@ -376,9 +421,12 @@ export function bodyOf(
   }
   if (!explanationFits(explanation)) fields.push("explanation");
   if (fields.length > 0 || outcome === null) return { ok: false, fields };
-  if (outcome === "no_action" && Object.keys(draft.unfounded).length > 0)
-    return { ok: true, body: { outcome, explanation, unfounded: draft.unfounded } };
-  if (outcome !== "removed") return { ok: true, body: { outcome, explanation } };
+  if (outcome !== "removed") {
+    const why = refuses ? { not_followed: draft.notFollowed } : {};
+    const { unfounded } = draft;
+    const of = outcome === "no_action" && Object.keys(unfounded).length > 0 ? { unfounded } : {};
+    return { ok: true, body: { outcome, ...why, explanation, ...of } };
+  }
   const named = offered.length > 0 ? { fields: atFault } : {};
   const suspend = until === null ? {} : { suspend_until: until };
   const close = sanction === "close" && closing !== null ? { close_account: closing } : {};
@@ -448,6 +496,10 @@ export function questionOf(t: Format, body: NewDecision, kind: Kind, days: strin
       ? ""
       : ` ${t("decide.question_suspend", { kind, days: Number(days), until: body.suspend_until * 1000 })}`;
   const kept = body.terrorist === true ? ` ${t("decide.question_terrorist")}` : "";
+  const why =
+    body.not_followed == null
+      ? ""
+      : ` ${t("decide.question_not_followed", { reason: t(`not_followed.${body.not_followed}`) })}`;
   const measures = Object.values(body.unfounded ?? {});
   const count = (of: UnfoundedMeasure) => measures.filter((measure) => measure === of).length;
   const unfounded =
@@ -459,7 +511,7 @@ export function questionOf(t: Format, body: NewDecision, kind: Kind, days: strin
           aside: count("set_aside"),
           days: SET_ASIDE_DAYS,
         })}`;
-  return `${decision}${kept}${parts}${suspension}${closing}${unfounded} ${t("decide.question_once")}`;
+  return `${decision}${why}${kept}${parts}${suspension}${closing}${unfounded} ${t("decide.question_once")}`;
 }
 
 /** What the hub's answer means for a form that sends once, whose fields are `F`. */
@@ -530,7 +582,11 @@ export function sentOf(error: ApiError): Sent<Field> {
     if (problem.is("no_prior_suspension"))
       return { kind: "refused", refusal: "decide.no_prior_suspension", certain: true };
     if (!problem.is("invalid_decision")) return null;
-    const field = fieldAt(problem.read().pointer);
+    const { pointer } = problem.read();
+    // The form says why each order it shows is not followed, so another joined the case.
+    if (pointer === "/not_followed")
+      return { kind: "refused", refusal: "decide.ordered_meanwhile", certain: true };
+    const field = fieldAt(pointer);
     return field === null ? null : { kind: "field", field };
   });
 }

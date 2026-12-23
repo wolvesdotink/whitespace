@@ -168,6 +168,12 @@ test.each([
     `Mitglied ${A} hat auf dem Server verlängert, wie lange der Fall ${R} einen terroristischen Inhalt aufbewahrt.`,
   ],
   [
+    "order_enter",
+    A,
+    `Member ${A} entered order ${R} of an authority.`,
+    `Mitglied ${A} hat die Anordnung ${R} einer Behörde eingetragen.`,
+  ],
+  [
     "payment_refund",
     A,
     `Member ${A} asked for a refund of payment ${R}.`,

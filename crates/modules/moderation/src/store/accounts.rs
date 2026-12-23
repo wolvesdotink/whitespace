@@ -148,9 +148,9 @@ pub(crate) async fn export_removed_profiles(
 }
 
 /// Takes the account off the cases about its content, with the words of its
-/// profile, off its reports, off its complaints and off the decisions about an
-/// organisation it owned, in batches, each its own
-/// transaction. The rows stay. A second run finds nothing to change.
+/// profile, off its reports, off its complaints, off the decisions about an
+/// organisation it owned and off the orders that name its profile, in batches,
+/// each its own transaction. The rows stay. A second run finds nothing to change.
 pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     for sql in [
         "UPDATE moderation.cases
@@ -168,6 +168,9 @@ pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Fai
         "UPDATE moderation.decisions SET owners = array_remove(owners, $1) WHERE case_id IN (
              SELECT case_id FROM moderation.decisions WHERE owners <> '{}' AND $1 = ANY(owners)
              ORDER BY case_id LIMIT $2 FOR UPDATE)",
+        "UPDATE moderation.ordered SET named = '{}' WHERE ctid = ANY(ARRAY(
+             SELECT ctid FROM moderation.ordered WHERE named ->> 'account' = encode($1, 'hex')
+             LIMIT $2 FOR UPDATE))",
     ] {
         loop {
             let count = sqlx::query(sql)

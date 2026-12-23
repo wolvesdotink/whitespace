@@ -80,8 +80,8 @@ export function Quoted({ label, text }: { label: string; text: string }) {
   );
 }
 
-/** A fetch that bypasses the browser's HTTP cache, for every read of a case's content. */
-const noStore: FetchFunction = (input, init) => fetch(input, { ...init, cache: "no-store" });
+/** A fetch that bypasses the browser's HTTP cache, for every unsigned read of content. */
+export const noStore: FetchFunction = (input, init) => fetch(input, { ...init, cache: "no-store" });
 
 /** What a read of a case's content works with. */
 interface Tools {

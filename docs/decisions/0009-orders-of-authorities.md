@@ -89,6 +89,8 @@ How it was read: EUR-Lex answered our tool with an empty page, so the texts came
 
 - **Removed.** Ground `illegal`, with the order's legal basis as `law`. For `terrorist` the hub sets the mark of `terror-kept` itself, so the copy is kept.
 - **Not removed**, with one of five reasons: `gone` (nothing is there any more), `errors`, `unclear`, `impossible`, or `owner` (below). When the authority clears it up, the order is entered again with the new time of receipt, because the hour then starts anew.
+
+  A sixth, `not_an_order`, says that no authority ordered this: the mail was forged, or the entry a mistake. It needs no answer and does not count in the yearly report. Because it can take out a real order too, a second moderator gives it, not the one who entered the order, and the order stays in the list of all orders with this reason. Rejected: closing it as `errors`, which would tell the public that an authority sent a wrong order.
 - **Removed before.** If our own removal stands already, no case opens. The order is linked to that decision, and a `terrorist` one starts the keeping if it did not run.
 
 **Where the order holds.** We remove everywhere or not at all. For terrorist content that is what the law asks. If another order holds in one country only, the moderator hands it to the owner, who decides with a lawyer: remove everywhere, or answer that we cannot limit it and why we do not remove. A country must not decide alone what people in all others read. Rejected: hiding content by country, which needs the reader's location. The hub does not look for it, and a detour defeats it.
@@ -191,6 +193,8 @@ Rejected: a report to the police by the hub itself, which would send mistakes an
 
 **Zero is shown, and so are 1 to 4.** Our other numbers hide 1 to 4. The law asks for the number, and the Bundesnetzagentur wants a zero reported as well [R]. A bare count names nobody. The kinds, the countries and the medians stay hidden while a total is below 5. Staff read the exact ones.
 
+**No order, no count.** An order whose every case ended as `not_an_order` is not counted.
+
 **An order under silence counts in the year its silence ends.** The report says this every year, also when there was none. Otherwise a "1" in February could tell an author what article 11 forbids us to tell. The lawyer confirms it. An `information` order counts in the year of the answer.
 
 ## 9. What must never happen
@@ -202,7 +206,7 @@ Rejected: a report to the police by the hub itself, which would send mistakes an
 | Somebody reads private messages | The hub has no key. An order cannot change that, and we build nothing that could |
 | A silence nobody ends | Section 4: it ends by itself. Section 6: it asks every day |
 | Data without an order | The command wants the order or the person. The staff log names the owner |
-| One person invents an order | The form cannot prove an order. Every entry is in the staff log with its author, authority and reference, and an owner sees all on one page. The person concerned reads them too |
+| One person invents an order | The form cannot prove an order. The staff log has who entered it and the order's id. The page of orders has the authority and the reference of each, and no route changes or removes one. The person concerned reads them too |
 
 ## 10. Build steps
 

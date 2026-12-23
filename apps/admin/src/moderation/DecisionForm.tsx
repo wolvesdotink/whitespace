@@ -14,11 +14,12 @@ import {
   type Closing,
   caseOutcomesFor,
   type Draft,
-  EMPTY_DRAFT,
+  draftFor,
   FIELD_ERRORS,
   type Field,
   GROUNDS,
   type Ground,
+  notFollowedFor,
   offeredFields,
   offeredSanctions,
   offersDelisting,
@@ -36,7 +37,15 @@ import {
   unseenOf,
 } from "./decision";
 import { Choice, SendControls, useSending } from "./form";
-import { type Decision, FIELD_LABELS, type Kind, plain, type Shown, saysOther } from "./words";
+import {
+  type Decision,
+  FIELD_LABELS,
+  type Kind,
+  type OrderView,
+  plain,
+  type Shown,
+  saysOther,
+} from "./words";
 
 export function DecisionForm({
   client,
@@ -44,6 +53,8 @@ export function DecisionForm({
   content,
   startedBy,
   reports,
+  orders,
+  me,
   record,
   ownerRemovals,
   onDecided,
@@ -53,9 +64,13 @@ export function DecisionForm({
   caseId: string;
   /** What the case names and what the page shows of it. */
   content: Shown;
-  /** What started the case: `report` or `appeal`. */
+  /** What started the case: `report`, `appeal` or `order`. */
   startedBy: string;
   reports: readonly ReportView[];
+  /** The orders of authorities that name the content. */
+  orders: readonly OrderView[];
+  /** The staff id of who decides. */
+  me: string;
   /** What counts against the author, or `null` without an account to suspend or close. */
   record: AuthorRecord | null;
   /** What organisations of the author or the owners had removed, on which no measure rests. */
@@ -68,7 +83,7 @@ export function DecisionForm({
   const t = useText();
   const theme = useTheme();
   const { kind } = content;
-  const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
+  const [draft, setDraft] = useState<Draft>(() => draftFor(orders));
   const [errors, setErrors] = useState<readonly Field[]>([]);
   const sending = useSending(
     (body: Parameters<StaffClient["decide"]>[1], signal) => client.decide(caseId, body, signal),
@@ -97,6 +112,7 @@ export function DecisionForm({
   };
 
   const outcomes = caseOutcomesFor(startedBy, kind);
+  const reasons = notFollowedFor(orders, me);
   const locked = sending.stage.kind !== "editing";
   const errorOf = (field: Field) =>
     errors.includes(field) ? t(FIELD_ERRORS[field], { kind }) : undefined;
@@ -137,6 +153,23 @@ export function DecisionForm({
             error={errorOf("outcome")}
             disabled={locked}
           />
+          {outcome === "no_action" && draft.ordered && (
+            <>
+              <Choice
+                label={t("decide.not_followed")}
+                options={reasons.map((value) => ({
+                  value,
+                  label: t(`not_followed.${value}`),
+                  hint: t(`decide.not_followed_${value}_hint`),
+                }))}
+                chosen={draft.notFollowed}
+                onChoose={(notFollowed) => change({ notFollowed }, "not_followed")}
+                error={errorOf("not_followed")}
+                disabled={locked}
+              />
+              {!reasons.includes("not_an_order") && <Text>{t("decide.not_followed_second")}</Text>}
+            </>
+          )}
           {removes && (
             <RemovalFields
               content={content}
