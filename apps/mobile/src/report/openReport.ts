@@ -1,6 +1,7 @@
 // A report without an account (moderation protocol section 1): finding what
-// a pasted address names, sending the report, and reading what became of it
-// with its code. All unsigned, also on a device that is signed in.
+// a pasted address names, sending the report, and with its code reading what
+// became of it and complaining about that. All unsigned, also on a device that
+// is signed in.
 
 import { type ApiError, createApiClient } from "@whitespace/api-client";
 import type { Href } from "expo-router";
@@ -9,6 +10,8 @@ import { handleOf } from "../people/resolvePage";
 import { checkHandle } from "../profile/rules";
 import type { ReportEntry } from "../reports/reports";
 import {
+  type ComplaintReceived,
+  complaintOutcome,
   isPostId,
   type NewReport,
   type Outcome,
@@ -142,8 +145,11 @@ export async function sendOpenReport(
     : { ok: false, problem: { kind: "server" } };
 }
 
+/** A report as the hub answered it for `code`, which is kept to complain with. */
+export type CodedReport = { readonly code: string; readonly entry: ReportEntry };
+
 /** The report `typed` is the code of, or null when it is no report's. */
-export async function readOpenReport(typed: string): Promise<Outcome<ReportEntry | null>> {
+export async function readOpenReport(typed: string): Promise<Outcome<CodedReport | null>> {
   const code = typed.toLowerCase().replace(/[\s-]/g, "");
   if (!/^[0-9a-f]{32}$/.test(code)) return { ok: true, value: null };
   const hub = openHub();
@@ -162,5 +168,20 @@ export async function readOpenReport(typed: string): Promise<Outcome<ReportEntry
   ];
   return report === undefined
     ? { ok: false, problem: { kind: "server" } }
-    : { ok: true, value: { id: report.report_id, report } };
+    : { ok: true, value: { code, entry: { id: report.report_id, report } } };
+}
+
+/**
+ * Complains about the decision on the report of `code`. The hub answers a
+ * repeat with the first complaint, so sending it again after a lost answer
+ * changes nothing.
+ */
+export async function sendOpenComplaint(
+  code: string,
+  explanation: string,
+): Promise<Outcome<ComplaintReceived>> {
+  const hub = openHub();
+  if (hub === null) return NO_HUB;
+  const body = { code, explanation };
+  return complaintOutcome(await hub.post("/moderation/open-reports/complaint", { body }));
 }

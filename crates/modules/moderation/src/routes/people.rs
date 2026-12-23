@@ -388,8 +388,13 @@ pub(super) async fn post_complaint(
         &explanation,
     )
     .await?;
-    Ok(answer(written, |lodged| ComplaintReceived {
+    Ok(answer(written, complaint_received))
+}
+
+/// The confirmation of a complaint.
+pub(super) fn complaint_received(lodged: store::Lodged) -> ComplaintReceived {
+    ComplaintReceived {
         complaint_id: hex(&lodged.complaint_id),
         received_at: lodged.received_at,
-    }))
+    }
 }
