@@ -2865,7 +2865,13 @@ export interface paths {
          *     and headers, so the route tells nobody whether a project exists.
          */
         get: operations["get_project"];
-        put?: never;
+        /**
+         * Change the name and the description.
+         * @description The owner or an admin replaces both, by the rules of a new project. If
+         *     neither the words named in `replaces` nor the new ones stand, nothing
+         *     changes.
+         */
+        put: operations["set_project_words"];
         post?: never;
         delete?: never;
         options?: never;
@@ -6690,6 +6696,13 @@ export interface components {
             /** @description The projects of this page, newest membership first. */
             projects: components["schemas"]["ProjectEntry"][];
         };
+        /** @description The name and the description as the caller last read them. */
+        ProjectReplacedWords: {
+            /** @description The description. */
+            description: string;
+            /** @description The name. */
+            name: string;
+        };
         /** @description The body of `PUT /projects/{id}/members/{account}`. */
         ProjectSetRoleInput: {
             /** @description The new role: `contributor`, `admin` or `owner`. */
@@ -6721,6 +6734,18 @@ export interface components {
             name: string;
             /** @description The caller's role: `owner`, `admin` or `contributor`. */
             role: string;
+        };
+        /** @description The body of `PUT /projects/{id}`. */
+        ProjectWordsInput: {
+            /**
+             * @description The new description, by the rules of a new project. It may be empty
+             *     but not missing.
+             */
+            description: string;
+            /** @description The new name, by the rules of a new project. */
+            name: string;
+            /** @description The words that the new ones replace. */
+            replaces: components["schemas"]["ProjectReplacedWords"];
         };
         /** @description The provider entry of a storage provider. */
         ProviderView: {
@@ -14685,6 +14710,78 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_project_words: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectWordsInput"];
+            };
+        };
+        responses: {
+            /** @description The project after the change. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["ProjectViewResponse"];
+                };
+            };
+            /** @description `malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`: the caller is a contributor. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: the project does not exist, or the caller is not a member. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `words_changed`, `project_archived`. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `project_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

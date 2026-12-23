@@ -43,7 +43,6 @@ export type PagesMethod =
   | Method
   | "createOrganisation"
   | "leaveOrganisation"
-  | "setWords"
   | "deleteOrganisation"
   | "searchOrganisations"
   | "setLegalNotice"
@@ -83,7 +82,7 @@ export function memoryOrganisations(
   });
   /** Changes what the hub stores, also when only its answer is lost, as `change` below does. */
   const write = async <T>(
-    method: "setWords" | "deleteOrganisation" | "setLegalNotice" | "setWebsite" | "checkWebsite",
+    method: "deleteOrganisation" | "setLegalNotice" | "setWebsite" | "checkWebsite",
     request: string,
     id: string,
     apply: (stored: StoredOrganisation) => T,
@@ -118,14 +117,6 @@ export function memoryOrganisations(
           : [],
       );
       return answer ?? { ok: true, value: hub.page(found, cursor) };
-    },
-    setWords: async (id, { name, description }, replaced) => {
-      const { name: old = replaced.name } = pages.get(id) ?? {};
-      return old === replaced.name || old === name
-        ? write("setWords", `PUT /organisations/${id}`, id, (stored) =>
-            viewOf(id, Object.assign(stored, { name, description }), "owner"),
-          )
-        : { ok: false, problem: { kind: "organisation", code: "words_changed" } };
     },
     delete: (id) =>
       write("deleteOrganisation", `DELETE /organisations/${id}`, id, () => {
@@ -207,7 +198,7 @@ function memoryPages<R extends string, V>(
     path: string,
     apply: (stored: StoredPage<R>) => void,
   ): Promise<Outcome<null>> => {
-    requests.push(`${verb} ${root}/${id}/${path}`);
+    requests.push(`${verb} ${root}/${id}${path && `/${path}`}`);
     const answer = await queued<null>(method);
     const lost = answer?.ok === false && answer.problem.kind === "unreachable";
     const stored = pages.get(id);
@@ -230,6 +221,15 @@ function memoryPages<R extends string, V>(
       return queued("create") ?? viewOf(id);
     },
     read: (id) => read("read", `/${id}`, () => viewOf(id)),
+    setWords: async (id, { name, description }, replaced) => {
+      const { name: old = replaced.name } = pages.get(id) ?? {};
+      if (old !== replaced.name && old !== name)
+        return { ok: false, problem: { kind, code: "words_changed" } };
+      const answer = await change("setWords", "PUT", id, "", (stored) => {
+        Object.assign(stored, { name, description });
+      });
+      return answer.ok ? viewOf(id) : answer;
+    },
     list: (cursor) =>
       read("list", "", () => {
         const mine = [...pages.keys()].map(viewOf).flatMap((one) => (one.ok ? [one.value] : []));

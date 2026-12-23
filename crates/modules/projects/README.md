@@ -12,6 +12,7 @@ Every route is signed. The account that acts or reads is always the signer, and 
 |---|---|---|
 | `POST /projects` | The caller creates a project and becomes its owner. A retry with the same `creation_key` returns the existing one and compares nothing of the body: the answer shows the stored name, so it claims nothing false. A caller who is no longer a member gets 404, also when the project is gone | 201 created, 200 already exists, 400, 401, 404, 409, 410, 413 |
 | `GET /projects/{id}` | One project the caller is a member of | 200, 400, 401, 404, 410, 413 |
+| `PUT /projects/{id}` | The owner or an admin changes the name and the description | 200, 400, 401, 403, 404, 409, 410, 413 |
 | `GET /projects` | The projects the caller is a member of, newest membership first, in pages | 200, 400, 401, 410, 413 |
 | `GET /projects/{id}/members` | The members of the project (any member), newest first, in pages | 200, 400, 401, 404, 410, 413 |
 | `POST /projects/{id}/invitations` | The owner or an admin invites a person as contributor or admin. A repeat while the invitation is open returns it unchanged | 201 created, 200 already open, 400, 401, 403, 404, 409, 410, 413, 422 |
@@ -24,12 +25,13 @@ Every route is signed. The account that acts or reads is always the signer, and 
 | `POST /projects/{id}/leave` | The caller ends their own membership. A caller who is not a member gets 204 | 204, 400, 401, 409, 410, 413 |
 | `POST /projects/{id}/archive` | The owner archives the project for good. A repeat gets 204 | 204, 400, 401, 403, 404, 410, 413 |
 
-Rate limit classes of `ws-api`: `POST /projects` is `project_write` (a write to the caller's own records, 10 per account per 10 minutes, a class of its own so creating projects does not stop the person from creating organisations or editing their profile), and so is `POST /projects/{id}/archive`. Inviting, accepting, declining or withdrawing, setting a role, removing a member and leaving are `invitation_write` (60 per account per 10 minutes). The reads are `account_read` (cheap reads of one's own records). See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: `POST /projects` is `project_write` (a write to the caller's own records, 10 per account per 10 minutes, a class of its own so creating projects does not stop the person from creating organisations or editing their profile), and so are `PUT /projects/{id}` and `POST /projects/{id}/archive`. Inviting, accepting, declining or withdrawing, setting a role, removing a member and leaving are `invitation_write` (60 per account per 10 minutes). The reads are `account_read` (cheap reads of one's own records). See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 Bodies:
 
 - `POST /projects`: `{"name": "...", "description": "...", "creation_key": "<32 hex digits>"}`. A 201 also has `Location: /projects/{id}`.
 - `GET /projects/{id}`: `{"id": "<32 hex digits>", "name": "...", "description": "...", "created_at": <epoch>, "is_private": true, "archived_at": <epoch>|null, "role": "owner"}`.
+- `PUT /projects/{id}`: `{"name": "...", "description": "...", "replaces": {"name": "...", "description": "..."}}`, the new words by the rules of a new project, and those the caller read. If neither pair stands, 409 `words_changed`. Answers as `GET /projects/{id}`.
 - `GET /projects`: `{"projects": [{"id": "...", "name": "...", "archived_at": <epoch>|null, "role": "..."}], "next_cursor": "..."|null}`.
 - `POST /projects/{id}/invitations`: `{"account": "<32 hex digits>", "role": "contributor"|"admin"}`. Answers an invitation: `{"id", "project", "name", "account", "role", "invited_by"|null, "invited_at"}`. A 201 also has its path in `Location`.
 - `GET /projects/{id}/invitations` and `GET /projects/invitations`: `{"invitations": [<an invitation>], "next_cursor": "..."|null}`.
@@ -52,23 +54,27 @@ Every member sees the members. Only the owner and admins see the open invitation
 
 ## Roles
 
-Stored as an integer: 0 = contributor, 1 = admin, 2 = owner. Each includes the rights of the roles below it. Creating a project gives `owner`, and an invitation gives `contributor` or `admin`. The owner and admins invite with either, set either on every member but the owner, other admins included, and remove every member but the owner. A member may lower their own role. The owner neither steps down, is removed nor leaves until they made another member the owner; they are an admin from then on, and may leave.
+Stored as an integer: 0 = contributor, 1 = admin, 2 = owner. Each includes the rights of the roles below it. Creating a project gives `owner`, and an invitation gives `contributor` or `admin`. The owner and admins change the name and the description, invite with either, set either on every member but the owner, other admins included, and remove every member but the owner. A member may lower their own role. The owner neither steps down, is removed nor leaves until they made another member the owner; they are an admin from then on, and may leave.
 
 ## Archiving
 
-The owner archives a project, and so does the deletion of the owner's account when no admin is there to follow. Whoever could read the project still can. It takes no invitation, no removal and no change of roles: these answer 409 `project_archived` to a member. Its open invitations go. Every member may leave, the owner too, and the last one takes the project with them. No route brings an archived project back. A project that is not archived always has an owner.
+The owner archives a project, and so does the deletion of the owner's account when no admin is there to follow. Whoever could read the project still can. It takes no invitation, no removal and no change of roles or of its name and description: these answer 409 `project_archived` to a member. Its open invitations go. Every member may leave, the owner too, and the last one takes the project with them. No route brings an archived project back. A project that is not archived always has an owner.
 
 ## Storage
 
 Four tables in the `projects` schema: `projects` with the id, name, description, `is_private` flag, creation time and when it was archived (nullable); `creation_keys` with the account, the client key and the project it made, keyed by `(account, client_key)`; `members` with the project, `member_kind` (0 person, 1 organisation), `member` (the id), role and join time, keyed by `(project, member_kind, member)`; and `invitations` with the id, project, invited account, role, inviter (nullable) and creation time, unique on `(project, account)`. Only persons are written today. A partial unique index on `members (project) WHERE role = 2` enforces one owner per project. The `is_private` boolean defaults to true; publishing later sets it to false.
 
-Locks are taken in this order: account standings (shared), project rows (`FOR UPDATE` to invite, to change or end a membership, to archive and to erase, `FOR SHARE` to accept), invitation rows. A write reads the caller's role after it holds the project's lock, but for a withdrawal of an invitation, which takes no project lock: one that crosses with the caller's demotion counts as made before it. An erasure takes project rows in ascending id order, so two never deadlock.
+Locks are taken in this order: account standings (shared), project rows (`FOR UPDATE` to set the name and the description, to invite, to change or end a membership, to archive and to erase, `FOR SHARE` to accept), invitation rows. A write reads the caller's role after it holds the project's lock, but for a withdrawal of an invitation, which takes no project lock: one that crosses with the caller's demotion counts as made before it. An erasure takes project rows in ascending id order, so two never deadlock.
 
 ## Deleted accounts
 
-When an account is deleted, its memberships go. When the owner goes and others remain, the longest-serving admin becomes the owner in the same transaction, even above the 25 projects an account may own to create another. With no admin the project is archived. In a project that is archived already nobody follows the owner. A project with no member left goes.
+When an account is deleted, its memberships go. When the owner goes and others remain, the longest-serving admin becomes the owner in the same transaction, even above the 25 projects an account may own to create another; one whose account a moderator closed follows only when no other admin is there. With no admin the project is archived. In a project that is archived already nobody follows the owner. A project with no member left goes.
 
 Then the invitations the account received go, and `invited_by` becomes null on those it sent: they belong to the project and stand. An invitation answers `invited_by: null` from the moment the hub deletes the inviter's account.
+
+## Closed accounts
+
+An owner whose account a moderator closed stays the owner, and can act for the project again once a complaint reverses that. Until then the admins go on: they change the name and the description, invite, set roles and remove members. What a reversal could not undo waits, handing over and archiving. In a project with no admin the contributors read on and may leave. If the closed account is deleted, the project passes on as above.
 
 ## Export
 
@@ -87,7 +93,11 @@ The `projects` section of the account export lists the account's memberships: th
 - **The new owner is not asked.** The plan has the owner hand the project to a member, and the member can hand it on or archive it. The hand-over can take them above the 25 projects. Rejected: an offer the member accepts, which needs a table and a state between two owners.
 - **The old owner becomes an admin.** They ran the project, and can leave or lower their role next. Rejected: contributor, which takes rights nobody asked to give up.
 - **An invitation and a new owner publish `projects.place_offered`** (`ws_core::ProjectPlaceOffered`) in their transaction, with the project, the account and which of the two it is. The [notifications module](../notifications/README.md) tells the account by it. The new owner is told because nobody asked them, also when they follow an owner whose account was deleted. Rejected: an event for each, which the same handler reads in the same way.
-- **No hand-over to an account the hub deleted.** Until the erasure ran it is still on the list of members; as owner it would leave the project to whichever admin served longest, or archived. It gets the 404 of an account that is no member. Rejected: allowing it, as a promotion in an organisation, which can have a second owner, is allowed.
+- **The owner or an admin changes the name and the description.** An admin already decides who belongs to the project and invites people under its name, and a change can be taken back. Rejected: the owner alone, as in an organisation, whose words everyone who is signed in reads once it is verified; and every contributor, who decides nothing for the project today.
+- **A change names the words it replaces.** Of two people who change them at once, the second gets 409 `words_changed` and sees what stands before they replace it, and a repeat after a lost answer finds its own words and succeeds. Rejected: the last one wins, with which the first change is lost and nobody is told.
+- **Nobody follows an owner whose account a moderator closed, for the owner of the platform to confirm.** A complaint can reverse a closing at any time, and an owner who comes back finds the project theirs. The cost: until then nobody hands it over or archives it, and with no admin nobody invites. Rejected: making the longest-serving admin the owner, as after a deletion, or letting an admin archive, neither of which a reversal could undo; and giving a contributor an admin's rights for that time, which nobody gave them.
+- **An admin whose account is closed follows a deleted owner only when no other admin is there.** Rejected: the longest-serving admin whatever their account, which passes over people who could act; and archiving the project when every admin's account is closed, which is final.
+- **No hand-over to an account the hub deleted or a moderator closed.** A closed account could not act as owner, and a deleted one is still on the list of members until the erasure ran; as owner it would leave the project to whichever admin served longest, or archived. Either gets the 404 of an account that is no member. Rejected: allowing it, as a promotion in an organisation, which can have a second owner, is allowed.
 - **Archiving is final, and needs no admin's consent.** Rejected: a route back, until somebody needs one: it has to say who may take it when no owner remains.
 - **Archiving removes the open invitations.** Nobody could accept them, and an accept answers as for a withdrawn one. Rejected: keeping them with a refusal of their own, which leaves a list of invitations that cannot be answered with yes.
 - **Nobody is removed from an archived project.** Whoever could read it before still can. Rejected: removal by the owner, which takes the work from a person who has a part in it.
@@ -107,4 +117,4 @@ The `projects` section of the account export lists the account's memberships: th
 
 ## Not here yet
 
-Bringing an archived project back; organisations as members; a notification of a removal; publishing; editing the name and description; a picture, links or any public page; posts and stories in a project; following; support and a project's money; the phone app.
+Bringing an archived project back; organisations as members; a notification of a removal; publishing; a picture, links or any public page; posts and stories in a project; following; support and a project's money; the phone app.

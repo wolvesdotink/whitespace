@@ -54,6 +54,8 @@ pub enum Code {
     LastOwner,
     /// `project_archived`: the project is archived and takes no such change.
     ProjectArchived,
+    /// `words_changed`: neither the replaced words nor the new ones stand.
+    WordsChanged,
 }
 
 impl RefusalCode for Code {
@@ -85,6 +87,7 @@ impl RefusalCode for Code {
             Self::InvalidRole => "invalid_role",
             Self::LastOwner => "last_owner",
             Self::ProjectArchived => "project_archived",
+            Self::WordsChanged => "words_changed",
         }
     }
 
@@ -103,7 +106,8 @@ impl RefusalCode for Code {
             | Self::AlreadyAMember
             | Self::InvitationLimitReached
             | Self::LastOwner
-            | Self::ProjectArchived => StatusCode::CONFLICT,
+            | Self::ProjectArchived
+            | Self::WordsChanged => StatusCode::CONFLICT,
             Self::NotFound | Self::InvitationNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
             Self::Forbidden => StatusCode::FORBIDDEN,

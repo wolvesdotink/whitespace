@@ -108,7 +108,12 @@ it("tells the owner who wants to leave to hand over or archive, and sends nothin
 /** What an archived project shows: that it is, and no control but the one to leave. */
 async function expectArchived() {
   expect(await screen.findByText(en["project.archived"])).toBeOnTheScreen();
-  for (const name of [en["project.archive"], en["organisation.invite"], menuOf("Mira")])
+  for (const name of [
+    en["project.archive"],
+    en["organisation.changeWords"],
+    en["organisation.invite"],
+    menuOf("Mira"),
+  ])
     expect(button(name)).toBeNull();
   expect(button(en["project.leave"])).toBeEnabled();
 }
@@ -139,6 +144,19 @@ it("marks an archived project in the list", async () => {
   expect(await screen.findByText("Archived. Your role: Admin")).toBeOnTheScreen();
 });
 
+it("lets an admin change the name and the description, and says who sees them", async () => {
+  const hub = hubWith("admin");
+  await openProject(hub);
+  await press(en["organisation.changeWords"]);
+  expect(screen.getByTestId("words-warning")).toHaveTextContent(en["project.wordsShow"]);
+  await fireEvent.changeText(screen.getByTestId("project-name"), "Day Shift");
+  await fireEvent.changeText(screen.getByTestId("project-description"), "From dawn.");
+  await press(en["organisation.saveWords"]);
+  expect(await screen.findByRole("heading", { name: "Day Shift" })).toBeOnTheScreen();
+  expect(screen.getByText("From dawn.")).toBeOnTheScreen();
+  expect(screen.queryByTestId("project-words")).toBeNull();
+});
+
 describe("a refusal", () => {
   it("to an owner who lost the role meanwhile takes away what only the owner may do", async () => {
     const hub = hubWith("owner");
@@ -154,6 +172,16 @@ describe("a refusal", () => {
     expect(await screen.findByText(en["organisations.error.role"])).toBeOnTheScreen();
     await waitFor(() => expect(button(en["project.archive"])).toBeNull());
     expect(button(menuOf("Noa"))).toBeNull();
+  });
+
+  it("of a new owner who is still a member does not only say that they are none", async () => {
+    const hub = hubWith("owner");
+    const code = "member_not_found" as const;
+    hub.memory.queue("projects.setMemberRole", refused({ kind: "project", code }));
+    await openProject(hub);
+    await handOver();
+    expect(await screen.findByText(/cannot become the owner now/)).toBeOnTheScreen();
+    expect(button(menuOf("Mira"))).toBeOnTheScreen();
   });
 
   it("because the project was archived meanwhile says so and shows it as archived", async () => {
@@ -175,6 +203,7 @@ describe("what a role is offered", () => {
   it("contributor: nothing about others", async () => {
     const hub = hubWith("contributor");
     await openProject(hub);
+    expect(button(en["organisation.changeWords"])).toBeNull();
     expect(button(en["organisation.invite"])).toBeNull();
     expect(button(menuOf("Mira"))).toBeNull();
     expect(button(menuOf("Quill"))).toBeNull();

@@ -99,6 +99,7 @@ const MEMBER_MESSAGES = {
   already_a_member: "organisations.error.alreadyMember",
   invitation_limit_reached: "organisations.error.invitationLimit",
   invitation_not_found: "organisations.error.invitationGone",
+  words_changed: "organisations.error.wordsChanged",
   unknown_handle: "organisations.error.unknownHandle",
   member_not_found: "organisations.error.memberGone",
 } as const satisfies Partial<
@@ -119,7 +120,6 @@ const PAGE_MESSAGES = {
     invalid_legal_contact: "organisations.error.legalContact",
     invalid_website: "organisations.error.website",
     legal_notice_missing: "organisations.error.noticeMissing",
-    words_changed: "organisations.error.wordsChanged",
     website_missing: "organisations.error.websiteMissing",
     website_changed: "organisations.error.websiteChanged",
     website_held: "organisations.error.websiteHeld",
@@ -138,6 +138,8 @@ const PAGE_MESSAGES = {
     not_found: "projects.error.gone",
     last_owner: "projects.error.lastOwner",
     project_archived: "projects.error.archived",
+    // The hub also answers it for a member who cannot become the owner.
+    member_not_found: "projects.error.memberGone",
   } as const satisfies Partial<
     Record<ProjectProblemCode | keyof typeof MEMBER_MESSAGES, MessageId>
   >,

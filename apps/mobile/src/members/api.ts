@@ -37,6 +37,8 @@ export interface PagesApi<R extends string, E, P> {
   create(draft: Draft): Promise<Outcome<P>>;
   /** Reads one. An id the hub cannot have gets the answer of one that is gone, without a request. */
   read(id: string): Promise<Outcome<P>>;
+  /** Sets the name and the description, unless others than `replaced` stand. Doing it twice is safe. */
+  setWords(id: string, words: Words, replaced: Words): Promise<Outcome<P>>;
   /** One page of those the account is a member of, newest membership first. */
   list(cursor: string | null): Promise<Outcome<Page<E>>>;
   /** Ends the account's own membership. Doing it twice is safe. */
@@ -88,6 +90,8 @@ export type SentPage = Omit<SentEntry, "role"> & {
 
 /** Whether the hub can have a page with this id. */
 export const isPageId = (id: string) => /^[0-9a-f]{32}$/.test(id);
+
+const wordsOf = ({ name, description }: Words): Words => ({ name, description });
 
 const UNEXPECTED = { ok: false, problem: { kind: "unexpected" } } as const;
 
@@ -148,6 +152,13 @@ export function pagesApi<R extends string, E, P>(
       // The members' page: the public one of an organisation has a read of its own.
       return answer.ok && answer.data.role === undefined ? gone : one(answer);
     },
+    setWords: async (id, words, replaced) =>
+      one(
+        await hub.put(`${root}/{id}`, {
+          path: { id },
+          body: { ...wordsOf(words), replaces: wordsOf(replaced) },
+        }),
+      ),
     list: async (cursor) =>
       many(
         await hub.get(root, { query: query(cursor) }),

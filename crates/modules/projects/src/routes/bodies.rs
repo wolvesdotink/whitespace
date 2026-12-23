@@ -18,6 +18,27 @@ pub struct CreateProjectInput {
     pub creation_key: String,
 }
 
+/// The body of `PUT /projects/{id}`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct ProjectWordsInput {
+    /// The new name, by the rules of a new project.
+    pub name: String,
+    /// The new description, by the rules of a new project. It may be empty
+    /// but not missing.
+    pub description: String,
+    /// The words that the new ones replace.
+    pub replaces: ProjectReplacedWords,
+}
+
+/// The name and the description as the caller last read them.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct ProjectReplacedWords {
+    /// The name.
+    pub name: String,
+    /// The description.
+    pub description: String,
+}
+
 /// One project as a member sees it.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ProjectViewResponse {

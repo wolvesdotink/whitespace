@@ -219,6 +219,7 @@ async fn a_stranger_learns_nothing(pool: PgPool) {
         let replies = async {
             [
                 site.set_role(3, project, 1, "admin").await,
+                site.set_words(3, project, "Beta", "").await,
                 site.ask("POST", stranger, &format!("/{project}/archive"))
                     .await,
                 site.ask("DELETE", stranger, &member(project, 1)).await,
@@ -232,7 +233,7 @@ async fn a_stranger_learns_nothing(pool: PgPool) {
     };
     let real = ask(&project).await;
     let statuses = real.each_ref().map(|reply| reply.status.as_u16());
-    assert_eq!(statuses, [404, 404, 204, 204]);
+    assert_eq!(statuses, [404, 404, 404, 204, 204]);
     assert_eq!(ask(NOWHERE).await, real);
     let nowhere = site.ask("GET", stranger, &format!("/{NOWHERE}")).await;
     for who in [stranger, bob] {
@@ -411,6 +412,11 @@ async fn a_deleted_caller_gets_410_on_every_route(pool: PgPool) {
         let role = serde_json::json!({"role": "admin"});
         let reply = site.tell("PUT", gone, &path, role).await;
         reply.assert_refused(StatusCode::GONE, "account_deleted");
+        let words = serde_json::json!({
+            "name": "Beta", "description": "", "replaces": {"name": "Alpha", "description": ""},
+        });
+        let reply = site.tell("PUT", gone, &format!("/{project}"), words).await;
+        reply.assert_refused(StatusCode::GONE, "account_deleted");
     }
 }
 
@@ -458,8 +464,9 @@ async fn an_invitation_outlives_its_inviter_and_not_the_invited(pool: PgPool) {
 }
 
 /// When the owner's account goes, the admin who joined first becomes the
-/// owner. When an admin's goes, the owner stays the owner. With no admin
-/// left the project is archived, and who could read it still can.
+/// owner, one whose account a moderator closed only when no other is left.
+/// When an admin's goes, the owner stays the owner. With no admin left the
+/// project is archived, and who could read it still can.
 #[sqlx::test]
 async fn the_longest_serving_admin_follows_the_owner(pool: PgPool) {
     let site = Site::start(pool).await;
@@ -474,16 +481,18 @@ async fn the_longest_serving_admin_follows_the_owner(pool: PgPool) {
             .await
             .unwrap();
     }
+    TestStanding::close(&site.pool, account(3)).await;
     site.erase(1).await;
-    assert_eq!(site.role(3, &project).await, "owner");
-    assert_eq!(site.role(2, &project).await, "admin");
-    site.erase(5).await;
-    assert_eq!(site.role(2, &project).await, "admin");
-    site.erase(3).await;
     assert_eq!(site.role(2, &project).await, "owner");
-    let bob = site.person(6).await;
-    let path = site.invited(account(2), &project, bob, "admin").await;
+    assert_eq!(site.role(3, &project).await, "admin");
+    site.erase(5).await;
+    assert_eq!(site.role(3, &project).await, "admin");
     site.erase(2).await;
+    assert_eq!(site.role(3, &project).await, "owner");
+    TestStanding::reopen(&site.pool).await;
+    let bob = site.person(6).await;
+    let path = site.invited(account(3), &project, bob, "admin").await;
+    site.erase(3).await;
     let page = site.ask("GET", account(4), &format!("/{project}")).await;
     assert_eq!(page.body["role"], "contributor");
     assert!(page.body["archived_at"].is_i64(), "{:#}", page.body);

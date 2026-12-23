@@ -15,6 +15,9 @@ export function invites({ role, archived }: ProjectEntry): readonly Role[] {
   return archived || role === "contributor" ? [] : ["contributor", "admin"];
 }
 
+/** Whether a person may change the name and the description. */
+export const editsWords = ({ role, archived }: ProjectEntry) => !archived && role !== "contributor";
+
 /**
  * What a person may do to a member with the role `member`. Nobody changes
  * or removes the owner, who alone may give that role away. An admin may

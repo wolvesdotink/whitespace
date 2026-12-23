@@ -1,6 +1,7 @@
 // The path two people take through a project, against the real hub: one
-// creates it and invites the other, who accepts; the owner is told why they
-// cannot leave, hands the project over, and leaves; the new owner archives it.
+// creates it, corrects its name and invites the other, who accepts; the owner
+// is told why they cannot leave, hands the project over, and leaves; the new
+// owner archives it.
 
 import type { Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
@@ -45,9 +46,14 @@ test("a person creates a project, invites another, hands it over and leaves, and
   await page.getByRole("link", { name: text("projects.link"), exact: true }).click();
   await expect(page.getByTestId("projects-empty")).toBeVisible();
   await page.getByRole("link", { name: text("newProject.title"), exact: true }).click();
-  await page.getByTestId("project-name").fill(NAME);
+  await page.getByTestId("project-name").fill("Nigth Shift");
   await page.getByTestId("project-description").fill("A film shot between dusk and dawn.");
   await press(page, text("newProject.create"));
+  await press(page, text("organisation.changeWords"));
+  await expect(page.getByTestId("words-warning")).toBeFocused();
+  await inspect(page, "name and description form");
+  await page.getByTestId("project-name").fill(NAME);
+  await press(page, text("organisation.saveWords"));
   await expect(page.getByRole("heading", { name: NAME, exact: true })).toBeVisible();
   const address = new URL(page.url()).pathname;
 
