@@ -3,9 +3,9 @@ import { useIsFocused } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
-import { type FocusTarget, focus } from "../components/focus";
+import type { FocusTarget } from "../components/focus";
 import { useEntryItems } from "../feed/useEntryItems";
-import { useLatest } from "../page/LikeControl";
+import { useDropGone } from "../page/LikeControl";
 import { listMore, listStatus } from "../page/lists";
 import { Timeline } from "../page/Timeline";
 import { SearchPeople } from "../people/SearchPeople";
@@ -47,15 +47,7 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
   }, [list]);
 
   // The focused control left with its post only where the sample shows.
-  const inView = useLatest(focused && !searching);
-  useEffect(
-    () =>
-      likes.onGone((postId) => {
-        list.filter((entry) => entry.id !== postId);
-        if (inView.current) focus(start.current);
-      }),
-    [likes, list, inView],
-  );
+  useDropGone(likes, list, focused && !searching, start);
 
   const items = useEntryItems(api, snapshot.items);
 

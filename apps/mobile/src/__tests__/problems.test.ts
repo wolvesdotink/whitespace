@@ -53,7 +53,7 @@ describe("following", () => {
 
   it.each([
     ["like a post", "like_not_allowed", "Your account cannot like this post."],
-    ["follow another", "follow_not_allowed", "Your account cannot follow this account."],
+    ["follow another", "follow_not_allowed", "Your account cannot follow this page."],
   ])("says that the account cannot %s, and nothing of a block", async (_, code, words) => {
     expect(sentence(await refusal(409, code, "signed"))).toBe(words);
   });
@@ -63,6 +63,14 @@ describe("following", () => {
     expect(found).toEqual({ kind: "block_limit" });
     expect(sentence(found)).toBe(MESSAGES.en["problem.blockLimit"]);
   });
+});
+
+it.each([
+  ["a page that is not public any more", 404, "page_not_found", "signed", "follow.pageGone"],
+  ["a hub that publishes no project", 403, "projects_closed", "project", "projects.error.closed"],
+  ["a project that is public", 409, "project_public", "project", "projects.error.public"],
+] as const)("has words for %s", async (_, status, code, context, words) => {
+  expect(sentence(await refusal(status, code, context))).toBe(MESSAGES.en[words]);
 });
 
 it("reads a refusal of an invitation only from a 403", async () => {

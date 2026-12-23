@@ -9,8 +9,10 @@ import {
 } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import { type FocusTarget, focus } from "../components/focus";
 import { pageBehind } from "../components/wayOut";
 import { type LikeStore, likeMessageOf } from "../state/likes";
+import type { PagedList } from "../state/pagedList";
 
 /**
  * Likes another account's post, or takes the like back: a toggle with a
@@ -96,6 +98,27 @@ export function useShownPosts(store: LikeStore, postIds: readonly string[]): voi
   // biome-ignore lint/correctness/useExhaustiveDependencies: `key` stands for `postIds`, which is a new array on every render.
   useEffect(() => store.show(token, postIds), [store, token, key]);
   useEffect(() => () => store.show(token, []), [store, token]);
+}
+
+/**
+ * Takes a post that the hub no longer publishes off `list`. Where the list
+ * is in view, the focused control left with it, and focus goes to `start`.
+ */
+export function useDropGone<T extends { readonly id: string }>(
+  likes: LikeStore,
+  list: PagedList<T>,
+  shown: boolean,
+  start: RefObject<FocusTarget | null>,
+): void {
+  const inView = useLatest(shown);
+  useEffect(
+    () =>
+      likes.onGone((postId) => {
+        list.filter((post) => post.id !== postId);
+        if (inView.current) focus(start.current);
+      }),
+    [likes, list, inView, start],
+  );
 }
 
 /** A ref that holds the value of the last render, for a listener that outlives renders. */

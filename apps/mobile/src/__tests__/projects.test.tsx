@@ -11,6 +11,16 @@ import { memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
 import type { StoredProject } from "../testing/memoryPages";
 import { renderScreens } from "../testing/screens";
 
+let mockOffered = true;
+jest.mock("../members/offered", () => ({
+  get PROJECTS_OFFERED() {
+    return mockOffered;
+  },
+}));
+beforeEach(() => {
+  mockOffered = true;
+});
+
 const en = MESSAGES.en;
 const ID = "1".repeat(32);
 const MIRA = "b".repeat(32);
@@ -103,6 +113,111 @@ it("tells the owner who wants to leave to hand over or archive, and sends nothin
   await confirm(en["project.toMembers"]);
   expect(screen.queryByTestId("confirm")).toBeNull();
   expect(hub.memory.count("POST")).toBe(0);
+});
+
+describe("going public", () => {
+  const publication = `/projects/${ID}/publication`;
+  const note = () => screen.getByTestId("project-note");
+
+  it("is announced after a question that says what it means, and called off by the owner", async () => {
+    const hub = hubWith("owner");
+    await openProject(hub);
+    await press(en["project.announce"]);
+    const question = screen.getByTestId("confirm-question");
+    for (const said of [
+      /7 days/,
+      /all members with their roles/,
+      /posts.*without an account/,
+      /nobody can undo it/,
+    ])
+      expect(question).toHaveTextContent(said);
+    expect(hub.memory.count("PUT")).toBe(0);
+    await confirm(en["project.announce"]);
+    await waitFor(() => expect(note()).toHaveTextContent(/^From January 15, 2027 on/));
+    expect(button(en["project.announce"])).toBeNull();
+    await press(en["project.callOff"]);
+    await confirm(en["project.callOff"]);
+    await waitFor(() => expect(note()).toHaveTextContent(en["project.private"]));
+    expect(hub.memory.count(`PUT ${publication}`)).toBe(1);
+    expect(hub.memory.count(`DELETE ${publication}`)).toBe(1);
+  });
+
+  it("is not offered while the hub refuses it, but an announced one can be called off", async () => {
+    mockOffered = false;
+    const hub = hubWith("owner");
+    await openProject(hub);
+    expect(button(en["project.announce"])).toBeNull();
+    await screen.unmount();
+    hub.project.publicAt = 1_800_000_000;
+    await openProject(hub);
+    expect(button(en["project.callOff"])).toBeEnabled();
+  });
+
+  it("stands with its day for every member, who may leave before, and for whom somebody invites", async () => {
+    const hub = hubWith("admin");
+    hub.project.publicAt = 1_800_000_000;
+    await openProject(hub);
+    expect(note()).toHaveTextContent(
+      /^From January 15, 2027 on.*leave the project before that day/,
+    );
+    expect(button(en["project.callOff"])).toBeNull();
+    await screen.unmount();
+    hub.project.members = [{ account: MIRA, role: "owner" }];
+    hub.project.invitations = [{ id: "i", account: OWN, role: "contributor", invitedBy: MIRA }];
+    await renderScreens(hub.memory.api, { index: () => <ProjectsScreen api={hub.memory.api} /> });
+    expect(await screen.findByTestId("invitation")).toHaveTextContent(/From January 15, 2027 on/);
+  });
+
+  it("ends with archiving, unless the project went public while the screen was open", async () => {
+    const hub = hubWith("owner");
+    hub.project.publicAt = 1_800_000_000;
+    await openProject(hub);
+    await press(en["project.archive"]);
+    expect(screen.getByTestId("confirm-question")).toHaveTextContent(/never becomes public/);
+    hub.project.isPublic = true;
+    await confirm(en["project.archive"]);
+    const both = `${en["project.isPublic"]} ${en["project.archived"]}`;
+    await waitFor(() => expect(note()).toHaveTextContent(both));
+  });
+
+  it("stays when the owner of a public one archives it, and the question says so", async () => {
+    const hub = hubWith("owner");
+    Object.assign(hub.project, { isPublic: true, publicAt: 1 });
+    await openProject(hub);
+    await press(en["project.archive"]);
+    expect(screen.getByTestId("confirm-question")).toHaveTextContent(/stays public/);
+  });
+
+  it("shows members of a public one the way to its page and how many follow it", async () => {
+    const hub = hubWith("contributor");
+    Object.assign(hub.project, { isPublic: true, publicAt: 1 });
+    hub.memory.queue("readPageFollowers", LOST);
+    await openProject(hub);
+    expect(note()).toHaveTextContent(en["project.isPublic"]);
+    expect(screen.getByRole("link", { name: en["organisation.seePublicPage"] })).toBeOnTheScreen();
+    await press(en["common.tryAgain"]);
+    expect(await screen.findByTestId("page-followers")).toHaveTextContent(/^Nobody follows/);
+    await press(en["project.leave"]);
+    expect(screen.getByTestId("confirm-question")).toHaveTextContent(/does not name you/);
+  });
+
+  it("says nothing of followers the hub does not count for the reader", async () => {
+    const hub = hubWith("contributor");
+    Object.assign(hub.project, { isPublic: true, publicAt: 1 });
+    hub.memory.queue("readPageFollowers", refused({ kind: "page_gone" }));
+    await openProject(hub);
+    expect(screen.queryByText(en["follow.pageGone"])).toBeNull();
+  });
+
+  it("offers nothing where a moderator removed the page, and says so", async () => {
+    const hub = hubWith("owner");
+    Object.assign(hub.project, { pageRemoved: true, publicAt: 1 });
+    await openProject(hub);
+    expect(note()).toHaveTextContent(en["project.pageRemoved"]);
+    for (const name of [en["project.announce"], en["project.callOff"]])
+      expect(button(name)).toBeNull();
+    expect(screen.queryByRole("link", { name: en["organisation.seePublicPage"] })).toBeNull();
+  });
 });
 
 /** What an archived project shows: that it is, and no control but the one to leave. */

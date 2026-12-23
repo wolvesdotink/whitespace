@@ -24,7 +24,9 @@ export function OrganisationScreen({ api, id }: { api: AccountApi; id: string })
       roles={ROLE_WORDS}
       invites={invites}
       offers={offers}
-      note={(page) => (isPublic(page) ? null : "organisation.private")}
+      note={(page, intl) =>
+        isPublic(page) ? null : intl.formatMessage({ id: "organisation.private" })
+      }
       editable={(page) =>
         page.role !== "owner"
           ? null

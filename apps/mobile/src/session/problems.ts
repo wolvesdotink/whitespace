@@ -142,6 +142,8 @@ const PAGE_MESSAGES = {
     not_found: "projects.error.gone",
     last_owner: "projects.error.lastOwner",
     project_archived: "projects.error.archived",
+    projects_closed: "projects.error.closed",
+    project_public: "projects.error.public",
     // The hub also answers it for a member who cannot become the owner.
     member_not_found: "projects.error.memberGone",
     // The identity module's, which this one passes on.
@@ -315,6 +317,8 @@ export type Problem =
   | { readonly kind: "story_gone" }
   /** The hub shows no profile of the account a report named (404 `profile_not_found`). */
   | { readonly kind: "profile_gone" }
+  /** What the request named to follow is no person and no public page (404 `page_not_found`). */
+  | { readonly kind: "page_gone" }
   /** The organisation a report named has no public page (404 `organisation_not_found`). */
   | { readonly kind: "organisation_gone" }
   /**
@@ -646,6 +650,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       }
       if (code === "sign_in_required") return { kind: "sign_in_required" };
       if (error.status === 404 && code === "unknown_account") return { kind: "unknown_account" };
+      if (error.status === 404 && code === "page_not_found") return { kind: "page_gone" };
       if (error.status === 404 && code === "post_not_found") return { kind: "post_gone" };
       if (context === "report" && error.status === 404 && code === "comment_not_found") {
         return { kind: "comment_gone" };
@@ -839,6 +844,8 @@ export function messageOf(problem: Problem): {
       return { id: "report.storyGone" };
     case "profile_gone":
       return { id: "report.profileGone" };
+    case "page_gone":
+      return { id: "follow.pageGone" };
     case "organisation_gone":
       return { id: "report.organisationGone" };
     case "appeal_gone":

@@ -14,14 +14,14 @@ import { View } from "react-native";
 import { CommentsLink } from "../comments/CommentsLink";
 import { ActionScreen } from "../components/ActionScreen";
 import { BottomBar } from "../components/BottomBar";
-import { type FocusTarget, focus } from "../components/focus";
+import type { FocusTarget } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { MESSAGES_OFFERED } from "../messages/offered";
 import { conversationHref } from "../messages/routes";
 import { SupportLink } from "../money/SupportScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
-import { LikeControl, useLatest, useShownPosts } from "../page/LikeControl";
+import { LikeControl, useDropGone, useShownPosts } from "../page/LikeControl";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
 import { Timeline, type TimelineProps } from "../page/Timeline";
@@ -263,17 +263,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
       }),
     [blockStore, likes, likeable, profile.account],
   );
-  // A post the hub no longer publishes leaves this page's list. On the
-  // screen in view, the focused control left with it.
-  const inView = useLatest(focused);
-  useEffect(
-    () =>
-      likes.onGone((postId) => {
-        list.filter((post) => post.id !== postId);
-        if (inView.current) focus(start.current);
-      }),
-    [likes, list, inView],
-  );
+  useDropGone(likes, list, focused, start);
   const own = profile.account === api.account;
   const author = profile.display_name.trim() || intl.formatMessage({ id: "feed.unnamed" });
   const items = useMemo(

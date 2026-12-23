@@ -2,6 +2,7 @@ import type { ApiClient } from "@whitespace/api-client";
 import {
   type Entry,
   isPageId,
+  isRemoved,
   type OnAccountDeletion,
   type PagesApi,
   pageFrom,
@@ -88,10 +89,6 @@ const WEBSITE = /^https:\/\/([a-z0-9-]+\.)+[a-z][a-z0-9-]*$/;
 
 const failed = (problem: Problem) => ({ ok: false, problem }) as const;
 
-/** The hub tells members alone of a removal, by the cases that decided it. */
-const removed = ({ removed_by_cases }: Pick<SentPage, "removed_by_cases">) =>
-  (removed_by_cases ?? []).length > 0;
-
 const entryOf = ({ id, name, on_account_deletion }: SentEntry, role: Role): OrganisationEntry => ({
   id,
   name,
@@ -107,7 +104,7 @@ const pageOf = (sent: SentPage & SentEntry, role: Role): Organisation => ({
   legalNotice: sent.legal_notice ?? null,
   website: sent.website ?? null,
   verifiedAt: sent.verified_at ?? null,
-  pageRemoved: removed(sent),
+  pageRemoved: isRemoved(sent),
 });
 
 export function organisationsApi(hub: ApiClient): OrganisationsApi {
@@ -121,7 +118,7 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
       const answer = await hub.get("/organisations/{id}", { path: { id } });
       if (!answer.ok) return failed(problemOf(answer.error, "organisation"));
       const { name, description, website, verified_at, legal_notice } = answer.data;
-      if (typeof verified_at !== "number" || removed(answer.data)) return gone;
+      if (typeof verified_at !== "number" || isRemoved(answer.data)) return gone;
       if (!legal_notice || !website || !WEBSITE.test(website))
         return failed({ kind: "unexpected" });
       const page = {

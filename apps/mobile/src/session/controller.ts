@@ -586,6 +586,10 @@ export interface AccountApi {
   reportPost(report: NewReport): Promise<Outcome<ReportReceipt>>;
   /** One page of another account's posts, newest first. */
   readPostsOf(account: string, cursor: string | null): Promise<Outcome<PostsPage>>;
+  /** One page of the posts of an organisation's or a project's page, each with its own author. */
+  readPagePosts(page: string, cursor: string | null): Promise<Outcome<PostsPage>>;
+  /** How many accounts follow an organisation or project this account is a member of. */
+  readPageFollowers(page: string): Promise<Outcome<number>>;
   /**
    * One post, verified as the feed's posts are. An id that is not a post id
    * gets the answer of a post that is gone without a request. Unsigned.
@@ -2240,6 +2244,20 @@ export class SessionController {
     /** Verifies a page of other accounts' posts: the list of one account, or `null` for a mix. */
     const verifyOthers = (page: PostsToVerify, list: string | null) =>
       this.#verifyOthers(env, crypto, hub, page, { own: account, list }, live, stored, mediaOf);
+    /** One page of the posts under the id of an account, organisation or project, all by `author` unless null. */
+    const readPostsAt = async (
+      id: string,
+      cursor: string | null,
+      author: string | null,
+    ): Promise<Outcome<PostsPage>> => {
+      if (!isAccountId(id)) return { ok: false, problem: { kind: "unexpected" } };
+      const answer = await hub.get("/posts/by-account/{account}", {
+        path: { account: id },
+        query: cursor === null ? {} : { cursor },
+      });
+      if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
+      return verifyOthers(answer.data, author);
+    };
     const hubHost = new URL(env.hub.baseUrl).hostname;
     const elsewhere = (address: string) => new URL(address).hostname !== hubHost;
     /** The image store's `gate` for a download, told whether the provider is a storage node. */
@@ -2572,15 +2590,13 @@ export class SessionController {
           return { ok: true, value: { kind: "unverified" } };
         }
       },
-      readPostsOf: async (other, cursor) => {
-        if (other === account) return api.readPosts(cursor);
-        if (!isAccountId(other)) return { ok: false, problem: { kind: "unexpected" } };
-        const answer = await hub.get("/posts/by-account/{account}", {
-          path: { account: other },
-          query: cursor === null ? {} : { cursor },
-        });
-        if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
-        return verifyOthers(answer.data, other);
+      readPostsOf: async (other, cursor) =>
+        other === account ? api.readPosts(cursor) : readPostsAt(other, cursor, other),
+      readPagePosts: (page, cursor) => readPostsAt(page, cursor, null),
+      readPageFollowers: async (page) => {
+        const answer = await hub.get("/social/pages/{page}", { path: { page } });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        return { ok: true, value: answer.data.follower_count };
       },
       readPost: async (postId, signal) => {
         if (!isPostId(postId)) return { ok: false, problem: { kind: "post_gone" } };
