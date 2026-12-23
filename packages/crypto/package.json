@@ -18,6 +18,7 @@
     "./image-header": "./src/imageHeader.ts",
     "./image-ratio": "./src/imageRatio.ts",
     "./web-decoder": "./src/webDecoder.ts",
+    "./message-store": "./src/messageStore.ts",
     "./test-author": "./test/author.ts",
     "./test-hub": "./test/hub.ts",
     "./test-png": "./test/png.ts",

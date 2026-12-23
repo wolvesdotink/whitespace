@@ -289,16 +289,20 @@ What does not protect it:
 - Any script that runs on the page can read the keys: our own code, a compromised dependency, or an injected script. WebCrypto's non-extractable keys cannot hold them, because WebCrypto has no ML-DSA, the signature scheme of the identity protocol.
 - Browser extensions with access to the site can read them.
 - Anyone who can use the unlocked browser profile can use the account.
+- What the app deletes, such as the device key at a sign-out, the browser can keep in its files for a while. Somebody who reads the disk may find it there.
 - Clearing the site's data signs this browser out. A person who wrote the recovery phrase down signs in again with it. Without the words the account is gone for good, and the recovery screen says so.
 - Your browser can also delete this site's data on its own, for example when the device runs low on space, or in Safari when you have not opened the site for some days. Whitespace asks the browser to keep it, but the browser decides. The recovery screen says this too.
 
 The viewer state, which the client core keeps to verify the account's own posts, lives in the same database. It is deleted together with the account record. The root keys of other accounts are pinned in a second viewer state that lives in memory only.
+
+The conversations are in a database of their own, `whitespace-messages`, sealed under keys that come from the device key (`packages/crypto/README.md`, "Conversations"). Every way an account leaves this browser empties it, once the tab has read that the browser holds no signed-in account. Known limit: if a tab is held up between that read and the erasing, and another tab signs in and starts a conversation meanwhile, that conversation is erased too.
 
 ## Decisions
 
 | Decision | Chosen | Rejected, and why |
 |---|---|---|
 | Where the web build keeps the keys | IndexedDB, with each call in one transaction, `strict` durability for writes, and compare-and-replace in one `readwrite` transaction, so two tabs cannot both create an account | Memory only: a reload would lose the account. Local storage: it has no transactions, so two tabs could overwrite each other's record, and it is synchronous. Non-extractable WebCrypto keys: WebCrypto has no ML-DSA |
+| Where the web build keeps the conversations | A database of their own. A sign-out and an account deletion change one record by name in the database of the keys and clear nothing there as a whole, so the conversations need a call of their own either way | An object store beside the keys: it needs a new version of that database, which a tab with the app from before the update holds back, and with it every start |
 | After a drawing error | One screen for the whole app, built of React Native and the design tokens alone, with the operator's contact text in place on a press. It sends nothing by itself and shows no detail. "Load again" opens the start screen, on the web as a new document, so an error of one page does not come back with it. An error around every screen comes back only after that press, and the contact text can still be read. An entry of a list that fails is replaced by a sentence | Loading the failed page again: the same post would fail for ever. A link to the page of the contact points: it needs the session, the router and the translations, which may be what failed |
 | Which sign-ins count as new | Those the hub recorded in the same second as this device's own or later, until dismissed here | The keys the list held at the last look: the first look after a cleared storage would hide a stranger who came before it |
 | Where the notification's words come from | The page puts the two sentences, in the person's language, into the worker's address | A second catalogue in the worker: it could drift from the first, and the checks of the translation layer would not see it. IndexedDB: a cleared or failing storage leaves a notification without words |

@@ -361,6 +361,46 @@ describe("two tabs on one channel", () => {
     expect(device.opened.of(state.account).read().size).toBe(0);
   });
 
+  it("leaves the conversations of a new account alone in a tab that hears late of the sign-out", async () => {
+    const device = newDevice();
+    const hub = fakeHub(crypto);
+    const channels = memoryChannels();
+    const a = await tab(device, hub, { channel: channels.open() });
+    await a.create();
+    // Another tab's message leads to two reads, and the state comes from the
+    // second: that one gets its answer late.
+    let release: (() => void) | undefined;
+    let reads = 0;
+    const { store } = device;
+    const slow: typeof store = {
+      get: async (name) => {
+        const value = await store.get(name);
+        if (reads > 0 && --reads === 0) {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        return value;
+      },
+      set: (name, value) => store.set(name, value),
+      delete: (name) => store.delete(name),
+      replace: (name, expected, next) => store.replace(name, expected, next),
+    };
+    const b = await tab(device, hub, { channel: channels.open(), store: slow });
+    const seen: string[] = [];
+    b.subscribe(() => seen.push(status(b)));
+    reads = 2;
+    await a.signOut();
+    while (release === undefined) await new Promise((resolve) => setImmediate(resolve));
+    const y = await replaceAccount(a);
+    const row = new Uint8Array([1]);
+    await device.messages.write("y", null, new Map([["head", row]]));
+    release();
+    await stateMatching(b, (state) => state.status === "signed_in" && state.account === y);
+    expect(seen).toContain("signed_out");
+    expect(await device.messages.read("y", ["head"])).toEqual([row]);
+  });
+
   it("tells the other tab as soon as a resume sent its creation", async () => {
     const device = newDevice();
     const hub = fakeHub(crypto);

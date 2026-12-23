@@ -2,6 +2,7 @@
 // session still loads, and a second visit shows what the tab read without
 // reading again.
 
+import { MemoryMessageStore } from "@whitespace/crypto/message-store";
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
 import { act, fireEvent, renderRouter, screen } from "expo-router/testing-library";
@@ -41,6 +42,7 @@ const loading: SessionEnvironment = {
     delete: async () => {},
     replace: async () => false,
   },
+  messages: new MemoryMessageStore(),
   progress: memoryProgress(),
   opened: storedOpened(undefined),
   seen: storedSeen(undefined),

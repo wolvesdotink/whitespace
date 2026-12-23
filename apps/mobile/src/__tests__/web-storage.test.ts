@@ -10,7 +10,8 @@ import {
 } from "@whitespace/crypto";
 import { IDBFactory } from "fake-indexeddb";
 import { SessionController } from "../session/controller";
-import { IndexedDbSecretStore, OPEN_TIMEOUT_MS } from "../session/indexedDbStore";
+import { OPEN_TIMEOUT_MS } from "../session/indexedDb";
+import { IndexedDbSecretStore } from "../session/indexedDbStore";
 import { localStorageProgress } from "../session/progress";
 import { storedOpened } from "../stories/opened";
 import { fakeHub } from "../testing/fakeHub";

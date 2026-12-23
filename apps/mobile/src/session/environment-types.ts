@@ -4,7 +4,7 @@
 
 import type { FetchFunction } from "@whitespace/api-client";
 import type * as Core from "@whitespace/crypto";
-import type { SecretStore } from "@whitespace/crypto";
+import type { MessageStore, SecretStore } from "@whitespace/crypto";
 import type { ImageDecoder } from "../images/read";
 import type { DeviceSeen } from "../notifications/seen";
 import type { PhotoEncoder, PickedPhoto } from "../photos/prepare";
@@ -116,6 +116,11 @@ export type SessionEnvironment =
        */
       readonly loadCore: () => Promise<CryptoCore>;
       readonly store: SecretStore;
+      /**
+       * The conversations of this device. Nothing opens them yet
+       * (docs/protocol/messaging.md, section 19, step 7).
+       */
+      readonly messages: MessageStore;
       readonly progress: ProgressStore;
       /** The ids of the stories the signed-in account opened on this device. */
       readonly opened: DeviceOpened;
