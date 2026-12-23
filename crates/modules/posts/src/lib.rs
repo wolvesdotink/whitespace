@@ -224,7 +224,7 @@ use utoipa_axum::router::OpenApiRouter;
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
     AccountExport, AppState, HeldPost, LookupError, LookupFuture, ManifestRecords, ManifestUse,
-    ManifestUsers, Migration, Module, PublishedPosts, Subscription, Task,
+    ManifestUsers, Migration, Module, Pages, PublishedPosts, Subscription, Task,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -309,6 +309,11 @@ impl Module for Posts {
                 "posts in the voice of an organisation",
                 include_str!("../migrations/0009_voice.sql"),
             ),
+            Migration::new(
+                10,
+                "where a post shows",
+                include_str!("../migrations/0010_places.sql"),
+            ),
         ]
     }
 
@@ -317,7 +322,11 @@ impl Module for Posts {
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {
-        vec![export::erase_on_deletion(), export::withhold_on_removal()]
+        vec![
+            export::erase_on_deletion(),
+            export::withhold_on_removal(),
+            export::leave_deleted_project(),
+        ]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
@@ -386,10 +395,25 @@ impl ManifestUsers for PostsManifests {
 /// The module's answer to modules that keep records about a post, such as
 /// the likes of the social module: whether a post id names a post the hub
 /// published, did not delete and does not withhold for a moderation
-/// decision, and whose it is. The app puts it into
+/// decision, that everyone reads somewhere, and whose it is. The app puts it into
 /// the [`AppState`] with [`AppState::with_published_posts`].
-#[derive(Debug, Clone, Copy, Default)]
-pub struct PostsRecords;
+#[derive(Default)]
+pub struct PostsRecords {
+    pages: Vec<Box<dyn Pages>>,
+}
+
+impl PostsRecords {
+    /// The records of a hub with `pages` of organisations and projects. It
+    /// takes a post on a page that is not among them for one that nobody reads
+    /// there.
+    pub fn new(pages: Vec<Box<dyn Pages>>) -> Self {
+        Self { pages }
+    }
+
+    fn pages(&self) -> Vec<&dyn Pages> {
+        self.pages.iter().map(|pages| &**pages).collect()
+    }
+}
 
 fn lookup_error(failure: error::Failure) -> LookupError {
     match failure {
@@ -438,7 +462,7 @@ impl PublishedPosts for PostsRecords {
         post_id: &'a ContentId,
     ) -> LookupFuture<'a, Option<AccountId>> {
         Box::pin(async move {
-            store::lock_published(conn, post_id)
+            store::lock_published(conn, &self.pages(), post_id)
                 .await
                 .map_err(lookup_error)
         })
@@ -450,7 +474,7 @@ impl PublishedPosts for PostsRecords {
         post_ids: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<(ContentId, AccountId)>> {
         Box::pin(async move {
-            store::published_accounts(conn, post_ids)
+            store::published_accounts(conn, &self.pages(), post_ids)
                 .await
                 .map_err(lookup_error)
         })

@@ -1,6 +1,6 @@
 # ws-posts
 
-The posts module: publishing, reading and deleting posts with text, images, video and sound, a creator's posts and the following feed, in the Postgres schema `posts`. A post is the signed envelope of [the post protocol](../../../docs/protocol/posts.md). The hub publishes it by section 12.1, signs a publication record with its media key, and serves both exactly as stored. The module depends on no other module crate and reads no other module's tables. It reads key standing and the hub clock through the `KeyDirectory` of ws-core, which the identity module implements, the follow graph through the `FollowGraph`, which the social module implements, the manifests posts name, the display hints of their images and what the scan found of their videos and sound through the `ManifestRecords`, which the media module implements, and the signed directory answers it serves next to posts through the `HubDirectory`, which the directory module implements. It answers other modules through two interfaces of ws-core: `ManifestUsers`, whether a post names a manifest and which manifest a post names, for the media module, and `PublishedPosts`, whether a post id names a published post that is not deleted or withheld for a moderation decision and whose it is, for the likes of the social module, and the withholding itself and its lifting, for the moderation module's decisions.
+The posts module: publishing, reading and deleting posts with text, images, video and sound, a creator's posts and the following feed, in the Postgres schema `posts`. A post is the signed envelope of [the post protocol](../../../docs/protocol/posts.md). The hub publishes it by section 12.1, signs a publication record with its media key, and serves both exactly as stored. The module depends on no other module crate and reads no other module's tables. It reads key standing and the hub clock through the `KeyDirectory` of ws-core, which the identity module implements, the follow graph through the `FollowGraph`, which the social module implements, the manifests posts name, the display hints of their images and what the scan found of their videos and sound through the `ManifestRecords`, which the media module implements, and the signed directory answers it serves next to posts through the `HubDirectory`, which the directory module implements. It answers other modules through two interfaces of ws-core: `ManifestUsers`, whether a post names a manifest and which manifest a post names, for the media module, and `PublishedPosts`, whether a post id names a published post that is not deleted or withheld for a moderation decision and that everyone reads, and whose it is, for the likes of the social module, and the withholding itself and its lifting, for the moderation module's decisions.
 
 The crate docs (`cargo doc -p ws-posts --open`) hold the full rules. This file is the short version.
 
@@ -14,7 +14,7 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 | `GET /posts/{post_id}` | no | The post and its record | 200, 400, 401, 404, 500, 503 |
 | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller | 204, 400, 401, 403, 404, 410, 413 |
 | `GET /posts/{post_id}/publisher` | yes | Which member published a post of an organisation | 200, 400, 401, 404, 413 |
-| `GET /posts/by-account/{account}` | no | A creator's posts, newest first, in pages | 200, 400, 401, 500, 503 |
+| `GET /posts/by-account/{account}` | no | The posts on the page of a person, an organisation or a project, newest first, in pages | 200, 400, 401, 500, 503 |
 | `GET /posts/explore` | no | A random sample of recent posts, in pages | 200, 400, 401, 500, 503 |
 | `GET /posts/feed` | yes | The caller's following feed, newest first, in pages | 200, 400, 401, 410, 413, 500, 503 |
 | `GET /posts/withheld/{post_id}` | yes | A post of the caller that a moderator removed | 200, 400, 401, 404, 413, 500, 503 |
@@ -30,6 +30,7 @@ Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digit
 - A creator's posts: `{"posts": [{"post_id", "post", "publication", "manifest", "display_hints", "delisted"}], "next_cursor": "…"|null, "rule": "newest_first"}`.
 - `manifest` is the envelope of the manifest the post names, exactly as the media module accepted it, or null. `display_hints` holds one entry for each original of that manifest, in the manifest's order: `{"original", "width", "height", "blurhash", "dominant_colour": "#rrggbb", "luminance"}`. `delisted` lists the content ids of that manifest's objects the hub delisted (section 16 of the storage protocol), which a viewer does not show and deletes from its cache. See "Posts with images".
 - `GET /posts/withheld/{post_id}`: the answer of `GET /posts/{post_id}` plus `"case_id"`, 32 lowercase hex digits, the case whose decision withholds the post.
+- `organisation` and `project`, 32 lowercase hex digits each, stand beside a post that shows on such a page, in every answer. A post on none has neither member.
 - The explore sample: the same shape as a creator's posts, with `"rule": "explore_sample"`.
 - The feed: the same, plus `"mark": "…"|null`, `"new_posts": 0..50|null` and `"caught_up": true|false|null`.
 - Cursors and marks are 18 lowercase hex digits: a kind byte (01 a creator's cursor, 02 a feed cursor, 03 a mark, 04 an explore cursor) and 8 payload bytes, big-endian. Clients pass them back unchanged.
@@ -123,6 +124,33 @@ A revocation of the signing key locks the key's row first. So it either commits 
 
 A copy that reaches the publication transaction while the first holds the post id lock waits for that lock. If the retry passes verification against the original receipt time and the post is still published, the hub returns the original record with both timestamps intact. A revocation recorded at the original receipt time makes the retry fail with `wrong_signer`. A retry leaves the original record's timestamps unchanged. A refused envelope leaves nothing behind, not even a receipt time.
 
+## Where a post shows
+
+A post shows on its author's timeline, on the page of at most one organisation and in at most one project: three columns of its row ([decision 0007](../../../docs/decisions/0007-organisation-voice.md#3-attaching-a-members-post)). They are the hub's word. The author signs the post and not where it shows, so every list names the author, whose signature a reader verifies, and the page beside it. A post keeps its place in time whatever becomes of the columns.
+
+One function, `store::places::public`, decides for every read. It asks the `Pages` of ws-core, which the organisations and the projects module implement, in the snapshot of the read:
+
+| The post | Who reads it |
+|---|---|
+| On a timeline, or on a page that everyone reads | Everyone. The answer names only such pages |
+| In a project that is not public, wherever else it stands | Its author alone, on every way in, and moderators with a case about it. **The project's members do not read it before step 14 of the decision, so projects must stay closed until then** |
+| On no page, or only on one that is not public, that a moderator removed or whose organisation is no longer verified | Its author alone |
+| In the voice of an organisation whose page not everyone reads | Its members alone |
+
+The hub has no route yet that shows an author such a post, or places one: the columns say "on the timeline" for every post until the next step.
+
+`PublishedPosts::lock_post` and `post_accounts` ask the same function, so nobody likes, comments on or reports a post they cannot read, and what others wrote under it is not shown. They are back with the post. The test `nobody_but_its_author_finds_a_post_in_a_private_project` asks every operation of the API that names a post, and fails for a new one it does not know.
+
+What an author decides holds on a page as on their profile: their posts are not there while a moderator closed their account, and not for a reader without a pass if they show them to signed-in people only. An unsigned list does not know its reader, so it shows a post also to somebody its author blocked, as a profile does.
+
+When an organisation closes, its page comes off the posts and they stay where else they show. When a public project ends, the same. The posts of a project that never was public show nowhere afterwards, neither on a timeline nor on the page of an organisation, until their author says so.
+
+One act of somebody else still makes private posts public: when the owner announces a private project, everyone reads its posts 7 days later, also those of a member who left. Step 14 of the decision ends that for former members, and tells the present ones, before projects open.
+
+A limit: a node serves an original by its content id without asking the hub, so whoever saw a post before it became private can still fetch its media at the address they know.
+
+Rejected: a filter in the SQL of each read, which one read would forget. Rejected: a route for each kind of page, with the same list three times.
+
 ## Posts with images, video and sound
 
 A post with an image, a video or a recording names a manifest (section 10): the media module's record of the objects the creator uploaded. The media module accepted it only through its publish gate, which scanned every object with `ws-imaging`. A video or a recording passed the media module's scan by `ws-video`. This module reads the manifest and what the scans found through the `ManifestRecords` of ws-core and never opens a file itself.
@@ -206,6 +234,8 @@ The social module lets an account follow up to 5000 accounts. On a test table wi
 
 Cursors and marks are always accepted again: each one the server returns is the number of a post it served or the value of the counter, all within the accepted range, and none is computed. A property test checks this for arbitrary accepted inputs.
 
+The list of a page reads three indexes in one batch: the account's timeline, what is attached to the organisation, and what is in the project. Two of them find nothing, since an id is of one kind. A run of posts that not everyone reads costs further batches, as withheld rows do.
+
 ## Key standing
 
 Every answer that serves posts carries a `directory` member with the signed answers of the key directory a viewer needs for section 11: a key standing for each device key that signed a post of the answer, signed by the hub directory key, and the hub key certificates of each hub media key that signed a record of the answer and of the directory key. The module gets them through the `HubDirectory` of ws-core, which the directory module implements. Each read attempt asks the directory for one batch covering the page and its lookahead, and sends the standing and certificate material for the posts on the returned page. A page of 50 posts by 3 device keys asks for at most 4 standings, one more for the lookahead post's key. A viewer can verify the post from this response after it authenticates and pins the account's root key, with `DirectoryState::verify_published_post`. A viewer starting with the hub root public key first verifies the directory key certificate, then verifies and pins the account root key statement, then verifies the post's key standing. Nothing of it depends on TLS: every part is signed.
@@ -222,11 +252,11 @@ A post whose signing key was revoked at or before its receipt time reads as `pos
 
 ## Explore
 
-A random sample of recent posts, the same for every caller at one time. The first request of an hour draws it: from the posts of the last 24 hours, not deleted and not withheld, the three newest of each account, in the order of BLAKE3(seed, post id), and of those the first 500 whose account the hub did not delete. The seed is 32 random bytes, dropped after the draw, so nobody can know an order before it is drawn or choose a post's place in it. Nothing about the caller and no count decides anything: the request is not signed, and the hub stores nothing about who looked.
+A random sample of recent posts, the same for every caller at one time. The first request of an hour draws it: from the posts of the last 24 hours, not deleted and not withheld, the three newest of each account, in the order of BLAKE3(seed, post id), and of those the first 500 that everyone reads and whose account the hub did not delete. The seed is 32 random bytes, dropped after the draw, so nobody can know an order before it is drawn or choose a post's place in it. Nothing about the caller and no count decides anything: the request is not signed, and the hub stores nothing about who looked.
 
 If the 24 hours give fewer than 100 posts, the sample is small. It then holds the newest 100 posts of any age that are among the three newest of their account, or all there are, in the same random order. A small sample is drawn again within the hour by the first request that finds it from an earlier minute and the publication counter moved since. So a hub that has posts always shows some, a new post appears after a minute at most, and asking more often draws nothing. Each draw takes a new seed. Somebody could publish until a draw places them well, but cannot know a place beforehand, and the next draw ends it. Once the 24 hours give 100 posts, a sample holds until the hour ends.
 
-The draw is stored, and a page reads the stored order with the checks of every public read, so a post that is deleted, withheld or signed by a revoked key leaves the sample at once. Nothing takes its place until the next draw. The draw itself leaves out deleted and withheld posts, but not those of a revoked key: such a post still uses one of its account's three places. A cursor goes on in the draw it came from until the hour ends, so a walk within one hour shows each post once, also past a new draw. The hub keeps the draws of this hour and the last.
+The draw is stored, and a page reads the stored order with the checks of every public read, so a post that is deleted, withheld or signed by a revoked key leaves the sample at once. Nothing takes its place until the next draw. The draw itself leaves out deleted and withheld posts and those that not everyone reads, but not those of a revoked key. One that not everyone reads, or of a revoked key, still uses one of its account's three places. A cursor goes on in the draw it came from until the hour ends, so a walk within one hour shows each post once, also past a new draw. The hub keeps the draws of this hour and the last.
 
 A draw reads all posts of the day: 0.65 seconds and 60 MB with 500,000 posts, once an hour, while the other requests for Explore wait. A hub with many more draws in the worker, which is a later change. A small draw also walks back through `posts_by_published_at` until it has its 100 posts: 3 ms among 500,000 posts of 100,000 accounts. Where 100 cannot be had it reads every post: 0.36 seconds for 330,000 posts of 33 accounts, once a minute at most.
 
@@ -327,7 +357,7 @@ What the author's device can fetch of the post's images follows from the media m
 
 A post read whose snapshot begins after account deletion commits withholds the account's posts. The media module's handler removes the account's manifests on its own; a post whose manifest is gone before this module's handler runs is withheld too. A read already using an earlier snapshot can still finish delivery. A publication of the account is refused with `wrong_signer`, because its key is gone, and a deletion of one of its posts and its feed with `account_deleted`.
 
-The handler `posts.erase_account` removes every row of the account: its posts with their envelopes, publication records and publication requests, and its deleted post ids. It deletes in batches of 100 rows, each its own transaction, so it is idempotent and goes on after a crash with the rows that are left. It keeps the hub media keys, which belong to the hub, not to the account. A post the account published for an organisation stays without `published_by` and the stored request.
+The handler `posts.erase_account` removes every row of the account: its posts with their envelopes, publication records and publication requests, and its deleted post ids. It deletes in batches of 100 rows, each its own transaction, so it is idempotent and goes on after a crash with the rows that are left. It keeps the hub media keys, which belong to the hub, not to the account. A post the account published for an organisation stays without `published_by` and the stored request. When an organisation closes, the same handler takes its page off the posts that stood there, and `posts.leave_deleted_project` does it for a project, see "Where a post shows".
 
 Section 12.1 keeps a deleted post id so that the hub never publishes it again. After an account deletion that holds without the id: a publication needs an accepted request of the post's account, and the hub accepts no request of a deleted account again (identity section 9.5).
 

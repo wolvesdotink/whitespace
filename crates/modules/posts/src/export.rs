@@ -5,7 +5,7 @@ use serde_json::json;
 use sqlx::PgConnection;
 use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, Event,
-    ExportError, ExportFuture, ExportSink, HandlerError, PostRemoved, Subscription,
+    ExportError, ExportFuture, ExportSink, HandlerError, PostRemoved, ProjectDeleted, Subscription,
 };
 use ws_protocol::AccountId;
 
@@ -149,6 +149,19 @@ pub(crate) fn erase_on_deletion() -> Subscription {
                 .account_id()
                 .ok_or("the deletion event names no account")?;
             store::erase(state.pool(), &account)
+                .await
+                .map_err(handler_error)
+        },
+    )
+}
+
+/// The handler of `projects.deleted`: [`store::leave_project`].
+pub(crate) fn leave_deleted_project() -> Subscription {
+    Subscription::new(
+        "leave_deleted_project",
+        |state: AppState, delivery: Delivery<ProjectDeleted>| async move {
+            let project = delivery.event.page().ok_or("the event names no project")?;
+            store::leave_project(state.pool(), &project, delivery.event.was_public)
                 .await
                 .map_err(handler_error)
         },

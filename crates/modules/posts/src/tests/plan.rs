@@ -18,7 +18,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{AssertSqlSafe, PgConnection, PgPool, Row};
 
 use super::common::{START, Site};
-use crate::store::{PAGE_SQL, begin_page};
+use crate::store::{LIST_SQL, PAGE_SQL, begin_page};
 
 /// The hub's table, filled with `posts` posts of the first `active`
 /// accounts, one account after the other in turn, numbered and timed in
@@ -178,20 +178,24 @@ async fn reads(pool: &PgPool, sql: &str, batch: &Batch, mode: &str) -> Reads {
 
 const MODES: [&str; 2] = ["force_custom_plan", "force_generic_plan"];
 
-/// Checks that `batch` reads through `posts_by_account_seq` only, and at
-/// most one batch per followed account, under both plans.
-async fn assert_bounded(pool: &PgPool, name: &str, batch: &Batch) {
+/// Checks that `sql` reads `batch` through the index of each of its
+/// conditions only, and at most one batch of each per followed account, under
+/// both plans.
+async fn assert_bounded(pool: &PgPool, sql: &str, name: &str, batch: &Batch) {
+    let indexes: &[&str] = if sql == LIST_SQL {
+        &[
+            "posts_by_account_seq",
+            "posts_by_organisation_seq",
+            "posts_by_project_seq",
+        ]
+    } else {
+        &["posts_by_account_seq"]
+    };
     for mode in MODES {
-        let reads = reads(pool, PAGE_SQL, batch, mode).await;
+        let reads = reads(pool, sql, batch, mode).await;
         assert!(reads.other_scans.is_empty(), "{name}, {mode}: {reads:?}");
-        assert!(
-            reads
-                .indexes
-                .iter()
-                .all(|index| index == "posts_by_account_seq"),
-            "{name}, {mode}: {reads:?}"
-        );
-        let bound = batch.bound();
+        assert_eq!(reads.indexes, indexes, "{name}, {mode}");
+        let bound = batch.bound() * if sql == LIST_SQL { 3.0 } else { 1.0 };
         assert!(
             reads.rows <= bound,
             "{name}, {mode}: read {} > {bound}",
@@ -223,7 +227,7 @@ async fn a_feed_page_reads_at_most_a_batch_per_followed_account(pool: PgPool) {
             below,
             rows: 21,
         };
-        assert_bounded(&pool, name, &batch).await;
+        assert_bounded(&pool, PAGE_SQL, name, &batch).await;
     }
     // The largest batch a page asks for, after many withheld rows.
     let batch = Batch {
@@ -231,7 +235,22 @@ async fn a_feed_page_reads_at_most_a_batch_per_followed_account(pool: PgPool) {
         below: TOP,
         rows: 1024,
     };
-    assert_bounded(&pool, "largest batch", &batch).await;
+    assert_bounded(&pool, PAGE_SQL, "largest batch", &batch).await;
+    // The list of one page, in a hub with few posts on pages, and with many.
+    for every in [100, 1] {
+        let place = format!(
+            "UPDATE posts.posts SET organisation = set_byte(account, 15, 1),
+                 project = set_byte(account, 15, 2) WHERE seq % {every} = 0"
+        );
+        let placed = sqlx::query(AssertSqlSafe(place)).execute(&pool).await;
+        placed.unwrap_or_else(|err| panic!("{err}"));
+        let batch = Batch {
+            followed: 1,
+            below: TOP,
+            rows: 21,
+        };
+        assert_bounded(&pool, LIST_SQL, "the list of a page", &batch).await;
+    }
 }
 
 /// The plans for 5000 followed accounts, the most the social module lets
@@ -254,7 +273,7 @@ async fn five_thousand_followed_accounts(pool: PgPool) {
             below,
             rows: 21,
         };
-        assert_bounded(&pool, name, &batch).await;
+        assert_bounded(&pool, PAGE_SQL, name, &batch).await;
         for mode in MODES {
             let text = text_plan(&pool, PAGE_SQL, &batch, mode).await;
             println!("--- {name}, {mode}\n{text}\n");

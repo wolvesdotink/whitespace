@@ -329,7 +329,7 @@ impl Setup {
                 ws_posts::PostsManifests,
                 ws_identity::IdentityDirectory::with_clock(clock.clone()),
             ))
-            .with_published_posts(ws_posts::PostsRecords)
+            .with_published_posts(ws_app::published_posts())
             .with_published_comments(ws_comments::CommentRecords)
             .with_published_stories(ws_stories::StoryRecords::new(
                 ws_identity::IdentityDirectory::with_clock(clock.clone()),

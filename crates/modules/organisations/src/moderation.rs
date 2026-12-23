@@ -203,11 +203,11 @@ impl Pages for OrganisationRecords {
         &'a self,
         conn: &'a mut PgConnection,
         ids: &'a [AccountId],
-    ) -> LookupFuture<'a, Vec<(AccountId, bool)>> {
+    ) -> LookupFuture<'a, Vec<(AccountId, PageStanding)>> {
         Box::pin(async move {
             let ids: Vec<&[u8]> = ids.iter().map(id).collect();
-            let found: Vec<([u8; 16], bool)> = sqlx::query_as(
-                "SELECT o.id, o.removed_by = '{}' AND v.organisation IS NOT NULL
+            let found: Vec<([u8; 16], bool, bool)> = sqlx::query_as(
+                "SELECT o.id, o.removed_by <> '{}', v.organisation IS NOT NULL
                  FROM organisations.organisations o
                  LEFT JOIN organisations.verified_websites v ON v.organisation = o.id
                  WHERE o.id = ANY($1)",
@@ -215,12 +215,20 @@ impl Pages for OrganisationRecords {
             .bind(ids)
             .fetch_all(&mut *conn)
             .await?;
-            let shown: Vec<_> = found.iter().filter(|o| o.1).map(|o| o.0).collect();
-            let open = with_open_owner(conn, &*self.0, &shown).await?;
-            Ok(found
+            let verified = found
                 .iter()
-                .map(|(org, _)| (AccountId::from_bytes(*org), open.contains(org)))
-                .collect())
+                .filter(|(_, removed, verified)| !removed && *verified);
+            let verified: Vec<_> = verified.map(|(org, ..)| *org).collect();
+            let open = with_open_owner(conn, &*self.0, &verified).await?;
+            let standing = |(org, removed, _)| {
+                let standing = match (removed, open.contains(&org)) {
+                    (true, _) => PageStanding::Withheld,
+                    (false, true) => PageStanding::Shown,
+                    (false, false) => PageStanding::Unverified,
+                };
+                (AccountId::from_bytes(org), standing)
+            };
+            Ok(found.into_iter().map(standing).collect())
         })
     }
 

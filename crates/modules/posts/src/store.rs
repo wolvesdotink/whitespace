@@ -1,8 +1,8 @@
 //! The module's records: published posts, deleted post ids and the hub
 //! media keys that signed records. Every query of the module's schema
 //! lives here. Another module's records are read only through the
-//! [`KeyDirectory`], the [`FollowGraph`] and the [`ManifestRecords`] of
-//! `ws-core`, on the same connection.
+//! [`KeyDirectory`], the [`FollowGraph`], the [`ManifestRecords`] and the
+//! [`Pages`] of `ws-core`, on the same connection.
 //!
 //! # Isolation
 //!
@@ -264,6 +264,8 @@
 //! A read serves a post only while it is not deleted, the identity module
 //! has a record of its signing key for the post's account, and that record
 //! shows no revocation at or before the post's receipt time (section 15).
+//! It serves nobody but the author a post that stands where not everyone reads:
+//! [`places::public`] decides that for every read.
 //! A page, its end and its cursor depend on the posts it may serve only:
 //! it reads on past withheld rows until it is full or the rows end, see
 //! [`page`]. So an answer with a withheld row equals the answer with that
@@ -293,7 +295,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, ActingRole, AppState, ContentCases, DeviceKeyRecord, FollowGraph,
     HeldManifest, HeldPost, HubDirectory, ImageHints, KeyDirectory, ManifestReceipt,
-    ManifestRecords, ManifestReleased, ManifestUse, PostStanding, Reader, SignedRequest, Standing,
+    ManifestRecords, ManifestReleased, ManifestUse, Pages, PostStanding, SignedRequest, Standing,
     acting_account, may_act, publish as publish_event,
 };
 use ws_crypto::ContentHash;
@@ -310,8 +312,10 @@ use crate::text;
 use ws_core::HubRecordSigner;
 
 mod explore;
+mod places;
 
 pub(crate) use explore::{draw_explore, explore_page};
+pub(crate) use places::{Audience, Places, leave_project};
 
 /// The first key of every advisory lock of this module, "post" in ASCII.
 /// The second key comes from the post id, see [`post_lock_key`]. Other
@@ -355,6 +359,8 @@ pub(crate) struct ServedPost {
     /// The objects of the manifest that the hub delisted, in no
     /// particular order.
     pub(crate) delisted: Vec<ContentId>,
+    /// Where it shows, for anybody but its author the public places alone.
+    pub(crate) places: Places,
 }
 
 /// The manifest of a post the store may serve.
@@ -1089,7 +1095,8 @@ async fn delete_row(
         "UPDATE posts.posts
          SET deleted = true, envelope = NULL, signer_key_id = NULL, record = NULL,
              media_key_id = NULL, request_body = NULL, manifest_id = NULL,
-             withheld_by = NULL, delete_on_lift = false, kept = false
+             withheld_by = NULL, delete_on_lift = false, kept = false,
+             organisation = NULL, project = NULL, placed_with = NULL
          WHERE post_id = $1",
     )
     .bind(&post_id.to_bytes()[..])
@@ -1151,6 +1158,7 @@ pub(crate) struct Row {
     pub(crate) record: Vec<u8>,
     pub(crate) manifest_id: Option<ContentId>,
     pub(crate) manifest: Option<ServedManifest>,
+    pub(crate) places: Places,
 }
 
 type DbRow = (
@@ -1163,19 +1171,35 @@ type DbRow = (
     Option<Vec<u8>>,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    bool,
 );
 
 /// The columns of a [`DbRow`], as a literal for `concat!`.
 macro_rules! select_posts {
     () => {
         "SELECT post_id, account, received_at, published_at, seq, envelope,
-                signer_key_id, record, manifest_id
+                signer_key_id, record, manifest_id, organisation, project, on_timeline
          FROM posts.posts"
     };
 }
 
 fn row(db: DbRow) -> Result<Row, Failure> {
-    let (post_id, account, received_at, published_at, seq, envelope, signer, record, manifest) = db;
+    let (
+        post_id,
+        account,
+        received_at,
+        published_at,
+        seq,
+        envelope,
+        signer,
+        record,
+        manifest,
+        organisation,
+        project,
+        on_timeline,
+    ) = db;
     let missing = || Failure::Internal("a published post without its envelope or record");
     Ok(Row {
         post_id: text::post_id_from_db(&post_id)?,
@@ -1188,6 +1212,7 @@ fn row(db: DbRow) -> Result<Row, Failure> {
         record: record.ok_or_else(missing)?,
         manifest_id: manifest.map(|id| text::post_id_from_db(&id)).transpose()?,
         manifest: None,
+        places: Places::from_db((organisation, project, on_timeline))?,
     })
 }
 
@@ -1350,6 +1375,7 @@ fn served(rows: Vec<Row>, media: &MediaData) -> Result<Served, Failure> {
                     .filter(|(manifest, _)| Some(*manifest) == own)
                     .map(|(_, object)| *object)
                     .collect(),
+                places: row.places,
             })
         })
         .collect::<Result<_, Failure>>()?;
@@ -1359,16 +1385,16 @@ fn served(rows: Vec<Row>, media: &MediaData) -> Result<Served, Failure> {
 /// The post `post_id`, or `None` if
 /// the hub may not serve it: never published, deleted, withheld for a
 /// moderation decision, signed by a key revoked at or before its receipt
-/// time, or of an account a moderator closed or the hub deleted, in the read's
-/// snapshot, before the erasure removed the row. The six are not told apart. Fails with
-/// `sign_in_required` for a post its account keeps from `reader`.
+/// time, of an account a moderator closed or the hub deleted, in the read's
+/// snapshot, before the erasure removed the row, or on no page that everyone
+/// reads. The seven are not told apart. Fails with
+/// `sign_in_required` for a post its account keeps from the `audience`.
 pub(crate) async fn read(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
-    standing: &dyn AccountStanding,
-    reader: &Reader,
+    audience: &Audience<'_>,
     post_id: &ContentId,
 ) -> Result<Option<Served>, Failure> {
     let mut tx = begin_read(pool).await?;
@@ -1379,7 +1405,8 @@ pub(crate) async fn read(
     .bind(&post_id.to_bytes()[..])
     .fetch_optional(&mut *tx)
     .await?;
-    serve_one(tx, directory, hub, records, standing, Some(reader), found).await
+    let standing = audience.standing;
+    serve_one(tx, directory, hub, records, standing, Some(audience), found).await
 }
 
 /// The post `post_id` of `author` that a moderation decision withheld, with
@@ -1423,23 +1450,30 @@ pub(crate) async fn read_withheld(
 
 /// The post of the row `found`, read in the snapshot of `tx`, if the hub
 /// may serve it: its account is not deleted, and [`servable`] keeps it. With
-/// a `reader`, who is not its author, the account is not closed either and
-/// lets them read it.
+/// an `audience`, which is not its author, the account is not closed either
+/// and lets them read it, and the post stands where everyone reads.
 async fn serve_one(
     mut tx: Transaction<'static, Postgres>,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
     standing: &dyn AccountStanding,
-    reader: Option<&Reader>,
+    audience: Option<&Audience<'_>>,
     found: Option<DbRow>,
 ) -> Result<Option<Served>, Failure> {
     let Some(found) = found else {
         return Ok(None);
     };
-    let found = row(found)?;
+    let mut found = row(found)?;
     let account = found.account;
-    let gone = match reader {
+    if let Some(audience) = audience {
+        let post = [(account, found.places)];
+        match places::public(&mut tx, &audience.pages, &post).await?[..] {
+            [Some(public)] => found.places = public,
+            _ => return Ok(None),
+        }
+    }
+    let gone = match audience {
         Some(_) => standing.hidden(&mut tx, &[account]).await?,
         None => standing.deleted(&mut tx, &[account]).await?,
     };
@@ -1447,9 +1481,9 @@ async fn serve_one(
         return Ok(None);
     }
     let rows = servable(&mut tx, directory, hub, records, vec![found]).await?;
-    if let Some(reader) = reader
+    if let Some(audience) = audience
         && !rows.is_empty()
-        && !reader.may_read(&mut tx, &account).await?
+        && !audience.reader.may_read(&mut tx, &account).await?
     {
         return Err(Failure::SignInRequired);
     }
@@ -1461,13 +1495,13 @@ async fn serve_one(
     served(rows, &media).map(Some)
 }
 
-/// The query of a page of a creator's posts or of the feed. For each
-/// account `$1` names, it reads at most `$3` rows through the index
-/// `posts_by_account_seq`, highest sequence number first, below the number
+/// The query of a list. For each id `$1` names and each of the given
+/// conditions on it, it reads at most `$3` rows through one index, highest
+/// sequence number first, below the number
 /// `$2`. Then it merges them and keeps the first `$3`. So one batch of a
-/// page reads at most `$3` rows per account with one bounded index read
+/// page reads at most `$3` rows per id and condition with one bounded index read
 /// each, however long the accounts' histories are and however far down the
-/// place is.
+/// place is. The conditions exclude each other, so no post comes twice.
 ///
 /// A post withheld for a moderation decision is left out like a deleted
 /// one. Such rows stay in the index, which they pass as a filter: they are
@@ -1476,19 +1510,42 @@ async fn serve_one(
 /// Both `ORDER BY` clauses are the rule's, see `Rule::sql_order`, and a
 /// unit test holds them together. Without a cursor the page starts below
 /// the largest `bigint`, which no sequence number reaches.
-pub(crate) const PAGE_SQL: &str =
-    "SELECT p.post_id, p.account, p.received_at, p.published_at, p.seq,
-                p.envelope, p.signer_key_id, p.record, p.manifest_id
-         FROM unnest($1::bytea[]) AS f(account)
-         CROSS JOIN LATERAL (
-             SELECT q.* FROM posts.posts q
-             WHERE q.account = f.account AND NOT q.deleted AND q.withheld_by IS NULL
+macro_rules! page_sql {
+    ($first:literal $(, $more:literal)*) => {
+        concat!(
+            "SELECT p.post_id, p.account, p.received_at, p.published_at, p.seq,
+                p.envelope, p.signer_key_id, p.record, p.manifest_id,
+                p.organisation, p.project, p.on_timeline
+         FROM unnest($1::bytea[]) AS f(id)
+         CROSS JOIN LATERAL (",
+            page_sql!(@read $first),
+            $(" UNION ALL ", page_sql!(@read $more),)*
+            ") p
+         ORDER BY p.seq DESC
+         LIMIT $3"
+        )
+    };
+    (@read $condition:literal) => {
+        concat!(
+            "(SELECT q.* FROM posts.posts q
+             WHERE ", $condition, " AND NOT q.deleted AND q.withheld_by IS NULL
                  AND q.seq < $2
              ORDER BY q.seq DESC
-             LIMIT $3
-         ) p
-         ORDER BY p.seq DESC
-         LIMIT $3";
+             LIMIT $3)"
+        )
+    };
+}
+
+/// The feed: what the followed accounts have on their timelines.
+pub(crate) const PAGE_SQL: &str = page_sql!("q.account = f.id AND q.on_timeline");
+
+/// The list of one page: a person's timeline, what an organisation publishes
+/// and what is attached to it, or what is in a project.
+pub(crate) const LIST_SQL: &str = page_sql!(
+    "q.account = f.id AND q.on_timeline",
+    "q.organisation = f.id",
+    "q.project = f.id"
+);
 
 /// The place above every post: the largest `bigint`, which the table's
 /// check keeps every sequence number below.
@@ -1499,12 +1556,14 @@ const MAX_BATCH: i64 = 1024;
 
 /// One page of at most `limit` posts of `accounts` below the sequence
 /// number `before`, or from the top without it, in the order of the rule,
-/// with only posts the hub may serve. `follows` is the reader's follow
-/// graph for a list built from it.
+/// with only posts the hub may serve and the `audience` reads. `sql` is one of
+/// [`page_sql`]. `follows` is the reader's follow graph for a list built from
+/// it.
 ///
 /// The page, its end and the post after it depend on servable rows only,
 /// so a withheld row and a deleted row give the same page. The page scans
 /// the rows below the cursor in batches, in the order of the rule, drops
+/// those the audience does not read and
 /// the withheld ones by the key directory, and goes on until it holds
 /// `limit + 1` servable rows or the rows end. The first `limit` are the
 /// page. The extra one tells that the list goes on and what comes next,
@@ -1525,7 +1584,8 @@ const MAX_BATCH: i64 = 1024;
 /// device key itself as a sign-out. So only a holder of the account's keys
 /// can make a run, and only of that account's posts: it publishes posts and
 /// revokes the key that signed them within one second, once per key. The
-/// pages of the account's list and of its followers' feeds pay for it.
+/// pages of the account's list and of its followers' feeds pay for it. A run
+/// of an author's posts that show elsewhere or nowhere costs the same.
 #[expect(
     clippy::too_many_arguments,
     reason = "one per collaborator: connection, records, page"
@@ -1535,6 +1595,8 @@ async fn page(
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
+    audience: &Audience<'_>,
+    sql: &'static str,
     accounts: &[AccountId],
     follows: Option<Vec<AccountId>>,
     before: Option<u64>,
@@ -1546,7 +1608,7 @@ async fn page(
     let mut batch = i64::from(limit) + 1;
     let mut rows: Vec<Row> = Vec::with_capacity(take + 1);
     loop {
-        let selected: Vec<DbRow> = sqlx::query_as(PAGE_SQL)
+        let selected: Vec<DbRow> = sqlx::query_as(sql)
             .bind(&ids)
             .bind(text::seq_to_db(below)?)
             .bind(batch)
@@ -1557,6 +1619,7 @@ async fn page(
         if let Some(last) = selected.last() {
             below = last.seq;
         }
+        let selected = audience.keep(conn, selected).await?;
         rows.extend(servable(conn, directory, hub, records, selected).await?);
         if rows.len() > take || ended {
             break;
@@ -1598,10 +1661,12 @@ async fn page(
     })
 }
 
-/// One page of the posts of `account`, newest first, below the sequence
+/// One page of the posts that show on the page `account` of a person, an
+/// organisation or a project, newest first, below the sequence
 /// number `before`. Empty, as for an account without posts, when the hub
-/// deleted the account or a moderator closed it, in the page's snapshot. Fails with
-/// `sign_in_required` for an account that keeps its posts from `reader`,
+/// deleted the account, a moderator closed it or not everyone reads the page,
+/// in this read's snapshot. Fails with
+/// `sign_in_required` for an account that keeps its posts from the `audience`,
 /// whether it has any or not.
 #[expect(
     clippy::too_many_arguments,
@@ -1612,25 +1677,18 @@ pub(crate) async fn account_page(
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
-    standing: &dyn AccountStanding,
-    reader: &Reader,
+    audience: &Audience<'_>,
     account: &AccountId,
     before: Option<u64>,
     limit: u32,
 ) -> Result<Page, Failure> {
     let mut tx = begin_page(pool).await?;
-    let hidden = standing
-        .hidden(&mut tx, std::slice::from_ref(account))
-        .await?;
-    if !hidden.is_empty() {
+    let hidden = audience.standing.hidden(&mut tx, &[*account]).await?;
+    if !hidden.is_empty() || !audience.reads_page(&mut tx, account).await? {
         tx.commit().await?;
-        return Ok(Page {
-            served: Served { posts: Vec::new() },
-            following: None,
-            following_post: None,
-        });
+        return Ok(Page::default());
     }
-    if !reader.may_read(&mut tx, account).await? {
+    if !audience.reader.may_read(&mut tx, account).await? {
         return Err(Failure::SignInRequired);
     }
     let page = page(
@@ -1638,6 +1696,8 @@ pub(crate) async fn account_page(
         directory,
         hub,
         records,
+        audience,
+        LIST_SQL,
         &[*account],
         None,
         before,
@@ -1657,7 +1717,8 @@ pub(crate) async fn account_page(
 /// not follow.
 ///
 /// Refuses a reader the hub deleted, and leaves out the posts of followed
-/// accounts that are deleted or closed, both in the page's snapshot.
+/// accounts that are deleted or closed, both in the page's snapshot, and those
+/// that not everyone reads.
 #[expect(
     clippy::too_many_arguments,
     reason = "one per collaborator: pool, records, page"
@@ -1668,12 +1729,13 @@ pub(crate) async fn feed_page(
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
     graph: &dyn FollowGraph,
-    standing: &dyn AccountStanding,
+    audience: &Audience<'_>,
     reader: &AccountId,
     before: Option<u64>,
     limit: u32,
 ) -> Result<(Page, u64), Failure> {
     let mut tx = begin_page(pool).await?;
+    let standing = audience.standing;
     let deleted = standing
         .deleted(&mut tx, std::slice::from_ref(reader))
         .await?;
@@ -1698,6 +1760,8 @@ pub(crate) async fn feed_page(
         directory,
         hub,
         records,
+        audience,
+        PAGE_SQL,
         &follows,
         Some(follows.clone()),
         before,
@@ -1751,11 +1815,13 @@ pub(crate) async fn manifest_use(
 
 /// Takes the advisory lock of `post_id` shared for the rest of the
 /// transaction, see [`ws_core::PublishedPosts::lock_post`], and returns
-/// the post's account if the hub published the post, did not delete it
-/// and does not withhold it. The publication and the deletion of a post take the same lock
+/// the post's account if the hub published the post, did not delete it,
+/// does not withhold it, and everyone reads it on one of `pages` or on its
+/// author's timeline. The publication and the deletion of a post take the same lock
 /// exclusively, so they wait for this one, and it waits for them.
 pub(crate) async fn lock_published(
     conn: &mut PgConnection,
+    pages: &[&dyn Pages],
     post_id: &ContentId,
 ) -> Result<Option<AccountId>, Failure> {
     sqlx::query("SELECT pg_advisory_xact_lock_shared($1, $2)")
@@ -1763,41 +1829,42 @@ pub(crate) async fn lock_published(
         .bind(post_lock_key(post_id))
         .execute(&mut *conn)
         .await?;
-    let account: Option<Vec<u8>> = sqlx::query_scalar(
-        "SELECT account FROM posts.posts
-             WHERE post_id = $1 AND NOT deleted AND withheld_by IS NULL",
-    )
-    .bind(&post_id.to_bytes()[..])
-    .fetch_optional(&mut *conn)
-    .await?;
-    account
-        .map(|bytes| text::account_from_db(&bytes))
-        .transpose()
+    let found = published_accounts(conn, pages, std::slice::from_ref(post_id)).await?;
+    Ok(found.first().map(|(_, account)| *account))
 }
 
-/// The accounts of the posts of `post_ids` that the hub published, did
-/// not delete and does not withhold. Locks nothing.
+/// The accounts of the posts of `post_ids` that [`lock_published`] finds.
+/// Locks nothing.
 pub(crate) async fn published_accounts(
     conn: &mut PgConnection,
+    pages: &[&dyn Pages],
     post_ids: &[ContentId],
 ) -> Result<Vec<(ContentId, AccountId)>, Failure> {
     let ids: Vec<Vec<u8>> = post_ids.iter().map(|id| id.to_bytes().to_vec()).collect();
-    let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
-        "SELECT post_id, account FROM posts.posts
+    let rows: Vec<PlacedRow> = sqlx::query_as(
+        "SELECT post_id, account, organisation, project, on_timeline FROM posts.posts
          WHERE post_id = ANY($1) AND NOT deleted AND withheld_by IS NULL",
     )
     .bind(&ids)
     .fetch_all(&mut *conn)
     .await?;
-    rows.iter()
-        .map(|(post_id, account)| {
-            Ok((
-                text::post_id_from_db(post_id)?,
-                text::account_from_db(account)?,
-            ))
-        })
-        .collect()
+    let mut found = Vec::with_capacity(rows.len());
+    let mut posts = Vec::with_capacity(rows.len());
+    for (post_id, account, organisation, project, on_timeline) in rows {
+        let account = text::account_from_db(&account)?;
+        found.push((text::post_id_from_db(&post_id)?, account));
+        let places = Places::from_db((organisation, project, on_timeline))?;
+        posts.push((account, places));
+    }
+    let public = places::public(conn, pages, &posts).await?;
+    let found = found.into_iter().zip(public);
+    Ok(found
+        .filter_map(|(post, places)| places.map(|_| post))
+        .collect())
 }
+
+/// A post id, its account and its places.
+type PlacedRow = (Vec<u8>, Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>, bool);
 
 // Moderation.
 
@@ -1947,7 +2014,8 @@ pub(crate) const ERASE_BATCH: i64 = 100;
 /// transaction, first the posts that are not deleted, through
 /// `posts_by_account_seq`, then the deleted ones, through
 /// `posts_deleted_by_account_seq`, last those of an organisation, through
-/// `posts_by_published_by`. Each batch only deletes, so the handler
+/// `posts_by_published_by`, and what was attached to `account`, an
+/// organisation that closed, which stays where else it stands. Each batch only deletes, so the handler
 /// is idempotent, and after a crash the next delivery goes on with the
 /// rows that are left.
 ///
@@ -1956,7 +2024,6 @@ pub(crate) const ERASE_BATCH: i64 = 100;
 /// needs an accepted request of the post's account, and the hub accepts no
 /// request of a deleted account again (identity section 9.5).
 pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
-    let id = &account.as_bytes()[..];
     for sql in [
         "DELETE FROM posts.posts WHERE post_id IN (
              SELECT post_id FROM posts.posts WHERE account = $1 AND NOT deleted
@@ -1971,22 +2038,34 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
          WHERE post_id IN (
              SELECT post_id FROM posts.posts WHERE published_by = $1
              ORDER BY seq LIMIT $2)",
+        "UPDATE posts.posts SET organisation = NULL
+         WHERE post_id IN (
+             SELECT post_id FROM posts.posts WHERE organisation = $1
+             ORDER BY seq DESC LIMIT $2 FOR UPDATE)",
     ] {
-        loop {
-            let mut tx = begin(pool).await?;
-            let deleted = sqlx::query(sql)
-                .bind(id)
-                .bind(ERASE_BATCH)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
-            tx.commit().await?;
-            if deleted < ERASE_BATCH.unsigned_abs() {
-                break;
-            }
-        }
+        in_batches(pool, sql, account).await?;
     }
     Ok(())
+}
+
+/// Runs `sql`, which changes at most `$2` rows of the id `$1` so that it finds
+/// them no more, until none is left, each time in a transaction of its own. One
+/// that takes a page off posts picks them `FOR UPDATE`: a post whose author
+/// moves it to another page meanwhile is no longer picked, and stays there.
+async fn in_batches(pool: &PgPool, sql: &'static str, id: &AccountId) -> Result<(), Failure> {
+    loop {
+        let mut tx = begin(pool).await?;
+        let changed = sqlx::query(sql)
+            .bind(&id.as_bytes()[..])
+            .bind(ERASE_BATCH)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        tx.commit().await?;
+        if changed < ERASE_BATCH.unsigned_abs() {
+            return Ok(());
+        }
+    }
 }
 
 // The account export.
@@ -2236,8 +2315,13 @@ mod unit {
                 .collect();
             format!("ORDER BY {}\n", terms.join(", "))
         };
-        assert!(PAGE_SQL.contains(&order("q")), "{PAGE_SQL}");
-        assert!(PAGE_SQL.contains(&order("p")), "{PAGE_SQL}");
+        for list in [PAGE_SQL, LIST_SQL] {
+            assert!(
+                !list.replace(&order("q"), "").contains("ORDER BY q"),
+                "{list}"
+            );
+            assert!(list.contains(&order("p")), "{list}");
+        }
     }
 
     #[test]

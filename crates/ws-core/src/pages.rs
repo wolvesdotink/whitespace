@@ -8,7 +8,7 @@ use sqlx::PgConnection;
 use utoipa::ToSchema;
 use ws_protocol::AccountId;
 
-use crate::{Event, LookupFuture, parse_hex};
+use crate::{Event, LookupFuture, PageStanding, parse_hex};
 
 /// What a page is of. It never changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -54,13 +54,14 @@ pub trait Pages: Any + Send + Sync + 'static {
         page: &'a AccountId,
     ) -> LookupFuture<'a, bool>;
 
-    /// Those of `ids` that are pages of this kind, each with whether everyone
-    /// may read it. Locks nothing.
+    /// Those of `ids` that are pages of this kind, each with who reads it. A
+    /// project that never was public is [`PageStanding::Unverified`] whatever a
+    /// decision says about it. Locks nothing.
     fn known<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         ids: &'a [AccountId],
-    ) -> LookupFuture<'a, Vec<(AccountId, bool)>>;
+    ) -> LookupFuture<'a, Vec<(AccountId, PageStanding)>>;
 
     /// Whether `person` belongs to `page`, in any role. False for a page that
     /// is not of this kind. Locks nothing.
@@ -78,6 +79,9 @@ pub trait Pages: Any + Send + Sync + 'static {
 pub struct ProjectDeleted {
     /// The project's id, as 32 lowercase hex digits.
     pub project: String,
+    /// Whether everyone could read it.
+    #[serde(default)]
+    pub was_public: bool,
 }
 
 impl ProjectDeleted {

@@ -439,7 +439,7 @@ pub fn state(
             ws_posts::PostsManifests,
             IdentityDirectory::new(),
         ))
-        .with_published_posts(ws_posts::PostsRecords)
+        .with_published_posts(ws_app::published_posts())
         .with_published_comments(ws_comments::CommentRecords)
         .with_published_stories(ws_stories::StoryRecords::new(
             IdentityDirectory::new(),

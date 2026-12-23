@@ -43,21 +43,26 @@ impl Pages for PlaceRecords {
         &'a self,
         conn: &'a mut PgConnection,
         ids: &'a [AccountId],
-    ) -> LookupFuture<'a, Vec<(AccountId, bool)>> {
+    ) -> LookupFuture<'a, Vec<(AccountId, PageStanding)>> {
         Box::pin(async move {
             let ids: Vec<&[u8]> = ids.iter().map(id).collect();
-            let found: Vec<([u8; 16], bool)> = sqlx::query_as(
-                "SELECT id, coalesce(public_at <= now(), FALSE) AND removed_by = '{}'
+            let found: Vec<([u8; 16], bool, bool)> = sqlx::query_as(
+                "SELECT id, coalesce(public_at <= now(), FALSE), removed_by <> '{}'
                  FROM projects.projects
                  WHERE id = ANY($1)",
             )
             .bind(ids)
             .fetch_all(conn)
             .await?;
-            let found = found.into_iter();
-            Ok(found
-                .map(|(id, public)| (AccountId::from_bytes(id), public))
-                .collect())
+            let standing = |(id, is_public, removed)| {
+                let standing = match (is_public, removed) {
+                    (false, _) => PageStanding::Unverified,
+                    (true, true) => PageStanding::Withheld,
+                    (true, false) => PageStanding::Shown,
+                };
+                (AccountId::from_bytes(id), standing)
+            };
+            Ok(found.into_iter().map(standing).collect())
         })
     }
 
