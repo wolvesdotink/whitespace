@@ -127,6 +127,7 @@ A decision can also close an account for good. A closed account is one with a ro
 - **What others see.** `AccountStanding::hidden` answers the public reads which accounts are deleted or closed, in one query, and they leave both out. Keys stay readable, since a verifier needs them for what was signed before, and so does the account id behind a handle, since a sign-in with the recovery phrase starts there. The handle stays taken and media stays stored.
 - **New acts on what is hidden.** The hub refuses a report of it, a comment under and a like of a closed account's post, a follow of the account, its key packages and its adding to a chat, as for a deleted account. Taking back a like or a follow still works.
 - **An organisation or a project can be left with a closed owner alone.** Its last owner counts as an owner also while their account is closed, and nobody is told. It goes on without one until a complaint opens the account.
+- **Money.** [Nobody can support the account](../payments/README.md#closed-accounts), and what was paid before stays.
 
 Decisions:
 
