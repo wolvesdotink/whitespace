@@ -1,5 +1,6 @@
-import { SurfaceProvider, useTheme } from "@whitespace/ui";
+import { IconButton, SurfaceProvider, useTheme } from "@whitespace/ui";
 import type { ReactNode } from "react";
+import { useIntl } from "react-intl";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -11,6 +12,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export type ActionScreenProps = {
   children: ReactNode;
+  /** Leaves the screen: the arrow above its content, where every screen has it. */
+  back?: () => void;
+  backDisabled?: boolean;
   /**
    * The screen's actions, at the bottom of the screen within thumb reach.
    * The primary action goes last, nearest the thumb.
@@ -42,11 +46,14 @@ export type ActionScreenProps = {
  */
 export function ActionScreen({
   children,
+  back,
+  backDisabled = false,
   actions,
   endSpace = 0,
   scroll,
   testID,
 }: ActionScreenProps) {
+  const intl = useIntl();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const side = Math.max(insets.left, insets.right) + theme.layout.gutter;
@@ -76,7 +83,20 @@ export function ActionScreen({
             paddingHorizontal: side,
           }}
         >
-          <View style={{ ...column, gap: theme.space.lg }}>{children}</View>
+          <View style={{ ...column, gap: theme.space.lg }}>
+            {back !== undefined && (
+              // In a row: a column would stretch the button and centre its icon.
+              <View style={{ flexDirection: "row" }}>
+                <IconButton
+                  icon="back"
+                  label={intl.formatMessage({ id: "common.back" })}
+                  onPress={back}
+                  disabled={backDisabled}
+                />
+              </View>
+            )}
+            {children}
+          </View>
         </ScrollView>
         {actions !== undefined && (
           <View

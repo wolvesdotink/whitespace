@@ -458,6 +458,9 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(page.getByRole("link", { name: /example\.org/ })).toHaveCount(0);
   await expect(page.getByText(`Author's account: ${author}`)).toBeVisible();
   await expect(page.getByTestId("post-text")).toHaveText("A post to report.");
+  const advertising = (kind: string, marked: boolean) =>
+    intl.formatMessage({ id: "case.advertising" }, { kind, marked: `${marked}` });
+  await expect(page.getByText(advertising("post", false))).toBeVisible();
   // The read whose address names the author bypasses the browser's HTTP
   // cache, which would keep it for hours: a fetch that stores nothing
   // sends this header.
@@ -879,6 +882,7 @@ test("a staff member sets up a device, sees what the role allows, and forgets th
   await expect(page.getByText(`Author's account: ${storied.author}`)).toBeVisible();
   const storyState = (state: string) => intl.formatMessage({ id: "case.story_state" }, { state });
   await expect(page.getByText(storyState("live"))).toBeVisible();
+  await expect(page.getByText(advertising("story", true))).toBeVisible();
   await expect(page.getByText(/^Published .+\. Ends .+\.$/)).toBeVisible();
   await expect(page.getByText(storyAlt, { exact: true })).toBeVisible();
   await expect(page.getByTestId("unseen")).toBeVisible();

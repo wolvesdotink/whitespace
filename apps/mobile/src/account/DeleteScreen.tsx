@@ -1,4 +1,4 @@
-import { IconButton, List, Panel, PillButton, Text, TextField } from "@whitespace/ui";
+import { List, Panel, PillButton, Text, TextField } from "@whitespace/ui";
 import { useRouter } from "expo-router";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
@@ -8,6 +8,7 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { PhraseField } from "../onboarding/PhraseField";
+import { useLeave } from "../people/useLeave";
 import type { SessionState } from "../session/controller";
 import { messageOf } from "../session/problems";
 
@@ -56,6 +57,7 @@ export function DeleteScreen({
 }) {
   const intl = useIntl();
   const router = useRouter();
+  const leave = useLeave("/account");
   const api = state.api;
   const [expected, setExpected] = useState<Expected | null>(null);
   const [typed, setTyped] = useState("");
@@ -106,6 +108,7 @@ export function DeleteScreen({
   return (
     <ActionScreen
       testID="delete-account"
+      back={leave}
       actions={
         confirming ? (
           <Confirm
@@ -178,11 +181,6 @@ export function DeleteScreen({
         )
       }
     >
-      <IconButton
-        icon="back"
-        label={intl.formatMessage({ id: "common.back" })}
-        onPress={() => (router.canGoBack() ? router.back() : router.replace("/account"))}
-      />
       <Panel gap="lg">
         <Text variant="title" level={1}>
           {intl.formatMessage({ id: "deleteAccount.title" })}

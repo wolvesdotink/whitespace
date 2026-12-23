@@ -201,6 +201,7 @@
   "case.decided": "Entschieden {decided} von Staff-ID {staff}.",
   "case.post": "Der gemeldete Beitrag",
   "case.author": "{author, select, none {Das verfassende Konto wurde gelöscht.} other {Verfassendes Konto: {author}}}",
+  "case.advertising": "{marked, select, true {{kind, select, story {Diese Story} other {Dieser Beitrag}} ist als Werbung gekennzeichnet: Alle lesen „Anzeige“ daran.} other {{kind, select, story {Diese Story} other {Dieser Beitrag}} ist nicht als Werbung gekennzeichnet: Die Kennzeichnung „Anzeige“ fehlt.}}",
   "case.post_text": "Text des Beitrags",
   "case.image": "Bild {position} von {count}",
   "case.image_alt": "Alternativtext des verfassenden Kontos",

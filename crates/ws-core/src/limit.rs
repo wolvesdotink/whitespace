@@ -253,7 +253,8 @@ impl LimitClass {
 
     /// Whether a suspended account may send a signed request with `method`
     /// to a route of the class. The identity module's
-    /// [`RequestVerifier`](crate::RequestVerifier) refuses every other one.
+    /// [`RequestVerifier`](crate::RequestVerifier) refuses every other one,
+    /// unless its route is wrapped in [`open_to_suspended`].
     ///
     /// Reads are open. A new class needs its answer here before it compiles.
     /// A route that is open here and lets some requests reach others refuses
@@ -315,11 +316,21 @@ impl LimitClass {
     }
 }
 
-/// The API server puts it into the extensions of a request that a suspended
-/// account may send, see [`LimitClass::open_to_suspended`]. Without it the
-/// request is closed to a suspended account.
+/// In the extensions of a request that a suspended account may send. The API
+/// server puts it there by [`LimitClass::open_to_suspended`], and a route by
+/// [`open_to_suspended`]. Without it the request is closed to one.
 #[derive(Debug, Clone, Copy)]
 pub struct OpenToSuspended;
+
+/// Opens the routes of `routes` to a suspended account although their class
+/// is closed to one: for what only takes back the account's own part.
+pub fn open_to_suspended<S>(routes: UtoipaMethodRouter<S>) -> UtoipaMethodRouter<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let (schemas, paths, router) = routes;
+    (schemas, paths, router.layer(Extension(OpenToSuspended)))
+}
 
 /// [`open_to_closed`] puts it into the extensions of a request that a
 /// closed account may send. Without it the request is closed to one.
