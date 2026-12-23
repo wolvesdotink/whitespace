@@ -112,7 +112,7 @@ How this plays out:
 
 What stays classical, because we do not control it: public TLS certificates, Stripe, Apple and Google push services, app store signing. Push messages carry a wake-up signal and no content. Code served to a browser, the web build and the admin app included, is only as trustworthy as the TLS that serves it, so a signing key in a browser depends on TLS. See "Staff and roles".
 
-What strict post-quantum rules out: passkeys, Sign in with Apple, Sign in with Google. Login is email plus a device key. Recovery uses a recovery phrase, which is the only copy of the account's root key: a signed-in device holds its own key and cannot add or block another device without the phrase.
+What strict post-quantum rules out: passkeys, Sign in with Apple, Sign in with Google. Login is email plus a device key. Recovery uses a recovery phrase, which is the only copy of the account's root key: a signed-in device holds its own key and cannot add or block another device without the phrase. If somebody else learned the phrase, a device that signed in at least 14 days ago, or created the account, replaces it with a new one, and the old one opens nothing any more.
 
 Library choice is open. aws-lc-rs and libcrux are the candidates. A spike in phase 1 picks one based on clean cross-compilation to iOS, Android and wasm, and on passing the NIST known-answer vectors on each target.
 

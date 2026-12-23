@@ -103,6 +103,26 @@ it("ends the read of a list of devices that does not end", async () => {
   expect(await state.api.readDevices()).toEqual({ ok: false, problem: { kind: "server" } });
 });
 
+it("does not say that the old words count while it cannot read what became of a change", async () => {
+  let broken = false;
+  const fails = () => Promise.reject(new Error("the store failed"));
+  const { state } = await signedInDevice({
+    loadCore: async () => ({
+      ...core,
+      readAccountRecord: (store) => (broken ? fails() : core.readAccountRecord(store)),
+      replacePhrase: () => {
+        broken = true;
+        return fails();
+      },
+    }),
+  });
+  const { replacement } = state.api;
+  const change = { old: "old", fresh: "new", keep: [] };
+  expect(await replacement.replace(change)).toMatchObject({ kind: "waiting" });
+  // `null` would say that no change is stored.
+  expect(await replacement.resume()).toMatchObject({ kind: "problem" });
+});
+
 describe("deleting the account", () => {
   it("ends signed out with the reason, keeps the root key, forgets the opened stories, and stays so after a restart", async () => {
     const { device, hub, controller, state } = await signedInDevice();

@@ -25,19 +25,42 @@ function wrongWord(words: readonly string[], typed: string): number | null {
   return null;
 }
 
+const CREATION = {
+  title: "recovery.title",
+  body: "recovery.body",
+  pointOnce: "recovery.pointOnce",
+  checkBody: "recovery.checkBody",
+  finish: "recovery.finish",
+  confirmLater: "recovery.confirmLater",
+  confirmGoOn: "recovery.confirmGoOn",
+} as const satisfies Record<string, MessageId>;
+
+const REPLACING = {
+  title: "replace.newTitle",
+  body: "replace.newBody",
+  pointOnce: "replace.pointOnce",
+  checkBody: "replace.checkBody",
+  finish: "replace.finish",
+  confirmLater: "replace.confirmStop",
+  confirmGoOn: "replace.stop",
+} as const satisfies Record<keyof typeof CREATION, MessageId>;
+
 /**
  * Shows the recovery phrase on a press, and deletes this device's copy once
  * the person typed all of it back from their note. A mistake in a word
  * nobody checked would lose the account, so the check asks for every word.
- * The words leave this component's memory when it closes.
+ * The words leave this component's memory when it closes. With `replaces`
+ * they are new ones, and this device keeps no copy.
  */
 export function KeepPhrase({
+  replaces = false,
   read,
   storageKept,
   onKept,
   onLater,
   askLater,
 }: {
+  replaces?: boolean;
   read: () => Promise<Outcome<readonly string[]>>;
   /** Whether the browser agreed to keep the site's data, `null` if it did not say. */
   storageKept: boolean | null;
@@ -60,7 +83,8 @@ export function KeepPhrase({
   const heading = useRef<FocusTarget>(null);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
 
-  const turned = useRef(false);
+  const text = replaces ? REPLACING : CREATION;
+  const turned = useRef(replaces);
   const running = useRef(false);
 
   // The button that was pressed is gone in the other half of the screen:
@@ -112,8 +136,8 @@ export function KeepPhrase({
       actions={
         confirming ? (
           <Confirm
-            question={say("recovery.confirmLater")}
-            confirmLabel={say("recovery.confirmGoOn")}
+            question={say(text.confirmLater)}
+            confirmLabel={say(text.confirmGoOn)}
             cancelLabel={say("common.cancel")}
             onConfirm={onLater}
             onCancel={cancel}
@@ -123,7 +147,7 @@ export function KeepPhrase({
             <PillButton label={say("recovery.again")} onPress={() => go(false)} disabled={busy} />
             <PillButton
               variant="primary"
-              label={say("recovery.finish")}
+              label={say(busy && replaces ? "replace.sending" : text.finish)}
               onPress={() => void check()}
               disabled={busy || typed.trim() === ""}
             />
@@ -149,12 +173,12 @@ export function KeepPhrase({
         <Icon name="key" decorative />
         <View ref={heading} tabIndex={-1}>
           <Text variant="title" level={1}>
-            {say(checking ? "recovery.checkTitle" : "recovery.title")}
+            {say(checking ? "recovery.checkTitle" : text.title)}
           </Text>
         </View>
         {checking ? (
           <>
-            <Text>{say("recovery.checkBody")}</Text>
+            <Text>{say(text.checkBody)}</Text>
             <PhraseField
               ref={field}
               value={typed}
@@ -168,7 +192,7 @@ export function KeepPhrase({
           </>
         ) : (
           <>
-            <Text>{say("recovery.body")}</Text>
+            <Text>{say(text.body)}</Text>
             {/* The words take the place of the points, or they would open below the fold. */}
             {!shown && (
               <>
@@ -177,8 +201,8 @@ export function KeepPhrase({
                     say("recovery.pointWhoever"),
                     say("recovery.pointNobody"),
                     say("recovery.pointPaper"),
-                    say("recovery.pointOnce"),
-                    ...(Platform.OS === "web" ? [say("recovery.pointEvict")] : []),
+                    say(text.pointOnce),
+                    ...(Platform.OS === "web" && !replaces ? [say("recovery.pointEvict")] : []),
                   ]}
                 />
                 {storageKept === false && (

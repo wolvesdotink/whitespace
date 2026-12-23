@@ -12,6 +12,7 @@ import { startHub, stopAllHubs, type TestHub, withHandlers } from "@whitespace/c
 import { IDBFactory } from "fake-indexeddb";
 import type { ExportFile } from "../session/accountExport";
 import { SessionController, type SessionState } from "../session/controller";
+import type { SessionEnvironment } from "../session/environment-types";
 import { IndexedDbSecretStore } from "../session/indexedDbStore";
 import { nodeFetch } from "../testing/nodeFetch";
 import { publishText } from "../testing/publish";
@@ -61,22 +62,31 @@ async function account(handle: string) {
   const files: ExportFile[] = [];
   // The bytes the app handed over, which it wipes once the platform took them.
   const handed: Uint8Array[] = [];
-  const controller = new SessionController({
+  // Whether the answer to a request the hub took is lost on its way back.
+  const line = { loses: (_url: string) => false };
+  const environment: SessionEnvironment = {
     ...env,
+    fetch: async (input, init) => {
+      const answer = await env.fetch(input, init);
+      if (line.loses(input)) throw new TypeError("the connection dropped");
+      return answer;
+    },
     loadCore: async () => core,
     // The web build downloads the file; here the test keeps a copy.
     saveFile: async (file) => {
       files.push({ ...file, bytes: file.bytes.slice() });
       handed.push(file.bytes);
     },
-  });
+  };
+  const controller = new SessionController(environment);
   await controller.start();
   await controller.create();
   const state = controller.getState();
   if (state.status !== "signed_in") throw new Error(state.status);
   const saved = await state.api.saveProfile({ handle, display_name: handle, bio: null });
   expect(saved).toMatchObject({ ok: true });
-  return { controller, state, files, handed, store: new IndexedDbSecretStore(indexedDB) };
+  const store = new IndexedDbSecretStore(indexedDB);
+  return { controller, state, files, handed, store, environment, line };
 }
 
 async function publish(state: SignedIn, text: string): Promise<string> {
@@ -225,4 +235,41 @@ it("reads the signed-in account's usage as an empty page from the real hub", asy
   expect(Array.isArray(answer.value.days)).toBe(true);
   expect(answer.value.days).toHaveLength(0);
   controller.dispose();
+});
+
+it("settles a replacement whose answer was lost at the next start, and shows the old words no more", async () => {
+  const { controller, state, environment, line } = await account("rotated");
+  const { replacement } = state.api;
+  // The person never wrote the words down, so the device types them.
+  const ready = await replacement.prepare();
+  expect(ready).toMatchObject({ devices: [{ own: true, newUntil: null }], held: true });
+  let sent = false;
+  line.loses = (url) => {
+    sent ||= url.endsWith("/root-key-changes");
+    return sent;
+  };
+  const fresh = replacement.fresh();
+  expect(await replacement.replace({ old: null, fresh, keep: [] })).toMatchObject({
+    kind: "waiting",
+  });
+  controller.dispose();
+
+  line.loses = () => false;
+  const next = new SessionController(environment);
+  await next.start();
+  const started = next.getState();
+  if (started.status !== "signed_in") throw new Error(started.status);
+  // Not at the step that shows the old words as the ones to keep.
+  expect(started).toMatchObject({ step: "profile", phraseDue: false });
+  const { api } = started;
+  expect(await api.replacement.resume()).toEqual({ kind: "replaced" });
+  expect(await api.replacement.resume()).toBeNull();
+  expect(await api.replacement.check(fresh)).toBeNull();
+  // The posts verify with the new root key.
+  await publish(started, "A post after the new words.");
+  expect(await api.readPosts(null)).toMatchObject({
+    ok: true,
+    value: { posts: [{ kind: "text" }] },
+  });
+  next.dispose();
 });
