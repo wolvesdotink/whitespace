@@ -58,6 +58,8 @@ export type Tools<E> = {
   readonly change: Change;
   /** Ends the person's own membership. */
   readonly leave: () => void;
+  /** Sends what takes the page from the person, and then shows `said`, which takes the name, in its place. */
+  readonly end: (send: () => Promise<Outcome<null>>, said: MessageId) => void;
   /** Shows what a change made of the page, here and in the account's list. */
   readonly update: (edit: <T extends E>(current: T) => T) => void;
   /** Move focus to the sentence of `note`, and to the heading of the members. */
@@ -132,7 +134,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
         withNames(api, await requests.readSentInvitations(id, cursor)),
       ),
   );
-  const [left, setLeft] = useState(false);
+  const [ended, setEnded] = useState<MessageId | null>(null);
   const { first, items } = useSnapshot(page);
   const shown = items[0];
   const noteStart = useRef<FocusTarget>(null);
@@ -161,15 +163,15 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   const backButton = (
     <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={back} />
   );
-  if (left || isGone(first)) {
+  if (ended !== null || isGone(first)) {
     return (
       <ActionScreen testID={kind}>
         {backButton}
         <Ended
           testID={`${kind}-ended`}
           text={
-            left && shown !== undefined
-              ? intl.formatMessage({ id: words.left }, { name: isolate(shown.name) })
+            ended !== null && shown !== undefined
+              ? intl.formatMessage({ id: ended }, { name: isolate(shown.name) })
               : intl.formatMessage({ id: words.gone })
           }
         />
@@ -226,14 +228,11 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
         announcer.say("organisation.removed", { name: isolate(byline(member).name) });
       },
     );
-  const leave = () =>
-    change.run(
-      () => requests.leave(id),
-      () => {
-        entries.filter((entry) => entry.id !== id);
-        setLeft(true);
-      },
-    );
+  const end: Tools<E>["end"] = (send, said) =>
+    void change.run(send, () => {
+      entries.filter((entry) => entry.id !== id);
+      setEnded(said);
+    });
   const said = note(shown);
   const offered = invites(shown);
   return (
@@ -247,7 +246,8 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
             name={shown.name}
             actions={actions(shown, {
               change,
-              leave,
+              leave: () => end(() => requests.leave(id), words.left),
+              end,
               update,
               toNote: () => focus(noteStart.current),
               toMembers: () => focus(membersStart.current),

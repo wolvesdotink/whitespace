@@ -354,6 +354,8 @@ describe("the typed confirmation", () => {
     expect(typedMatches("", "", true)).toBe(false);
     expect(typedMatches("@", "", true)).toBe(false);
     expect(typedMatches("quil", "quill", true)).toBe(false);
+    // A keyboard may send an accent as a character of its own.
+    expect(typedMatches("cafe\u0301", "Caf\u00e9", false)).toBe(true);
   });
 
   it("takes the word in any case, also when a translation writes it with a capital", () => {

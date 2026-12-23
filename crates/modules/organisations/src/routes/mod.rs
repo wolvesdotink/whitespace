@@ -11,7 +11,7 @@ mod verification;
 use std::sync::Arc;
 
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{HeaderValue, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
@@ -36,6 +36,7 @@ const BODY_LIMIT: usize = 58_000;
 pub(crate) fn router(reader: Arc<dyn WebsiteReader>) -> OpenApiRouter<AppState> {
     let with_body = OpenApiRouter::default()
         .routes(limited(LimitClass::OrganisationWrite, routes!(create)))
+        .routes(limited(LimitClass::OrganisationWrite, routes!(set_words)))
         .routes(limited(
             LimitClass::InvitationWrite,
             routes!(invitations::invite),
@@ -77,6 +78,10 @@ pub(crate) fn router(reader: Arc<dyn WebsiteReader>) -> OpenApiRouter<AppState> 
             routes!(members::leave_organisation),
         ))
         .routes(limited(LimitClass::AccountRead, routes!(get_one)))
+        .routes(limited(
+            LimitClass::OrganisationWrite,
+            routes!(delete_organisation),
+        ))
         .routes(limited(
             LimitClass::AccountRead,
             routes!(list_my_organisations),
@@ -239,6 +244,96 @@ async fn get_one(
     let caller = signed.caller().account();
     let found = store::get(state.pool(), standing(&state)?, &caller, &id).await?;
     Ok(Json(view(found)))
+}
+
+/// Change the name and the description.
+///
+/// An owner replaces both, by the rules of a new organisation. A verified
+/// one stays verified, and its page shows the new words at once. If neither
+/// the words named in `replaces` nor the new ones stand, nothing changes.
+#[utoipa::path(
+    put, path = "/{id}", tag = "organisations",
+    params(("id" = String, Path, description = "The organisation, 32 hex digits.")),
+    request_body = WordsInput,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The organisation after the change.", body = OrganisationView),
+        (status = 400, description = "`malformed`, `name_too_short`, `name_too_long`, \
+            `name_bad_characters`, `description_too_long`, `description_bad_characters`, \
+            `too_many_line_breaks`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`words_changed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn set_words(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<Json<OrganisationView>, Failure> {
+    let org = org_id(path)?;
+    no_query::<Code>(&signed)?;
+    let input: WordsInput = serde_json::from_slice(signed.body()).map_err(|_| {
+        malformed("The body is not a valid JSON object with name, description and replaces.")
+    })?;
+    let name = text::name(&input.name)?;
+    let description = text::description(&input.description)?;
+    let caller = signed.caller().account();
+    let changed = store::set_words(
+        state.pool(),
+        standing(&state)?,
+        &caller,
+        &org,
+        (&name, &description),
+        (&input.replaces.name, &input.replaces.description),
+    )
+    .await?;
+    Ok(Json(view(changed)))
+}
+
+/// Delete an organisation.
+///
+/// An owner closes the organisation for good, also while it has other owners
+/// and members: the page, the memberships and the invitations go. A caller
+/// who is not a member always gets 204, so a repeat succeeds and the route
+/// tells nobody whether the organisation exists.
+#[utoipa::path(
+    delete, path = "/{id}", tag = "organisations",
+    params(("id" = String, Path, description = "The organisation, 32 hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The organisation is gone, or the caller is not a member."),
+        (status = 400, description = "`malformed`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn delete_organisation(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let org = org_id(path)?;
+    no_query::<Code>(&signed)?;
+    let caller = signed.caller().account();
+    store::delete(state.pool(), standing(&state)?, &caller, &org).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Your organisations.
