@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { declared, pods } from "./phone-notices.mjs";
+import { declared, ios, pods } from "./phone-notices.mjs";
 
 test("each pod appears once, with its version and where it is from", () => {
   const lock = `PODS:
@@ -37,6 +37,27 @@ SPEC CHECKSUMS:
   ]);
 });
 
+test("an iPhone build has the pods whose code no npm package holds, each Swift package once", () => {
+  const folder = fs.mkdtempSync(join(tmpdir(), "pods-"));
+  const image = join(folder, "node_modules/image");
+  const pod = ([name, path]) => `  ${name}:\n    :path: "${path}"`;
+  const pods = Object.entries({
+    "hermes-engine": "node_modules/react-native/sdks/hermes-engine/hermes-engine.podspec",
+    glog: "node_modules/react-native/third-party-podspecs/glog.podspec",
+    All: "node_modules/react-native/third-party-podspecs/ReactNativeDependencies.podspec",
+    image: "node_modules/image",
+    SDWebImage: "Trunk",
+  });
+  const lock = `PODS:\n${pods.map(([name]) => `  - ${name} (1)\n`).join("")}\n${pods.map(pod).join("\n")}`;
+  const products = [{ spmPackages: [{ productName: "SDWebImage", version: { exact: "1" } }] }];
+  fs.mkdirSync(image, { recursive: true });
+  fs.writeFileSync(join(image, "spm.config.json"), JSON.stringify({ products }));
+  fs.writeFileSync(join(folder, "Podfile.lock"), lock);
+  const found = ios(join(folder, "Podfile.lock")).map(({ name }) => name);
+  fs.rmSync(folder, { recursive: true });
+  assert.deepEqual(found, ["hermes-engine", "glog", "SDWebImage"]);
+});
+
 test("a library declares the licences of its POM, or those of the POM it inherits from", () => {
   const cache = fs.mkdtempSync(join(tmpdir(), "poms-"));
   const library = (name, pom) => {
@@ -58,6 +79,9 @@ test("a library declares the licences of its POM, or those of the POM it inherit
     assert.deepEqual(declared(child), ["Apache-2.0"]);
     assert.deepEqual(declared(both), ["MIT", "BSD"]);
     assert.deepEqual(declared(library("none", "")), []);
+    const names = ["Apache License 1.1", "Apache-2.0 AND GPL-2.0", "MIT AND GPL-2.0"];
+    const all = `${[...names, "GPL OR MIT"].map(licence).join("")}<license></license>`;
+    assert.deepEqual(declared(library("all", all)), [...names, "MIT", "a licence without a name"]);
   } finally {
     fs.rmSync(cache, { recursive: true });
   }

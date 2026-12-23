@@ -19,7 +19,7 @@ import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { grouped, noticesUnder, read, root, standardText } from "./notices.mjs";
+import { grouped, noticesUnder, OWN, read, root, standardText } from "./notices.mjs";
 
 const LICENSES = join(root, "packages/ui/licenses");
 /** Upstream's texts for the libraries that come without theirs, by name or by Maven group. */
@@ -27,6 +27,8 @@ const KEPT = join(LICENSES, "libraries");
 
 /** The pods whose code is ours, or that of an npm package. */
 const NPM = /(^|\/)node_modules\/|^\.\.\/modules\/|^build\/(rncore-facades|generated)\//;
+/** Pods whose code React Native fetches. ReactNativeDependencies only bundles others of the list. */
+const FETCHED = /\/react-native\/(sdks|third-party-podspecs\/(?!ReactNativeDependencies\.))/;
 
 /**
  * The libraries inside React Native's own library for Android, which only its
@@ -43,6 +45,8 @@ const IN_REACT_ANDROID = {
 
 /** The folder with the texts kept for the library `name`, if there is one. */
 function kept(name) {
+  // One engine for both phones.
+  if (name === "com.facebook.hermes:hermes-android") return kept("hermes-engine");
   const [group] = name.split(":");
   const folders = [name.replace(":", "/"), group].map((folder) => join(KEPT, folder));
   return folders.find((folder) => fs.existsSync(join(folder, "LICENSE")));
@@ -66,9 +70,9 @@ export function pods(lock) {
 
 /**
  * The libraries of an iPhone build: the pods from elsewhere than npm, and the
- * Swift packages that Expo's precompiled modules hold.
+ * Swift packages that Expo's precompiled modules hold and that are no pods.
  */
-function ios(lock) {
+export function ios(lock) {
   const all = pods(read(lock));
   const modules = all.flatMap(
     ({ from }) => /^.*node_modules\/(@[^/]+\/)?[^/]+/.exec(from)?.[0] ?? [],
@@ -78,9 +82,26 @@ function ios(lock) {
     .filter((config) => fs.existsSync(config))
     .flatMap((config) => JSON.parse(read(config)).products)
     .flatMap((product) => product.spmPackages ?? [])
+    .filter(({ productName }) => !all.some(({ name }) => name === productName))
     .map(({ productName, version }) => known(productName, version.exact));
-  const others = all.filter(({ from }) => !NPM.test(from));
+  const others = all.filter(({ from }) => FETCHED.test(from) || !NPM.test(from));
   return [...others.map(({ name, version }) => known(name, version)), ...swift];
+}
+
+const APACHE = /^(the )?apache([ -](software )?licen[cs]e)?,?[ -](version )?2(\.0)?$/i;
+const MIT = /^(the )?mit( licen[cs]e)?$/i;
+/** What a POM can declare that has a standard text. */
+const STANDARD = ["Apache-2.0", "MIT", "Android Software Development Kit License"];
+
+/**
+ * The licence that a POM calls `name`: "Apache-2.0" or "MIT" if it is exactly
+ * that or leaves the choice, else the name itself, which has no standard text.
+ */
+function licence(name = "a licence without a name") {
+  const plain = name.replace(/\s+/g, " ");
+  const choices = /[()]/.test(plain) ? [plain] : plain.split(/ or /i);
+  if (choices.some((choice) => APACHE.test(choice))) return "Apache-2.0";
+  return choices.some((choice) => MIT.test(choice)) ? "MIT" : plain;
 }
 
 /**
@@ -93,28 +114,27 @@ export function declared(folder) {
   const pom = read(join(folder, file)).replace(/<!--.*?-->/gs, "");
   const value = (tag, text) => new RegExp(`<${tag}>\\s*(.*?)\\s*</${tag}>`, "s").exec(text)?.[1];
   const names = [...pom.matchAll(/<license>.*?<\/license>/gs)].map(([text]) => value("name", text));
-  if (names.length > 0) {
-    return names.map((name) =>
-      /apache/i.test(name) ? "Apache-2.0" : name.replace(/^(The )?MIT\b.*/i, "MIT"),
-    );
-  }
+  if (names.length > 0) return names.map(licence);
   const parent = value("parent", pom);
   if (!parent) return [];
   const place = ["groupId", "artifactId", "version"].map((tag) => value(tag, parent));
   return declared(join(folder, "../../..", ...place));
 }
 
-/** Unpacks into `dir` what an archive for Android or Java holds of texts. */
+/** Unpacks into `dir` the texts of an archive for Android or Java. Jars inside it become folders. */
 function unpack(archive, dir) {
-  const texts = ["*licen[cs]e*", "*notice*", "*copying*"];
-  const args = ["-qqoC", archive, "classes.jar", ...texts, "-x", "*.class", "-d", dir];
+  const texts = ["licen[cs]e", "copying", "copyright", "notice", "readme.ijg"].map((t) => `*${t}*`);
+  const jars = ["classes.jar", "libs/*.jar"];
+  const args = ["-qqoC", archive, ...jars, ...texts, "-x", "*.class", "-d", dir];
   const { status } = spawnSync("unzip", args);
   // 1: the archive is empty. 11: it holds none of them.
   if (![0, 1, 11].includes(status)) throw new Error(`unzip cannot read ${archive}`);
-  const inside = join(dir, "classes.jar");
-  if (!fs.existsSync(inside)) return;
-  fs.renameSync(inside, `${dir}.jar`);
-  unpack(`${dir}.jar`, dir);
+  for (const jar of jars.flatMap((name) => fs.globSync(name, { cwd: dir }))) {
+    const folder = join(dir, jar);
+    fs.renameSync(folder, `${folder}.zip`);
+    unpack(`${folder}.zip`, folder);
+    fs.rmSync(`${folder}.zip`);
+  }
 }
 
 /** The texts that Google's libraries bring for the code inside them, each with its name. */
@@ -139,17 +159,25 @@ function android(list) {
       .flatMap(([id, file]) => {
         const [, name, version] = /^(.+):([^:]+)$/.exec(id);
         if (kept(name)) return known(name, version);
-        const dir = join(out, id.replaceAll(":", "_"));
+        // Gradle can list a library twice.
+        const dir = fs.mkdtempSync(join(out, "library-"));
         unpack(file, dir);
-        const files = fs.existsSync(dir) ? noticesUnder(dir) : [];
+        const files = noticesUnder(dir);
         const licences = declared(dirname(dirname(file)));
-        const standard = licences.map(standardText);
-        const own = files.some((text) => /licen[cs]e|copying/i.test(basename(text)));
-        const texts = own || standard.includes(undefined) ? [] : standard;
+        const standard = licences.map((l) => (STANDARD.includes(l) ? standardText(l) : undefined));
+        const own = files
+          .filter((text) => OWN.test(relative(dir, dirname(text))))
+          .some((text) => /licen[cs]e|copying/i.test(basename(text)));
+        // A notice alone is no licence text: without one, `grouped` names the library.
+        const bare = !own && (standard.length === 0 || standard.includes(undefined));
+        const texts = own || bare ? [] : standard;
         const parts = inGoogles(dir).map(([part, text]) => {
           return { name, version: `${version} (${part})`, texts: [text] };
         });
-        return [{ name, version, license: licences.join(", "), dir, files, texts }, ...parts];
+        return [
+          { name, version, license: licences.join(", "), dir, files: bare ? [] : files, texts },
+          ...parts,
+        ];
       });
     const catalogue = read(
       join(root, "apps/mobile/node_modules/react-native/gradle/libs.versions.toml"),

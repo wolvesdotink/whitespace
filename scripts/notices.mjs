@@ -233,6 +233,9 @@ export function standardText(license = "") {
   return `${about}\n\n${text.replace("<year> <copyright holders>", "their authors")}`;
 }
 
+/** The folders of a package whose texts are its own. An archive for Android has its code in classes.jar. */
+export const OWN = /^(classes\.jar\/?)?(licen[cs]es|META-INF(\/.*)?)?$/i;
+
 /**
  * One entry per licence text, with the packages under it. Texts that differ
  * in white space alone are one. A text inside a package, in a folder that is
@@ -250,7 +253,7 @@ export function grouped(packages, textOf = read) {
       const folder = relative(dir, dirname(file));
       // Of our own packages, only the folders with the work of others count.
       if (own) found.push([relative(root, dirname(file)), textOf(file)]);
-      else if (/^(licen[cs]es|META-INF(\/.*)?)?$/i.test(folder)) found.push([label, textOf(file)]);
+      else if (OWN.test(folder)) found.push([label, textOf(file)]);
       else found.push([`${label} (${folder})`, textOf(file)]);
     }
     if (!own && !found.some(([name]) => name === label)) {
