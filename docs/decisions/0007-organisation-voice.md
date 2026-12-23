@@ -331,13 +331,21 @@ The feed today joins the followed accounts to an index of posts by account and p
 | Organisation | Posts by its account, and posts attached to it, without those in a private project |
 | Project | Posts in it |
 
-Each read takes at most one batch, newest first. The hub merges them by sequence and drops repeats by post id. It keeps only the newest n of the merged posts, where n is the size of a batch: each of them is among the newest n of the read that returns it, so nothing newer is missing. The next batch starts below the last one kept, also when the hub then drops some of them. Without this cut, a post that one read had not reached yet would be skipped for good. The cursor stays the sequence number, so a post reaches a person once, also across feed pages.
+Each read takes at most one batch, newest first. The hub merges them by sequence number, drops repeats and keeps only the newest n of the merged posts, where n is the size of a batch: each of them is among the newest n of the read that returns it, so nothing newer is missing. The next batch starts below the last one kept, also when the hub then drops some of them. Without this cut, a post that one read had not reached yet would be skipped for good. The cursor stays the sequence number, so a post reaches a person once, also across feed pages.
 
-The hub then drops what the reader may not see: posts by an author with a block in either direction, also on a page they follow, and posts in a private project. The projects module owns whether a project is public and answers through a trait. As today, the hub reads another batch when too few posts remain.
+The hub then drops what the reader may not see: posts by an author with a block in either direction, also on a page they follow, posts in a private project, and the reader's own, which nobody follows. A followed page that is not public or that a moderator removed brings nothing. The projects module owns whether a project is public and answers through a trait. As today, the hub reads another batch when too few posts remain.
 
-The answer names the page that brought each post, such as "attached to Studio North". That is the hub's word, and the app shows the author beside it.
+The answer names the organisation and the project a post shows on, as every list does, so the app can say "attached to Studio North" beside the author. That is the hub's word. Rejected: a field for the page that brought the post, since two pages can, and the reader sees both.
 
-The README reports 80 to 88 ms for 5000 followed accounts with one read each **[text]**. If all 5000 were organisations, the reads would double. The step that adds them must measure this case, with the plan test in the posts module.
+Measured in step 12, as the pages Postgres reads for the whole answer, on a hub with 80,000 posts, half of them attached to one of 200 organisations and half to one of 200 projects:
+
+| Newest posts | 200 people, before | 200 people, after | With 50 pages, before | With 50 pages, after |
+|---|---|---|---|---|
+| Of many authors, on their timelines | 4217 | 4230 | 4368 | 5539 |
+| 5000 of five followed people, off the timeline | 9125 | 4107 | 9276 | 5368 |
+| The same 5000 in a private project | 55,980 | 56,159 | 57,479 | 131,928 |
+
+Before, a followed page brought nothing. The second row needed an index of each author's timeline alone: Postgres otherwise reads past every post an author keeps off it. In the third the hub reads ten batches to pass the posts, and each batch asks every followed page again. That takes thousands of posts in a private project among the newest of a few authors, so it stays. If all 5000 follows were organisations, a batch would read 267,000 pages where it reads 120,000 for people, about 2.2 times as many, see the posts README.
 
 The explore sample must draw only from posts that show on a public page. Today it draws from all posts that are not deleted or withheld **[code]**.
 
@@ -367,12 +375,12 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 10 | Social: follow public pages only, the kind of page, follower count for members. **Built**: `Pages` in `ws-core`, which organisations implement, behind the switch until step 18, and which step 13 implements for projects | 3 | 350 |
 | 11 | Posts: the three columns, and every read of section 3 with its rule, the explore sample and the answer to comments and likes included. **Built**: a post in a private project is read by its author alone, on every way in, and not yet by its members | 8 | 550 |
 | 11b | Posts: attaching and detaching after the publication, and the author's own list. **Built**: the routes refuse everybody until step 18, for a project until step 16. See "Where a post shows" in the posts README | 11 | 500 |
-| 12 | Posts: the feed's new reads and the measurement | 10, 11 | 400 |
+| 12 | Posts: the feed's new reads and the measurement. **Built**: a followed page costs one or two short index reads for each batch, and posts off the timeline cost their followers nothing. See "Reading the feed" | 10, 11 | 400 |
 | 13 | Projects: publishing a project, its public page, who may post, following it. **Built**: publishing refuses everybody until step 16. `ProjectPlaces::may_post` in `ws-core` is for step 14 | 10 | 600 |
 | 13b | Projects: organisations as owners and members, invited and accepting through the people who act for them, and their erasure, which passes on what they owned | 3, 13 | 500 |
 | 14 | Posts and stories in a project, for a private one to its members only, with their comments and likes, and naming the pages when publishing. Blocks also hold in the row of stories. **Projects must not open before it**: until then the members of a private project do not read its posts, and going public shows the posts of former members too. When a private project goes public, the posts of its present members go with it: the announcement tells each of them, and in the 7 days each can take theirs out. The posts of former members do not: they show nowhere until their author says so, as after the end of a private project. Rejected: publishing them after telling the former member, who may not look within 7 days (question 10) | 9, 11b, 12, 13 | 500 |
 | 15 | App: key setup, sharing, the prompts for a new member and for a rotation, and a way for a recipient to say that a share did not open | 4 | 600 |
-| 16 | App: project pages, attach, detach, follow, words for `page_not_found`, for which the app has none yet, and whether a push tells of an announcement. **Opens projects to users**, once the app shows members that a moderator removed the page (`removed_by_cases`), and it is decided whether invitations to a project or an organisation, which show its name, stop while its page is removed | 14 | 600 |
+| 16 | App: project pages, attach, detach, follow, words for `page_not_found`, for which the app has none yet, and whether a push tells of an announcement. **Opens projects to users**, once the app shows members that a moderator removed the page (`removed_by_cases`), and it is decided whether invitations to a project or an organisation, which show its name, stop while its page is removed, and the app refuses a post in a feed or on a page if it is of neither an account it asked for nor a page the hub names for it, as section 11 of `docs/protocol/posts.md` asks | 14 | 600 |
 | 17 | Organisations: a member hides their membership. If question 2 is answered with yes, the check looks for the key's code | 3 | 300 |
 | 18 | App: posting as the organisation. **Opens the voice to users**, once the account export of a person names the removals whose decisions keep them as an owner, with a line in `docs/data-export-and-deletion.md` | 9, 12, 13b, 15, 16, 17 | 600 |
 | 19 | Root key change and replacement, with the reader's prompt | 18 | 600 |

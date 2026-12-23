@@ -121,6 +121,9 @@ pub struct PostAttributes {
     pub post_id: ContentId,
     /// The account the post was published for.
     pub account: AccountId,
+    /// The organisation and the project whose pages the post shows on, for a
+    /// list built from the follow graph.
+    pub pages: [Option<AccountId>; 2],
     /// When the hub published the post.
     pub published_at: UnixTime,
     /// The hub's publication sequence number: the post's place in the
@@ -134,7 +137,7 @@ pub struct PostAttributes {
 pub struct OrderingInput {
     /// The candidate posts, in any order.
     pub posts: Vec<PostAttributes>,
-    /// The accounts the reader follows, for a list built from them, or
+    /// The people and pages the reader follows, for a list built from them, or
     /// `None` for a list that does not depend on the reader.
     pub follows: Option<Vec<AccountId>>,
     /// A random seed, for a rule that samples. The same seed gives the
@@ -195,7 +198,8 @@ impl Rule {
     }
 
     /// The candidates of `input` in the order of this rule. For a list
-    /// built from the follow graph, only posts of followed accounts stay.
+    /// built from the follow graph, only posts of followed accounts and on
+    /// followed pages stay.
     /// For [`Rule::ExploreSample`], the order is a deterministic shuffle
     /// by the seed: BLAKE3(seed || post_id), lowest hash first.
     pub fn order(self, input: OrderingInput) -> Vec<PostAttributes> {
@@ -205,7 +209,10 @@ impl Rule {
             seed,
         } = input;
         if let Some(follows) = follows {
-            posts.retain(|post| follows.contains(&post.account));
+            posts.retain(|post| {
+                let mut shown = post.pages.iter().flatten().chain([&post.account]);
+                shown.any(|page| follows.contains(page))
+            });
         }
         match self {
             Self::NewestFirst => {
@@ -247,6 +254,7 @@ mod tests {
         PostAttributes {
             post_id: ContentId::of(&seq.to_be_bytes()),
             account: AccountId::from_bytes([account; 16]),
+            pages: [None, None],
             published_at: UnixTime::from_secs(at),
             seq,
         }
@@ -292,9 +300,17 @@ mod tests {
     }
 
     #[test]
-    fn a_list_from_the_follow_graph_keeps_followed_accounts_only() {
+    fn a_list_from_the_follow_graph_keeps_followed_accounts_and_pages_only() {
+        let on_page = |post: PostAttributes, page: u8| PostAttributes {
+            pages: [None, Some(AccountId::from_bytes([page; 16]))],
+            ..post
+        };
         let ordered = Rule::NewestFirst.order(OrderingInput {
-            posts: vec![post(1, 1, 10), post(3, 2, 30), post(2, 3, 20)],
+            posts: vec![
+                post(1, 1, 10),
+                on_page(post(3, 2, 30), 4),
+                on_page(post(2, 4, 20), 3),
+            ],
             follows: Some(vec![
                 AccountId::from_bytes([1; 16]),
                 AccountId::from_bytes([3; 16]),

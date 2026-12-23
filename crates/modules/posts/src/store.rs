@@ -282,11 +282,11 @@
 //! # The work of a page
 //!
 //! A page of a creator's posts or of the feed reads each account on its
-//! own, through a lateral join over the followed accounts, and merges the
-//! rows by sequence number: see [`PAGE_SQL`]. Each batch of a page makes
-//! one bounded index read per followed account: at most the batch's rows
-//! through `posts_by_account_seq`, below the cursor. The cost of a batch
-//! depends on the number of followed accounts and the batch size, never
+//! own, and each organisation and project, through a lateral join over them,
+//! and merges the rows by sequence number: see [`PAGE_SQL`]. Each batch of a
+//! page makes one bounded index read for each, and two for an organisation: at
+//! most the batch's rows below the cursor. The cost of a batch
+//! depends on the number of followed accounts and pages and the batch size, never
 //! on how far down the cursor is, how long the histories are, or the
 //! `since` of the request, which never reaches the store. A page with no
 //! withheld rows in its way takes one batch. [`page`] says what withheld
@@ -294,15 +294,17 @@
 //! bitmap scans off ([`PAGE_PLANNER`]), and the uniqueness of sequence
 //! numbers uses a hash index, so each account's read has one plan.
 //! `tests::plan` holds the query to this bound under custom and generic
-//! plans. The social module lets an account follow up to 5000 accounts,
-//! which is the most index reads one batch makes.
+//! plans. The social module lets an account follow up to 5000 accounts and
+//! pages, so one batch makes at most 10000 index reads.
+
+use std::collections::HashSet;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, ActingRole, AppState, ContentCases, DeviceKeyRecord, FollowGraph,
     HeldManifest, HeldPost, HubDirectory, ImageHints, KeyDirectory, ManifestReceipt,
-    ManifestRecords, ManifestReleased, ManifestUse, Pages, PostStanding, SignedRequest, Standing,
-    acting_account, may_act, publish as publish_event,
+    ManifestRecords, ManifestReleased, ManifestUse, PageKind, PageStanding, Pages, PostStanding,
+    SignedRequest, Standing, acting_account, may_act, publish as publish_event,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::post::{Publication, Receipts, SignedPost, SignedPublication};
@@ -469,8 +471,7 @@ async fn begin_read(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Fai
 /// them, so its cost grows with the account's history below the cursor,
 /// and Postgres picks it when it expects few rows, as for an account whose
 /// history it underestimates. Without it the only plan for each account's
-/// read is the ordered scan of `posts_by_account_seq` that stops after the
-/// batch.
+/// read is the ordered scan of an index that stops after the batch.
 const PAGE_PLANNER: &str = "SET LOCAL enable_bitmapscan = off";
 
 /// Begins the reading transaction of a list page: one snapshot, and
@@ -1501,60 +1502,79 @@ async fn serve_one(
     served(rows, &media).map(Some)
 }
 
-/// The query of a list. For each id `$1` names and each of the given
-/// conditions on it, it reads at most `$3` rows through one index, highest
-/// sequence number first, below the number
-/// `$2`. Then it merges them and keeps the first `$3`. So one batch of a
-/// page reads at most `$3` rows per id and condition with one bounded index read
-/// each, however long the accounts' histories are and however far down the
-/// place is. The conditions exclude each other, so no post comes twice.
+/// The query of a list: the posts of the accounts `$1`, those attached to the
+/// organisations `$4` and those in the projects `$5`. For each id it reads at
+/// most `$3` rows through one index, highest sequence number first, below the
+/// number `$2`. Then it merges them, drops the repeats and keeps the first
+/// `$3`. So one batch of a page reads at most `$3` rows per id with one bounded
+/// index read each, however long the histories are and however far down the
+/// place is.
+///
+/// A post comes at most three times, once from each kind of source, so the
+/// first `3 * $3` rows hold its repeats and at least `$3` posts. Cutting there
+/// keeps the sort small.
 ///
 /// A post withheld for a moderation decision is left out like a deleted
 /// one. Such rows stay in the index, which they pass as a filter: they are
 /// few, since each needs a moderator's decision.
 ///
-/// Both `ORDER BY` clauses are the rule's, see `Rule::sql_order`, and a
+/// Every `ORDER BY` clause is the rule's, see `Rule::sql_order`, and a
 /// unit test holds them together. Without a cursor the page starts below
 /// the largest `bigint`, which no sequence number reaches.
 macro_rules! page_sql {
-    ($first:literal $(, $more:literal)*) => {
+    ($of_account:literal) => {
         concat!(
-            "SELECT p.post_id, p.account, p.received_at, p.published_at, p.seq,
+            "SELECT DISTINCT ON (p.seq) p.post_id, p.account, p.received_at, p.published_at, p.seq,
                 p.envelope, p.signer_key_id, p.record, p.manifest_id,
                 p.organisation, p.project, p.on_timeline
-         FROM unnest($1::bytea[]) AS f(id)
-         CROSS JOIN LATERAL (",
-            page_sql!(@read $first),
-            $(" UNION ALL ", page_sql!(@read $more),)*
-            ") p
+         FROM (SELECT r.* FROM (",
+            page_sql!(@read "$1", $of_account),
+            " UNION ALL ",
+            page_sql!(@read "$4", "q.organisation = f.id"),
+            " UNION ALL ",
+            page_sql!(@read "$5", "q.project = f.id"),
+            ") r
+             ORDER BY r.seq DESC
+             LIMIT 3 * $3) p
          ORDER BY p.seq DESC
          LIMIT $3"
         )
     };
-    (@read $condition:literal) => {
+    (@read $ids:literal, $condition:literal) => {
         concat!(
-            "(SELECT q.* FROM posts.posts q
-             WHERE ", $condition, " AND NOT q.deleted AND q.withheld_by IS NULL
-                 AND q.seq < $2
-             ORDER BY q.seq DESC
-             LIMIT $3)"
+            "(SELECT q.* FROM unnest(", $ids, "::bytea[]) AS f(id)
+             CROSS JOIN LATERAL (
+                 SELECT q.* FROM posts.posts q
+                 WHERE ", $condition, " AND NOT q.deleted AND q.withheld_by IS NULL
+                     AND q.seq < $2
+                 ORDER BY q.seq DESC
+                 LIMIT $3) q)"
         )
     };
 }
 
-/// The feed: what the followed accounts have on their timelines.
-pub(crate) const PAGE_SQL: &str = page_sql!("q.account = f.id AND q.on_timeline");
-
-/// The list of one page: a person's timeline, what an organisation publishes
-/// and what is attached to it, or what is in a project.
-pub(crate) const LIST_SQL: &str = page_sql!(
-    "q.account = f.id AND q.on_timeline",
-    "q.organisation = f.id",
-    "q.project = f.id"
-);
+/// What a list shows of its accounts: their timelines. The condition is the key
+/// of `posts_by_timeline_seq`, which steps over what an author keeps off it.
+pub(crate) const PAGE_SQL: &str = page_sql!("CASE WHEN q.on_timeline THEN q.account END = f.id");
 
 /// Every post of an account, for itself.
 const OWN_SQL: &str = page_sql!("q.account = f.id");
+
+/// Whose posts a list shows.
+#[derive(Debug, Default)]
+struct Sources {
+    /// People, and organisations for what they publish in their voice.
+    accounts: Vec<AccountId>,
+    /// Organisations, for what their members attached.
+    organisations: Vec<AccountId>,
+    projects: Vec<AccountId>,
+}
+
+impl Sources {
+    fn all(&self) -> Vec<AccountId> {
+        [&self.accounts[..], &self.organisations, &self.projects].concat()
+    }
+}
 
 /// The place above every post: the largest `bigint`, which the table's
 /// check keeps every sequence number below.
@@ -1563,11 +1583,10 @@ const TOP: u64 = i64::MAX.unsigned_abs();
 /// The most rows one batch of a page reads. See [`page`].
 const MAX_BATCH: i64 = 1024;
 
-/// One page of at most `limit` posts of `accounts` below the sequence
+/// One page of at most `limit` posts of `sources` below the sequence
 /// number `before`, or from the top without it, in the order of the rule,
 /// with only posts the hub may serve and the `audience` reads; without one,
-/// for the accounts themselves. `sql` is one of [`page_sql`]. `follows` is the
-/// reader's follow graph for a list built from it.
+/// for the accounts themselves.
 ///
 /// The page, its end and the post after it depend on servable rows only,
 /// so a withheld row and a deleted row give the same page. The page scans
@@ -1605,22 +1624,27 @@ async fn page(
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
     audience: Option<&Audience<'_>>,
-    sql: &'static str,
-    accounts: &[AccountId],
-    follows: Option<Vec<AccountId>>,
+    sources: &Sources,
     before: Option<u64>,
     limit: u32,
 ) -> Result<Page, Failure> {
-    let ids: Vec<Vec<u8>> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
+    let ids = |ids: &[AccountId]| -> Vec<Vec<u8>> {
+        ids.iter().map(|id| id.as_bytes().to_vec()).collect()
+    };
+    let [accounts, organisations, projects] =
+        [&sources.accounts, &sources.organisations, &sources.projects].map(|of| ids(of));
+    let sql = audience.map_or(OWN_SQL, |_| PAGE_SQL);
     let mut below = before.unwrap_or(TOP);
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut batch = i64::from(limit) + 1;
     let mut rows: Vec<Row> = Vec::with_capacity(take + 1);
     loop {
         let selected: Vec<DbRow> = sqlx::query_as(sql)
-            .bind(&ids)
+            .bind(&accounts)
             .bind(text::seq_to_db(below)?)
             .bind(batch)
+            .bind(&organisations)
+            .bind(&projects)
             .fetch_all(&mut *conn)
             .await?;
         let ended = i64::try_from(selected.len()).unwrap_or(i64::MAX) < batch;
@@ -1649,11 +1673,14 @@ async fn page(
             .map(|row| PostAttributes {
                 post_id: row.post_id,
                 account: row.account,
+                pages: [row.places.organisation, row.places.project],
                 published_at: row.published_at,
                 seq: row.seq,
             })
             .collect(),
-        follows,
+        follows: audience
+            .and_then(|audience| audience.follower)
+            .map(|_| sources.all()),
         seed: [0; 32],
     });
     let mut sorted = Vec::with_capacity(ordered.len());
@@ -1704,34 +1731,63 @@ pub(crate) async fn account_page(
             return Err(Failure::SignInRequired);
         }
     }
+    let mut sources = Sources {
+        accounts: vec![*account],
+        ..Sources::default()
+    };
+    if audience.is_some() {
+        // An id is of one kind, so the other reads find nothing.
+        sources.organisations.push(*account);
+        sources.projects.push(*account);
+    }
     let page = page(
-        &mut tx,
-        directory,
-        hub,
-        records,
-        audience,
-        audience.map_or(OWN_SQL, |_| LIST_SQL),
-        &[*account],
-        None,
-        before,
-        limit,
+        &mut tx, directory, hub, records, audience, &sources, before, limit,
     )
     .await?;
     tx.commit().await?;
     Ok(page)
 }
 
-/// One page of the following feed of `reader`: the posts of the accounts
-/// it follows when the page is read, newest first, below the sequence
-/// number `before`. Returns the page and the highest sequence number its
+/// The pages of `follows` that everyone reads, and the people. What stands on a
+/// page that is down does not come to its followers, unless they also follow
+/// another place where it shows.
+async fn followed(
+    conn: &mut PgConnection,
+    pages: &[&dyn Pages],
+    mut follows: Vec<AccountId>,
+) -> Result<Sources, Failure> {
+    let mut sources = Sources::default();
+    for pages in pages {
+        let known = pages.known(conn, &follows).await?;
+        let shown = known.iter().filter(|(_, s)| *s == PageStanding::Shown);
+        let shown: Vec<AccountId> = shown.map(|(id, _)| *id).collect();
+        let known: HashSet<AccountId> = known.into_iter().map(|(id, _)| id).collect();
+        follows.retain(|id| !known.contains(id));
+        match pages.kind() {
+            PageKind::Person => {}
+            PageKind::Organisation => {
+                sources.accounts.extend(&shown);
+                sources.organisations = shown;
+            }
+            PageKind::Project => sources.projects = shown,
+        }
+    }
+    sources.accounts.extend(follows);
+    Ok(sources)
+}
+
+/// One page of the following feed of `reader`, whom the `audience` names as
+/// its follower: what shows on the pages of the people, organisations and
+/// projects they follow when the page is read, newest first, below the sequence
+/// number `before`, each post once. Returns the page and the highest sequence number its
 /// snapshot sees, the mark of a page read without a cursor. That is the
 /// counter's value, the latest publication of the whole hub, also when
 /// that publication is withheld, deleted or of an account the reader does
 /// not follow.
 ///
-/// Refuses a reader the hub deleted, and leaves out the posts of followed
-/// accounts that are deleted or closed, both in the page's snapshot, and those
-/// that not everyone reads.
+/// Refuses a reader the hub deleted, and leaves out followed accounts that are
+/// deleted or closed and pages that not everyone reads, all in the page's
+/// snapshot, and then what [`Audience::keep`] does.
 #[expect(
     clippy::too_many_arguments,
     reason = "one per collaborator: pool, records, page"
@@ -1758,12 +1814,10 @@ pub(crate) async fn feed_page(
     // The follow graph keeps the edges of a deleted account until the
     // social module's erasure removes them. The page leaves out every
     // account deleted or closed in its own snapshot, before it reads any post.
-    let follows = graph.following(&mut tx, reader).await?;
+    let mut follows = graph.following(&mut tx, reader).await?;
     let gone = standing.hidden(&mut tx, &follows).await?;
-    let follows: Vec<AccountId> = follows
-        .into_iter()
-        .filter(|account| !gone.contains(account))
-        .collect();
+    follows.retain(|account| !gone.contains(account));
+    let sources = followed(&mut tx, &audience.pages, follows).await?;
     let mark: i64 = sqlx::query_scalar("SELECT value FROM posts.publication_counter")
         .fetch_one(&mut *tx)
         .await?;
@@ -1774,9 +1828,7 @@ pub(crate) async fn feed_page(
         hub,
         records,
         Some(audience),
-        PAGE_SQL,
-        &follows,
-        Some(follows.clone()),
+        &sources,
         before,
         limit,
     )
@@ -2337,12 +2389,13 @@ mod unit {
                 .collect();
             format!("ORDER BY {}\n", terms.join(", "))
         };
-        for list in [PAGE_SQL, LIST_SQL, OWN_SQL] {
-            assert!(
-                !list.replace(&order("q"), "").contains("ORDER BY q"),
-                "{list}"
-            );
-            assert!(list.contains(&order("p")), "{list}");
+        for list in [PAGE_SQL, OWN_SQL] {
+            let mut rest = list.to_owned();
+            for table in ["q", "r", "p"] {
+                assert!(rest.contains(&order(table)), "{table}: {list}");
+                rest = rest.replace(&order(table), "");
+            }
+            assert!(!rest.contains("ORDER BY"), "{list}");
         }
     }
 

@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 use ws_core::{
-    AccountStanding, ActingRole, AppState, PageKind, PageStanding, Pages, ProjectsOpen, Reader,
-    SignedRequest, Standing,
+    AccountStanding, ActingRole, AppState, BlockCheck, PageKind, PageStanding, Pages, ProjectsOpen,
+    Reader, SignedRequest, Standing,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -107,6 +107,10 @@ pub(crate) struct Audience<'a> {
     pub(crate) standing: &'a dyn AccountStanding,
     pub(crate) pages: Vec<&'a dyn Pages>,
     pub(crate) reader: Reader,
+    /// Who reads their feed, with the blocks. They find neither their own posts
+    /// there nor those of an account they block or that blocks them, also on a
+    /// page they follow. No other list knows its reader.
+    pub(crate) follower: Option<(&'a dyn BlockCheck, AccountId)>,
 }
 
 impl Audience<'_> {
@@ -121,8 +125,8 @@ impl Audience<'_> {
     }
 
     /// Those of `rows` that this audience reads, each with its public places
-    /// alone. Leaves out the posts of accounts that are closed or deleted and
-    /// of those that keep them from the reader.
+    /// alone. Leaves out the posts of accounts that are closed or deleted, of
+    /// those that keep them from the reader and those not for the `follower`.
     pub(crate) async fn keep(
         &self,
         conn: &mut PgConnection,
@@ -131,6 +135,10 @@ impl Audience<'_> {
         let accounts: Vec<AccountId> = rows.iter().map(|row| row.account).collect();
         let mut unread = self.standing.hidden(conn, &accounts).await?;
         unread.extend(self.reader.closed_to(conn, &accounts).await?);
+        if let Some((blocks, follower)) = self.follower {
+            unread.extend(blocks.blocked_among(conn, &follower, &accounts).await?);
+            unread.push(follower);
+        }
         let posts: Vec<_> = rows.iter().map(|row| (row.account, row.places)).collect();
         let public = public(conn, &self.pages, &posts).await?;
         let rows = rows.into_iter().zip(public);

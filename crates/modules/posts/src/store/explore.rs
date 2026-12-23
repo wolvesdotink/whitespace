@@ -91,6 +91,7 @@ async fn candidates(
             Ok(PostAttributes {
                 post_id: text::post_id_from_db(&post_id)?,
                 account: text::account_from_db(&account)?,
+                pages: [None, None],
                 published_at: UnixTime::from_secs(text::time_from_db(published_at)?),
                 seq: text::seq_from_db(seq)?,
             })

@@ -2740,3 +2740,72 @@ async fn an_author_finds_their_posts_wherever_they_show(pool: PgPool) {
     let asked = format!("/posts/{}/pages", posts[0]);
     assert_eq!(places["request"]["path"], json!(asked));
 }
+
+#[sqlx::test(migrations = false)]
+async fn the_feed_brings_each_post_of_a_followed_page_once(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, reader) = (&site.setup, &site.owner, &site.reporter);
+    let author = setup.device().await;
+    let (org, project) = (with_account(&site).await, project(&site, "02").await);
+    let (org_id, project_path) = (id(&org), format!("/projects/{project}"));
+    run(&site, PUBLIC).await;
+    for who in [&author, reader] {
+        join(setup, owner, who, &path(&org), "member").await;
+        join(setup, owner, who, &project_path, "contributor").await;
+    }
+    let (at_org, at_project) = (Some(&*org_id), Some(&*project));
+    let mut posts = Vec::new();
+    for (by, account, pages, on_timeline) in [
+        (&author, &author, Some([None, None]), true),
+        (&author, &author, Some([at_org, None]), false),
+        (&author, &author, Some([None, at_project]), false),
+        (owner, &org, None, true),
+        (&author, &author, Some([at_org, at_project]), true),
+        // The reader's own, on the pages they follow.
+        (reader, reader, Some([at_org, at_project]), true),
+    ] {
+        let post = post_of(setup, by, account).await;
+        if let Some(pages) = pages {
+            place(setup, by, &post, pages, on_timeline).await;
+        }
+        posts.push(post);
+    }
+    // The posts of the feed by their place above, one on each page of it.
+    let feed = async || -> Vec<usize> {
+        let feed = placed(&site, reader, "/posts/feed?").await;
+        let place = |post: &String| posts.iter().position(|id| id == post).unwrap();
+        feed.iter().map(|(post, _)| place(post)).collect()
+    };
+    assert_eq!(feed().await, [0; 0]);
+    let follows = async |page: &str| {
+        let followed = follow_page(setup, reader, page).await.0;
+        assert_eq!(followed, StatusCode::CREATED);
+        feed().await
+    };
+    // Without what the author keeps off their timeline.
+    assert_eq!(follows(&id(&author)).await, [4, 0]);
+    assert_eq!(follows(&org_id).await, [4, 3, 1, 0]);
+    assert_eq!(follows(&project).await, [4, 3, 2, 1, 0]);
+    // The same in one page. The pages it stands on come with a post.
+    let whole = site.own(reader, "/posts/feed").await["posts"].clone();
+    assert_eq!(whole.as_array().unwrap().len(), 5);
+    assert_eq!(whole[0]["organisation"], json!(org_id));
+    assert_eq!(whole[0]["project"], json!(project));
+
+    // A block ends the follow of the author, and hides them on the pages.
+    for (by, other) in [(reader, &author), (&author, reader)] {
+        let block = format!("/social/blocks/{}", id(other));
+        let blocked = setup.call(by, "PUT", &block).await.status;
+        assert!(blocked.is_success(), "{blocked}");
+        assert_eq!(feed().await, [3]);
+        let lifted = setup.call(by, "DELETE", &block).await.status;
+        assert!(lifted.is_success(), "{lifted}");
+        assert_eq!(feed().await, [4, 3, 2, 1]);
+    }
+
+    // A page that is down brings nothing, also what stands elsewhere.
+    run(&site, "DELETE FROM organisations.verified_websites").await;
+    assert_eq!(feed().await, [4, 2]);
+    run(&site, "UPDATE projects.projects SET removed_by = ARRAY[id]").await;
+    assert_eq!(feed().await, [0; 0]);
+}

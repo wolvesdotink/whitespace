@@ -125,7 +125,9 @@
 //! caller follows when it is read, so a newly followed account's posts
 //! above the walk's place are not on that walk, and they are not new
 //! against a mark taken after them: every new post is shown as new while
-//! the follows stay the same. The README gives the rule in full.
+//! the follows stay the same. The same holds for a post attached to a
+//! followed page after the mark: it comes at its own place and is not new.
+//! The README gives the rule in full.
 //!
 //! Cursors and marks show sequence numbers, and so the number of
 //! publications on the whole hub between two posts, or between a post and
@@ -316,6 +318,11 @@ impl Module for Posts {
                 10,
                 "where a post shows",
                 include_str!("../migrations/0010_places.sql"),
+            ),
+            Migration::new(
+                11,
+                "the posts on a timeline",
+                include_str!("../migrations/0011_timelines.sql"),
             ),
         ]
     }

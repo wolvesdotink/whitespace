@@ -3101,10 +3101,12 @@ export interface paths {
         };
         /**
          * Your following feed.
-         * @description The posts of the accounts the caller follows, newest first by the hub's
+         * @description What shows on the pages of the people, organisations and projects the
+         *     caller follows, each post once, newest first by the hub's
          *     publication time, and among posts of the same second the one the hub
          *     published later first. Nothing is inserted: no recommendation, no paid
-         *     placement. The caller's own posts are not in it. The answer names the
+         *     placement. The caller's own posts are not in it, nor those of an account
+         *     with a block between it and the caller. The answer names the
          *     rule in `rule`.
          *
          *     A page read without `cursor` starts a walk and carries a `mark`. Pages
@@ -3129,7 +3131,9 @@ export interface paths {
          *     their places. Posts of a newly followed account above the walk's place
          *     are not on this walk, and they are not new on a later walk if they came
          *     before the mark it uses. To see them, start a new walk. So every new
-         *     post is shown as new when the accounts followed stay the same.
+         *     post is shown as new when the accounts followed stay the same. The same
+         *     holds for a post attached to a followed page after the mark: it comes at
+         *     its own place and is not new.
          */
         get: operations["get_feed"];
         put?: never;

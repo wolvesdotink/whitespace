@@ -5,8 +5,8 @@
 //! module's statements are prepared and cached, so Postgres may plan them
 //! once for all parameter values.
 //!
-//! A page runs [`PAGE_SQL`] with the followed accounts, a place and a
-//! batch size, and nothing else. `since` never reaches the store: it only
+//! A page runs [`PAGE_SQL`] with the followed accounts and pages, a place and
+//! a batch size, and nothing else. `since` never reaches the store: it only
 //! decides what the answer says about the posts of a page. So a refresh
 //! with `since=1` runs exactly the query of a first page, and the first
 //! page case below covers it.
@@ -18,7 +18,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{AssertSqlSafe, PgConnection, PgPool, Row};
 
 use super::common::{START, Site};
-use crate::store::{LIST_SQL, PAGE_SQL, begin_page};
+use crate::store::{PAGE_SQL, begin_page};
 
 /// The hub's table, filled with `posts` posts of the first `active`
 /// accounts, one account after the other in turn, numbered and timed in
@@ -49,36 +49,65 @@ async fn fill(pool: &PgPool, active: u32, posts: u64) {
         .unwrap_or_else(|err| panic!("{err}"));
 }
 
-/// The id of account `a` as `fill` writes it, as a Postgres array element.
-fn account_element(a: u32) -> String {
+/// Attaches every `every`th post of an account to an organisation and a
+/// project of its own.
+async fn attach(pool: &PgPool, every: u32) {
+    let sql = format!(
+        "UPDATE posts.posts SET organisation = set_byte(account, 15, {ORGANISATION}),
+             project = set_byte(account, 15, {PROJECT}) WHERE seq % {every} = 0;
+         ANALYZE posts.posts"
+    );
+    let attached = sqlx::raw_sql(AssertSqlSafe(sql)).execute(pool).await;
+    attached.unwrap_or_else(|err| panic!("{err}"));
+}
+
+/// The last byte of the id of a person, and of an organisation and a project
+/// that `attach` makes for them.
+const PERSON: u8 = 0;
+const ORGANISATION: u8 = 1;
+const PROJECT: u8 = 2;
+
+/// The ids of the first `count` accounts as `fill` writes them, or of the
+/// pages that `attach` makes for them, as a Postgres array.
+fn ids(count: u32, kind: u8) -> String {
+    let ids: Vec<String> = (0..count).map(|a| element(a, kind)).collect();
+    format!("'{{{}}}'", ids.join(","))
+}
+
+fn element(a: u32, kind: u8) -> String {
     let mut bytes = a.to_be_bytes().to_vec();
-    bytes.extend([0; 12]);
+    bytes.extend([0; 11]);
+    bytes.push(kind);
     let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     format!("\"\\\\x{hex}\"")
 }
 
-/// The arguments of one batch: the first `followed` accounts, the place
-/// `below` and the batch size.
+/// The arguments of one batch: the first `followed` accounts, the
+/// organisations and the projects of the first `pages`, the place `below` and
+/// the batch size.
 struct Batch {
     followed: u32,
+    pages: u32,
     below: u64,
     rows: u32,
 }
 
 impl Batch {
     fn arguments(&self) -> String {
-        let accounts: Vec<String> = (0..self.followed).map(account_element).collect();
         format!(
-            "'{{{}}}', {}, {}",
-            accounts.join(","),
+            "{}, {}, {}, {}, {}",
+            ids(self.followed, PERSON),
             self.below,
-            self.rows
+            self.rows,
+            ids(self.pages, ORGANISATION),
+            ids(self.pages, PROJECT),
         )
     }
 
-    /// The most rows the batch may read: one batch per followed account.
+    /// The most rows the batch may read: one batch per followed account and
+    /// page.
     fn bound(&self) -> f64 {
-        f64::from(self.followed) * f64::from(self.rows)
+        f64::from(self.followed + 2 * self.pages) * f64::from(self.rows)
     }
 }
 
@@ -95,7 +124,7 @@ async fn explain(pool: &PgPool, sql: &str, batch: &Batch, mode: &str, format: &s
     let conn: &mut PgConnection = &mut tx;
     sqlx::raw_sql(AssertSqlSafe(format!(
         "SET LOCAL plan_cache_mode = {mode};
-         PREPARE page (bytea[], bigint, bigint) AS {sql}"
+         PREPARE page (bytea[], bigint, bigint, bytea[], bytea[]) AS {sql}"
     )))
     .execute(&mut *conn)
     .await
@@ -178,34 +207,32 @@ async fn reads(pool: &PgPool, sql: &str, batch: &Batch, mode: &str) -> Reads {
 
 const MODES: [&str; 2] = ["force_custom_plan", "force_generic_plan"];
 
-/// Checks that `sql` reads `batch` through the index of each of its
-/// conditions only, and at most one batch of each per followed account, under
-/// both plans.
-async fn assert_bounded(pool: &PgPool, sql: &str, name: &str, batch: &Batch) {
-    let indexes: &[&str] = if sql == LIST_SQL {
-        &[
-            "posts_by_account_seq",
-            "posts_by_organisation_seq",
-            "posts_by_project_seq",
-        ]
-    } else {
-        &["posts_by_account_seq"]
-    };
+/// Checks that a page reads `batch` through the index of each kind of source
+/// only, and at most one batch per followed account and page, under both plans.
+async fn assert_bounded(pool: &PgPool, name: &str, batch: &Batch) {
     for mode in MODES {
-        let reads = reads(pool, sql, batch, mode).await;
+        let reads = reads(pool, PAGE_SQL, batch, mode).await;
         assert!(reads.other_scans.is_empty(), "{name}, {mode}: {reads:?}");
-        assert_eq!(reads.indexes, indexes, "{name}, {mode}");
-        let bound = batch.bound() * if sql == LIST_SQL { 3.0 } else { 1.0 };
+        assert_eq!(
+            reads.indexes,
+            [
+                "posts_by_timeline_seq",
+                "posts_by_organisation_seq",
+                "posts_by_project_seq",
+            ],
+            "{name}, {mode}"
+        );
         assert!(
-            reads.rows <= bound,
-            "{name}, {mode}: read {} > {bound}",
-            reads.rows
+            reads.rows <= batch.bound(),
+            "{name}, {mode}: read {} > {}",
+            reads.rows,
+            batch.bound()
         );
     }
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_feed_page_reads_at_most_a_batch_per_followed_account(pool: PgPool) {
+async fn a_feed_page_reads_at_most_a_batch_per_followed_account_and_page(pool: PgPool) {
     Site::start(pool.clone()).await;
     // 400 accounts with 100 posts each, and 200 more without posts.
     let (active, history) = (400, 100);
@@ -213,44 +240,42 @@ async fn a_feed_page_reads_at_most_a_batch_per_followed_account(pool: PgPool) {
     fill(&pool, active, total).await;
     let cases = [
         // A first page, which is also every refresh, `since=1` included.
-        ("first page", TOP),
+        ("first page", TOP, 21),
         // A continuation near the top, and one deep in history, where
         // each account has 10 posts left.
-        ("continuation", total - 50),
-        ("deep continuation", u64::from(active) * 10),
+        ("continuation", total - 50, 21),
+        ("deep continuation", u64::from(active) * 10, 21),
         // Below every post.
-        ("bottom", 1),
+        ("bottom", 1, 21),
+        // The largest batch a page asks for, after many withheld rows.
+        ("largest batch", TOP, 1024),
     ];
-    for (name, below) in cases {
-        let batch = Batch {
-            followed: 600,
-            below,
-            rows: 21,
-        };
-        assert_bounded(&pool, PAGE_SQL, name, &batch).await;
+    // Nothing on pages, a few posts, and every post.
+    for every in [None, Some(99), Some(1)] {
+        if let Some(every) = every {
+            attach(&pool, every).await;
+        }
+        for (name, below, rows) in cases {
+            let batch = Batch {
+                followed: 600,
+                pages: 200,
+                below,
+                rows,
+            };
+            assert_bounded(&pool, &format!("{name}, {every:?}"), &batch).await;
+        }
     }
-    // The largest batch a page asks for, after many withheld rows.
+    // An author who keeps every post off the timeline, among many who keep none.
+    let off = "UPDATE posts.posts SET on_timeline = false WHERE account = set_byte(account, 3, 7)";
+    let off = sqlx::query(off).execute(&pool).await;
+    off.unwrap_or_else(|err| panic!("{err}"));
     let batch = Batch {
-        followed: 600,
+        followed: 8,
+        pages: 0,
         below: TOP,
-        rows: 1024,
+        rows: 21,
     };
-    assert_bounded(&pool, PAGE_SQL, "largest batch", &batch).await;
-    // The list of one page, in a hub with few posts on pages, and with many.
-    for every in [100, 1] {
-        let place = format!(
-            "UPDATE posts.posts SET organisation = set_byte(account, 15, 1),
-                 project = set_byte(account, 15, 2) WHERE seq % {every} = 0"
-        );
-        let placed = sqlx::query(AssertSqlSafe(place)).execute(&pool).await;
-        placed.unwrap_or_else(|err| panic!("{err}"));
-        let batch = Batch {
-            followed: 1,
-            below: TOP,
-            rows: 21,
-        };
-        assert_bounded(&pool, LIST_SQL, "the list of a page", &batch).await;
-    }
+    assert_bounded(&pool, "off the timeline", &batch).await;
 }
 
 /// The plans for 5000 followed accounts, the most the social module lets
@@ -264,16 +289,22 @@ async fn five_thousand_followed_accounts(pool: PgPool) {
     let total = u64::from(active) * history;
     fill(&pool, active, total).await;
     let cases = [
-        ("first page, and a refresh with since=1", TOP),
-        ("deep continuation, 50 posts left per account", total / 2),
+        ("first page, and a refresh with since=1", TOP, 0),
+        ("deep continuation, 50 posts left per account", total / 2, 0),
+        // The reads that 5000 organisations need, two for each.
+        ("first page, with every post on pages", TOP, 2500),
     ];
-    for (name, below) in cases {
+    for (name, below, pages) in cases {
+        if pages > 0 {
+            attach(&pool, 1).await;
+        }
         let batch = Batch {
             followed: 5000,
+            pages,
             below,
             rows: 21,
         };
-        assert_bounded(&pool, PAGE_SQL, name, &batch).await;
+        assert_bounded(&pool, name, &batch).await;
         for mode in MODES {
             let text = text_plan(&pool, PAGE_SQL, &batch, mode).await;
             println!("--- {name}, {mode}\n{text}\n");

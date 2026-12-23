@@ -648,6 +648,7 @@ fn audience(state: &AppState, reader: Reader) -> Result<Audience<'_>, Failure> {
         standing: standing(state)?,
         pages: state.pages(),
         reader,
+        follower: None,
     })
 }
 
@@ -1747,10 +1748,12 @@ async fn get_explore(
 
 /// Your following feed.
 ///
-/// The posts of the accounts the caller follows, newest first by the hub's
+/// What shows on the pages of the people, organisations and projects the
+/// caller follows, each post once, newest first by the hub's
 /// publication time, and among posts of the same second the one the hub
 /// published later first. Nothing is inserted: no recommendation, no paid
-/// placement. The caller's own posts are not in it. The answer names the
+/// placement. The caller's own posts are not in it, nor those of an account
+/// with a block between it and the caller. The answer names the
 /// rule in `rule`.
 ///
 /// A page read without `cursor` starts a walk and carries a `mark`. Pages
@@ -1775,7 +1778,9 @@ async fn get_explore(
 /// their places. Posts of a newly followed account above the walk's place
 /// are not on this walk, and they are not new on a later walk if they came
 /// before the mark it uses. To see them, start a new walk. So every new
-/// post is shown as new when the accounts followed stay the same.
+/// post is shown as new when the accounts followed stay the same. The same
+/// holds for a post attached to a followed page after the mark: it comes at
+/// its own place and is not new.
 #[utoipa::path(
     get,
     path = "/feed",
@@ -1850,7 +1855,14 @@ async fn get_feed(
     let before = decode(Kind::Feed, cursor)?;
     let since = decode(Kind::Mark, since)?;
     let limit = page_limit(limit)?;
-    let audience = audience(&state, Reader::signed_in())?;
+    let reader = signed.caller().account();
+    let blocks = state
+        .block_check()
+        .ok_or(Failure::Internal("the app has no block check"))?;
+    let audience = Audience {
+        follower: Some((blocks, reader)),
+        ..audience(&state, Reader::signed_in())?
+    };
     let mut found = None;
     for _ in 0..READ_ATTEMPTS {
         let (page, mark) = store::feed_page(
@@ -1860,7 +1872,7 @@ async fn get_feed(
             records(&state)?,
             graph(&state)?,
             &audience,
-            &signed.caller().account(),
+            &reader,
             before,
             limit,
         )
