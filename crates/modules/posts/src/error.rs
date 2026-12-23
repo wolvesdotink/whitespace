@@ -101,6 +101,9 @@ pub enum Code {
     /// public: its website is not verified, a moderator removed it, or none of
     /// its owners has an open account.
     PageNotPublic,
+    /// `page_not_found`: no organisation or project with this id takes from the
+    /// caller what they ask, or this hub has none that takes posts.
+    PageNotFound,
     /// `post_not_found`: no published post has this id, or it was deleted,
     /// or it belongs to another account than the one the request acts for.
     PostNotFound,
@@ -117,7 +120,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -149,6 +152,7 @@ impl Code {
         Self::PostIdMismatch,
         Self::PostDeleted,
         Self::PageNotPublic,
+        Self::PageNotFound,
         Self::PostNotFound,
         Self::InvalidCursor,
         Self::InvalidLimit,
@@ -189,6 +193,7 @@ impl Code {
             Self::PostIdMismatch => "post_id_mismatch",
             Self::PostDeleted => "post_deleted",
             Self::PageNotPublic => "page_not_public",
+            Self::PageNotFound => "page_not_found",
             Self::PostNotFound => "post_not_found",
             Self::InvalidCursor => "invalid_cursor",
             Self::InvalidLimit => "invalid_limit",
@@ -208,7 +213,7 @@ impl Code {
     /// block says. A deleted post id is 409: the hub's records rule it
     /// out. So is a page that is not public, a manifest the hub does not hold and an original it has not
     /// finished with: the client registers the manifest, and the same
-    /// post then passes. An unknown post is 404. A request for a deleted
+    /// post then passes. An unknown post or page is 404. A request for a deleted
     /// account is 410.
     pub const fn status(self) -> StatusCode {
         match self {
@@ -243,7 +248,7 @@ impl Code {
             | Self::PageNotPublic
             | Self::ManifestMismatch
             | Self::MediaNotScanned => StatusCode::CONFLICT,
-            Self::PostNotFound => StatusCode::NOT_FOUND,
+            Self::PostNotFound | Self::PageNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
         }
     }

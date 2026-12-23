@@ -13591,6 +13591,146 @@
         "x-whitespace-limit-class": "feed"
       }
     },
+    "/posts/own": {
+      "get": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "The caller's own posts, also those that nobody else reads.",
+        "description": "Every post of the caller that is neither deleted nor removed by a\nmoderator, newest first as in `GET /posts/by-account/{account}`. Each says\nwhere it shows: `organisation`, `project` and `on_timeline`, also a page\nthat not everyone reads now. With `organisation` every member reads what the\norganisation published in its voice, also while its page is not public.",
+        "operationId": "list_own_posts",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose posts to read, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many posts a page holds at most: 1 to 50, by default 20.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the posts, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the query has another parameter, or one twice, or the request has a body. Or the signature header does not parse. `invalid_cursor`, `invalid_limit`: as for `GET /posts/by-account/{account}`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`page_not_found`: this hub has no pages that take posts. `organisation_not_found`: the caller is no member of an organisation with this id that has a voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error, as for `GET /posts/{post_id}`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before asking again. Sent with `busy` only."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/posts/withheld/{post_id}": {
       "get": {
         "tags": [
@@ -14037,6 +14177,220 @@
           },
           "404": {
             "description": "`post_not_found`: no post of the caller, or of the organisation, has this id. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "post_write"
+      }
+    },
+    "/posts/{post_id}/pages": {
+      "put": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Say where a post shows.",
+        "description": "The author says where their post shows from now on: attached to one\norganisation, in one project, on their own timeline. The body is the whole\nanswer, so what it leaves out ends. A post that shows nowhere, and one in a\nproject that is not public, is read by its author alone. Its place in every\nlist stays the one of its publication.\n\nThe author must be a member of an organisation or a project they add,\nwhatever their role. A page the post is on already stays, also once they\nleft it. A post in the voice of an organisation is not attached to pages.",
+        "operationId": "put_post_pages",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Where the post shows.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostPlaces"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The post shows there and nowhere else."
+          },
+          "400": {
+            "description": "`malformed`: the path, the query or the body does not parse. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`: no post of the caller has this id, or a moderator removed it. `page_not_found`: the caller is no member of an organisation or a project with this id, the project is archived, or this hub has no pages that take posts.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`page_not_public`: the website of the organisation is not verified, a moderator removed its page, or none of its owners has an open account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "post_write"
+      }
+    },
+    "/posts/{post_id}/pages/{page}": {
+      "delete": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Take a post off a page.",
+        "description": "An owner or an admin of an organisation or a project takes a post off it.\nIt stays where else it shows, and one that shows nowhere else is read by\nits author alone from then on. A post taken off a project that is not\npublic shows nowhere, until its author says so. Idempotent: 204 also when\nthe post is not on the page, or no post has this id.",
+        "operationId": "delete_post_page",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "path",
+            "description": "The id of the organisation or the project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The post is not on the page."
+          },
+          "400": {
+            "description": "`malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`page_not_found`: the caller is neither owner nor admin of an organisation or a project with this id, or this hub has no pages that take posts.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25892,6 +26246,34 @@
           }
         }
       },
+      "PostPlaces": {
+        "type": "object",
+        "description": "Where a post shows.",
+        "required": [
+          "on_timeline"
+        ],
+        "properties": {
+          "on_timeline": {
+            "type": "boolean",
+            "description": "Whether the post is on its author's timeline."
+          },
+          "organisation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the organisation the post is attached to, 32 lowercase hex\ndigits, or null."
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the project the post is in, 32 lowercase hex digits, or null."
+          }
+        },
+        "additionalProperties": false
+      },
       "PostView": {
         "type": "object",
         "description": "One post as a viewer verifies it: the envelope and the record, exactly\nas the hub stores them, and for a post with media the manifest\nenvelope and the hub's display hints. Every route that serves posts\nserves them in this shape.",
@@ -25923,6 +26305,13 @@
               "null"
             ],
             "description": "The media manifest envelope the post names (structure type 16 of\ndocs/protocol/storage.md), exactly as the hub accepted it, in\nbase64url without padding, or null for a post without media. A\nviewer verifies it with the post (section 11, step 11), at the\nmanifest receipt time of the publication record."
+          },
+          "on_timeline": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the post is on its author's timeline. Only `GET /posts/own`\nsays so."
           },
           "organisation": {
             "type": [

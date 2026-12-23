@@ -1033,6 +1033,14 @@ export const operationTable = {
       }
     }
   },
+  "/posts/own": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/posts/withheld/{post_id}": {
     "get": {
       "signed": true,
@@ -1056,6 +1064,22 @@ export const operationTable = {
         "201": "json"
       }
     },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/posts/{post_id}/pages": {
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/posts/{post_id}/pages/{page}": {
     "delete": {
       "signed": true,
       "success": {

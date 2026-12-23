@@ -998,7 +998,8 @@ The hub refuses a post that verified with these codes, in the `code` member of a
 
 | Code | Given by |
 |---|---|
-| `page_not_public` | the post names an organisation whose website is not verified, whose page a moderator removed, or none of whose owners has an open account |
+| `page_not_found` | a request to show a post on a page or to take it off: no organisation or project with this id takes that from the caller |
+| `page_not_public` | the post names, or its author attaches it to, an organisation whose website is not verified, whose page a moderator removed, or none of whose owners has an open account |
 | `unsupported_block` | a block the hub cannot show, or one that names an original of an unknown media type |
 | `invalid_characters` | a text, title or alt text with a character the publish rule refuses (section 9.2) |
 | `not_normalized` | a text, title or alt text not in NFC |

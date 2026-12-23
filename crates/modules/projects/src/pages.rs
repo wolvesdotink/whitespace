@@ -11,13 +11,14 @@ use crate::PlaceRecords;
 use crate::error::Failure;
 use crate::store::{ROLE_OWNER, id, membership};
 
-pub(crate) async fn has_member(
+/// The role of `person` in the project.
+pub(crate) async fn role_of(
     conn: &mut PgConnection,
     project: &[u8; 16],
     person: &AccountId,
-) -> Result<bool, LookupError> {
+) -> Result<Option<i16>, LookupError> {
     match membership(conn, project, person).await {
-        Ok(member) => Ok(member.is_some()),
+        Ok(member) => Ok(member.map(|(role, _)| role)),
         Err(Failure::Database(err)) => Err(LookupError::Database(err)),
         Err(_) => Err(LookupError::Internal("a membership could not be read")),
     }
@@ -72,7 +73,7 @@ impl Pages for PlaceRecords {
         page: &'a AccountId,
         person: &'a AccountId,
     ) -> LookupFuture<'a, bool> {
-        Box::pin(has_member(conn, page.as_bytes(), person))
+        Box::pin(async move { Ok(role_of(conn, page.as_bytes(), person).await?.is_some()) })
     }
 }
 

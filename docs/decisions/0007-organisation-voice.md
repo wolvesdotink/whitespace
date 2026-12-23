@@ -366,7 +366,7 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 9 | Stories in the voice. **Built**: see "Stories" in section 2 | 8 | 450 |
 | 10 | Social: follow public pages only, the kind of page, follower count for members. **Built**: `Pages` in `ws-core`, which organisations implement, behind the switch until step 18, and which step 13 implements for projects | 3 | 350 |
 | 11 | Posts: the three columns, and every read of section 3 with its rule, the explore sample and the answer to comments and likes included. **Built**: a post in a private project is read by its author alone, on every way in, and not yet by its members | 8 | 550 |
-| 11b | Posts: attaching and detaching after the publication, and the author's own list | 11 | 500 |
+| 11b | Posts: attaching and detaching after the publication, and the author's own list. **Built**: the routes refuse everybody until step 18, for a project until step 16. See "Where a post shows" in the posts README | 11 | 500 |
 | 12 | Posts: the feed's new reads and the measurement | 10, 11 | 400 |
 | 13 | Projects: publishing a project, its public page, who may post, following it. **Built**: publishing refuses everybody until step 16. `ProjectPlaces::may_post` in `ws-core` is for step 14 | 10 | 600 |
 | 13b | Projects: organisations as owners and members, invited and accepting through the people who act for them, and their erasure, which passes on what they owned | 3, 13 | 500 |

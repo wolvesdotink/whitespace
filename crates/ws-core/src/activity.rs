@@ -270,4 +270,13 @@ pub trait ProjectPlaces: Any + Send + Sync + 'static {
         author: &'a AccountId,
         project: &'a [u8; 16],
     ) -> LookupFuture<'a, bool>;
+
+    /// Whether `person` is an admin or the owner of `project`, also of an
+    /// archived one. Locks as [`may_post`](Self::may_post).
+    fn manages<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        person: &'a AccountId,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, bool>;
 }

@@ -188,6 +188,17 @@ async fn no_organisation_of_a_hub_gets_a_voice_or_a_follower_yet(pool: PgPool) {
     ] {
         not_acting(&setup.call(&owner, method, &path).await);
     }
+    let own = post_of(&setup, &owner, &owner).await;
+    let page = id(&org);
+    let detach = format!("/posts/{own}/pages/{page}");
+    for reply in [
+        attach(&setup, &owner, &own, [Some(&page), None], true).await,
+        attach(&setup, &owner, &own, [None, None], false).await,
+        setup.call(&owner, "DELETE", &detach).await,
+        setup.call(&owner, "GET", "/posts/own").await,
+    ] {
+        refused(&reply, 404, "page_not_found");
+    }
     let refused = (StatusCode::NOT_FOUND, json!(false), Value::Null);
     assert_eq!(follow(&setup, &owner, &org).await, refused);
 }
@@ -1841,15 +1852,32 @@ async fn project(site: &Site, key: &str) -> String {
     project.json()["id"].as_str().unwrap().to_owned()
 }
 
-/// Shows `post` on the pages with these ids, and on its author's timeline if
-/// `on_timeline`, as their request would.
-async fn place(site: &Site, post: &str, pages: [Option<&str>; 2], on_timeline: bool) {
-    let sql = "UPDATE posts.posts SET organisation = decode($2, 'hex'),
-                   project = decode($3, 'hex'), on_timeline = $4
-               WHERE post_id = decode($1, 'hex')";
-    let placed = sqlx::query(sql).bind(post).bind(pages[0]).bind(pages[1]);
-    let placed = placed.bind(on_timeline).execute(site.setup.state.pool());
-    assert_eq!(placed.await.unwrap().rows_affected(), 1);
+/// What the hub answers `by`, who asks it to show `post` on the pages with
+/// these ids, and on its author's timeline if `on_timeline`.
+async fn attach(
+    setup: &Setup,
+    by: &Device,
+    post: &str,
+    pages: [Option<&str>; 2],
+    on_timeline: bool,
+) -> Reply {
+    let [organisation, project] = pages;
+    let body = json!({"organisation": organisation, "project": project,
+                      "on_timeline": on_timeline});
+    tell(setup, by, "PUT", &format!("/posts/{post}/pages"), &body).await
+}
+
+/// [`attach`], which works.
+async fn place(
+    setup: &Setup,
+    by: &Device,
+    post: &str,
+    pages: [Option<&str>; 2],
+    on_timeline: bool,
+) {
+    let placed = attach(setup, by, post, pages, on_timeline).await;
+    let status = placed.status;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{:?}", placed.body);
 }
 
 async fn run(site: &Site, sql: &'static str) {
@@ -1868,13 +1896,16 @@ const NO_READ_OF_ANOTHERS_POST: &[&str] = &[
     // For its author, or the members of the organisation that is.
     "DELETE /comments/by-post/{post_id}/closed",
     "DELETE /posts/{post_id}",
+    "DELETE /posts/{post_id}/pages/{page}",
     "GET /comments/by-post/{post_id}/hidden",
     "GET /notifications/mine",
+    "GET /posts/own",
     "GET /posts/withheld/{post_id}",
     "GET /posts/{post_id}/publisher",
     "GET /social/post-likes/{post_id}/likers",
     "PUT /comments/by-post/{post_id}/closed",
     "PUT /posts/{post_id}",
+    "PUT /posts/{post_id}/pages",
     // What the caller wrote, liked or reported, or a decision about it.
     "DELETE /social/post-likes/{post_id}",
     "GET /comments/mine",
@@ -1930,7 +1961,8 @@ async fn nobody_but_its_author_finds_a_post_in_a_private_project(pool: PgPool) {
         assert_eq!(followed, StatusCode::CREATED);
     }
     // Also on its author's timeline and on the page of an organisation.
-    place(&site, &post, [Some(&id(&org)), Some(&project)], true).await;
+    let pages = [Some(&*id(&org)), Some(&*project)];
+    place(setup, &author, &post, pages, true).await;
 
     let doc = ws_api::openapi(&ws_app::registry().unwrap()).unwrap();
     let doc = serde_json::to_value(doc).unwrap();
@@ -2024,6 +2056,7 @@ async fn a_page_shows_the_posts_attached_to_it_in_their_place_in_time(pool: PgPo
     let (setup, owner) = (&site.setup, &site.owner);
     let author = setup.device().await;
     let org = with_account(&site).await;
+    join(setup, owner, &author, &path(&org), "member").await;
     let page = id(&org);
     let mut posts = Vec::new();
     for by in [&author, &org, &author] {
@@ -2033,8 +2066,8 @@ async fn a_page_shows_the_posts_attached_to_it_in_their_place_in_time(pool: PgPo
         assert_eq!(put(setup, caller, &post).await.status, StatusCode::CREATED);
         posts.push(post.0.replace("/posts/", ""));
     }
-    place(&site, &posts[2], [None, None], true).await;
-    place(&site, &posts[0], [Some(&page), None], false).await;
+    place(setup, &author, &posts[2], [None, None], true).await;
+    place(setup, &author, &posts[0], [Some(&page), None], false).await;
     // The posts of `of` one by one, each with the page it names.
     let shown = async |of: &str| {
         let (mut found, mut cursor) = (Vec::new(), String::new());
@@ -2076,7 +2109,7 @@ async fn a_page_shows_the_posts_attached_to_it_in_their_place_in_time(pool: PgPo
     for post in [0, 1] {
         assert_eq!(status(post).await, StatusCode::NOT_FOUND, "{post}");
     }
-    place(&site, &posts[0], [Some(&page), None], true).await;
+    place(setup, &author, &posts[0], [Some(&page), None], true).await;
     assert_eq!(shown(&id(&author)).await, [(2, false), (0, false)]);
     verify(setup, &org).await;
     assert_eq!(shown(&id(&author)).await, [(2, false), (0, true)]);
@@ -2110,7 +2143,8 @@ async fn the_end_of_a_private_project_makes_none_of_its_posts_public(pool: PgPoo
         let post = post_by(setup, owner, owner, sql);
         assert_eq!(put(setup, owner, &post).await.status, StatusCode::CREATED);
         let post_id = post.0.replace("/posts/", "");
-        place(&site, &post_id, [Some(&id(&org)), Some(&project)], true).await;
+        let pages = [Some(&*id(&org)), Some(&*project)];
+        place(setup, owner, &post_id, pages, true).await;
         for route in ["archive", "leave"] {
             let path = format!("/projects/{project}/{route}");
             let done = setup.call(owner, "POST", &path).await;
@@ -2150,7 +2184,7 @@ async fn a_post_that_moves_while_its_page_ends_stays_where_it_moved(pool: PgPool
     ];
     for (from, to, end) in ends {
         let post = post_of(setup, owner, owner).await;
-        place(&site, &post, from, true).await;
+        place(setup, owner, &post, from, true).await;
         for (method, path) in end {
             let ended = setup.call(owner, method, &path).await;
             assert_eq!(ended.status, StatusCode::NO_CONTENT, "{:?}", ended.body);
@@ -2173,4 +2207,245 @@ async fn a_post_that_moves_while_its_page_ends_stays_where_it_moved(pool: PgPool
             .unwrap();
         assert_eq!([stands.0.as_deref(), stands.1.as_deref()], to);
     }
+}
+
+/// The posts of the list at `path` as `by` reads it, one page each, and where
+/// it says they show.
+async fn placed(site: &Site, by: &Device, path: &str) -> Vec<(String, [Value; 3])> {
+    let (mut found, mut cursor) = (Vec::new(), String::new());
+    loop {
+        let list = site.own(by, &format!("{path}limit=1{cursor}")).await;
+        for post in list["posts"].as_array().unwrap() {
+            let places = ["organisation", "project", "on_timeline"];
+            let places = places.map(|place| post[place].clone());
+            found.push((post["post_id"].as_str().unwrap().to_owned(), places));
+        }
+        let Some(next) = list["next_cursor"].as_str() else {
+            return found;
+        };
+        cursor = format!("&cursor={next}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_member_adds_their_own_post_to_a_page_and_a_former_one_does_not(pool: PgPool) {
+    let site = moderated(pool.clone()).await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let author = setup.device().await;
+    let (org, project) = (with_account(&site).await, project(&site, "02").await);
+    let org_id = id(&org);
+    let (at_org, at_project) = ([Some(&*org_id), None], [None, Some(&*project)]);
+    let project_path = format!("/projects/{project}");
+    let memberships = [
+        join(setup, owner, &author, &path(&org), "member").await,
+        join(setup, owner, &author, &project_path, "contributor").await,
+    ];
+    let (post, theirs) = (
+        post_of(setup, &author, &author).await,
+        post_of(setup, stranger, stranger).await,
+    );
+    let person = id(&author);
+    for (by, post, pages) in [
+        (stranger, &theirs, at_org),
+        (stranger, &theirs, at_project),
+        // A page of the wrong kind, and a person.
+        (&author, &post, [Some(&*project), None]),
+        (&author, &post, [None, Some(&*org_id)]),
+        (&author, &post, [Some(&*person), None]),
+    ] {
+        let reply = attach(setup, by, post, pages, true).await;
+        refused(&reply, 404, "page_not_found");
+    }
+    let voice = post_of(setup, owner, &org).await;
+    let deleted = post_of(setup, &author, &author).await;
+    let own = format!("/posts/{deleted}");
+    let gone = setup.call(&author, "DELETE", &own).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
+    let taken_down = post_of(setup, &author, &author).await;
+    let content = json!({"kind": "post", "author": person, "post_id": taken_down});
+    let case = site.case_of(json!({"post_id": taken_down}), content).await;
+    site.decide(&case, removed()).await;
+    for (by, post) in [
+        (owner, &post),
+        (owner, &voice),
+        (&author, &deleted),
+        (&author, &taken_down),
+    ] {
+        let reply = attach(setup, by, post, at_org, true).await;
+        refused(&reply, 404, "post_not_found");
+    }
+
+    run(&site, "DELETE FROM organisations.verified_websites").await;
+    let reply = attach(setup, &author, &post, at_org, true).await;
+    refused(&reply, 409, "page_not_public");
+    let reply = attach(setup, stranger, &theirs, at_org, true).await;
+    refused(&reply, 404, "page_not_found");
+    verify(setup, &org).await;
+
+    let both = [Some(&*org_id), Some(&*project)];
+    place(setup, &author, &post, both, true).await;
+    for membership in &memberships {
+        let left = setup.call(owner, "DELETE", membership).await;
+        assert_eq!(left.status, StatusCode::NO_CONTENT, "{:?}", left.body);
+    }
+    // What is there stays, and what they drop they cannot add again.
+    place(setup, &author, &post, both, false).await;
+    place(setup, &author, &post, at_org, true).await;
+    place(setup, &author, &post, [None, None], true).await;
+    for pages in [at_org, at_project] {
+        let reply = attach(setup, &author, &post, pages, true).await;
+        refused(&reply, 404, "page_not_found");
+    }
+    let mine = post_of(setup, owner, owner).await;
+    let archived = format!("{project_path}/archive");
+    let archived = setup.call(owner, "POST", &archived).await;
+    assert_eq!(archived.status, StatusCode::NO_CONTENT);
+    let reply = attach(setup, owner, &mine, at_project, true).await;
+    refused(&reply, 404, "page_not_found");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_role_that_ends_while_a_request_waits_places_nothing(pool: PgPool) {
+    let site = moderated(pool.clone()).await;
+    let (setup, owner) = (&site.setup, &site.owner);
+    let (org, project) = (with_account(&site).await, project(&site, "02").await);
+    let (org_id, project_path) = (id(&org), format!("/projects/{project}"));
+    let pages = [
+        (
+            path(&org),
+            [Some(&*org_id), None],
+            "SELECT id FROM organisations.organisations FOR UPDATE",
+            "DELETE FROM organisations.members WHERE account = $1",
+        ),
+        (
+            project_path,
+            [None, Some(&*project)],
+            "SELECT id FROM projects.projects FOR UPDATE",
+            "DELETE FROM projects.members WHERE member = $1",
+        ),
+    ];
+    for (path, at, lock, leave) in pages {
+        for detaches in [false, true] {
+            let admin = setup.device().await;
+            join(setup, owner, &admin, &path, "admin").await;
+            let post = post_of(setup, &admin, &admin).await;
+            let page = at[0].or(at[1]).unwrap();
+            let request = if detaches {
+                place(setup, &admin, &post, at, true).await;
+                let detach = format!("/posts/{post}/pages/{page}");
+                setup.signed(&admin, "DELETE", &detach, "")
+            } else {
+                let body = json!({"organisation": at[0], "project": at[1], "on_timeline": true});
+                let attach = format!("/posts/{post}/pages");
+                setup.signed(&admin, "PUT", &attach, &body.to_string())
+            };
+            let mut other = begin_write(&pool).await.unwrap();
+            sqlx::query(lock).execute(&mut *other).await.unwrap();
+            let (reply, ()) = tokio::join!(setup.send(request), async {
+                lock_waiters(&pool, 1).await;
+                let left = sqlx::query(leave).bind(&admin.account.as_bytes()[..]);
+                left.execute(&mut *other).await.unwrap();
+                other.commit().await.unwrap();
+            });
+            refused(&reply, 404, "page_not_found");
+        }
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_page_takes_a_post_off_and_only_its_author_makes_it_public(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let (author, editor, admin) = (
+        setup.device().await,
+        setup.device().await,
+        setup.device().await,
+    );
+    let (org, project) = (with_account(&site).await, project(&site, "02").await);
+    let (org_id, project_path) = (id(&org), format!("/projects/{project}"));
+    for (who, role, in_project) in [
+        (&author, "member", "contributor"),
+        (&editor, "editor", "contributor"),
+        (&admin, "admin", "admin"),
+    ] {
+        join(setup, owner, who, &path(&org), role).await;
+        join(setup, owner, who, &project_path, in_project).await;
+    }
+    let post = post_of(setup, &author, &author).await;
+    let both = [Some(&*org_id), Some(&*project)];
+    let read = format!("/posts/{post}");
+    let off = |page: &str| format!("{read}/pages/{page}");
+    let shows = async || placed(&site, &author, "/posts/own?").await[0].1.clone();
+    run(&site, PUBLIC).await;
+    place(setup, &author, &post, both, true).await;
+    for by in [&author, &editor, stranger] {
+        for page in both.into_iter().flatten() {
+            let reply = setup.call(by, "DELETE", &off(page)).await;
+            refused(&reply, 404, "page_not_found");
+        }
+    }
+    for by in [&admin, owner] {
+        let taken = setup.call(by, "DELETE", &off(&org_id)).await;
+        assert_eq!(taken.status, StatusCode::NO_CONTENT, "{:?}", taken.body);
+        assert_eq!(shows().await, [Value::Null, json!(project), json!(true)]);
+    }
+    // Off a public project it stays on the timeline, off a private one it is
+    // for its author alone.
+    for (sql, status, on_timeline) in [
+        (PUBLIC, StatusCode::OK, true),
+        (PRIVATE, StatusCode::NOT_FOUND, false),
+    ] {
+        run(&site, sql).await;
+        place(setup, &author, &post, both, true).await;
+        let taken = setup.call(&admin, "DELETE", &off(&project)).await;
+        assert_eq!(taken.status, StatusCode::NO_CONTENT, "{:?}", taken.body);
+        let org = json!(on_timeline.then_some(&org_id));
+        assert_eq!(shows().await, [org, Value::Null, json!(on_timeline)]);
+        assert_eq!(setup.send(get(&read)).await.status, status);
+    }
+    place(setup, &author, &post, [None, None], true).await;
+    assert_eq!(setup.send(get(&read)).await.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_author_finds_their_posts_wherever_they_show(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let (org, project) = (with_account(&site).await, project(&site, "02").await);
+    let org_id = id(&org);
+    let member = setup.device().await;
+    join(setup, owner, &member, &path(&org), "member").await;
+    let mut posts = Vec::new();
+    for _ in 0..3 {
+        posts.push(post_of(setup, owner, owner).await);
+    }
+    let voice = post_of(setup, owner, &org).await;
+    place(setup, owner, &posts[1], [None, None], false).await;
+    let both = [Some(&*org_id), Some(&*project)];
+    place(setup, owner, &posts[0], both, false).await;
+    run(&site, "DELETE FROM organisations.verified_websites").await;
+    let own = [
+        (posts[2].clone(), [Value::Null, Value::Null, json!(true)]),
+        (posts[1].clone(), [Value::Null, Value::Null, json!(false)]),
+        (
+            posts[0].clone(),
+            [json!(org_id), json!(project), json!(false)],
+        ),
+    ];
+    assert_eq!(placed(&site, owner, "/posts/own?").await, own);
+    let of_org = format!("/posts/own?organisation={org_id}&");
+    let in_voice = [(voice, [Value::Null, Value::Null, json!(true)])];
+    assert_eq!(placed(&site, &member, &of_org).await, in_voice);
+    let of_org = of_org.trim_end_matches('&');
+    not_acting(&setup.call(stranger, "GET", of_org).await);
+
+    let bundle = site.export(owner).await;
+    let mut lines = bundle.lines().filter(|line| line.contains(&posts[0]));
+    let entry: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    let places = &entry["data"]["places"];
+    assert_eq!(places["organisation"], json!(org_id));
+    assert_eq!(places["project"], json!(project));
+    assert_eq!(places["on_timeline"], json!(false));
+    let asked = format!("/posts/{}/pages", posts[0]);
+    assert_eq!(places["request"]["path"], json!(asked));
 }

@@ -25,6 +25,9 @@
 //! | `PUT /posts/{post_id}` | yes | Publishes a post of the caller, or of an organisation they are an editor of |
 //! | `GET /posts/{post_id}` | no | Reads a post and its record |
 //! | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller |
+//! | `PUT /posts/{post_id}/pages` | yes | Says where a post of the caller shows |
+//! | `DELETE /posts/{post_id}/pages/{page}` | yes | Takes a post off an organisation or a project, for its owners and admins |
+//! | `GET /posts/own` | yes | The caller's own posts, also those nobody else reads, in pages |
 //! | `GET /posts/{post_id}/publisher` | yes | Who published a post of an organisation, for its owners and admins |
 //! | `GET /posts/by-account/{account}` | no | A creator's posts, in pages |
 //! | `GET /posts/explore` | no | A random sample of recent posts, in pages |
@@ -233,7 +236,7 @@ use crate::env::Env;
 pub use error::Code;
 pub use routes::{
     BODY_LIMIT_BYTES, DEFAULT_PAGE_LIMIT, FeedPage, MAX_PAGE_LIMIT, NO_STORE, NewPost, PostPage,
-    PostView, PublishedView,
+    PostPlaces, PostView, PublishedView,
 };
 
 /// The posts module.

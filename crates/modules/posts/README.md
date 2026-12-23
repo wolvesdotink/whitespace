@@ -13,6 +13,9 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 | `PUT /posts/{post_id}` | yes | Publishes a post of the caller | 201 published, 200 published before, 400, 401, 403, 409, 413, 422, 503 |
 | `GET /posts/{post_id}` | no | The post and its record | 200, 400, 401, 404, 500, 503 |
 | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller | 204, 400, 401, 403, 404, 410, 413 |
+| `PUT /posts/{post_id}/pages` | yes | Says where a post of the caller shows | 204, 400, 401, 404, 409, 410, 413 |
+| `DELETE /posts/{post_id}/pages/{page}` | yes | Takes a post off an organisation or a project, for its owners and admins | 204, 400, 401, 404, 410, 413 |
+| `GET /posts/own` | yes | The caller's own posts, also those nobody else reads, newest first, in pages | 200, 400, 401, 404, 413, 500, 503 |
 | `GET /posts/{post_id}/publisher` | yes | Which member published a post of an organisation | 200, 400, 401, 404, 413 |
 | `GET /posts/by-account/{account}` | no | The posts on the page of a person, an organisation or a project, newest first, in pages | 200, 400, 401, 500, 503 |
 | `GET /posts/explore` | no | A random sample of recent posts, in pages | 200, 400, 401, 500, 503 |
@@ -21,7 +24,7 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 
 The three unsigned reads take a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one, a post and a creator's posts answer 401 `sign_in_required`, whether the account has any or not, and explore leaves the posts out.
 
-Rate limit classes of `ws-api`: `PUT` and `DELETE /posts/{post_id}` are `post_write` and the feed is `feed`, both limited per client and per account. The three public reads, including explore, are `post_read`, limited per client only, since a viewer does not sign them. The author's read of a withheld post is `account_read`, limited per client and per account, like every signed read of the caller's own records. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: the publication, the deletion and the placing of a post are `post_write` and the feed is `feed`, both limited per client and per account. The three public reads, including explore, are `post_read`, limited per client only, since a viewer does not sign them. The author's own list and their read of a withheld post are `account_read`, limited per client and per account, like every signed read of the caller's own records. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digits, account ids 32 and key ids 64:
 
@@ -31,9 +34,11 @@ Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digit
 - `manifest` is the envelope of the manifest the post names, exactly as the media module accepted it, or null. `display_hints` holds one entry for each original of that manifest, in the manifest's order: `{"original", "width", "height", "blurhash", "dominant_colour": "#rrggbb", "luminance"}`. `delisted` lists the content ids of that manifest's objects the hub delisted (section 16 of the storage protocol), which a viewer does not show and deletes from its cache. See "Posts with images".
 - `GET /posts/withheld/{post_id}`: the answer of `GET /posts/{post_id}` plus `"case_id"`, 32 lowercase hex digits, the case whose decision withholds the post.
 - `organisation` and `project`, 32 lowercase hex digits each, stand beside a post that shows on such a page, in every answer. A post on none has neither member.
+- `PUT /posts/{post_id}/pages` takes `{"organisation": "<id>"|null, "project": "<id>"|null, "on_timeline": true|false}`: the whole answer to where the post shows, so what it leaves out ends.
+- `GET /posts/own`: the same shape as a creator's posts. Each post also has `on_timeline`, and names its pages whether everyone reads them or not. With the query `organisation`, the posts in the voice of an organisation, for its members.
 - The explore sample: the same shape as a creator's posts, with `"rule": "explore_sample"`.
 - The feed: the same, plus `"mark": "…"|null`, `"new_posts": 0..50|null` and `"caught_up": true|false|null`.
-- Cursors and marks are 18 lowercase hex digits: a kind byte (01 a creator's cursor, 02 a feed cursor, 03 a mark, 04 an explore cursor) and 8 payload bytes, big-endian. Clients pass them back unchanged.
+- Cursors and marks are 18 lowercase hex digits: a kind byte (01 a creator's cursor, 02 a feed cursor, 03 a mark, 04 an explore cursor, 05 a cursor of one's own list) and 8 payload bytes, big-endian. Clients pass them back unchanged.
 
 Pages take `cursor` and `limit` (1 to 50, 20 by default). The feed also takes `since`, on any page.
 
@@ -67,7 +72,8 @@ Every refusal is a problem detail with a `code`. When one block is at fault, the
 | `aspect_mismatch` | 422 | An image's pixel size does not match its block's aspect ratio (section 10.5), a video is shown at another size than its block states, or a poster does not have the shape of its video, with `block` |
 | `unsupported_ratio` | 422 | A video is narrower than 9:16 or wider than 16:9, with `block` |
 | `post_deleted` | 409 | The post id was deleted and is never published again |
-| `page_not_public` | 409 | The post names an organisation the caller may publish for, whose website is not verified, whose page a moderator removed, or none of whose owners has an open account |
+| `page_not_found` | 404 | No organisation or project with this id takes from the caller what they ask: they are no member of one they attach a post to, or neither owner nor admin of one they take it off, or the project is archived. The same for every page while the hub has not opened attaching |
+| `page_not_public` | 409 | The post names an organisation the caller may publish for, or the caller attaches it to one they are a member of, whose website is not verified, whose page a moderator removed, or none of whose owners has an open account |
 | `post_not_found` | 404 | No post the hub serves has this id, or, for a deletion, no post of the caller, or, for the author's read of a withheld post, no post of the caller that a moderation decision withholds |
 | `account_deleted` | 410 | The hub deleted the caller's account: a deletion of a post or the feed |
 | `hub_key_unusable` | 503 | `hub_key_unusable` covers signing or directory configuration failures and media keys the hub cannot supply for verification |
@@ -137,7 +143,18 @@ One function, `store::places::public`, decides for every read. It asks the `Page
 | On no page, or only on one that is not public, that a moderator removed or whose organisation is no longer verified | Its author alone |
 | In the voice of an organisation whose page not everyone reads | Its members alone |
 
-The hub has no route yet that shows an author such a post, or places one: the columns say "on the timeline" for every post until the next step.
+A post starts on its author's timeline and nowhere else. Then:
+
+| Who | Can |
+|---|---|
+| The author | Say where it shows, at any time: `PUT /posts/{post_id}/pages`. To add a page they must be a member then, whatever their role: of an organisation whose page everyone reads, or of a project that is not archived. A page the post is on already stays, also after they left it or while it is not public |
+| An owner or admin of the page | Take it off that page: `DELETE /posts/{post_id}/pages/{page}`. It stays where else it shows. Off a project that is not public it shows nowhere, until its author says so |
+| Any other member, an editor included | Neither |
+| A moderator | Remove the post or the page, which leaves the columns as they are |
+
+Both roles are asked again in the transaction that writes, under the lock of the page's row. The row keeps the author's latest request, which the export shows them. A post in the voice of an organisation is not attached to pages.
+
+The author finds their posts at `GET /posts/own` wherever they show, and every member those in the voice of their organisation, also while its page is down. `GET /posts/{post_id}` does not know its reader and answers 404 for a post that shows nowhere, also to its author.
 
 `PublishedPosts::lock_post` and `post_accounts` ask the same function, so nobody likes, comments on or reports a post they cannot read, and what others wrote under it is not shown. They are back with the post. The test `nobody_but_its_author_finds_a_post_in_a_private_project` asks every operation of the API that names a post, and fails for a new one it does not know.
 
@@ -369,7 +386,7 @@ The module adds the section `posts` to the account export of the identity module
 
 | Kind | Data |
 |---|---|
-| `post` | `post_id`, `seq` (the hub's publication sequence number), `received_at`, `published_at`, `envelope` (as received), `signer_key_id`, `record` (the publication record envelope), `media_key_id` (the hub media key that signed the record), `request` |
+| `post` | `post_id`, `seq` (the hub's publication sequence number), `received_at`, `published_at`, `envelope` (as received), `signer_key_id`, `record` (the publication record envelope), `media_key_id` (the hub media key that signed the record), `request`, `places` |
 | `deleted_post` | `post_id`, `seq`, `received_at`, `published_at`, `request` without `body` |
 | `voice_post` | `post_id`, `organisation`, `published_at`: a post the account published in the name of an organisation, with nothing about what became of it |
 
@@ -377,7 +394,7 @@ The export holds what the module holds, with one exception: a post kept for a ca
 
 A post's envelope names its manifest. The manifest itself is in the media module's section of the export.
 
-`request` is the publication request as the first accepted request carried it: `key_id` (the device key that signed it), `signature` (the value of its `Whitespace-Signature` header, base64url), `method`, `path`, `query`, `body_hash` (BLAKE3, hex) and `body` (base64url). A post that the hub withholds because its key was revoked is in the export too: the hub still holds it.
+`request` is the publication request as the first accepted request carried it: `key_id` (the device key that signed it), `signature` (the value of its `Whitespace-Signature` header, base64url), `method`, `path`, `query`, `body_hash` (BLAKE3, hex) and `body` (base64url). A post whose author said where it shows also has `places`: `organisation`, `project` and `on_timeline` as they are now, and in `request` the latest request that said so, with `key_id`, `signature`, `method`, `path`, `query` and `body`. A post that the hub withholds because its key was revoked is in the export too: the hub still holds it.
 
 ## Tests
 

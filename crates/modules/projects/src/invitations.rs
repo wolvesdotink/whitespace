@@ -4,14 +4,14 @@
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, BlockCheck, Caller, LookupFuture, Page, Position, ProjectPlace, ProjectPlaces,
-    Standing, begin_read_as, begin_write, begin_write_as, begin_write_on, one_more,
+    AccountStanding, BlockCheck, Caller, LookupError, LookupFuture, Page, Position, ProjectPlace,
+    ProjectPlaces, Standing, begin_read_as, begin_write, begin_write_as, begin_write_on, one_more,
     without_blocked,
 };
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
-use crate::pages::has_member;
+use crate::pages::role_of;
 use crate::store::{
     ERASE_BATCH, EXPORT_PAGE, ROLE_ADMIN, ROLE_OWNER, announce, below_admin, id, lock_to_change,
     membership, not_a_member, random_id, require_member, tell,
@@ -431,22 +431,40 @@ impl ProjectPlaces for PlaceRecords {
         author: &'a AccountId,
         project: &'a [u8; 16],
     ) -> LookupFuture<'a, bool> {
-        Box::pin(async move {
-            let locked = sqlx::query(
-                "SELECT 1 FROM projects.projects p
-                 WHERE p.id = $1 AND p.archived_at IS NULL AND EXISTS (
-                     SELECT 1 FROM projects.members m
-                     WHERE m.project = p.id AND m.member_kind = 0 AND m.member = $2)
-                 FOR SHARE OF p",
-            )
-            .bind(&project[..])
-            .bind(id(author))
-            .fetch_optional(&mut *conn)
-            .await?;
-            // Read again: they may have been removed while the lock waited.
-            Ok(locked.is_some() && has_member(conn, project, author).await?)
-        })
+        Box::pin(holds(conn, project, author, i16::MIN, false))
     }
+
+    fn manages<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        person: &'a AccountId,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(holds(conn, project, person, ROLE_ADMIN, true))
+    }
+}
+
+/// Whether `person` holds at least `role` in `project`, which is not archived
+/// unless `archived` allows it. If so, the project stays locked, shared.
+async fn holds(
+    conn: &mut PgConnection,
+    project: &[u8; 16],
+    person: &AccountId,
+    role: i16,
+    archived: bool,
+) -> Result<bool, LookupError> {
+    // Asked before the lock too, which a stranger must not wait for.
+    if role_of(conn, project, person).await? < Some(role) {
+        return Ok(false);
+    }
+    let locked = sqlx::query(
+        "SELECT 1 FROM projects.projects WHERE id = $1 AND ($2 OR archived_at IS NULL) FOR SHARE",
+    )
+    .bind(&project[..])
+    .bind(archived)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(locked.is_some() && role_of(conn, project, person).await? >= Some(role))
 }
 
 /// The open invitations of a project, newest first, for its owner and its
