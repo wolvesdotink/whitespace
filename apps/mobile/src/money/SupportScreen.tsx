@@ -13,10 +13,10 @@ import { type LegalText, readLegalText } from "../legal/useLegalText";
 import { newCreationKey } from "../members/CreateScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { useLeave } from "../people/useLeave";
-import type { AccountApi, PublicProfile } from "../session/controller";
+import type { AccountApi, Outcome, PublicProfile } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { centsOf, euros, inAMonth, shares } from "./amount";
-import { isClosed, type Payment, type Terms } from "./api";
+import { isClosed, type Payment, type Raised, type Terms } from "./api";
 import { leaveFor } from "./leaveFor";
 import { PaymentPart } from "./PaymentPart";
 import { useRead } from "./useRead";
@@ -53,15 +53,17 @@ export function SupportScreen({ api, handle }: { api: AccountApi; handle: string
     const profile = await api.readProfileByHandle(handle);
     if (!profile.ok) return profile;
     if (profile.value === null) return { ok: true as const, value: null };
-    const [terms, legal] = await Promise.all([
-      api.money.readTerms(profile.value.account),
+    const { account } = profile.value;
+    const [terms, legal, raised] = await Promise.all([
+      api.money.readTerms(account),
       readLegalText("support", language),
+      api.money.readRaised(account),
     ]);
     if (!terms.ok) return terms;
     if (legal.kind === "error") return { ok: false as const, problem: legal.problem };
     // Without a text to agree to, the hub takes no support.
     const text = legal.kind === "ready" ? legal.text : null;
-    const value = { profile: profile.value, terms: text && terms.value, text };
+    const value = { profile: profile.value, terms: text && terms.value, text, raised };
     return { ok: true as const, value };
   }, [api, handle, language]);
   const [answer, again] = useRead(read, false);
@@ -100,12 +102,14 @@ function Support({
   profile,
   terms,
   text,
+  raised,
   again,
 }: {
   api: AccountApi;
   profile: PublicProfile;
   terms: Terms | null;
   text: LegalText | null;
+  raised: Outcome<Raised | null>;
   again: () => void;
 }) {
   const intl = useIntl();
@@ -126,27 +130,37 @@ function Support({
       </Text>
     </View>
   );
-  if (terms !== null && text !== null && id === null) {
-    const form = { api, recipient: profile.account, name, terms, text, title };
+  if (terms !== null && text !== null && id === null && raised.ok) {
+    const goal = raised.value?.goal ?? null;
+    const form = { api, recipient: profile.account, name, terms, text, goal, title };
     return <GiveForm {...form} onLeft={setId} onChanged={again} />;
   }
   return (
     <ActionScreen
       testID="support"
       back={leave}
-      {...(terms !== null && {
-        actions: (
-          <PillButton
-            label={intl.formatMessage({ id: "money.give.another" })}
-            onPress={() => setId(null)}
-          />
-        ),
-      })}
+      {...(terms !== null &&
+        id !== null && {
+          actions: (
+            <PillButton
+              label={intl.formatMessage({ id: "money.give.another" })}
+              onPress={() => setId(null)}
+            />
+          ),
+        })}
     >
       {title}
       {terms === null && (
         <Panel>
           <Text>{intl.formatMessage({ id: "money.error.cannotReceive" })}</Text>
+        </Panel>
+      )}
+      {terms !== null && id === null && !raised.ok && (
+        <Panel>
+          <ProblemNotice
+            problem={raised.problem}
+            action={{ label: intl.formatMessage({ id: "common.tryAgain" }), onPress: again }}
+          />
         </Panel>
       )}
       {id !== null && <PaymentPart api={api} id={id} />}
@@ -160,6 +174,7 @@ function GiveForm({
   name,
   terms,
   text: legal,
+  goal,
   title,
   onLeft,
   onChanged,
@@ -171,10 +186,12 @@ function GiveForm({
   terms: Terms;
   /** What the person agrees to. */
   text: LegalText;
+  /** What the recipient collects money for, as others see it. */
+  goal: Raised["goal"];
   title: ReactNode;
   /** This payment is under way, or nobody can pay it any more. */
   onLeft: (id: string) => void;
-  /** The hub serves another text now. */
+  /** The hub serves another text now, or the goal ended. */
   onChanged: () => void;
 }) {
   const intl = useIntl();
@@ -183,6 +200,7 @@ function GiveForm({
   const [text, setText] = useState("");
   const [visibility, setVisibility] = useState<(typeof VISIBILITIES)[number]>("recipient");
   const [monthly, setMonthly] = useState(false);
+  const [towards, setTowards] = useState(true);
   const [adult, setAdult] = useState(false);
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -205,9 +223,13 @@ function GiveForm({
     const now = api.money.underWay();
     // Another tab began one meanwhile.
     if (now !== null && now !== earlier && now !== last?.id) return onLeft(now);
-    const chosen = { recipient, amount: cents, visibility, monthly };
+    const id = towards && goal ? goal.id : null;
+    const chosen = { recipient, amount: cents, visibility, monthly, goal: id };
     const same =
-      last?.amount === cents && last.visibility === visibility && last.monthly === monthly;
+      last?.amount === cents &&
+      last.visibility === visibility &&
+      last.monthly === monthly &&
+      last.goal === id;
     const fresh = { id: newCreationKey(), terms: api.money.versionOf(legal) };
     const payment = same ? last : { ...fresh, ...chosen };
     attempt.current = payment;
@@ -219,7 +241,8 @@ function GiveForm({
     if (!page.ok && isClosed(page.problem)) onLeft(payment.id);
     else if (!page.ok) {
       setProblem(page.problem);
-      if (page.problem.kind === "payment" && page.problem.code === "terms_not_current") {
+      const code = page.problem.kind === "payment" && page.problem.code;
+      if (code === "terms_not_current" || code === "goal_ended") {
         attempt.current = null;
         onChanged();
       }
@@ -316,10 +339,43 @@ function GiveForm({
             )}
           </Text>
         )}
+        {goal && (
+          <Choices
+            testID="towards"
+            question={intl.formatMessage({ id: "money.give.goal" })}
+            description={[
+              intl.formatMessage(
+                { id: "money.give.goalFor" },
+                { name, amount: euros(intl, goal.amount) },
+              ),
+              goal.words,
+              intl.formatMessage({ id: "money.give.goalMeans" }, { name }),
+              ...(monthly && towards
+                ? [intl.formatMessage({ id: "money.give.goalMonthly" }, { name })]
+                : []),
+            ]}
+          >
+            {[true, false].map((choice) => (
+              <PillButton
+                key={`${choice}`}
+                label={intl.formatMessage({ id: choice ? "money.yes" : "money.no" })}
+                variant={towards === choice ? "primary" : "outline"}
+                active={towards === choice}
+                disabled={asking}
+                onPress={() => setTowards(choice)}
+              />
+            ))}
+          </Choices>
+        )}
         <Choices
           testID="visibility"
           question={intl.formatMessage({ id: "money.give.who" }, { name })}
-          description={[intl.formatMessage({ id: `money.give.${visibility}Means` }, { name })]}
+          description={[
+            intl.formatMessage(
+              { id: `money.give.${visibility}Means` },
+              { name, goal: goal ? "yes" : "no" },
+            ),
+          ]}
         >
           {VISIBILITIES.map((choice) => (
             <PillButton

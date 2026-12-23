@@ -181,6 +181,11 @@ async fn the_bar_shows_in_steps_what_arrived_and_did_not_go_back(pool: PgPool) {
         (&own["goal"]["raised"], &own["total"], &own["shown"]),
         (&json!(10_500), &json!(11_700), &shown.body)
     );
+    let got = hub.site.ask("GET", BEN, "/received").await;
+    let of = |at: usize| got.body["payments"][at]["goal"].clone();
+    let mut goals = [of(0), of(1), of(2)].map(|goal| goal == "open");
+    goals.sort_unstable();
+    assert_eq!(goals, [false, true, true]);
     let stranger = hub.site.ask("GET", ADA, "/goal").await;
     assert_eq!(stranger.body["code"], "not_started");
 
@@ -257,6 +262,8 @@ async fn a_person_sets_one_goal_at_a_time_and_decides_what_others_see(pool: PgPo
     let mine = format!("/support/{}", hex(&[1; 16]));
     let state = async || hub.site.ask("GET", ADA, &mine).await.body["goal"].clone();
     assert_eq!(state().await, "open");
+    let read = hub.site.ask("GET", ADA, &mine).await;
+    assert_eq!(read.body["goal_id"], hex(&[9; 16]));
     let taken = hub.give(1, 1000, None).await;
     assert_eq!(taken.body["code"], "payment_id_taken");
     let ended = hub.put(BEN, Value::Null, true).await;

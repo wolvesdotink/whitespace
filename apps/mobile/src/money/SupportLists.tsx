@@ -86,6 +86,11 @@ export function ReceivedScreen({ api }: { api: AccountApi }) {
                 )}
               </Text>
             )}
+            {payment.goal != null && (
+              <Text>
+                {intl.formatMessage({ id: "money.received.goal" }, { goal: payment.goal })}
+              </Text>
+            )}
             <Text>{receivedState(intl, payment)}</Text>
           </PaymentPanel>
         );

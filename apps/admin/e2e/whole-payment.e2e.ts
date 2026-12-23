@@ -38,10 +38,18 @@ test("what a person gives reaches the other after seven days and their bank in t
       received: recipient.getByTestId("payment").first(),
     };
   };
+  /**
+   * Lets time pass. Answers what the recipient has at the provider, whose
+   * account is the newest there, and what the comparison found.
+   */
+  const later = async (seconds: number) => {
+    const { balances, faults } = await provider(`later/${seconds}`);
+    return { balance: balances.at(-1), faults };
+  };
   /** Two looks an hour apart, since the first allows for what is on its way. */
   const compare = async () => {
-    await provider(`later/${HOUR}`);
-    return provider(`later/${HOUR}`);
+    await later(HOUR);
+    return later(HOUR);
   };
 
   const { page: recipient, profile } = await secondAccount(newContext);
@@ -123,14 +131,14 @@ test("what a person gives reaches the other after seven days and their bank in t
     await expect(now).toContainText(en["payments.supporter.paid"]);
     await expect(now).toContainText(en["payments.transfer.scheduled"]);
 
-    expect(await provider(`later/${6 * DAY}`)).toEqual({ balances: [0], faults: [] });
-    expect(await provider(`later/${DAY}`)).toEqual({ balances: [905], faults: [] });
+    expect(await later(6 * DAY)).toEqual({ balance: 0, faults: [] });
+    expect(await later(DAY)).toEqual({ balance: 905, faults: [] });
     ({ given, received } = await newest());
     await expect(given).toContainText(text("money.payment.paid"));
     await expect(received).toContainText(text("money.received.transferred"));
     await readAgain();
     await expect(now).toContainText(en["payments.transfer.confirmed"]);
-    expect(await compare()).toEqual({ balances: [905], faults: [] });
+    expect(await compare()).toEqual({ balance: 905, faults: [] });
   });
 
   await test.step("a payment that staff give back", async () => {
@@ -149,7 +157,7 @@ test("what a person gives reaches the other after seven days and their bank in t
     await expect(received).toContainText(text("money.received.going_back"));
     await expect(now).toContainText(en["payments.transfer.held"]);
 
-    expect(await compare()).toEqual({ balances: [905], faults: [] });
+    expect(await compare()).toEqual({ balance: 905, faults: [] });
     ({ given, received } = await newest());
     await expect(given).toContainText(text("money.payment.given_back"));
     await expect(given).toContainText(text("money.gone_back.operator"));
@@ -166,7 +174,7 @@ test("what a person gives reaches the other after seven days and their bank in t
     await give("10", "recipient");
     await pay();
     const id = await lookUp();
-    expect(await provider(`later/${7 * DAY}`)).toEqual({ balances: [905 + 860], faults: [] });
+    expect(await later(7 * DAY)).toEqual({ balance: 905 + 860, faults: [] });
     await provider(`disputes/${id}/open`);
     await provider("events");
     let { given, received } = await newest();
@@ -181,7 +189,7 @@ test("what a person gives reaches the other after seven days and their bank in t
 
     await provider(`disputes/${id}/lost`);
     await provider("events");
-    expect(await compare()).toEqual({ balances: [905], faults: [] });
+    expect(await compare()).toEqual({ balance: 905, faults: [] });
     ({ given, received } = await newest());
     for (const words of [given, received]) {
       await expect(words).toContainText(text("money.gone_back.bank"));
@@ -201,13 +209,13 @@ test("what a person gives reaches the other after seven days and their bank in t
     await openApp(recipient, "/receive-money");
     await expect(payouts).toContainText(text("money.payouts.sum", { enough: "€25.00" }));
     await shoot(recipient, "waits for more");
-    expect(await provider(`later/${59 * DAY}`)).toEqual({ balances: [905], faults: [] });
-    expect(await provider(`later/${2 * DAY}`)).toEqual({ balances: [0], faults: [] });
+    expect(await later(59 * DAY)).toEqual({ balance: 905, faults: [] });
+    expect(await later(2 * DAY)).toEqual({ balance: 0, faults: [] });
     await openApp(recipient, "/receive-money");
     await expect(payouts).toContainText(text("money.payouts.none"));
     await expect(payouts).toContainText("€9.05");
     await expect(payouts).toContainText(text("money.payouts.in_transit"));
     await shoot(recipient, "paid out");
-    expect(await compare()).toEqual({ balances: [0], faults: [] });
+    expect(await compare()).toEqual({ balance: 0, faults: [] });
   });
 });

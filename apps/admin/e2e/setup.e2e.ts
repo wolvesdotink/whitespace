@@ -1182,14 +1182,21 @@ test("a moderator shows a reported video, plays it to the end, looks closer, and
   await checkStep(page, "reported video, shown", shoot);
 
   // A changed byte in a piece, not in a playlist, plays nothing, and the page says so.
-  await page.route("**/moderation/cases/*/images/*", async (route) => {
+  const change = async (route: Route) => {
     const response = await route.fetch();
     const body = await response.body();
     if (!body.toString("latin1").startsWith("#EXTM3U")) body.writeUInt8(body.readUInt8(20) ^ 1, 20);
     await route.fulfill({ response, body });
+  };
+  const changes: Promise<void>[] = [];
+  await page.route("**/moderation/cases/*/images/*", (route) => {
+    changes.push(change(route));
   });
   await button("player.start").click();
   await expect(page.getByText(words("player.failed"))).toBeVisible();
+  // The player asks for several pieces at once and fails at the first. One
+  // still on its way when the route ends could not be answered any more.
+  await Promise.all(changes);
   await page.unroute("**/moderation/cases/*/images/*");
   await button("case.recording_cover").click();
   await expect(page.locator("video")).toHaveCount(0);

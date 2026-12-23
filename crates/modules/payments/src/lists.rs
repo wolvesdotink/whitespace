@@ -23,7 +23,7 @@ use crate::recipients::reading;
 use crate::split::{NOT_A_PROJECT, NoSplit, member};
 use crate::store;
 use crate::support::{Side, Support, SupportView, list};
-use crate::words::{BackReason, Kind, ReceivedState, Visibility};
+use crate::words::{BackReason, GoalState, Kind, ReceivedState, Visibility};
 
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
@@ -85,6 +85,8 @@ pub(crate) struct ReceivedView {
     /// Why money of it goes or went back to the giver. `null` if none does,
     /// and if the giver chose to stay unnamed: one reason tells of them.
     gone_back: Option<BackReason>,
+    /// The recipient's goal it was given towards. `null` if there was none.
+    goal: Option<GoalState>,
     /// When the hub entered the payment, in Unix seconds.
     paid_at: Option<i64>,
 }
@@ -115,6 +117,7 @@ impl ReceivedView {
             state,
             due_at: book.due_at(),
             gone_back: book.gone_back().filter(|_| is_named),
+            goal: support.goal_state,
             paid_at: support.paid_at,
         })
     }

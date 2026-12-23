@@ -112,6 +112,9 @@ function MonthlyPanel({
           )}
         </Text>
       )}
+      {runs && support.goal === "ended" && (
+        <Text>{intl.formatMessage({ id: "money.monthly.goalEnded" })}</Text>
+      )}
       {runs && support.terms_changed_at != null && (
         <NewTerms readAgreed={readAgreed}>
           <CurrentText

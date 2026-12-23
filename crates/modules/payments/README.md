@@ -113,7 +113,7 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 
 **The caps** hold for 24 hours after the end of a session. A project has one of its own, as an account has. They count what was paid, also when it went back later, and each session until the provider says that it ended unpaid. The binary that builds the `PaymentService` sets both. The one for a recipient has to be well above the one for a giver, or one person could keep others from giving with sessions they do not pay.
 
-**What became of a payment** only its giver reads, one at a time or in the list of what they gave: the recipient, `null` once that account is deleted, the `project` instead if it was for one, the visibility, the amount, the commission, `terms`, `monthly`, which is the id of the monthly support it is a month of, `goal`, which is `open`, `ended` or `null`, `opened_at`, `expires_at`, `paid_at`, the state and `gone_back`. A receipt needs nothing else. Everybody else, the recipient included, gets the 404 of an unknown id.
+**What became of a payment** only its giver reads, one at a time or in the list of what they gave: the recipient, `null` once that account is deleted, the `project` instead if it was for one, the visibility, the amount, the commission, `terms`, `monthly`, which is the id of the monthly support it is a month of, `goal`, which is `open`, `ended` or `null`, `goal_id`, which a repeat of the request names, `opened_at`, `expires_at`, `paid_at`, the state and `gone_back`. A receipt needs nothing else. Everybody else, the recipient included, gets the 404 of an unknown id.
 
 | State | Meaning |
 |---|---|
@@ -123,7 +123,7 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 | `given_back`, `partly_given_back` | A refund or a lost dispute gave the money back, in full or in part. A refund that failed counts as `paid`, and staff see it. It still does after staff noted that they pay it in another way, because the hub cannot see whether they did. `gone_back` then says that the money goes back |
 | `disputed` | The giver's bank asks about the payment or disputes it |
 
-**What a person got** stands in `GET /payments/received` from the moment the ledger has the charge: `giver`, which is `null` for `unnamed` and for a deleted account, the visibility, the amount, the provider's `fee`, the `commission`, the `share` that is the recipient's after both, `paid_at`, `gone_back` and the state. The hub then publishes `payments.support_received`, which the notifications module hears, unless the payment goes back at once because one side's account is gone. If the provider refuses that refund and staff let the recipient have the money, the list alone tells them.
+**What a person got** stands in `GET /payments/received` from the moment the ledger has the charge: `giver`, which is `null` for `unnamed` and for a deleted account, the visibility, the amount, the provider's `fee`, the `commission`, the `share` that is the recipient's after both, `goal`, as the giver reads it, `paid_at`, `gone_back` and the state. The hub then publishes `payments.support_received`, which the notifications module hears, unless the payment goes back at once because one side's account is gone. If the provider refuses that refund and staff let the recipient have the money, the list alone tells them.
 
 | State | Meaning |
 |---|---|

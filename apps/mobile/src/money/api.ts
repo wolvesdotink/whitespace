@@ -41,6 +41,8 @@ export type Payment = {
   readonly visibility: Visibility;
   /** Whether the same amount is given again each month until the person stops. */
   readonly monthly: boolean;
+  /** The id of the recipient's open goal to count it for, if any. */
+  readonly goal: string | null;
   /** The version of the terms the person agreed to, see `versionOf`. */
   readonly terms: string;
 };
