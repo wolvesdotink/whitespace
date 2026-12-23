@@ -23,7 +23,7 @@ import {
   reversalOf,
   type Sanction,
 } from "./complaint";
-import { RemovalFields } from "./DecisionForm";
+import { Explanation, RemovalFields } from "./DecisionForm";
 import { type Draft, EMPTY_DRAFT, FIELD_ERRORS, type Field } from "./decision";
 import { Choice, SendControls, useSending } from "./form";
 import type { CaseView, Shown } from "./words";
@@ -85,7 +85,6 @@ export function ComplaintForm({
   };
   const errorOf = (field: Field) =>
     errors.includes(field) ? t(FIELD_ERRORS[field], { kind }) : undefined;
-  const explanationError = errorOf("explanation");
   const name = (action: string) => t("complaint.name", { action, who });
   const locked = sending.stage.kind !== "editing";
   return (
@@ -120,17 +119,15 @@ export function ComplaintForm({
             locked={locked}
             name={name}
           />
-          <TextField
-            label={t("complaint.explanation", { kind })}
-            hint={t("decide.explanation_hint")}
-            {...(explanationError !== undefined && { error: explanationError })}
-            value={removal.explanation}
-            onChangeText={(explanation) => {
-              setRemoval({ ...removal, explanation });
+          <Explanation
+            content={content}
+            draft={{ ...removal, outcome: "removed" }}
+            change={(next) => {
+              setRemoval({ ...removal, ...next });
               edit("explanation");
             }}
-            multiline
-            disabled={locked}
+            error={errorOf("explanation")}
+            locked={locked}
           />
         </>
       )}

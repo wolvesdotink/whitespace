@@ -9,6 +9,7 @@ import {
   type CaseView,
   type CommentShown,
   type ContentRef,
+  caseIdIn,
   caseRow,
   commentShown,
   otherReader,
@@ -103,6 +104,17 @@ test.each([
   ],
 ])("the queue's row of a case with %s says what the queue knows", (_, row, expected) => {
   expect(caseRow(intl, row)).toBe(expected);
+});
+
+const id = "9a3e8d7b41c2a6e0f1d2c3b4a5965f0c";
+test.each<[string, string, string | null]>([
+  ["as the hub writes it", id, id],
+  ["in capitals and groups of four", ` ${id.toUpperCase().replace(/.{4}/g, "$& ")}\n`, id],
+  ["with the label it stands after", `Aktenzeichen: ${id}`, id],
+  ["with a character missing", id.slice(1), null],
+  ["of a post, which is longer", `${id}${id}0a`, null],
+])("the case is found by a reference %s", (_, quoted, expected) => {
+  expect(caseIdIn(quoted)).toBe(expected);
 });
 
 test("a case with something left to decide says who else opened it lately", () => {

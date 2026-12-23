@@ -92,6 +92,8 @@ export interface Draft {
   readonly days: string;
   readonly closing: Closing | null;
   readonly explanation: string;
+  /** What `explanation` gives way to while `staysInternal`, so words for the team never become the author's. */
+  readonly reason: string;
 }
 
 export const EMPTY_DRAFT: Draft = {
@@ -105,6 +107,7 @@ export const EMPTY_DRAFT: Draft = {
   days: "",
   closing: null,
   explanation: "",
+  reason: "",
 };
 
 /** A part of the form that a sentence can stand at. */
@@ -237,25 +240,56 @@ export function outcomeHintOf(
   return t("decide.outcome_removed_story_hint", { state, suspend });
 }
 
-/**
- * Whether the form offers to delist the media of `content`. Not for a
- * comment, a profile or an organisation, which have none, nor for a post that is gone, or a
- * story the page knows to hold no picture, or to have ended or gone: the
- * hub then delists nothing.
- */
-export function offersDelisting(content: Shown): boolean {
+/** Whether the page knows that a removal of `content` takes nothing down and gives its author no statement. */
+function takesNothing(content: Shown): boolean {
   switch (content.kind) {
     case "post":
-      return content.read?.kind !== "not_found";
+      return content.read?.kind === "not_found";
+    case "comment":
+    case "profile":
+      return content.shown?.kind === "gone";
+    case "story": {
+      const { shown } = content;
+      return (
+        shown !== null && (shown.kind === "gone" || ("state" in shown && shown.state === "ended"))
+      );
+    }
+    case "organisation":
+      return content.shown?.kind === "organisation" && content.shown.state === "gone";
+  }
+}
+
+/**
+ * Whether nobody but staff reads the words of the decision `draft` holds on
+ * `content`: those of no action, and those of a removal that takes nothing
+ * down and leaves the author's account alone. Reporters never read them.
+ */
+export function staysInternal(draft: Draft, content: Shown): boolean {
+  if (draft.outcome === "no_action") return true;
+  return draft.outcome === "removed" && draft.sanction === null && takesNothing(content);
+}
+
+/**
+ * Whether the form offers to delist the media of `content`. Not for a
+ * comment, a profile or an organisation, which have none, nor for a post or a
+ * story the page knows to hold none, or to have ended or gone: the hub then
+ * delists nothing. A part of a post this version cannot show may be media.
+ */
+export function offersDelisting(content: Shown): boolean {
+  if (takesNothing(content)) return false;
+  switch (content.kind) {
+    case "post": {
+      if (content.read?.kind !== "verified") return true;
+      const { images, unsupported } = postParts(content.read.post.blocks);
+      return images + unsupported > 0;
+    }
     case "comment":
     case "profile":
     case "organisation":
       return false;
     case "story": {
       const { shown } = content;
-      if (shown === null || shown.kind === "gone") return false;
-      if ("state" in shown && shown.state === "ended") return false;
-      return shown.kind !== "story" || shown.story.content.kind === "image";
+      return shown !== null && (shown.kind !== "story" || shown.story.content.kind === "image");
     }
   }
 }
@@ -300,7 +334,8 @@ export function bodyOf(
   | { readonly ok: true; readonly body: NewDecision }
   | { readonly ok: false; readonly fields: Field[] } {
   const fields: Field[] = [];
-  const { outcome, ground, rule, law, explanation } = draft;
+  const { outcome, ground, rule, law } = draft;
+  const explanation = staysInternal(draft, content) ? draft.reason : draft.explanation;
   const offered = offeredFields(content);
   const atFault = offered.filter((field) => draft.fields.includes(field));
   if (outcome === null) fields.push("outcome");

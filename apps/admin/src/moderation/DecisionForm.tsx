@@ -27,6 +27,7 @@ import {
   RULES,
   SUSPENSION_DAYS,
   sentOf,
+  staysInternal,
   suspensionBasisOf,
   suspensionEnd,
   unseenImagesOf,
@@ -159,15 +160,15 @@ export function DecisionForm({
               locked={locked}
             />
           )}
-          <TextField
-            label={t("decide.explanation")}
-            hint={t("decide.explanation_hint")}
-            {...(errors.includes("explanation") && { error: t(FIELD_ERRORS.explanation) })}
-            value={draft.explanation}
-            onChangeText={(explanation) => change({ explanation }, "explanation")}
-            multiline
-            disabled={locked}
-          />
+          {outcome !== null && (
+            <Explanation
+              content={content}
+              draft={draft}
+              change={(next) => change(next, "explanation")}
+              error={errorOf("explanation")}
+              locked={locked}
+            />
+          )}
           {unseen !== null && <Text testID="unseen">{unseen}</Text>}
           <SendControls
             sending={sending}
@@ -186,6 +187,40 @@ export function DecisionForm({
         </View>
       </Panel>
     </>
+  );
+}
+
+/**
+ * The words of the decision `draft` holds, under who reads them: the author,
+ * or the team alone while they stay internal. The case's form and a
+ * complaint's reversal with a removal ask for them alike.
+ */
+export function Explanation({
+  content,
+  draft,
+  change,
+  error,
+  locked,
+}: {
+  content: Shown;
+  draft: Draft;
+  change: (next: Partial<Draft>) => void;
+  error: string | undefined;
+  locked: boolean;
+}) {
+  const t = useText();
+  const internal = staysInternal(draft, content);
+  const values = { kind: content.kind, outcome: draft.outcome ?? "other" };
+  return (
+    <TextField
+      label={t(internal ? "decide.reason" : "decide.explanation", values)}
+      hint={t(internal ? "decide.reason_hint" : "decide.explanation_readers", values)}
+      {...(error !== undefined && { error })}
+      value={internal ? draft.reason : draft.explanation}
+      onChangeText={(text) => change(internal ? { reason: text } : { explanation: text })}
+      multiline
+      disabled={locked}
+    />
   );
 }
 
