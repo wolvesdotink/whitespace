@@ -14,10 +14,11 @@ import { View } from "react-native";
 import type { FocusTarget } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { FoundOrganisations } from "../organisations/FoundOrganisations";
 import { BylineView } from "../page/Timeline";
 import { useShowMore } from "../page/useShowMore";
 import type { AccountApi, PublicProfile } from "../session/controller";
-import { messageOf } from "../session/problems";
+import { messageOf, refusesText } from "../session/problems";
 import { storesFor, useLeaveOut, useSnapshot } from "../state/accountStores";
 import { PagedList, type PageReader } from "../state/pagedList";
 import { bylineOf } from "./PeopleList";
@@ -36,6 +37,8 @@ const accountOf = (found: Found) => found.id;
 
 type Search = {
   readonly query: string;
+  /** Counts the presses of the button: each one also asks for organisations again. */
+  readonly asked: number;
   readonly list: PagedList<Found>;
   /**
    * It runs the shown query in another order. The buttons for the order
@@ -49,10 +52,10 @@ type Search = {
 const NO_RESULTS = new PagedList<Found>(() => Promise.reject(new Error("no search runs")));
 
 /**
- * Searches for people by name or handle. The search runs when the person
- * presses Enter or the button, never per keystroke. The request is
- * unsigned: the hub does not learn who searched. A search that another one
- * replaces is aborted, and nothing shows its list any more.
+ * Searches for people by name or handle, and under them for organisations by
+ * name. The search runs when the person presses Enter or the button, never per
+ * keystroke. The request is unsigned: the hub does not learn who searched. A
+ * search that another one replaces is aborted, and nothing shows its list any more.
  *
  * `onActive` tells the parent whether a search shows, and `idle` renders
  * under the form while none does.
@@ -83,7 +86,7 @@ export function SearchPeople({
   const { showMore, rowRef } = useShowMore(list);
   const problem = first.kind === "error" ? first.problem : null;
   // What the hub refuses about the query shows at the field, as the app's own check does.
-  const refused = problem?.kind === "query_too_short" || problem?.kind === "search_malformed";
+  const refused = problem !== null && refusesText(problem);
   const error = refused ? messageOf(problem).id : fieldError;
 
   const active = search !== null && !refused;
@@ -94,7 +97,7 @@ export function SearchPeople({
     setSearch(null);
   };
 
-  const run = (query: string, order: Sort, resorted: boolean) => {
+  const run = (query: string, asked: number, order: Sort, resorted: boolean) => {
     running.current?.abort();
     const abort = new AbortController();
     running.current = abort;
@@ -106,7 +109,7 @@ export function SearchPeople({
       return { ok: true, value: { items: people, nextCursor } };
     };
     const found = new PagedList(blockStore.leaveOut(accountOf, read));
-    setSearch({ query, list: found, resorted });
+    setSearch({ query, asked, list: found, resorted });
     void found.load().then(() => {
       const answer = found.getSnapshot();
       if (abort.signal.aborted || answer.first.kind !== "ready") return;
@@ -120,7 +123,7 @@ export function SearchPeople({
     const wrong =
       length < 2 ? "search.error.tooShort" : length > 100 ? "search.error.malformed" : null;
     setFieldError(wrong);
-    if (wrong === null) run(query, sort, false);
+    if (wrong === null) run(query, (search?.asked ?? 0) + 1, sort, false);
     // Nothing is sent, and a search that was being read stops with it.
     else if (first.kind === "loading") stop();
   };
@@ -177,7 +180,7 @@ export function SearchPeople({
               onPress={() => {
                 if (order === sort) return;
                 setSort(order);
-                run(search.query, order, true);
+                run(search.query, search.asked, order, true);
               }}
             />
           ))}
@@ -195,7 +198,7 @@ export function SearchPeople({
           problem={problem}
           action={{
             label: intl.formatMessage({ id: "common.tryAgain" }),
-            onPress: () => run(search.query, sort, search.resorted),
+            onPress: () => run(search.query, search.asked, sort, search.resorted),
           }}
           testID="search-error"
         />
@@ -231,6 +234,8 @@ export function SearchPeople({
           )}
         </View>
       )}
+
+      {active && <FoundOrganisations key={search.asked} api={api} query={search.query} />}
 
       {!active && idle}
     </View>

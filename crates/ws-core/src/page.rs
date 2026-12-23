@@ -2,9 +2,10 @@
 //! row of a page, and the next page starts after it.
 
 use time::OffsetDateTime;
+use ws_protocol::identity::CanonicalQuery;
 
 use crate::request::query;
-use crate::{Failure, RefusalCode, SignedRequest, hex, parse_hex};
+use crate::{Failure, RefusalCode, SearchTextError, SignedRequest, hex, parse_hex, search_text};
 
 /// How many entries a page holds when the request names no `limit`.
 pub const DEFAULT_PAGE_LIMIT: usize = 50;
@@ -57,7 +58,31 @@ pub fn page_query<C: RefusalCode>(
     signed: &SignedRequest,
     list: char,
 ) -> Result<(Option<Position>, usize), Failure<C>> {
-    let [cursor, limit] = query(signed, [b"cursor", b"limit"])?;
+    let [cursor, limit] = query(signed.query_pairs(), [b"cursor", b"limit"])?;
+    position_and_limit(list, cursor, limit)
+}
+
+/// The text `q`, the position and the page size of an unsigned request for a
+/// page of the search `list`. Refuses any parameter but one of each, and a
+/// text that [`search_text`] refuses as `refuse` says.
+pub fn search_page_query<C: RefusalCode>(
+    raw_query: Option<&str>,
+    list: char,
+    refuse: impl Fn(SearchTextError) -> Failure<C>,
+) -> Result<(String, Option<Position>, usize), Failure<C>> {
+    let parsed = CanonicalQuery::parse(raw_query.unwrap_or_default())
+        .map_err(|_| Failure::refuse(C::MALFORMED, "The query does not parse."))?;
+    let [q, cursor, limit] = query(parsed.pairs(), [b"q", b"cursor", b"limit"])?;
+    let text = search_text(q).map_err(refuse)?;
+    let (after, limit) = position_and_limit(list, cursor, limit)?;
+    Ok((text, after, limit))
+}
+
+fn position_and_limit<C: RefusalCode>(
+    list: char,
+    cursor: Option<&[u8]>,
+    limit: Option<&[u8]>,
+) -> Result<(Option<Position>, usize), Failure<C>> {
     let limit = match limit {
         None => DEFAULT_PAGE_LIMIT,
         Some(value) => parse_limit(value).ok_or(Failure::refuse(

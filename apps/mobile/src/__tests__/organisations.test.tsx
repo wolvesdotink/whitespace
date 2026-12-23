@@ -428,6 +428,12 @@ describe("the public page", () => {
   });
 });
 
+it("shows no match of a search whose website it cannot read", async () => {
+  const hub = answering({ organisations: [{ id: ID, name: "Studio North", website: null }] });
+  const found = await organisationsApi(hub).search("studio", null, new AbortController().signal);
+  expect(found).toEqual({ ok: false, problem: { kind: "unexpected" } });
+});
+
 describe("what a role is offered", () => {
   const { member, editor, admin, owner } = {
     member: en["organisations.role.member"],

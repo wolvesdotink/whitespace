@@ -1961,6 +1961,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/organisations/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search organisations by name.
+         * @description Finds the organisations whose public page everyone who is signed in can
+         *     read and whose name has every word of the query as the start of a word,
+         *     without regard to case. The newest verification comes first.
+         *
+         *     The route is unsigned, so the hub does not learn who searched, and needs a
+         *     reading pass, as the page of an organisation needs an account. The request
+         *     log records only the route, not the query.
+         */
+        get: operations["search_organisations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organisations/{id}": {
         parameters: {
             query?: never;
@@ -4757,6 +4783,22 @@ export interface components {
              *     `GET /directory/accounts/{account}/root-key`.
              */
             account: string;
+        };
+        /** @description One match of `GET /organisations/search`. */
+        FoundOrganisation: {
+            /** @description The organisation, 32 hex digits. */
+            id: string;
+            /** @description Its name. */
+            name: string;
+            /** @description The website it verified. */
+            website: string;
+        };
+        /** @description The response of `GET /organisations/search`. */
+        FoundPage: {
+            /** @description The cursor of the next page, or null on the last page. */
+            next_cursor?: string | null;
+            /** @description The matches, the newest verification first. */
+            organisations: components["schemas"]["FoundOrganisation"][];
         };
         /** @description What an upload grant is for. */
         GrantBody: {
@@ -13174,6 +13216,60 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    search_organisations: {
+        parameters: {
+            query: {
+                /** @description The search query, 2 to 100 characters, at most 8 terms. */
+                q: string;
+                /** @description The `next_cursor` of the page before. */
+                cursor?: string;
+                /** @description 1 to 100, by default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the matches. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundPage"];
+                };
+            };
+            /** @description `query_too_short`, `invalid_cursor`, `invalid_limit` or `malformed`: the query or a parameter breaks another rule. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `sign_in_required`: the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `profile_search`. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;

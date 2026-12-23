@@ -382,7 +382,9 @@ describe("exporting the account", () => {
   });
 
   it("says what it saved, and says so out loud", async () => {
-    const spoken = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation();
+    const spoken = jest
+      .spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions")
+      .mockImplementation();
     const memory = memoryApi();
     const answer = deferred<Awaited<ReturnType<typeof memory.api.exportAccount>>>();
     memory.queue("exportAccount", answer.promise);
@@ -402,6 +404,7 @@ describe("exporting the account", () => {
     await waitFor(() =>
       expect(spoken).toHaveBeenCalledWith(
         "Your export is saved as whitespace-export-x-2027-01-15.jsonl.",
+        { queue: true },
       ),
     );
     spoken.mockRestore();
