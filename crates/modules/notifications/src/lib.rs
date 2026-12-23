@@ -18,6 +18,8 @@
 //! [`About::AccountSuspended`] and `moderation.account_suspended`
 //! ([`ws_core::AccountSuspended`]) for a decision that suspended the account,
 //! or [`About::AccountClosed`] for one that closed it.
+//! [`About::SuspensionEnded`] and `moderation.suspension_ended`
+//! ([`ws_core::SuspensionEnded`]) say that a moderator ended a suspension early.
 //! [`About::ReportDecided`] says that a moderator decided the case of one
 //! of the account's reports and names the report, whose decision the
 //! account reads at `GET /moderation/reports`; the handler of
@@ -86,7 +88,7 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AccountInvited, AccountSuspended, AppState, CommentDecided, CommentPublished,
     CommentRemoved, ComplaintDecided, Followed, Migration, Module, OrganisationRemoved,
-    PostRemoved, ProfileRemoved, ReportDecided, StoryRemoved, Subscription, Task,
+    PostRemoved, ProfileRemoved, ReportDecided, StoryRemoved, Subscription, SuspensionEnded, Task,
 };
 
 pub use push::{NewPushTarget, PushSettings, wake_due};
@@ -171,6 +173,11 @@ impl Module for Notifications {
                 "comment_decided",
                 include_str!("../migrations/0012_comment_decided.sql"),
             ),
+            Migration::new(
+                13,
+                "suspension_ended",
+                include_str!("../migrations/0013_suspension_ended.sql"),
+            ),
         ]
     }
 
@@ -188,6 +195,7 @@ impl Module for Notifications {
             events::notify::<ProfileRemoved>("notify_profile_removed"),
             events::notify::<OrganisationRemoved>("notify_organisation_removed"),
             events::notify::<AccountSuspended>("notify_account_suspended"),
+            events::notify::<SuspensionEnded>("notify_suspension_ended"),
             events::notify::<CommentPublished>("notify_post_commented"),
             events::notify::<CommentDecided>("notify_comment_decided"),
             events::notify::<Followed>("notify_followed"),

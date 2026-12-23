@@ -182,6 +182,7 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
   "reach",
   "ends_at",
   "suspended_until",
+  "suspension_end",
   "counted_removals",
   "account_closed",
   "decided_at",
@@ -215,10 +216,10 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
  * removed, or says that none was, and its owner can replace each at any time.
  * The page of an organisation has none either, and no change of its owners
  * brings it back.
- * A suspension of the author has a sentence of its own, with its end, which
- * a reversal turns to the past, and while it stands another for what it rests
- * on: an earlier removal of illegal content, or repeated breaches, with how
- * many earlier removals counted. So has closing the account, with what it
+ * A suspension of the author has a sentence of its own, with its end, which a
+ * reversal or a moderator turns to the past, and another for what it rests on
+ * while the decision stands: an earlier removal of illegal content, or
+ * repeated breaches, with how many earlier removals counted. So has closing the account, with what it
  * rests on.
  */
 export function statementText(statement: Statement): StatementText {
@@ -292,7 +293,12 @@ export function statementText(statement: Statement): StatementText {
       );
     }
     const suspendedUntil = statement.suspended_until ?? null;
-    if (suspendedUntil !== null) {
+    const end = statement.suspension_end ?? null;
+    if (suspendedUntil !== null && end !== null) {
+      const [date, ended] = [dateOf(suspendedUntil), dateOf(end.ended_at)];
+      const values = { date, ended, reasons: isolate(end.reasons) };
+      decision.push({ id: "statements.suspensionEnded", values });
+    } else if (suspendedUntil !== null) {
       decision.push({
         id: reversedAt === null ? "statements.suspendedUntil" : "statements.suspendedWas",
         values: { date: dateOf(suspendedUntil) },

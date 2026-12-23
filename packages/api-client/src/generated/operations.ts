@@ -521,6 +521,15 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/cases/{case_id}/suspension-end": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
   "/moderation/complaints": {
     "get": {
       "signed": true,

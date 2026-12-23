@@ -467,7 +467,8 @@ pub struct AuthorRecord {
     /// `illegal` then rests on it. For a profile it holds the fields sent
     /// after it, of which the removal must name one, and else nothing.
     pub after_illegal: Option<Vec<ProfileField>>,
-    /// The same for an earlier suspension that stands, also one that is over,
+    /// The same for an earlier suspension that stands, also one that is over
+    /// by itself, but none that a moderator ended,
     /// so that `close_account` can rest on `after_suspension`.
     pub after_suspension: Option<Vec<ProfileField>>,
     /// The same for the last of `removals`, if they are enough to suspend.
@@ -678,7 +679,8 @@ pub struct NewDecision {
     /// For `removed` only, and not beside `suspend_until`: also
     /// close the account of the content's author, which does not end by
     /// itself. `after_suspension` takes an earlier suspension of the author
-    /// that stands and was decided before they sent this content. `grave`, for
+    /// that stands, that no moderator ended early and that was decided before
+    /// they sent this content. `grave`, for
     /// the ground `illegal` only, is the moderator's word that the content is
     /// so grave that no warning is due, which the author reads. Absent or null means the
     /// account stays open.
@@ -737,6 +739,9 @@ pub struct DecisionView {
     /// Once a complaint reversed the decision, the suspension is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspended_until: Option<i64>,
+    /// How a moderator ended the suspension before that time, if one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspension_end: Option<SuspensionEnd>,
     /// For a suspension that rests on repeated breaches: how many earlier
     /// removals of the author's content counted when it was decided. Absent
     /// for every other decision, also for a suspension that rests on an
@@ -753,6 +758,23 @@ pub struct DecisionView {
     /// When the hub recorded the decision, in seconds since the Unix
     /// epoch.
     pub decided_at: i64,
+}
+
+/// The end of a suspension that still runs, before its time.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewSuspensionEnd {
+    /// Why, for the person who was suspended, by the rules of `explanation`.
+    pub reasons: String,
+}
+
+/// How a moderator, whom the staff log names, ended a suspension early.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SuspensionEnd {
+    /// When, in seconds since the Unix epoch.
+    pub ended_at: i64,
+    /// The moderator's reasons.
+    pub reasons: String,
 }
 
 /// A statement of reasons (article 17(3) of the Digital Services Act)
@@ -790,6 +812,9 @@ pub struct Statement {
     /// Once a complaint reversed the decision, the suspension is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspended_until: Option<i64>,
+    /// How a moderator ended the suspension before that time, if one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspension_end: Option<SuspensionEnd>,
     /// For a suspension that rests on repeated breaches: how many earlier
     /// removals of the author's content counted when it was decided. Absent
     /// for every other decision, also for a suspension that rests on an

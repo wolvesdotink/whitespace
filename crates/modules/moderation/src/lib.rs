@@ -62,6 +62,7 @@
 //! | `GET /moderation/cases/{case_id}/profile` | The words a case about a profile is about, beside what it says now |
 //! | `GET /moderation/cases/{case_id}/organisation` | The words a case about an organisation is about, beside what its page says now |
 //! | `POST /moderation/cases/{case_id}/decision` | Decides the case |
+//! | `POST /moderation/cases/{case_id}/suspension-end` | Ends the suspension the decision made, before its time |
 //! | `GET /moderation/statements` | The statements of reasons about the caller's own content |
 //! | `GET /moderation/reports` | The caller's own reports, each with its case's decision |
 //! | `POST /moderation/complaints` | The author or a reporter contests a decision |
@@ -116,9 +117,9 @@ pub use routes::{
     ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView,
     Contact, ContentRef, CountedRemoval, DecisionView, EXPLANATION_MAX_CHARS, NewAppeal,
     NewComplaint, NewComplaintDecision, NewDecision, NewOpenComplaint, NewRemoval, NewReport,
-    OtherRead, OwnOrganisationReport, OwnProfileReport, OwnReport, OwnReportDecision,
-    OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView,
-    Statement, StatementList, StatementOrganisation,
+    NewSuspensionEnd, OtherRead, OwnOrganisationReport, OwnProfileReport, OwnReport,
+    OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived,
+    ReportView, Statement, StatementList, StatementOrganisation, SuspensionEnd,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -571,6 +572,11 @@ impl Module for Moderation {
                 23,
                 "complaints without an account",
                 include_str!("../migrations/0023_open_complaints.sql"),
+            ),
+            Migration::new(
+                25,
+                "ended suspensions",
+                include_str!("../migrations/0025_ended_suspensions.sql"),
             ),
         ]
     }

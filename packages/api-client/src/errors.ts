@@ -682,6 +682,7 @@ export const moderationProblemCodes = [
   "no_prior_warning",
   "no_repeated_breaches",
   "no_prior_suspension",
+  "suspension_not_running",
   "story_not_found",
   "profile_not_found",
   "organisation_not_found",

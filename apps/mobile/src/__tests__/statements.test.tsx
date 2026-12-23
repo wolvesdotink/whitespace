@@ -214,6 +214,16 @@ describe("the sentences of a statement", () => {
       ["statements.suspendedWas"],
       ["statements.suspendedUntil", "statements.repeatedBreaches", "statements.priorWarning"],
     ],
+    [
+      "a suspension that a moderator ended before the reversal",
+      {
+        ...REVERSED,
+        suspended_until: DECIDED,
+        suspension_end: { ended_at: DECIDED, reasons: "x" },
+      },
+      ["statements.suspensionEnded"],
+      ["statements.suspendedUntil", "statements.suspendedWas"],
+    ],
     ["a closed account", { account_closed: "grave" }, ["statements.accountClosed"], []],
     [
       "a closed account that a reversal opened",

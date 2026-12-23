@@ -380,6 +380,19 @@ export class StaffClient {
     });
   }
 
+  /** `POST /moderation/cases/{case_id}/suspension-end`. The same reasons again get the same answer. */
+  endSuspension(
+    caseId: string,
+    end: components["schemas"]["NewSuspensionEnd"],
+    signal?: AbortSignal,
+  ): Answer<"post", "/moderation/cases/{case_id}/suspension-end"> {
+    return this.#client.post("/moderation/cases/{case_id}/suspension-end", {
+      path: { case_id: caseId },
+      body: end,
+      ...withSignal(signal),
+    });
+  }
+
   /**
    * `GET /moderation/complaints`: a page of the open complaints, oldest
    * first, after the page whose `next_cursor` is `cursor`, if given. It

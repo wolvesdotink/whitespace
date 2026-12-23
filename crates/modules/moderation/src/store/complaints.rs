@@ -359,9 +359,9 @@ async fn decide_complaint_once(
         }
         // An author's complaint is against a removal that withheld the
         // content, suspended them or closed their account, or both: each lift undoes what there is.
+        // The suspension comes below, after the complaint's row.
         (ComplaintOutcome::Reversed, Party::Author, _, None) => {
             with.lift(&mut tx, &content, case_id).await?;
-            with.suspension.lift(&mut tx, case_id).await?;
             None
         }
         (ComplaintOutcome::Upheld, _, _, Some(_))
@@ -411,6 +411,9 @@ async fn decide_complaint_once(
             Code::ComplaintDecided,
             "A moderator decided this complaint before.",
         ));
+    }
+    if (ruling.outcome, party) == (ComplaintOutcome::Reversed, Party::Author) {
+        with.suspension.lift(&mut tx, case_id).await?;
     }
     let same_moderator = row.try_get::<&[u8], _>("staff")? == caller.staff().as_bytes();
     let decided_at: i64 = sqlx::query_scalar(

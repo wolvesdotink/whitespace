@@ -213,6 +213,17 @@ impl ws_core::AccountStanding for IdentityDirectory {
 }
 
 impl ws_core::AccountSuspension for IdentityDirectory {
+    fn lock<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let locked = store::lock_to_suspend(conn, account).await;
+            locked.map_err(lookup_error)
+        })
+    }
+
     fn suspend<'a>(
         &'a self,
         conn: &'a mut PgConnection,

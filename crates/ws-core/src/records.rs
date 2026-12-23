@@ -305,6 +305,16 @@ pub trait AccountStanding: Any + Send + Sync + 'static {
 /// [`AccountStanding::hidden`] names it. The identity module implements it,
 /// on the caller's connection and inside the caller's transaction.
 pub trait AccountSuspension: Any + Send + Sync + 'static {
+    /// Takes the locks of [`suspend`](Self::suspend) on `account` alone, for
+    /// a caller that decides under them whether to [`lift`](Self::lift):
+    /// until the commit nobody else suspends, closes or deletes the account.
+    /// Returns false for an account that does not exist.
+    fn lock<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, bool>;
+
     /// Suspends `account` until `ends_at`, or closes it with `None`, for the
     /// case `case_id`. Returns false, and records nothing, for an account
     /// that does not exist.

@@ -28,6 +28,7 @@ pub(crate) enum Code {
     NoPriorWarning,
     NoRepeatedBreaches,
     NoPriorSuspension,
+    SuspensionNotRunning,
     StoryNotFound,
     ProfileNotFound,
     OrganisationNotFound,
@@ -56,6 +57,7 @@ impl Code {
             Self::NoPriorWarning => "no_prior_warning",
             Self::NoRepeatedBreaches => "no_repeated_breaches",
             Self::NoPriorSuspension => "no_prior_suspension",
+            Self::SuspensionNotRunning => "suspension_not_running",
             Self::StoryNotFound => "story_not_found",
             Self::ProfileNotFound => "profile_not_found",
             Self::OrganisationNotFound => "organisation_not_found",
@@ -88,7 +90,8 @@ impl Code {
             Self::CannotPublish
             | Self::NoPriorWarning
             | Self::NoRepeatedBreaches
-            | Self::NoPriorSuspension => StatusCode::CONFLICT,
+            | Self::NoPriorSuspension
+            | Self::SuspensionNotRunning => StatusCode::CONFLICT,
             Self::AccountDeleted => StatusCode::GONE,
         }
     }

@@ -12,9 +12,10 @@ use ws_core::{
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::earlier::{Footing, earlier, names};
+use super::suspension::ended;
 use super::{Content, Named, Written, author, begin, case_content, id16, started_by};
 use crate::error::{Code, Failure};
-use crate::{CaseState, Category, Closing, Ground, Outcome, Reach, StartedBy, hex};
+use crate::{CaseState, Category, Closing, Ground, Outcome, Reach, StartedBy, SuspensionEnd, hex};
 
 /// What a removal does to the account of the content's author.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,6 +149,8 @@ pub(crate) struct Decided {
     pub(crate) withheld: Withheld,
     /// How many earlier removals a suspension for repeated breaches rests on.
     pub(crate) counted_removals: Option<i32>,
+    /// How a moderator ended its suspension early, and who, if one did.
+    pub(crate) suspension_end: Option<(SuspensionEnd, StaffId)>,
     pub(crate) started_by: StartedBy,
     pub(crate) automated: bool,
     pub(crate) reach: Reach,
@@ -164,7 +167,8 @@ pub(super) async fn decision_of(
     let row = sqlx::query(
         "SELECT outcome, ground, law, rule, explanation, started_by, automated, reach, ends_at,
                 staff, decided_at, delist_media, withheld, suspended_until, closed, fields,
-                withheld_fields, counted_removals
+                withheld_fields, counted_removals, suspension_ended_at, suspension_end_reasons,
+                suspension_end_staff
          FROM moderation.decisions WHERE case_id = $1",
     )
     .bind(&case_id[..])
@@ -219,6 +223,7 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
             owners: Vec::new(),
         },
         counted_removals: row.try_get("counted_removals")?,
+        suspension_end: ended(row)?,
         started_by: started_by(row)?,
         automated: row.try_get("automated")?,
         reach: Reach::parse(row.try_get("reach")?).ok_or_else(inconsistent)?,
@@ -425,6 +430,7 @@ pub(crate) async fn decide(
         decision: decision.clone(),
         withheld,
         counted_removals,
+        suspension_end: None,
         started_by,
         automated: false,
         reach: Reach::Platform,
@@ -450,8 +456,9 @@ const SUSPENSION_SECS: std::ops::RangeInclusive<u64> = 86_400..=184 * 86_400;
 /// and stores and returns how many removals counted if it rests on them;
 /// closing [`Closing::AfterSuspension`] an earlier suspension, or refuses with
 /// `no_prior_suspension`; and [`Closing::Grave`] nothing. The author's open
-/// complaints stay locked from before that look, so a reversal of the earlier
-/// decision commits first and counts, or waits.
+/// complaints and the account are locked before that look, so a reversal of
+/// the earlier decision, or a moderator's end of its suspension, commits first
+/// and counts, or waits.
 async fn sanction_author(
     tx: &mut Transaction<'static, Postgres>,
     with: &Restrictions<'_>,
@@ -495,6 +502,10 @@ async fn sanction_author(
         Failure::invalid_decision(pointer, detail)
     };
     let account = author(stored)?.ok_or_else(gone)?;
+    let suspension = with.suspension;
+    if !suspension.suspend(tx, &account, case_id, ends_at).await? {
+        return Err(gone());
+    }
     let earlier = earlier(tx, case_id).await?;
     let mut counted = None;
     let ground = match basis {
@@ -529,7 +540,7 @@ async fn sanction_author(
         {
             return Err(Failure::refuse(
                 Code::NoPriorSuspension,
-                "No earlier suspension that stands began before the author sent this content. \
+                "No earlier suspension that stands, not ended early by a moderator, began before the author sent this content. \
                  Suspend the author, or close the account as grave if illegal content is so \
                  grave that no warning is due.",
             ));
@@ -542,10 +553,6 @@ async fn sanction_author(
             .bind(counted)
             .execute(&mut **tx)
             .await?;
-    }
-    let suspension = with.suspension;
-    if !suspension.suspend(tx, &account, case_id, ends_at).await? {
-        return Err(gone());
     }
     let event = AccountSuspended {
         case_id: hex(&case_id),

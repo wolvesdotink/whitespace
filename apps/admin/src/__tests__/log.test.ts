@@ -84,6 +84,12 @@ test.each([
     `Eine Entscheidung von Mitglied ${A} hat das Konto hinter dem Inhalt des Falls ${R} gesperrt.`,
   ],
   [
+    "suspension_end",
+    A,
+    `Member ${A} ended the suspension by the decision of case ${R} early.`,
+    `Mitglied ${A} hat die Sperre durch die Entscheidung des Falls ${R} vorzeitig beendet.`,
+  ],
+  [
     "account_close",
     A,
     `A decision of member ${A} closed the account behind the content of case ${R}, after an earlier suspension.`,

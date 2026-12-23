@@ -189,6 +189,13 @@ impl Site {
         assert_eq!(status, StatusCode::CREATED, "{answer}");
     }
 
+    /// Ends the suspension that the decision of `case_id` made.
+    async fn end(&self, case_id: &str, reasons: &str) -> (StatusCode, Value) {
+        let path = format!("/moderation/cases/{case_id}/suspension-end");
+        self.staff("POST", &path, Some(json!({"reasons": reasons})))
+            .await
+    }
+
     /// Suspends the author for `secs`, or closes the account, without a decision.
     async fn suspend(&self, pool: &PgPool, secs: Option<u64>) {
         let identity = IdentityDirectory::with_clock(self.clock.clone());
@@ -228,6 +235,29 @@ async fn waiting(pool: &PgPool, n: i64) {
     while ok(sqlx::query_scalar::<_, i64>(waiting).fetch_one(pool).await) < n {
         tokio::task::yield_now().await;
     }
+}
+
+/// Runs `first` up to its write to `table`, which the test holds, then
+/// `second` until it waits too, and lets both finish.
+async fn while_under_way<A, B>(
+    pool: &PgPool,
+    table: &str,
+    first: impl Future<Output = A>,
+    second: impl Future<Output = B>,
+) -> (A, B) {
+    let mut held = ok(pool.begin().await);
+    let lock = sqlx::AssertSqlSafe(format!("LOCK TABLE {table} IN EXCLUSIVE MODE"));
+    ok(sqlx::query(lock).execute(&mut *held).await);
+    let second = async {
+        waiting(pool, 1).await;
+        second.await
+    };
+    let release = async {
+        waiting(pool, 2).await;
+        ok(held.commit().await);
+    };
+    let (first, second, ()) = tokio::join!(first, second, release);
+    (first, second)
 }
 
 fn id(device: &Device) -> String {
@@ -552,6 +582,89 @@ async fn a_suspension_ends_at_its_time_or_with_the_decision(pool: PgPool) {
     assert!(site.follows().await);
 }
 
+#[sqlx::test(migrations = false)]
+async fn a_moderator_ends_one_suspension_early_and_its_author_reads_why(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let until = site.setup.now().as_secs() + 7 * DAY;
+    let (_, first) = site.warned().await;
+    let (_, second) = site.reported("The third call for violence.").await;
+    let open = site.end(&first, "Too early.").await;
+    assert_eq!(open.0, StatusCode::NOT_FOUND);
+    for case_id in [&first, &second] {
+        site.remove(case_id, Some(until)).await;
+    }
+    let (_, refused) = site.end(&first, " ").await;
+    assert_eq!(refused["pointer"], "/reasons", "{refused}");
+
+    let (status, decided) = site.end(&first, "The warning was wrong.").await;
+    assert_eq!(status, StatusCode::CREATED, "{decided}");
+    assert!(!site.follows().await, "the other suspension runs on");
+    let again = site.end(&first, "The warning was wrong.").await;
+    assert_eq!(again, (StatusCode::OK, decided.clone()));
+    let (_, other) = site.end(&first, "Another reason.").await;
+    assert_eq!(other["code"], "suspension_not_running", "{other}");
+    assert_eq!(site.end(&second, "Enough.").await.0, StatusCode::CREATED);
+    assert!(site.follows().await);
+
+    // The decision stands, and with it the removal as a warning.
+    let end = &decided["suspension_end"];
+    assert_eq!(end["reasons"], "The warning was wrong.");
+    assert_eq!(&site.stated(&first, "suspension_end").await, end);
+    assert_eq!(site.stated(&first, "suspended_until").await, json!(until));
+    site.pass(1).await;
+    let (_, later) = site.reported("The fourth call for violence.").await;
+    let record = site.record(&later).await;
+    assert_ne!(record["after_illegal"], Value::Null, "{record}");
+    assert_eq!(record["after_suspension"], Value::Null, "{record}");
+
+    // Told once for each, in the list and in the log.
+    let state = ws_app::handler_state(pool.clone());
+    let worker = Dispatcher::new(state, &ok(ws_app::registry()), DispatcherConfig::default());
+    ok(ok(worker).run_until_idle().await);
+    let told = site.own("/notifications/mine").await;
+    let (_, log) = site.staff("GET", "/staff/log", None).await;
+    let cases = |list: &Value, name: &str, of: &str, case: &str| -> BTreeSet<String> {
+        let found = list.as_array().into_iter().flatten();
+        let found = found.filter(|entry| entry.pointer(name) == Some(&json!(of)));
+        found.map(|entry| text_of(&entry[case])).collect()
+    };
+    let both = BTreeSet::from([first.clone(), second.clone()]);
+    let entries = cases(&log["entries"], "/action", "suspension_end", "resource");
+    assert_eq!(entries, both, "{log}");
+    for case_id in &both {
+        let about = json!({"kind": "suspension_ended", "case_id": case_id}).to_string();
+        assert_eq!(told.to_string().matches(&about).count(), 1, "{told}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_suspension_that_does_not_run_and_a_closed_account_stay_as_they_are(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let until = site.setup.now().as_secs() + 7 * DAY;
+    let refused = async |case_id: &str, why: &str| {
+        let (_, refused) = site.end(case_id, "The warning was wrong.").await;
+        assert_eq!(
+            refused["code"], "suspension_not_running",
+            "{why}: {refused}"
+        );
+        assert_eq!(site.stated(case_id, "suspension_end").await, Value::Null);
+    };
+    let (_, first) = site.warned().await;
+    let (_, second) = site.reported("The third call for violence.").await;
+    let (_, third) = site.reported("The fourth call for violence.").await;
+    site.remove(&first, Some(until)).await;
+    site.reverse(&first).await;
+    refused(&first, "reversed").await;
+    site.remove(&second, Some(until)).await;
+    site.close(&third, "grave").await;
+    refused(&second, "of a closed account").await;
+    refused(&third, "a closing").await;
+    assert!(!site.follows().await);
+    site.reverse(&third).await;
+    site.clock.set(until);
+    refused(&second, "over").await;
+}
+
 /// The author is an admin of a group of the reporter and invited to another.
 #[sqlx::test(migrations = false)]
 async fn a_suspended_admin_takes_back_only_what_is_their_own(pool: PgPool) {
@@ -660,8 +773,8 @@ async fn an_account_closes_after_a_suspension_or_as_grave_until_its_complaint_is
     assert_eq!(closings, BTreeSet::from(expected));
 }
 
-/// The reversal took its complaint and waits for the staff log, which the
-/// test holds, when the closing looks for the earlier suspension.
+/// The reversal took its complaint and waits for the staff log when the
+/// closing looks for the earlier suspension.
 #[sqlx::test(migrations = false)]
 async fn a_closing_does_not_rest_on_a_suspension_whose_reversal_is_under_way(pool: PgPool) {
     let site = Site::start(pool.clone()).await;
@@ -673,19 +786,67 @@ async fn a_closing_does_not_rest_on_a_suspension_whose_reversal_is_under_way(poo
     );
     site.clock.set(until);
     let (_, third) = site.reported("The third call for violence.").await;
-    let mut held = ok(pool.begin().await);
-    let log = sqlx::query("LOCK TABLE staff.log IN EXCLUSIVE MODE");
-    ok(log.execute(&mut *held).await);
-    let closing = async {
-        waiting(&pool, 1).await;
-        site.close(&third, "after_suspension").await
-    };
-    let release = async {
-        waiting(&pool, 2).await;
-        ok(held.commit().await);
-    };
-    let ((), (_, refused), ()) = tokio::join!(site.reverse(&second), closing, release);
+    let closing = site.close(&third, "after_suspension");
+    let ((), (_, refused)) =
+        while_under_way(&pool, "staff.log", site.reverse(&second), closing).await;
     assert_eq!(refused["code"], "no_prior_suspension", "{refused}");
+}
+
+/// The reversal lifted the suspension and waits for the staff log when the
+/// moderator ends it.
+#[sqlx::test(migrations = false)]
+async fn a_suspension_whose_reversal_is_under_way_is_not_ended_too(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let until = site.setup.now().as_secs() + 7 * DAY;
+    let (_, second) = site.warned().await;
+    site.remove(&second, Some(until)).await;
+    let end = site.end(&second, "The warning was wrong.");
+    let ((), (_, refused)) = while_under_way(&pool, "staff.log", site.reverse(&second), end).await;
+    assert_eq!(refused["code"], "suspension_not_running", "{refused}");
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_end_and_a_closing_see_what_the_other_did_while_they_waited(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let until = site.setup.now().as_secs() + 7 * DAY;
+    let (_, second) = site.warned().await;
+    let (_, third) = site.reported("The third call for violence.").await;
+    let (_, fourth) = site.reported("The fourth call for violence.").await;
+    site.remove(&second, Some(until)).await;
+    // As if the third had been sent while this decision waited for a lock.
+    let earlier = "UPDATE moderation.decisions SET decided_at = decided_at - 60";
+    ok(sqlx::query(earlier).execute(&pool).await);
+    let end = site.end(&second, "The warning was wrong.");
+    let closing = site.close(&third, "after_suspension");
+    let (ended, (_, refused)) = while_under_way(&pool, "staff.log", end, closing).await;
+    assert_eq!(ended.0, StatusCode::CREATED, "{}", ended.1);
+    assert_eq!(refused["code"], "no_prior_suspension", "{refused}");
+
+    site.remove(&third, Some(until)).await;
+    let closing = site.close(&fourth, "grave");
+    let end = site.end(&third, "The warning was wrong.");
+    let (closed, (_, refused)) = while_under_way(&pool, "staff.log", closing, end).await;
+    assert_eq!(closed.0, StatusCode::CREATED, "{}", closed.1);
+    assert_eq!(refused["code"], "suspension_not_running", "{refused}");
+}
+
+/// The end waits for the outbox when the deletion begins.
+#[sqlx::test(migrations = false)]
+async fn an_end_and_the_deletion_of_the_account_do_not_block_each_other(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let until = site.setup.now().as_secs() + 7 * DAY;
+    let (_, second) = site.warned().await;
+    site.remove(&second, Some(until)).await;
+    let end = site.end(&second, "The warning was wrong.");
+    let deletion = async {
+        // Whoever moves the hub clock on locks it.
+        let back = "UPDATE identity.clock SET value = value - 60";
+        ok(sqlx::query(back).execute(&pool).await);
+        site.setup.send(site.setup.deletion(&site.author)).await
+    };
+    let (ended, deleted) = while_under_way(&pool, "ws_core.events", end, deletion).await;
+    assert_eq!(ended.0, StatusCode::CREATED, "{}", ended.1);
+    assert_eq!(deleted.status, StatusCode::ACCEPTED, "{:?}", deleted.body);
 }
 
 /// Fails also when a new signed route is open to a closed account.

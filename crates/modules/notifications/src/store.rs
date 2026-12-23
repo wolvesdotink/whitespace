@@ -62,6 +62,8 @@ pub(crate) enum Subject {
     AccountSuspended([u8; 16]),
     /// A decision in the case with this id closed the account.
     AccountClosed([u8; 16]),
+    /// A moderator ended the suspension by the decision of the case with this id.
+    SuspensionEnded([u8; 16]),
     /// Another account commented under the account's post with this id.
     PostCommented([u8; 33]),
     /// The review did not publish the account's comment with this id, or a
@@ -85,6 +87,7 @@ impl Subject {
             Self::OrganisationRemoved(_) => "organisation_removed",
             Self::AccountSuspended(_) => "account_suspended",
             Self::AccountClosed(_) => "account_closed",
+            Self::SuspensionEnded(_) => "suspension_ended",
             Self::PostCommented(_) => "post_commented",
             Self::CommentDecided(_) => "comment_decided",
             Self::Followed(_) => "followed",
@@ -103,6 +106,7 @@ impl Subject {
             | Self::OrganisationRemoved(id)
             | Self::AccountSuspended(id)
             | Self::AccountClosed(id)
+            | Self::SuspensionEnded(id)
             | Self::Followed(id)
             | Self::OrganisationInvited(id) => id,
             Self::PostCommented(id) | Self::CommentDecided(id) => id,
@@ -128,6 +132,7 @@ impl Subject {
             "organisation_removed" => Self::OrganisationRemoved,
             "account_suspended" => Self::AccountSuspended,
             "account_closed" => Self::AccountClosed,
+            "suspension_ended" => Self::SuspensionEnded,
             "followed" => Self::Followed,
             "organisation_invited" => Self::OrganisationInvited,
             "post_commented" | "comment_decided" => {

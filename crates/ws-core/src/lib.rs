@@ -45,7 +45,8 @@
 //!   [`ProfileRemoved`] and [`OrganisationRemoved`] tell the notifications
 //!   module that a moderator withheld a comment, a profile or an
 //!   organisation's page, [`AccountSuspended`] that one
-//!   suspended or closed an account,
+//!   suspended or closed an account, [`SuspensionEnded`] that one ended a
+//!   suspension,
 //!   [`ReportDecided`] that a report's case was decided, and
 //!   [`ComplaintDecided`] that a complaint was decided.
 //! - [`AccountExport`] and [`write_bundle`]: the account export, to which
@@ -206,7 +207,7 @@ pub use message_tagger::MessageTagger;
 pub use migrate::{Migration, migrate, migrate_core_through};
 pub use moderation::{
     AccountSuspended, CommentRemoved, ComplaintDecided, OrganisationRemoved, PostRemoved,
-    ProfileRemoved, ReportDecided, StoryRemoved,
+    ProfileRemoved, ReportDecided, StoryRemoved, SuspensionEnded,
 };
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};

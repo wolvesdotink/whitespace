@@ -6068,7 +6068,7 @@
             }
           },
           "409": {
-            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands, decided the same way; the case stays open.",
+            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and that no moderator ended early, decided the same way; the case stays open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6465,6 +6465,135 @@
           },
           "503": {
             "description": "`hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/moderation/cases/{case_id}/suspension-end": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "End a suspension before its time. Requires `moderate`.",
+        "description": "The author of the case's content gets a notification and reads the reasons\nin the decision's statement. The rest of the decision stands, and so does a\nsuspension by another decision. Writes `suspension_end` to the staff log.\nThe same moderator sending the same reasons again gets the same answer.",
+        "operationId": "end_suspension",
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "description": "The case id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSuspensionEnd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The caller ended it before with these reasons: the case's decision, unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionView"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The suspension ended now: the case's decision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the case id does not parse, or the body is not JSON of this shape.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `moderate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`case_not_found`: no decided case has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`suspension_not_running`: the decision has no suspension that still runs: it made none, or it is over, was ended or reversed before, or the account is closed or deleted.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_decision` at `/reasons`: the reasons are empty, too long or hold control characters.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7315,7 +7444,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications.",
-        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `account_suspended`, `account_closed`,\n`comment_not_published`, `appeal_decided`, `post_commented`, `followed`\nand `organisation_invited`. The last five are left out while the\ncomments, the follow or the invitation do not stand, a follow and an\ninvitation also while a block stands between the\ncaller and the other account. Pass `cursor` from the last page for the\nnext. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
+        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `comment_not_published`, `appeal_decided`,\n`post_commented`, `followed` and `organisation_invited`. The last five are\nleft out while the comments, the follow or the invitation do not stand, a\nfollow and an invitation also while a block stands between the\ncaller and the other account. Pass `cursor` from the last page for the\nnext. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -16095,6 +16224,26 @@
           },
           {
             "type": "object",
+            "description": "A moderator ended a suspension of the caller's account early. The\nstatement with this `case_id` gives the reasons.",
+            "required": [
+              "case_id",
+              "kind"
+            ],
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "description": "The case id, 32 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "suspension_ended"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "Others commented under one of the caller's posts: one notification\nfor the post, whose `id` and `made_at` are those of the newest\ncomment. The comments are at `GET /comments/by-post/{post_id}`.",
             "required": [
               "post_id",
@@ -16428,7 +16577,7 @@
             "items": {
               "$ref": "#/components/schemas/ProfileField"
             },
-            "description": "The same for an earlier suspension that stands, also one that is over,\nso that `close_account` can rest on `after_suspension`."
+            "description": "The same for an earlier suspension that stands, also one that is over\nby itself, but none that a moderator ended,\nso that `close_account` can rest on `after_suspension`."
           },
           "removals": {
             "type": "array",
@@ -18003,6 +18152,17 @@
             ],
             "format": "int64",
             "description": "Until when the decision suspends the content's author, in seconds\nsince the Unix epoch. Absent for a decision that suspends nobody.\nOnce a complaint reversed the decision, the suspension is over."
+          },
+          "suspension_end": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SuspensionEnd",
+                "description": "How a moderator ended the suspension before that time, if one did."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "withheld": {
             "type": "boolean",
@@ -19583,7 +19743,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Closing",
-                "description": "For `removed` only, and not beside `suspend_until`: also\nclose the account of the content's author, which does not end by\nitself. `after_suspension` takes an earlier suspension of the author\nthat stands and was decided before they sent this content. `grave`, for\nthe ground `illegal` only, is the moderator's word that the content is\nso grave that no warning is due, which the author reads. Absent or null means the\naccount stays open."
+                "description": "For `removed` only, and not beside `suspend_until`: also\nclose the account of the content's author, which does not end by\nitself. `after_suspension` takes an earlier suspension of the author\nthat stands, that no moderator ended early and that was decided before\nthey sent this content. `grave`, for\nthe ground `illegal` only, is the moderator's word that the content is\nso grave that no warning is due, which the author reads. Absent or null means the\naccount stays open."
               },
               {
                 "type": "null"
@@ -20069,6 +20229,20 @@
           "story": {
             "type": "string",
             "description": "The story envelope the creator's device key signed, structure type\n34 of docs/protocol/stories.md, in base64url without padding."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewSuspensionEnd": {
+        "type": "object",
+        "description": "The end of a suspension that still runs, before its time.",
+        "required": [
+          "reasons"
+        ],
+        "properties": {
+          "reasons": {
+            "type": "string",
+            "description": "Why, for the person who was suspended, by the rules of `explanation`."
           }
         },
         "additionalProperties": false
@@ -22359,6 +22533,7 @@
           "case_decide",
           "media_delist",
           "account_suspend",
+          "suspension_end",
           "account_close",
           "account_close_grave",
           "handle_remove",
@@ -22529,6 +22704,17 @@
             ],
             "format": "int64",
             "description": "Until when the decision suspends the content's author, in seconds\nsince the Unix epoch. Absent for a decision that suspends nobody.\nOnce a complaint reversed the decision, the suspension is over."
+          },
+          "suspension_end": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SuspensionEnd",
+                "description": "How a moderator ended the suspension before that time, if one did."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "withheld_fields": {
             "type": "array",
@@ -22875,6 +23061,25 @@
           },
           "state": {
             "$ref": "#/components/schemas/SupportState"
+          }
+        }
+      },
+      "SuspensionEnd": {
+        "type": "object",
+        "description": "How a moderator, whom the staff log names, ended a suspension early.",
+        "required": [
+          "ended_at",
+          "reasons"
+        ],
+        "properties": {
+          "ended_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When, in seconds since the Unix epoch."
+          },
+          "reasons": {
+            "type": "string",
+            "description": "The moderator's reasons."
           }
         }
       },

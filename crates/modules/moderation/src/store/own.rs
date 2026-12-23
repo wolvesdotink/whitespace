@@ -54,7 +54,8 @@ pub(crate) async fn statements(
                 d.case_id, d.outcome, d.ground, d.law, d.rule, d.explanation, d.started_by,
                 d.automated, d.reach, d.ends_at,
                 d.staff, d.decided_at, d.delist_media, d.withheld, d.suspended_until, d.closed,
-                d.counted_removals, d.fields, d.withheld_fields
+                d.counted_removals, d.fields, d.withheld_fields, d.suspension_ended_at,
+                d.suspension_end_reasons, d.suspension_end_staff
          FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
          WHERE (c.author = $1 OR c.organisation = ANY($5))
            AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL

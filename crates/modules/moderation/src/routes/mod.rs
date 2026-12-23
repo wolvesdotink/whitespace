@@ -30,10 +30,10 @@ pub use bodies::{
     CaseProfileState, CaseProfileWords, CaseStory, CaseStoryState, CaseSummary, CaseView,
     ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView,
     Contact, ContentRef, CountedRemoval, DecisionView, NewAppeal, NewComplaint,
-    NewComplaintDecision, NewDecision, NewOpenComplaint, NewRemoval, NewReport, OtherRead,
-    OwnOrganisationReport, OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList,
-    OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement,
-    StatementList, StatementOrganisation,
+    NewComplaintDecision, NewDecision, NewOpenComplaint, NewRemoval, NewReport, NewSuspensionEnd,
+    OtherRead, OwnOrganisationReport, OwnProfileReport, OwnReport, OwnReportDecision,
+    OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView,
+    Statement, StatementList, StatementOrganisation, SuspensionEnd,
 };
 pub use parse::EXPLANATION_MAX_CHARS;
 
@@ -81,6 +81,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             routes!(staff::get_case_organisation),
         ))
         .routes(limited(LimitClass::Staff, routes!(staff::decide_case)))
+        .routes(limited(LimitClass::Staff, routes!(staff::end_suspension)))
         .routes(open_to_closed(limited(
             LimitClass::AccountRead,
             routes!(people::list_statements),
