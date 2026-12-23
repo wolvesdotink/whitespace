@@ -1,0 +1,248 @@
+// What a phone keeps of the words not sent once the system ends the app, and
+// what the next start says of a post or a story that this cut off.
+
+import { render } from "@testing-library/react-native";
+import { loadCrypto } from "@whitespace/crypto";
+import { png } from "@whitespace/crypto/test-png";
+import { MESSAGES } from "@whitespace/i18n";
+import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { Activity } from "react";
+import { AppState, type AppStateStatus, Text } from "react-native";
+import { type CommentMode, useCommentMode } from "../comments/CommentWriter";
+import { AccountNotices } from "../devices/AccountNotices";
+import type { AccountApi } from "../session/controller";
+import type { SessionEnvironment } from "../session/environment-types";
+import { SessionEnvironmentContext, SessionProvider, useSession } from "../session/SessionProvider";
+import { endStores, storesFor } from "../state/accountStores";
+import { storedWords } from "../state/keptWords";
+import { confirm, HOME, P, press, renderComments, world, write } from "../testing/comments";
+import { fakeHub } from "../testing/fakeHub";
+import { flush } from "../testing/manualClock";
+import { memoryApi, OWN, type PublishStep, refused } from "../testing/memoryApi";
+import { memoryPhotos } from "../testing/memoryPhotos";
+import { memoryStorage } from "../testing/memoryStorage";
+import { renderScreens } from "../testing/screens";
+import { environmentFor, newDevice, startedController } from "../testing/session";
+
+const en = MESSAGES.en;
+
+/** A run of the app on what the run with the storage `before` left on the phone when it ended. */
+function start(before = memoryStorage()) {
+  const KEY = "whitespace.unsentWords";
+  const storage = memoryStorage();
+  storage.setItem(KEY, before.getItem(KEY) ?? "null");
+  const kept = storedWords(storage).of(OWN);
+  const memory = memoryApi(world(), { kept, photos: memoryPhotos().kit });
+  return { memory, storage, ...storesFor(memory.api) };
+}
+
+/** The Jest preset records who listens for it. */
+const turn = (to: AppStateStatus) =>
+  act(async () => {
+    for (const [, changed] of jest.mocked(AppState.addEventListener).mock.calls) changed(to);
+  });
+
+const notices = ({ memory }: ReturnType<typeof start>) =>
+  renderScreens(memory.api, {
+    index: () => <AccountNotices api={memory.api} onShown={() => {}} onStopped={() => {}} />,
+    create: () => <Text>composer</Text>,
+  });
+
+it("keeps the text of a post and a story, with the language and the label, and says nothing of it", async () => {
+  const first = start();
+  const words = { text: "Hello there", language: "de", paidPartnership: true };
+  for (const store of [first.draft, first.storyDraft]) {
+    store.setText("H");
+    store.setText(words.text);
+    store.setLanguage("de");
+    store.setPaidPartnership(true);
+  }
+  await turn("background");
+  const next = start(first.storage);
+  expect(next.draft.getSnapshot()).toMatchObject(words);
+  expect(next.storyDraft.getSnapshot()).toMatchObject(words);
+  expect(next.kept.getSnapshot()).toEqual([]);
+});
+
+it.each<[string, PublishStep, "no" | "maybe"]>([
+  ["did not go out", { kind: "hang" }, "no"],
+  ["may be published", { kind: "stored_then_lost" }, "maybe"],
+])(
+  "says after a start that a post %s and that its photo is gone, until the person reads it",
+  async (_, step, sent) => {
+    const first = start();
+    first.draft.setText("On its way");
+    await first.draft.addPhotos([{ name: "hill.png", blob: new Blob([png(160, 120, 1)]) }]);
+    first.memory.publishSteps(step);
+    // A locked iPhone takes no write. The next one makes up for it.
+    jest.spyOn(first.storage, "setItem").mockImplementationOnce(() => {
+      throw new Error("locked");
+    });
+    void first.draft.publish("en");
+    await flush();
+    await turn("active");
+    const next = start(first.storage);
+    endStores(first.memory.api);
+    await notices(next);
+    expect(await screen.findByText(en[`cutOff.post.${sent}`])).toBeOnTheScreen();
+    expect(screen.getByText(en["cutOff.photos"])).toBeOnTheScreen();
+    expect(next.draft.getSnapshot()).toMatchObject({ text: "On its way", photos: [] });
+    // Writing on is no answer to the notice: the next start says it again.
+    await act(async () => next.draft.setText("On its way!"));
+    await turn("background");
+    expect(start(next.storage).kept.getSnapshot()).toEqual([{ name: "post", sent, photos: 1 }]);
+    await fireEvent.press(screen.getByRole("button", { name: en["cutOff.open"] }));
+    expect(screen.getByText("composer")).toBeOnTheScreen();
+    expect(start(next.storage).kept.getSnapshot()).toEqual([]);
+  },
+);
+
+it("keeps nothing of a post and a story that went out behind other apps", async () => {
+  const first = start();
+  first.draft.setText("A post");
+  first.storyDraft.setText("A story");
+  await turn("background");
+  await first.draft.publish("en");
+  await first.storyDraft.publish("en", { set: () => {} });
+  const next = start(first.storage);
+  expect(next.draft.getSnapshot().text + next.storyDraft.getSnapshot().text).toBe("");
+  expect(next.kept.getSnapshot()).toEqual([]);
+});
+
+it("says that a story on its way may be published, until the person dismisses it", async () => {
+  const first = start();
+  first.storyDraft.setText("A story");
+  first.memory.queue("publishStory", new Promise(() => {}));
+  void first.storyDraft.publish("en", { set: () => {} });
+  const next = start(first.storage);
+  await notices(next);
+  expect(await screen.findByText(en["cutOff.story.maybe"])).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["devices.dismiss"] }));
+  next.storyDraft.setText("A story!");
+  await turn("background");
+  const last = start(next.storage);
+  expect(last.storyDraft.getSnapshot()).toMatchObject({ text: "A story!" });
+  expect(last.kept.getSnapshot()).toEqual([]);
+});
+
+it("holds no words in the storage of a blocked device, until the block is lifted", async () => {
+  const run = start();
+  const own = { id: "own", own: true, signedInAt: 1, newUntil: null, endedAt: null };
+  const stored = () => start(run.storage).draft.getSnapshot().text;
+  run.draft.setText("A post");
+  run.memory.world.devices = [{ ...own, pausedUntil: 1_800_086_400 }];
+  await notices(run);
+  expect(stored()).toBe("");
+  run.memory.world.devices = [{ ...own, pausedUntil: null }];
+  await turn("active");
+  expect(stored()).toBe("A post");
+  run.memory.queue("readDevices", refused({ kind: "device_not_accepted" }));
+  await turn("active");
+  await turn("background");
+  expect(stored()).toBe("");
+});
+
+it("keeps a comment under its post until the person leaves it", async () => {
+  const first = start();
+  await renderComments(first.memory);
+  await write("A start");
+  await turn("background");
+  const next = start(first.storage);
+  await renderComments(next.memory);
+  expect(await screen.findByLabelText(en["comments.label"])).toHaveProp("value", "A start");
+  expect(screen.queryByText(en["cutOff.comment"])).toBeNull();
+  next.memory.queue("sendComment", new Promise(() => {}));
+  await press(en["comments.send"]);
+
+  const last = start(next.storage);
+  await renderComments(last.memory);
+  expect(await screen.findByText(en["cutOff.comment"])).toBeOnTheScreen();
+  await write("A start, and more");
+  await turn("background");
+  const kept = { text: "A start, and more", sent: "maybe" };
+  expect(start(last.storage).kept.read(`comment:${P}`)).toMatchObject(kept);
+  await press(en["common.back"]);
+  await confirm(en["comments.leave"]);
+  expect(await screen.findByText(HOME)).toBeOnTheScreen();
+  expect(start(last.storage).kept.read(`comment:${P}`)).toMatchObject({ text: "" });
+});
+
+type Screens = {
+  readonly session: ReturnType<typeof useSession>;
+  readonly api: AccountApi;
+  readonly mode: CommentMode;
+};
+const { signal } = new AbortController();
+const nothing = () => {};
+
+function Field({ api, onDraw }: { api: AccountApi; onDraw: (screens: Screens) => void }) {
+  onDraw({ session: useSession(), api, mode: useCommentMode(api, P, signal, nothing, nothing) });
+  return null;
+}
+
+function App({ onDraw }: { onDraw: (screens: Screens) => void }) {
+  const { state } = useSession();
+  return state.status === "signed_in" ? <Field api={state.api} onDraw={onDraw} /> : null;
+}
+
+/** The app's session with a comment field, on a signed-in device. */
+async function open(environment: SessionEnvironment) {
+  const drawn: Screens[] = [];
+  const tree = (shown: "visible" | "hidden") => (
+    <SessionEnvironmentContext value={() => environment}>
+      <Activity mode={shown}>
+        <SessionProvider>
+          <App onDraw={(screens) => drawn.push(screens)} />
+        </SessionProvider>
+      </Activity>
+    </SessionEnvironmentContext>
+  );
+  const { rerender, unmount } = await render(tree("visible"));
+  await waitFor(() => expect(drawn).not.toEqual([]));
+  const last = () => {
+    const screens = drawn.at(-1);
+    if (screens === undefined) throw new Error("nothing drawn");
+    return screens;
+  };
+  return {
+    draft: storesFor(last().api).draft,
+    signOut: () => act(() => last().session.actions.signOut()),
+    comment: () => last().mode.text,
+    write: (text: string) => act(async () => last().mode.changeText(text)),
+    /** React may undo the effects of a tree and run them again. */
+    again: async () => {
+      await rerender(tree("hidden"));
+      await rerender(tree("visible"));
+    },
+    unmount,
+  };
+}
+
+it("keeps the words when Android builds the screens anew, and the old ones bring none back", async () => {
+  const crypto = await loadCrypto();
+  const root = crypto.generateRootKey();
+  const device = newDevice();
+  const hub = { fetch: fakeHub(crypto).fetch, hubRootKey: root.verifyingKey };
+  const environment = environmentFor(device, hub);
+  const maker = await startedController(environment);
+  await maker.create();
+  const state = maker.getState();
+  if (state.status !== "signed_in") throw new Error("not signed in");
+  maker.dispose();
+
+  const old = await open(environment);
+  await old.again();
+  old.draft.setText("A post");
+  await old.write("A comment");
+  await turn("background");
+  await old.unmount();
+  const now = await open(environment);
+  expect(now.draft.getSnapshot().text).toBe("A post");
+  expect(now.comment()).toBe("A comment");
+
+  await now.signOut();
+  old.draft.setText("");
+  old.draft.setText("A late word");
+  await turn("background");
+  expect(device.kept.of(state.account).read()).toBeNull();
+});

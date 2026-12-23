@@ -495,6 +495,7 @@ describe("a record the app cannot use", () => {
     api.dismissedStorage().write(["k"]);
     api.pushChoice().write("on");
     device.payment.of(account).write("1");
+    api.keptWords()?.write({});
     first.dispose();
     const controller = await start(device, hub);
     expect(controller.getState()).toMatchObject({ status: "damaged", reason: "other_hub" });
@@ -507,6 +508,7 @@ describe("a record the app cannot use", () => {
       device.dismissed,
       device.pushChoice,
       device.payment,
+      device.kept,
     ]) {
       expect(value.of(account).read()).toBeNull();
     }
@@ -695,12 +697,14 @@ describe("signing out", () => {
     state.api.dismissedStorage().write(["k"]);
     state.api.pushChoice().write("on");
     device.payment.of(state.account).write("1");
+    state.api.keptWords()?.write({});
     end.mockClear();
     await controller.signOut();
     expect(end).toHaveBeenCalled();
     expect(device.dismissed.of(state.account).read()).toBeNull();
     expect(device.pushChoice.of(state.account).read()).toBeNull();
     expect(device.payment.of(state.account).read()).toBeNull();
+    expect(device.kept.of(state.account).read()).toBeNull();
     expect(device.opened.of(state.account).read().size).toBe(0);
     expect(device.seen.of(state.account).read()).toBeNull();
     expect(device.nodes.of(state.account).read()).toBeNull();
@@ -718,13 +722,15 @@ describe("signing out", () => {
     expect(hub.count("POST /identity/accounts/{account}/sign-outs")).toBe(1);
     // The old API no longer signs: its key handle is gone.
     expect(await state.api.readProfile()).toMatchObject({ ok: false });
-    // A new start stays signed out.
+    // A new start stays signed out, and removes what an end of the app in between left.
+    device.kept.of(state.account).write({});
     const again = await start(device, hub);
+    expect(device.kept.of(state.account).read()).toBeNull();
     expect(again.getState()).toMatchObject({ status: "signed_out", account: state.account });
   });
 
   it("leaves nothing on a device that has no root key", async () => {
-    const { device, controller, state } = await signedInDevice();
+    const { device, hub, controller, state } = await signedInDevice();
     await device.store.set("viewer-state-2", new Uint8Array([1]));
     const record = await readAccountRecord(device.store);
     if (record === null) throw new Error("no record");
@@ -734,6 +740,9 @@ describe("signing out", () => {
     expect(await device.store.get("account")).toBeNull();
     expect(await device.store.get("viewer-state-2")).toBeNull();
     expect(device.progress.get(state.account)).toBeNull();
+    device.kept.of(state.account).write({});
+    await start(device, hub);
+    expect(device.kept.of(state.account).read()).toBeNull();
   });
 
   it("stays signed in when the sign-out gets no answer, and signs with a new handle", async () => {

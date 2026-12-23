@@ -69,7 +69,9 @@ import {
   type WithheldComment,
   type WithheldPost,
 } from "../session/controller";
+import type { AccountValue } from "../session/deviceValue";
 import type { Problem } from "../session/problems";
+import type { Kept } from "../state/keptWords";
 import { storedNodes } from "../state/nodeChoices";
 import type { Page } from "../state/pagedList";
 import { type KeyValue, storedOpened } from "../stories/opened";
@@ -328,6 +330,8 @@ export function memoryApi(
      * notification id; a new one in memory by default.
      */
     readonly storage?: KeyValue;
+    /** What a phone keeps of the words not sent; nothing by default, as in a browser. */
+    readonly kept?: AccountValue<Kept>;
   } = {},
 ) {
   const pageSize = options.pageSize ?? 20;
@@ -1234,6 +1238,7 @@ export function memoryApi(
     registerPush: async () => ({ ok: true, value: false }),
     removePush: async () => ({ ok: true, value: null }),
     pushChoice: () => pushChoice.of(OWN),
+    keptWords: () => options.kept ?? null,
     push: NO_PUSH,
     ...(options.photos !== undefined && { photos: options.photos }),
     ...(options.recordings !== undefined && { recordings: options.recordings }),

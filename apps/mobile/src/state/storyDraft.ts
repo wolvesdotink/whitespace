@@ -16,6 +16,7 @@ import {
   type Publishing,
   platformClock,
 } from "./draft";
+import { KeptWords } from "./keptWords";
 
 /** Nothing runs. `problem` is why the last send ended without the hub's yes, until the story changes. */
 type Open = { readonly kind: "open"; readonly problem: Problem | null };
@@ -172,13 +173,22 @@ export class StoryDraftStore {
   /** Stops the requests when the session ends; leaving the writer does not. */
   readonly #stop = new AbortController();
   readonly #clock: DraftClock;
+  readonly #kept: KeptWords;
   /** Ends the wait for a photo story's next run, which then does not start. */
   #endWait: () => void = () => {};
 
-  constructor(api: AccountApi, announcer: Announcer, clock: DraftClock = platformClock) {
+  constructor(
+    api: AccountApi,
+    announcer: Announcer,
+    clock: DraftClock = platformClock,
+    kept = new KeptWords(),
+  ) {
     this.#api = api;
     this.#announcer = announcer;
     this.#clock = clock;
+    this.#kept = kept;
+    const { text, language, paidPartnership } = kept.read("story");
+    this.#draft = { ...EMPTY, text, language, paidPartnership };
   }
 
   getSnapshot = (): StoryDraft => this.#draft;
@@ -190,6 +200,11 @@ export class StoryDraftStore {
 
   #set(next: StoryDraft): void {
     this.#draft = next;
+    const { text, language, paidPartnership, unanswered, status } = next;
+    const { kind } = status;
+    const sent = unanswered || kind === "sending" ? "maybe" : kind === "waiting" ? "no" : null;
+    const photos = next.kind === "photo" ? 1 : 0;
+    this.#kept.keep("story", { text, language, paidPartnership, photos, sent });
     for (const listener of this.#listeners) listener();
   }
 
@@ -373,6 +388,11 @@ export class StoryDraftStore {
     // A writer on screen shows it as an alert, which says it.
     if (this.#listeners.size === 0) this.#announcer.say(id, values);
     return false;
+  }
+
+  /** Ends the wait for a photo story's next run, which the person can then start. */
+  stop(): void {
+    this.#endWait();
   }
 
   /**
