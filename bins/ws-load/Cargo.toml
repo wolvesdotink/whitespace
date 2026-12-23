@@ -1,0 +1,31 @@
+[package]
+name = "ws-load"
+description = "Fills a hub made for it with people and plays them, to measure what a server carries."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+bytes = "1.12.2"
+futures-util = { workspace = true, features = ["std"] }
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
+png.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "process", "rt-multi-thread", "sync", "time"] }
+ws-crypto.workspace = true
+ws-protocol.workspace = true
+ws-video.workspace = true
+
+[dev-dependencies]
+# sqlx::test needs "migrate" even with `migrations = false`. Tests only.
+sqlx = { workspace = true, features = ["macros", "migrate"] }
+
+[lints]
+workspace = true

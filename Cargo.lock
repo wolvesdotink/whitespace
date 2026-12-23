@@ -4570,6 +4570,7 @@ dependencies = [
  "ws-ffi",
  "ws-identity",
  "ws-imaging",
+ "ws-load",
  "ws-media",
  "ws-messaging",
  "ws-moderation",
@@ -4830,6 +4831,25 @@ dependencies = [
  "png",
  "proptest",
  "thiserror",
+]
+
+[[package]]
+name = "ws-load"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "png",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "ws-crypto",
+ "ws-protocol",
+ "ws-video",
 ]
 
 [[package]]

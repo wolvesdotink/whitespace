@@ -63,6 +63,8 @@ ws-ffi.workspace = true
 # The display hints the scan derives, compared with what a post read
 # serves in tests/media.rs.
 ws-imaging.workspace = true
+# The load tests' tool, tried against the real routes in tests/load.rs.
+ws-load = { path = "../ws-load" }
 ws-messaging.workspace = true
 
 [lints]
