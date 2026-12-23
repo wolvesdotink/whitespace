@@ -24,7 +24,7 @@ import {
   systemClock,
   type WhitespaceCrypto,
 } from "@whitespace/crypto";
-import { imageAuthor, type Picture, ratioCode } from "@whitespace/crypto/test-author";
+import { type Film, imageAuthor, type Picture, ratioCode } from "@whitespace/crypto/test-author";
 import { startHub } from "@whitespace/crypto/test-hub";
 import { test as base, guardFor } from "../../mobile/e2e/fixtures";
 import { openGate } from "../../mobile/e2e/harness/gate";
@@ -46,7 +46,7 @@ export interface Admin {
   /** The admin app's origin and the hub's, for the harness of apps/mobile/e2e. */
   readonly stack: Stack;
   /**
-   * A new account publishes a post of `text` and `pictures`, and another
+   * A new account publishes a post of `text`, `pictures` and `film`, and another
    * reports it with the ground illegal, through the hub's routes. Answers
    * the case it opened, and how its author and its reporter complain once
    * it is decided, which answers the complaint's id. `again` does the same
@@ -56,6 +56,7 @@ export interface Admin {
     text: string,
     notice: Notice,
     pictures?: readonly Picture[],
+    film?: Film,
   ): Promise<{
     readonly caseId: string;
     readonly author: string;
@@ -285,12 +286,13 @@ export const test = base.extend<object, { admin: Admin }>({
             text: string,
             notice: Notice,
             pictures: readonly Picture[] = [],
+            film?: Film,
             known?: Awaited<ReturnType<typeof imageAuthor>>,
           ): ReturnType<Admin["report"]> => {
             const handle = `author${randomBytes(4).toString("hex")}`;
             const author =
               known ?? (await imageAuthor(crypto, hub, { handle, name: "Case author" }));
-            const published = await author.publish(text, pictures);
+            const published = await author.publish(text, pictures, film);
             if (published.kind !== "published") throw new Error(`publish: ${published.kind}`);
             // A moderator sees the post also when only signed-in people may.
             const closed = await author.client.put("/identity/readers", {
@@ -318,7 +320,7 @@ export const test = base.extend<object, { admin: Admin }>({
               complain: (explanation) => lodge(author.client, { case_id: caseId }, explanation),
               reporterComplains: (explanation) =>
                 lodge(reporter.client, { report_id: reportId }, explanation),
-              again: (next) => report(next, notice, [], author),
+              again: (next) => report(next, notice, [], undefined, author),
             };
           };
           const reportComment: Admin["reportComment"] = async (text, words) => {

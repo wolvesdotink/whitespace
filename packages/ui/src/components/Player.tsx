@@ -22,7 +22,13 @@ import { PillButton } from "./PillButton";
 import { Text } from "./Text";
 
 /** Why nothing plays. Only `unreachable` offers another try, and `removed` takes the picture away. */
-export type PlayerFailure = "unreachable" | "altered" | "removed" | "signed_in_only" | "platform";
+export type PlayerFailure =
+  | "unreachable"
+  | "missing"
+  | "altered"
+  | "removed"
+  | "signed_in_only"
+  | "platform";
 
 /** The words of the player, already translated. */
 export type PlayerWords = {

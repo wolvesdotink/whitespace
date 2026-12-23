@@ -518,6 +518,7 @@
   "recording.fullScreenExit": "Leave full screen",
   "recording.choosePicture": "Use this picture",
   "recording.failed.unreachable": "{medium, select, video {This video} other {This recording}} could not be loaded.",
+  "recording.failed.missing": "{medium, select, video {This video} other {This recording}} is no longer kept where it was published.",
   "recording.failed.altered": "{medium, select, video {This video} other {This recording}} is not played: what arrived is not what was published.",
   "recording.failed.removed": "{medium, select, video {This video} other {This recording}} was taken down.",
   "recording.failed.signedInOnly": "Only people who are signed in can play {medium, select, video {this video} other {this recording}}.",

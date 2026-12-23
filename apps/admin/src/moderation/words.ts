@@ -404,10 +404,16 @@ export function organisationRows(
 /**
  * What a case names and what this page shows of it, as the forms need it.
  * `read` and `shown` are `null` while the read runs, and `seen` counts the
- * images that showed in this visit of the case.
+ * images that showed in this visit of the case, `played` the videos and
+ * recordings that played.
  */
 export type Shown =
-  | { readonly kind: "post"; readonly read: PostRead | null; readonly seen: number }
+  | {
+      readonly kind: "post";
+      readonly read: PostRead | null;
+      readonly seen: number;
+      readonly played: number;
+    }
   | { readonly kind: "comment"; readonly shown: CommentShown | null }
   | { readonly kind: "story"; readonly shown: StoryShown | null; readonly seen: number }
   | { readonly kind: "profile"; readonly shown: ProfileShown | null }
@@ -478,20 +484,26 @@ function outcomeOf(decision: Decision | null): string | null {
 
 /**
  * What the case screen shows of a verified post's blocks: its texts in
- * order, how many images it has, and how many parts this version cannot
- * show. Every block is in one of the three, so a moderator is told of
+ * order, how many images it has, its videos and recordings with their
+ * places, and how many parts this version cannot show. Every block is in
+ * one of the four, so a moderator is told of
  * each part they do not see.
  */
 export function postParts(blocks: readonly PostBlock[]): {
   readonly texts: readonly string[];
   readonly images: number;
+  readonly recordings: readonly { readonly block: PostBlock; readonly place: number }[];
   readonly unsupported: number;
 } {
   const texts = blocks.flatMap((block) =>
     block.kind === "text" && block.text !== null ? [block.text] : [],
   );
   const images = blocks.filter((block) => block.kind === "image").length;
-  return { texts, images, unsupported: blocks.length - texts.length - images };
+  const recordings = blocks.flatMap((block, place) =>
+    block.kind === "video" || block.kind === "audio" ? [{ block, place }] : [],
+  );
+  const unsupported = blocks.length - texts.length - images - recordings.length;
+  return { texts, images, recordings, unsupported };
 }
 
 /**

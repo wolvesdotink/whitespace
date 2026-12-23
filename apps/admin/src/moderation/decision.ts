@@ -282,8 +282,8 @@ export function offersDelisting(content: Shown): boolean {
   switch (content.kind) {
     case "post": {
       if (content.read?.kind !== "verified") return true;
-      const { images, unsupported } = postParts(content.read.post.blocks);
-      return images + unsupported > 0;
+      const { texts } = postParts(content.read.post.blocks);
+      return content.read.post.blocks.length > texts.length;
     }
     case "comment":
     case "profile":
@@ -525,18 +525,21 @@ export function unseenImagesOf(content: Shown): number {
 /**
  * What the moderator decides without having seen here, as one message, or
  * `null` when the content verified and every part of it showed, and while
- * its read runs. An image that failed to show counts as not seen. The
+ * its read runs. An image that failed to show counts as not seen, and so
+ * does, as a part, a video or a sound that never played. The
  * removal may still be sent: the reports may suffice.
  */
 export function unseenOf(t: Format, content: Shown): string | null {
   const { kind } = content;
   let parts = 0;
   switch (kind) {
-    case "post":
+    case "post": {
       if (content.read === null) return null;
       if (content.read.kind !== "verified") return t("decide.unseen_post", { kind });
-      parts = postParts(content.read.post.blocks).unsupported;
+      const { recordings, unsupported } = postParts(content.read.post.blocks);
+      parts = unsupported + Math.max(recordings.length - content.played, 0);
       break;
+    }
     case "comment":
       return content.shown === null || content.shown.kind === "text"
         ? null

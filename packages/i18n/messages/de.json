@@ -518,6 +518,7 @@
   "recording.fullScreenExit": "Vollbild verlassen",
   "recording.choosePicture": "Dieses Bild nehmen",
   "recording.failed.unreachable": "{medium, select, video {Dieses Video} other {Diese Aufnahme}} ließ sich nicht laden.",
+  "recording.failed.missing": "{medium, select, video {Dieses Video} other {Diese Aufnahme}} liegt nicht mehr dort, wo es veröffentlicht wurde.",
   "recording.failed.altered": "{medium, select, video {Dieses Video} other {Diese Aufnahme}} wird nicht abgespielt: Was ankam, ist nicht das, was veröffentlicht wurde.",
   "recording.failed.removed": "{medium, select, video {Dieses Video} other {Diese Aufnahme}} wurde entfernt.",
   "recording.failed.signedInOnly": "Nur Menschen, die angemeldet sind, können {medium, select, video {dieses Video} other {diese Aufnahme}} abspielen.",

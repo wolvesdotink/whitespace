@@ -21,6 +21,7 @@ import {
   storyImageOf,
   type ViewerState,
 } from "@whitespace/crypto";
+import type { LoadObject } from "@whitespace/crypto/feed";
 import { webDecoder } from "@whitespace/crypto/web-decoder";
 import { Notice, Panel, Text, useTheme } from "@whitespace/ui";
 import { useEffect, useState } from "react";
@@ -30,6 +31,7 @@ import type { Hub } from "../device/hub";
 import { useText } from "../i18n";
 import { openImage } from "./images";
 import { type ImageFrames, type Open, PostImages } from "./PostImages";
+import { PostRecording, type PostRecordingProps } from "./PostRecording";
 import {
   accountOf,
   appealCommentNotice,
@@ -96,13 +98,14 @@ type StaffImage = (contentId: string, signal: AbortSignal) => Promise<Response>;
 /**
  * Runs `read` with a viewer state of its own and hands `land` its answer,
  * unless it was stopped before. Answers how to stop it, which also drops
- * the viewer state, so `open` works until then. `open` asks `staffImage` for
- * an image by its content id, if given, and else the providers.
+ * the viewer state, so `open` and `load`, which fetches a piece of a video or
+ * a sound, work until then. Both ask `staffImage` by content id, if given, and
+ * else the providers.
  */
 function readContent<T>(
   hub: Hub,
   read: (tools: Tools) => Promise<T>,
-  land: (answer: T, open: Open) => void,
+  land: (answer: T, open: Open, load: LoadObject) => void,
   readingPasses?: ReadingPasses,
   staffImage?: StaffImage,
 ): () => void {
@@ -135,7 +138,10 @@ function readContent<T>(
     } satisfies Parameters<typeof openImage>[0];
     const open: Open = (image, signal) => openImage(deps, image, signal);
     const answer = await read({ viewer, client, open, signal: abort.signal });
-    if (!abort.signal.aborted) land(answer, open);
+    // The hub answers a case's pieces itself, so where a provider keeps them does not count.
+    const load: LoadObject = ({ contentId: original, size }, signal) =>
+      deps.download({ original, size, mediaType: null, locations: [""] }, deps.addresses, signal);
+    if (!abort.signal.aborted) land(answer, open, load);
   };
   void run();
   return () => {
@@ -164,7 +170,7 @@ export function usePostUnder(
     return readContent(
       hub,
       ({ client, viewer, signal }) => readPost({ client, viewer, postId, signal }),
-      (shown, open) => setState({ shown, open }),
+      (shown, open, load) => setState({ shown, open, load }),
       staff.readingPasses,
     );
   }, [staff, hub, postId]);
@@ -181,6 +187,7 @@ export function ReportedPost({
   state,
   outdated = false,
   frames,
+  playing,
   heading,
   author,
   retry,
@@ -189,6 +196,12 @@ export function ReportedPost({
   state: string | null;
   outdated?: boolean;
   frames: ImageFrames;
+  /** What plays its videos and recordings. Without it they count as parts not shown. */
+  playing?: {
+    readonly content: PostRecordingProps["content"];
+    readonly delisted: ReadonlySet<string>;
+    readonly onPlays: (place: number) => void;
+  };
   /** The reported post, or the post a reported comment stands under. */
   heading: "case.post" | "case.comment_post";
   /** The author's account as `accountOf` gives it, or `null` while the post has not verified. */
@@ -198,7 +211,10 @@ export function ReportedPost({
   const t = useText();
   const theme = useTheme();
   const notice = post === null ? null : postNotice(post, state);
-  const { texts, unsupported } = postParts(post?.kind === "verified" ? post.post.blocks : []);
+  const { texts, recordings, unsupported } = postParts(
+    post?.kind === "verified" ? post.post.blocks : [],
+  );
+  const unshown = unsupported + (playing === undefined ? recordings.length : 0);
   const images = post?.kind === "verified" ? imagesOf(post.post) : [];
   return (
     <>
@@ -243,16 +259,29 @@ export function ReportedPost({
           </View>
         )}
         {images.length > 0 && <PostImages images={images} frames={frames} />}
-        {unsupported > 0 && <Text>{t("case.post_unsupported", { count: unsupported })}</Text>}
+        {playing !== undefined &&
+          recordings.map(({ block, place }, index) => (
+            <PostRecording
+              key={place}
+              block={block}
+              position={index + 1}
+              count={recordings.length}
+              content={playing.content}
+              delisted={playing.delisted}
+              onPlays={() => playing.onPlays(place)}
+            />
+          ))}
+        {unshown > 0 && <Text>{t("case.post_unsupported", { count: unshown })}</Text>}
       </Panel>
     </>
   );
 }
 
-/** What a read of content shows and how to open its images: both `null` while the read runs. */
+/** What a read of content shows, and how to open its images and load what plays: `null` while the read runs. */
 interface Reading<S> {
   readonly shown: S | null;
   readonly open: Open | null;
+  readonly load: LoadObject | null;
 }
 
 /** What shows of what a case names, and how to read it again after a failed read. */
@@ -290,7 +319,7 @@ function useCaseRead<S>(
     return readContent(
       hub,
       (tools) => read(view, tools),
-      (shown, open) => setState({ shown, open }),
+      (shown, open, load) => setState({ shown, open, load }),
       undefined,
       staffImage && ((...image) => staffImage(view.case_id, ...image)),
     );
@@ -299,7 +328,7 @@ function useCaseRead<S>(
   return { ...state, outdated, retry: () => setAttempt((n) => n + 1) };
 }
 
-const UNREAD = { shown: null, open: null } as const;
+const UNREAD = { shown: null, open: null, load: null } as const;
 
 /** The reported post of `view`, a post case, as `useCaseRead` reads it, its images too. */
 export function usePost(

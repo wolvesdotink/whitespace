@@ -21,7 +21,7 @@ import {
 } from "@whitespace/api-client";
 import { fromBase64, fromHex } from "./bytes.ts";
 import { type PublishedComment, verifyComments } from "./comments.ts";
-import type { StaffSigner, VerifiedStory, ViewerState } from "./core.ts";
+import type { DerivedObject, StaffSigner, VerifiedStory, ViewerState } from "./core.ts";
 import { addCertificates, checkWithPins, pinAccounts } from "./directory.ts";
 import { type PostRead, verifyGivenPost } from "./post.ts";
 
@@ -36,6 +36,12 @@ export type StaffRole = components["schemas"]["Role"];
 export interface CasePostRead {
   readonly state: components["schemas"]["CasePostState"] | null;
   readonly read: PostRead;
+  /**
+   * What a player may load for each video and recording of a verified post,
+   * by the content id of its original: `altered` for a derivation that does
+   * not verify, `removed` for one of which the hub delisted a part.
+   */
+  readonly recordings: ReadonlyMap<string, readonly DerivedObject[] | "altered" | "removed">;
 }
 
 /**
@@ -226,22 +232,44 @@ export class StaffClient {
       path: { case_id: caseId },
       ...withSignal(options.signal),
     });
-    if (!answer.ok) return { state: null, read: { kind: "failed", error: answer.error } };
-    const { state, post, record, ...beside } = answer.data;
-    if (state === "gone") return { state, read: { kind: "not_found" } };
+    const recordings = new Map<string, readonly DerivedObject[] | "altered" | "removed">();
+    if (!answer.ok) {
+      return { state: null, read: { kind: "failed", error: answer.error }, recordings };
+    }
+    const { state, post, record, derivations = [], ...beside } = answer.data;
+    if (state === "gone") return { state, read: { kind: "not_found" }, recordings };
     if (post == null || record == null || author === null) {
-      return { state, read: { kind: "unverified" } };
+      return { state, read: { kind: "unverified" }, recordings };
     }
     const given = { ...beside, post, record };
-    return { state, read: await verifyGivenPost({ ...target, client, author, given }) };
+    const read = await verifyGivenPost({ ...target, client, author, given });
+    for (const { source, derivation, delisted } of read.kind === "verified" ? derivations : []) {
+      const objects = () => {
+        const input = {
+          record: fromBase64(record),
+          post: fromBase64(post),
+          manifest: fromBase64(beside.manifest ?? ""),
+          standings: beside.directory.key_standings.map(fromBase64),
+          requestedPost: fromHex(options.postId),
+        };
+        try {
+          return options.viewer.verifyDerivation(input, source, fromBase64(derivation));
+        } catch {
+          return "altered";
+        }
+      };
+      recordings.set(source, delisted.length > 0 ? "removed" : objects());
+    }
+    return { state, read, recordings };
   }
 
   /**
    * `GET /moderation/cases/{case_id}/images/{content_id}`: an image of the
-   * post or the story of a case, also one the hub serves to nobody else, as the
-   * `fetch` of `downloadImage`, which checks the bytes: a refusal is an answer
-   * with the hub's status, and it rejects without one. The hub writes each
-   * read to the staff log as `case_read`.
+   * post or the story of a case, or a piece of the post's video or sound, also
+   * one the hub serves to nobody else, as the `fetch` of `downloadImage`,
+   * which checks the bytes: a refusal is an answer with the hub's status, and
+   * it rejects without one. In the staff log it shares the `case_read` of the
+   * case's other reads.
    */
   async caseImage(caseId: string, contentId: string, signal?: AbortSignal): Promise<Response> {
     const answer = await this.#client.get("/moderation/cases/{case_id}/images/{content_id}", {

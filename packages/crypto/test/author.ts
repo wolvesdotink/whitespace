@@ -4,11 +4,13 @@
 // a reader posts with images to show.
 
 import { type ApiClient, createApiClient, type FetchFunction } from "@whitespace/api-client";
+import * as glue from "../src/generated/ws_ffi.js";
 import {
   type AspectRatioCode,
   createAccount,
   MemoryPendingStore,
   MemorySecretStore,
+  type PendingPost,
   type PublishResult,
   preparePost,
   publishPost,
@@ -16,6 +18,35 @@ import {
   systemClock,
   type WhitespaceCrypto,
 } from "../src/index.ts";
+
+/** A video of a post: an MP4 file, a JPEG of exactly its size, and its description. */
+export interface Film {
+  readonly file: Uint8Array;
+  readonly poster: Uint8Array;
+  readonly altText: string;
+}
+
+/** The clean copy of `film` in memory, by the client core that loaded, and its block. */
+function videoOf(crypto: WhitespaceCrypto, { file, poster, altText }: Film) {
+  const pieces: Uint8Array[] = [];
+  const made = glue.cleanVideo(
+    {
+      sourceLength: file.length,
+      readSource: (offset, length) => file.slice(offset, offset + length),
+      writeCopy: (piece) => void pieces.push(piece.slice()),
+    },
+    600,
+  );
+  const bytes = new Uint8Array(Buffer.concat(pieces));
+  const { width, height } = made;
+  const { size, durationMillis } = made.file;
+  const [contentId, picture] = [crypto.contentId(bytes), crypto.contentId(poster)];
+  const video = {
+    ...{ contentId, size, width, height, durationMillis, altText },
+    ...{ poster: picture, posterSize: poster.length },
+  };
+  return { bytes, block: { kind: "video" as const, video } };
+}
 
 /** One image of a post: PNG bytes, their pixel size and the alt text. */
 export interface Picture {
@@ -45,8 +76,8 @@ export interface Author {
   readonly account: string;
   readonly session: Session;
   readonly client: ApiClient;
-  /** Publishes a post of `text` and then `pictures`, in that order. */
-  publish(text: string, pictures: readonly Picture[]): Promise<PublishResult>;
+  /** Publishes a post of `text`, then `pictures` and `film`, in that order, once the hub has checked them. */
+  publish(text: string, pictures: readonly Picture[], film?: Film): Promise<PublishResult>;
 }
 
 /**
@@ -101,7 +132,8 @@ export function authorOf(
     account: session.accountText,
     session,
     client,
-    publish: async (text, pictures) => {
+    publish: async (text, pictures, film) => {
+      const video = film && videoOf(crypto, film);
       const prepared = preparePost(crypto, {
         blocks: [
           { kind: "text", text },
@@ -117,22 +149,33 @@ export function authorOf(
               ...(picture.altText !== undefined && { altText: picture.altText }),
             },
           })),
+          ...(video === undefined ? [] : [video.block]),
         ],
         language: "en",
       });
       if (!prepared.ok) throw new Error(`the draft is refused: ${prepared.fault.code}`);
-      const byId = new Map(pictures.map((p) => [crypto.contentIdText(p.bytes), p.bytes]));
+      const files = pictures.map(({ bytes }) => bytes);
+      if (film !== undefined && video !== undefined) files.push(film.poster, video.bytes);
+      const byId = new Map(files.map((bytes) => [crypto.contentIdText(bytes), bytes]));
       const store = new MemoryPendingStore();
-      return publishPost({
-        crypto,
-        session,
-        client,
-        fetch,
-        clock: systemClock,
-        pending: store.put(prepared.pending),
-        bytes: async (id) => byId.get(id) ?? new Uint8Array(),
-        save: (next) => store.save(next),
-      });
+      const send = (pending: PendingPost) =>
+        publishPost({
+          crypto,
+          session,
+          client,
+          fetch,
+          clock: systemClock,
+          pending,
+          bytes: async (id) => byId.get(id) ?? new Uint8Array(),
+          save: (next) => store.save(next),
+        });
+      let sent = await send(store.put(prepared.pending));
+      // The time limit of the test ends this for a hub that never checks the video.
+      while (sent.kind === "retry" && sent.reason === "scan_pending") {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        sent = await send(sent.pending);
+      }
+      return sent;
     },
   };
 }

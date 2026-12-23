@@ -99,11 +99,11 @@ const readStory = (state: string, kind: "text" | "image" | null) =>
     story: kind === null ? null : ({ content: { kind } } as VerifiedStory),
     delisted: [],
   }) as CaseStoryRead;
-const aPost: Shown = { kind: "post", read: null, seen: 0 };
+const aPost: Shown = { kind: "post", read: null, seen: 0, played: 0 };
 const aProfile: Shown = { kind: "profile", shown: null };
 const anOrganisation: Shown = { kind: "organisation", shown: null };
 const aComment: Shown = { kind: "comment", shown: null };
-const gonePost: Shown = { kind: "post", read: { kind: "not_found" }, seen: 0 };
+const gonePost: Shown = { kind: "post", read: { kind: "not_found" }, seen: 0, played: 0 };
 const closedOrganisation: Shown = {
   kind: "organisation",
   shown: { kind: "organisation", reported: {} as OrganisationWords, changed: null, state: "gone" },
@@ -556,6 +556,12 @@ test.each<[string, PostRead, number, string | null]>([
     2,
     `You have not seen 2 parts of this post here. ${less}`,
   ],
+  [
+    "a post with a video and a recording, one played",
+    posted("video", "audio"),
+    0,
+    `You have not seen one part of this post here. ${less}`,
+  ],
   ["a post that does not verify", { kind: "unverified" }, 0, unread],
   [
     "a post read without an answer",
@@ -566,7 +572,7 @@ test.each<[string, PostRead, number, string | null]>([
 ])(
   "what the moderator has not seen of %s, on the case's form and on a reversal that delists",
   (_, post, seen, expected) => {
-    const content = { kind: "post", read: post, seen } as const;
+    const content = { kind: "post", read: post, seen, played: 1 } as const;
     const delisting = draft({ ground: "illegal", law: "Section 130", delist: true });
     expect([
       unseenOf(t, content),
@@ -581,7 +587,7 @@ test.each<[string, PostRead, boolean]>([
   ["a post with a part this version cannot show", posted("text", "unsupported"), true],
   ["a post that does not verify", { kind: "unverified" }, true],
 ])("the form offers to delist media where there may be some: %s", (_, read, offered) => {
-  expect(offersDelisting({ kind: "post", read, seen: 0 })).toBe(offered);
+  expect(offersDelisting({ kind: "post", read, seen: 0, played: 0 })).toBe(offered);
 });
 
 test("a post that is gone can be decided, unseen, and has no media to delist", () => {
@@ -865,7 +871,7 @@ test.each<[string, string, string | null, readonly string[]]>([
 
 const delists = draft({ ...illegal, delist: true });
 
-const unopened: Shown = { kind: "post", read: posted("image"), seen: 0 };
+const unopened: Shown = { kind: "post", read: posted("image"), seen: 0, played: 0 };
 
 test.each<[string, ComplaintOutcome, Reversal, Draft, Shown]>([
   ["a removal that keeps the media", "reversed", "remove", draft(illegal), unopened],

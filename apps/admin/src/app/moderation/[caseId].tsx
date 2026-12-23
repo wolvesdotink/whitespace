@@ -295,12 +295,14 @@ function CaseBody({
     delisted,
   );
   const { seen } = frames;
+  // The places of the videos and recordings of the post that played in this visit of the case.
+  const [played, setPlayed] = useState<ReadonlySet<number>>(() => new Set());
   const shown = ((): Shown | null => {
     switch (kind) {
       case null:
         return null;
       case "post":
-        return { kind, read, seen };
+        return { kind, read, seen, played: played.size };
       case "comment":
         return { kind, shown: comment.shown };
       case "story":
@@ -383,6 +385,11 @@ function CaseBody({
           state={post.shown?.state ?? null}
           outdated={post.outdated}
           frames={frames}
+          playing={{
+            content: { recordings: post.shown?.recordings ?? new Map(), ...post },
+            delisted,
+            onPlays: (place) => setPlayed((now) => new Set(now).add(place)),
+          }}
           heading="case.post"
           author={accountOf(view)}
           retry={post.retry}

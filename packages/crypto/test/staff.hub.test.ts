@@ -171,6 +171,7 @@ test("an owner, who may moderate, reads the queue, the case a report opened and 
   expect(await readAs(reporter.session.accountText)).toEqual({
     state: "published",
     read: { kind: "unverified" },
+    recordings: new Map(),
   });
   const deleted = await author.client.delete("/posts/{post_id}", {
     path: { post_id: post.postIdText },

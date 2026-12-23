@@ -8,6 +8,8 @@
 // and at 360 wide.
 
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { scene } from "@whitespace/crypto/test-png";
 import { createIntl } from "react-intl";
@@ -573,13 +575,12 @@ test("a member decides a reported post and the complaints about it, reads the lo
   await page.getByRole("link", { name: en["case.back"] }).click();
   await expect(heading(page, en["moderation.title"])).toBeVisible();
   await expect(row).toBeFocused();
+  // The read of the photo shares the entry of the opening, unless a minute passed.
   const log = await admin.owner.log();
   if (!log.ok) throw new Error(log.error.message);
-  expect(
-    log.data.entries
-      .filter(({ action }) => action === "case_read")
-      .map(({ actor, resource }) => ({ actor, resource })),
-  ).toEqual(Array(2).fill({ actor: staffId, resource: caseId }));
+  const caseReads = log.data.entries.filter(({ action }) => action === "case_read");
+  expect(caseReads[0]).toMatchObject({ actor: staffId, resource: caseId });
+  expect(new Set(caseReads.map(({ resource }) => resource))).toEqual(new Set([caseId]));
   const kept = await stored(page);
   expect([kept.keys, kept.entries, kept.cached]).toEqual([
     ["whitespace-admin/device/key", "whitespace-admin/device/staff"],
@@ -778,8 +779,8 @@ test("a member decides a reported post and the complaints about it, reads the lo
   // The member, an owner now, reads the staff log: the entries of this
   // walk, newest first, and the head hash. Paging is left to the logic's
   // tests: a page boundary takes 100 entries.
-  // One entry stands for the case and its post each time it opens, another
-  // for the photo shown. The post read once more after the reversal has one
+  // One entry stands for the case, its post and its photo each time it
+  // opens; it opened once more after the log was read above. The post read once more after the reversal has one
   // only if the steps since the case opened took over a minute.
   const opened = `Member ${staffId} opened case ${caseId}.`;
   const newest = await admin.owner.log();
@@ -790,7 +791,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
     ...[opened, opened],
     `A decision of member ${staffId} delisted the media of case ${caseId}.`,
     `Member ${staffId} decided case ${caseId}.`,
-    ...[opened, opened, opened],
+    ...Array<string>(caseReads.length + 1).fill(opened),
   ]);
   const entries = page.getByTestId("entries").getByRole("listitem");
   await expect(entries.last()).toHaveText(
@@ -1074,6 +1075,146 @@ test("a moderator removes a reported comment and a reported story, and gives eac
   expect(violations).toEqual([]);
   const kept = await stored(page);
   expect([kept.entries, kept.cached]).toEqual([[], []]);
+});
+
+test("a moderator shows a reported video, plays it to the end, looks closer, and takes it off the platform", async ({
+  page,
+  admin,
+  shoot,
+}) => {
+  const { violations, sent, unsigned } = await watch(page, admin);
+  await signInMember(page, admin, ["moderator"]);
+  const altText = "Coloured bars that move.";
+  // A JPEG of exactly the video's size.
+  const clip = { x: 0, y: 0, width: 320, height: 240 };
+  const poster = new Uint8Array(await page.screenshot({ type: "jpeg", clip }));
+  const file = new Uint8Array(
+    readFileSync(join(__dirname, "../../../crates/ws-video/tests/fixtures/good.mp4")),
+  );
+  const { caseId, author } = await admin.report("Watch this.", notice, [], {
+    file,
+    poster,
+    altText,
+  });
+  const words = (id: keyof typeof en, reason = "altered") =>
+    intl.formatMessage({ id }, { medium: "video", position: 1, count: 1, reason });
+  const button = (id: keyof typeof en) => page.getByRole("button", { name: words(id) });
+  const pieces = () => sent.filter(({ line }) => line.includes("/images/"));
+
+  // Its description shows, and nothing of the video is fetched, until the press.
+  await page.goto(`/moderation/${caseId}`);
+  await expect(page.getByText(altText, { exact: true })).toBeVisible();
+  await expect(page.getByText(words("case.recording_covered"))).toBeVisible();
+  await expect(
+    page.getByRole("img", { name: words("case.recording_picture_covered") }),
+  ).toBeVisible();
+  await expect(page.getByTestId("unseen")).toContainText("You have not seen one part");
+  expect(pieces()).toEqual([]);
+  await button("case.recording_show").focus();
+  await page.keyboard.press("Enter");
+  // The press shows the poster alone. Nothing plays.
+  await expect(page.getByTestId("recording-1").locator("img")).toBeVisible();
+  expect(pieces()).toHaveLength(1);
+  await expect(button("case.recording_cover")).toBeFocused();
+  await checkStep(page, "reported video, shown", shoot);
+
+  // A changed byte in a piece, not in a playlist, plays nothing, and the page says so.
+  await page.route("**/moderation/cases/*/images/*", async (route) => {
+    const response = await route.fetch();
+    const body = await response.body();
+    if (!body.toString("latin1").startsWith("#EXTM3U")) body.writeUInt8(body.readUInt8(20) ^ 1, 20);
+    await route.fulfill({ response, body });
+  });
+  await button("player.start").click();
+  await expect(page.getByText(words("player.failed"))).toBeVisible();
+  await page.unroute("**/moderation/cases/*/images/*");
+  await button("case.recording_cover").click();
+  await expect(page.locator("video")).toHaveCount(0);
+  await expect(page.getByTestId("unseen")).toContainText("You have not seen one part");
+
+  // Another try does not help against a piece the hub no longer holds, so none is offered.
+  await button("case.recording_show").click();
+  await expect(page.getByTestId("recording-1").locator("img")).toBeVisible();
+  await page.route("**/moderation/cases/*/images/*", async (route) => {
+    // The hub's own headers let the page read the answer.
+    const response = await route.fetch();
+    const problem = { type: "about:blank", title: "Not Found", status: 404, code: "not_found" };
+    const contentType = "application/problem+json";
+    await route.fulfill({ response, status: 404, contentType, body: JSON.stringify(problem) });
+  });
+  await button("player.start").click();
+  await expect(page.getByText(words("player.failed", "missing"))).toBeVisible();
+  await expect(button("case.image_retry")).toHaveCount(0);
+  await page.unroute("**/moderation/cases/*/images/*");
+  await button("case.recording_cover").click();
+
+  // It plays to the end without sound.
+  await button("case.recording_show").click();
+  await button("player.start").focus();
+  await page.keyboard.press("Enter");
+  const media = page.locator("video");
+  await expect(media).toHaveJSProperty("ended", true);
+  await expect(media).toHaveJSProperty("muted", true);
+  await expect(page.getByTestId("unseen")).toHaveCount(0);
+  const position = () => media.evaluate((video: HTMLVideoElement) => video.currentTime);
+  const end = await position();
+  await button("player.back").click();
+  await button("player.back").click();
+  await expect.poll(position).toBeCloseTo(end - 2 / 30, 2);
+  await button("player.forward").click();
+  await expect.poll(position).toBeCloseTo(end - 1 / 30, 2);
+  await button("player.slow").click();
+  await expect(media).toHaveJSProperty("playbackRate", 0.5);
+  await expect(button("player.normal")).toBeFocused();
+  await checkStep(page, "reported video, played", shoot);
+
+  // Every piece came through the case's own route, signed.
+  expect(pieces().every(({ signed }) => signed)).toBe(true);
+
+  // The hub may delist a part alone. Of the video, that leaves nothing to
+  // show; of its picture, the rest, and the page never asks for the picture.
+  const picture = pieces()[0]?.line.split("/images/")[1];
+  const delisting = async (piece: unknown[], delisted: unknown[]) => {
+    await page.route("**/moderation/cases/*/post", async (route) => {
+      const response = await route.fetch();
+      const answer = await response.json();
+      answer.derivations[0].delisted = piece;
+      await route.fulfill({ response, json: { ...answer, delisted } });
+    });
+    sent.length = 0;
+    await page.reload();
+  };
+  await delisting([picture], []);
+  await expect(page.getByText(words("case.recording_delisted"))).toBeVisible();
+  await expect(button("case.recording_show")).toHaveCount(0);
+  await page.unroute("**/moderation/cases/*/post");
+  await delisting([], [picture]);
+  await button("case.recording_show").click();
+  await expect(page.getByText(words("case.image_delisted"))).toBeVisible();
+  await expect(button("player.start").last()).toBeVisible();
+  expect(pieces()).toEqual([]);
+  await page.unroute("**/moderation/cases/*/post");
+  sent.length = 0;
+  await page.reload();
+  await button("case.recording_show").click();
+  await expect(media).toHaveCount(1);
+
+  // A removal that delists takes it off the page as well.
+  await page.getByRole("button", { name: of("post", "decide.outcome_removed") }).click();
+  await page.getByRole("button", { name: en["decide.ground_illegal"] }).click();
+  await page.getByRole("textbox", { name: of("post", "decide.law") }).fill("Section 130");
+  await page.getByRole("checkbox", { name: of("post", "decide.delist") }).click();
+  await page
+    .getByRole("textbox", { name: of("post", "decide.explanation") })
+    .fill("The video calls for violence.");
+  await page.getByRole("button", { name: en["decide.submit"] }).click();
+  await page.getByRole("button", { name: en["decide.confirm"] }).click();
+  await expectAnnounced(page, "announcement", en["decide.done"]);
+  await expect(page.getByText(words("case.recording_delisted"))).toBeVisible();
+  await expect(media).toHaveCount(0);
+
+  expect(unsigned()).toEqual([`GET /directory/accounts/${author}/root-key`]);
+  expect(violations).toEqual([]);
 });
 
 test("a moderator removes the bio of a reported profile, which says other words meanwhile, and gives it back", async ({
