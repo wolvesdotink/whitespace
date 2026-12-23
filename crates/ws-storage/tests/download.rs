@@ -142,6 +142,36 @@ async fn a_delisted_object_stops_being_served(pool: PgPool) {
     assert!(f.files().objects.is_empty());
 }
 
+/// Another process that shares the state holds the object's row and the
+/// clock while it delists: until it commits, the object is served without a
+/// wait, and nothing is served after.
+#[sqlx::test(migrations = false)]
+async fn a_download_waits_for_no_takedown_and_gets_nothing_once_it_committed(pool: PgPool) {
+    let f = Fixture::new(pool).await;
+    let bytes = object(9, 2 * CHUNK_LEN);
+    let id = f.put(&bytes).await;
+    let mut begun = f.provider.open(id, None).await.unwrap();
+    let mut takedown = f.pool.begin().await.unwrap();
+    sqlx::raw_sql(
+        "SELECT 1 FROM storage.objects FOR UPDATE; SELECT 1 FROM storage.provider_clock FOR UPDATE",
+    )
+    .execute(&mut *takedown)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO storage.delisted SELECT $1")
+        .bind(id.to_bytes().to_vec())
+        .execute(&mut *takedown)
+        .await
+        .unwrap();
+    let read = tokio::time::timeout(WAIT_LIMIT, f.read(id)).await;
+    assert_eq!(read.expect("the download waited").unwrap(), bytes);
+    begun.next_chunk().await.unwrap().unwrap();
+
+    takedown.commit().await.unwrap();
+    assert_eq!(code(begun.next_chunk().await), "not_found");
+    assert_eq!(code(f.read(id).await), "not_found");
+}
+
 mod requests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};

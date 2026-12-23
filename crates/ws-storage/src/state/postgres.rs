@@ -2,7 +2,9 @@
 //!
 //! # Transactions and locks
 //!
-//! Every transaction but a usage read starts with `SET TRANSACTION
+//! Serving an object that is served is one statement without a
+//! transaction or a lock, see [`PgStateStore::served_now`]. Every
+//! transaction but a usage read starts with `SET TRANSACTION
 //! ISOLATION LEVEL READ COMMITTED` and `SET LOCAL synchronous_commit TO
 //! on`, whatever the server or pool defaults are. Read committed is the
 //! level the lock rule of section 10.3 needs: each statement sees what
@@ -106,7 +108,7 @@
 //!
 //! The paths, checked against that order:
 //!
-//! Every path starts with the ownership fence. After it:
+//! Every path that takes a lock starts with the ownership fence. After it:
 //!
 //! - reservation: grant id, a plain read that no record exists and one
 //!   of the revocation list, account (exclusive with a limit, shared
@@ -126,8 +128,9 @@
 //! - reconciliation of missing bytes: content id, then the generation's
 //!   fence and its file check;
 //! - delisting: content id;
-//! - serving: content id row in share mode, then the clock row only for a
-//!   refusal;
+//! - serving, only if one statement without a lock finds no object to
+//!   serve: content id row in share mode, then the clock row if the object
+//!   is attached and not delisted;
 //! - restart recovery: grant record rows, no advisory lock;
 //! - usage reads: no other lock;
 //! - the ending of an account ([`end_account`]), which takes the
@@ -576,6 +579,52 @@ impl PgStateStore {
             "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SET LOCAL synchronous_commit TO on",
         )
         .await
+    }
+
+    /// What is served for `content_id`, in one statement and so of one
+    /// moment: the owner of the state, the object, the list of delisted
+    /// content ids and the stored clock. `None` for everything else, a
+    /// refusal and a claim another process took included: only the step
+    /// under the locks decides that.
+    ///
+    /// It takes no lock, because it changes nothing: a step that detaches or
+    /// delists the object and commits before this statement starts is seen,
+    /// so a download that starts after a takedown gets nothing. One that
+    /// commits later ends the download at its next piece. The lock would only
+    /// make a download wait for a step that has not committed.
+    async fn served_now(
+        &self,
+        content_id: ContentId,
+        system: &dyn SystemClock,
+    ) -> Result<Option<Served>, StorageError> {
+        if let Some(claim) = &self.claim {
+            claim.check()?;
+        }
+        // The system time first, then the stored clock, as `peek_clock` says.
+        let now = system.now();
+        hook!(self.hooks, ClockSampled);
+        type Row = (i64, Option<Vec<u8>>, Option<i64>, Option<i32>, i64);
+        let row: Option<Row> = sqlx::query_as(
+            "SELECT o.retain_until, o.generation, o.size, o.media_type, c.value
+             FROM storage.objects o CROSS JOIN storage.provider_clock c
+             WHERE o.content_id = $1
+               AND NOT EXISTS (SELECT 1 FROM storage.delisted d WHERE d.content_id = $1)
+               AND CASE WHEN $2::bigint IS NULL
+                   THEN NOT EXISTS (SELECT 1 FROM storage.provider_owner)
+                   ELSE EXISTS (SELECT 1 FROM storage.provider_owner
+                                WHERE epoch = $2 AND state = 'bound') END",
+        )
+        .bind(content_id.to_bytes().to_vec())
+        .bind(self.claim.as_ref().map(|claim| claim.epoch))
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some((retain_until, generation, size, media_type, stored)) = row else {
+            return Ok(None);
+        };
+        let clock = decode_time(stored).max(now);
+        let live = rules::is_live(decode_time(retain_until), clock);
+        let object = object_row((retain_until, generation, size, media_type))?;
+        Ok(object.attached.filter(|_| live))
     }
 
     /// Begins a reading transaction whose statements all see one snapshot,
@@ -2190,6 +2239,9 @@ impl StateStore for PgStateStore {
         content_id: ContentId,
         system: &dyn SystemClock,
     ) -> Result<Option<Served>, StorageError> {
+        if let Some(served) = self.served_now(content_id, system).await? {
+            return Ok(Some(served));
+        }
         let mut tx = self.begin().await?;
         let row: Option<ObjectTuple> = sqlx::query_as(
             "SELECT retain_until, generation, size, media_type FROM storage.objects \
@@ -2206,28 +2258,21 @@ impl StateStore for PgStateStore {
             tx.commit().await?;
             return Ok(None);
         };
-        // Serving a live object changes nothing, so the reading is not
-        // stored: every earlier reading serves it too. Nor does it take
-        // the clock row lock, so downloads do not wait for each other. A
-        // refusal because the object ended acts on a reading, so it reads
-        // the clock again as every acting step does, under the clock row
-        // lock and with a fresh system time, decides on that reading and
-        // stores it, so that a system clock set back never serves the
-        // object again.
-        let live_at = |clock| {
-            row.retain_until
-                .is_some_and(|retain_until| rules::is_live(retain_until, clock))
-        };
-        let now = system.now();
-        hook!(self.hooks, ClockSampled);
-        if !live_at(peek_clock(&mut tx, now).await?) && !live_at(read_clock(&mut tx, system).await?)
-        {
+        if delisted_in(&mut tx, content_id).await? {
             tx.commit().await?;
             return Ok(None);
         }
-        let served = (!delisted_in(&mut tx, content_id).await?).then_some(attached);
+        // A refusal because the object ended acts on a reading, so it reads
+        // the clock as every acting step does, under the clock row lock and
+        // with a fresh system time, and stores it, so that a system clock set
+        // back never serves the object again. An object that a step attached
+        // since the statement above is live here.
+        let clock = read_clock(&mut tx, system).await?;
         tx.commit().await?;
-        Ok(served)
+        let live = row
+            .retain_until
+            .is_some_and(|retain_until| rules::is_live(retain_until, clock));
+        Ok(live.then_some(attached))
     }
 
     async fn remove_revocations(&self, system: &dyn SystemClock) -> Result<u64, StorageError> {

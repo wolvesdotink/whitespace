@@ -36,7 +36,10 @@ use crate::{
 };
 
 /// How many bytes a download reads per chunk, and restart recovery per
-/// read when it verifies staged bytes again.
+/// read when it verifies staged bytes again. Each open download can hold one
+/// chunk in memory while its reader is slow, and `ws-storage-http` serves
+/// 4096 at once unless configured otherwise: 1 GiB. Chunks of 1 MiB would
+/// save statements of the check before each, but could take 4 GiB.
 pub const CHUNK_LEN: usize = 256 * 1024;
 
 /// How many rows a sweep or recovery fetches per query.
