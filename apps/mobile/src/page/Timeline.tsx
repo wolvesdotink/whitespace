@@ -33,6 +33,7 @@ import {
 } from "react";
 import { FlatList, Platform, Pressable, RefreshControl, View, type ViewProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { EntryBoundary, FailedEntry } from "../components/DrawingError";
 import type { FocusTarget } from "../components/focus";
 import type { PostImage } from "../images/read";
 import { useTabBarScroll } from "../navigation/useTabBarScroll";
@@ -442,33 +443,39 @@ export function Timeline({
         keyExtractor={(item) => item.id}
         extraData={open}
         renderItem={({ item, index }) => {
-          const entry = (
-            <TimelineEntry
-              item={item}
-              open={open}
-              toggle={toggle}
-              readMore={readMore}
-              showLess={showLess}
-              images={images?.store}
-            />
-          );
-          if (!web) return inset(entry);
-          const name = nameOf(item);
-          return inset(
-            <View
-              ref={arrived(index)}
-              id={entryId(index)}
-              role="article"
-              tabIndex={-1}
-              {...(name !== undefined && { "aria-label": name })}
-              aria-posinset={index + 1}
-              aria-setsize={more.kind === "end" ? items.length : -1}
-              onKeyDown={onEntryKey(index)}
-              style={{ borderRadius: theme.radius.panel }}
-            >
-              {entry}
-            </View>,
-          );
+          const entry = (failed: boolean) => {
+            const shown = failed ? (
+              <FailedEntry />
+            ) : (
+              <TimelineEntry
+                item={item}
+                open={open}
+                toggle={toggle}
+                readMore={readMore}
+                showLess={showLess}
+                images={images?.store}
+              />
+            );
+            if (!web) return shown;
+            // The name quotes the entry, so one that failed has none.
+            const name = failed ? undefined : nameOf(item);
+            return (
+              <View
+                ref={arrived(index)}
+                id={entryId(index)}
+                role="article"
+                tabIndex={-1}
+                {...(name !== undefined && { "aria-label": name })}
+                aria-posinset={index + 1}
+                aria-setsize={more.kind === "end" ? items.length : -1}
+                onKeyDown={onEntryKey(index)}
+                style={{ borderRadius: theme.radius.panel }}
+              >
+                {shown}
+              </View>
+            );
+          };
+          return inset(<EntryBoundary>{entry}</EntryBoundary>);
         }}
         onViewableItemsChanged={onViewable}
         viewabilityConfig={VIEWABILITY}

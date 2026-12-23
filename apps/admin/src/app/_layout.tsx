@@ -1,11 +1,47 @@
-import { PillButton, Screen, Text, ThemeProvider, useTheme } from "@whitespace/ui";
+import { createApiClient } from "@whitespace/api-client";
+import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
+import { ErrorScreen, PillButton, Screen, Text, ThemeProvider, useTheme } from "@whitespace/ui";
 import { router, Slot, usePathname } from "expo-router";
 import { View } from "react-native";
 import { DeviceProvider, type Me, useDevice } from "../device/DeviceProvider";
-import { AdminIntl, useText } from "../i18n";
+import { buildHub } from "../device/hub";
+import { AdminIntl, localeNow, useText } from "../i18n";
 import { ForgetDevice } from "../screens/ForgetDevice";
 import { Steps } from "../screens/Steps";
 import { sectionsFor } from "../staff/sections";
+
+const CONTACT_TIMEOUT_MS = 15_000;
+
+/**
+ * The router shows this in place of the root layout after a drawing error in
+ * it or below. "Load again" opens the overview, not the page that failed.
+ */
+export function ErrorBoundary() {
+  const language = localeNow();
+  const words = ADMIN_MESSAGES[language];
+  return (
+    <ErrorScreen
+      words={{
+        sentence: words["error.body"],
+        again: words["error.again"],
+        contact: words["error.contact"],
+        loading: words.loading,
+        noContact: words["error.no_contact"],
+      }}
+      onAgain={() => location.assign("/")}
+      readContact={async () => {
+        const hub = buildHub();
+        if (hub === null) return null;
+        const path = { document: "contact", language } as const;
+        const answer = await createApiClient({ baseUrl: hub.baseUrl }).get(
+          "/legal/{document}/{language}",
+          { path, signal: AbortSignal.timeout(CONTACT_TIMEOUT_MS) },
+        );
+        return answer.ok ? answer.data.blocks : null;
+      }}
+    />
+  );
+}
 
 export default function RootLayout() {
   return (

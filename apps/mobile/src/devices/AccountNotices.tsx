@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import { useIntl } from "react-intl";
 import { AppState, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { legalHref } from "../legal/routes";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { PushControl, usePushWords } from "../push/PushControl";
 import type { AccountApi } from "../session/controller";
@@ -19,10 +20,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Above every screen: what happened to the account's keys, until the person
- * dismisses it, and otherwise the offer of a push. It sends a waiting
- * replacement of the words again, reads the devices and the replacements,
- * and checks the push, when the app starts, when it comes to the front, once
- * a day and when the worker says so.
+ * dismisses it, that the terms changed, until the person dismisses that
+ * version, and otherwise the offer of a push. It sends a waiting replacement
+ * of the words again, reads the devices and the replacements, and checks the
+ * push, when the app starts, when it comes to the front, once a day and when
+ * the worker says so.
  * `onStopped` hears whether the hub still takes this device's requests.
  */
 export function AccountNotices({
@@ -40,7 +42,7 @@ export function AccountNotices({
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
   const { devices, push, replacement } = storesFor(api);
-  const { meta: all, first } = useSnapshot(devices);
+  const { meta, first } = useSnapshot(devices);
   const { said, seen: replacements } = useSnapshot(replacement);
   const { offered } = useSnapshot(push);
   const { title, body } = usePushWords();
@@ -48,6 +50,8 @@ export function AccountNotices({
   // Kept here too, for a storage that keeps nothing.
   const [here, setHere] = useState<readonly string[]>([]);
   const dismissed = [...here, ...(storage.read() ?? [])];
+  const all = meta?.devices;
+  const terms = (meta?.changedTerms ?? []).filter((version) => !dismissed.includes(version));
   // What the person reads about their own replacement says it all.
   const untold = said === null ? replacements : null;
   const notices = noticesOf(all ?? [], untold, dismissed);
@@ -112,7 +116,7 @@ export function AccountNotices({
   const shown =
     !stopped &&
     pathname !== REPLACE_PATH &&
-    (said !== null || notices.length > 0 || reminder || offered);
+    (said !== null || notices.length > 0 || terms.length > 0 || reminder || offered);
   // Before paint, or the screen below would jump.
   useLayoutEffect(() => {
     onShown(shown);
@@ -161,7 +165,8 @@ export function AccountNotices({
               }}
             />
           ))}
-          {said === null && notices.length === 0 && !reminder && (
+          {terms.length > 0 && <TermsNotice dismiss={() => dismiss(terms)} />}
+          {said === null && notices.length === 0 && terms.length === 0 && !reminder && (
             <Panel testID="push-offer">
               <PushControl push={push} offer />
             </Panel>
@@ -204,6 +209,25 @@ function Notice({
             onPress={wasSomeoneElse}
           />
         )}
+      </View>
+    </Panel>
+  );
+}
+
+/** The terms differ from those the account accepted. It asks for no consent. */
+function TermsNotice({ dismiss }: { dismiss: () => void }) {
+  const intl = useIntl();
+  const theme = useTheme();
+  const linkTo = useLinkTo();
+  return (
+    <Panel testID="terms-notice">
+      <Text role="alert">{intl.formatMessage({ id: "legal.termsChanged" })}</Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+        <PillButton
+          label={intl.formatMessage({ id: "legal.terms" })}
+          {...linkTo(legalHref("terms"))}
+        />
+        <PillButton label={intl.formatMessage({ id: "devices.dismiss" })} onPress={dismiss} />
       </View>
     </Panel>
   );

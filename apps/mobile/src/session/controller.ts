@@ -44,7 +44,7 @@ import type {
 } from "@whitespace/crypto";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
 import { problemOfImageStory } from "../compose/refusals";
-import { type Device, deviceOf, type Replacements } from "../devices/devices";
+import { type Device, type DeviceList, deviceOf, type Replacements } from "../devices/devices";
 import { answerOf, type ReplacementApi } from "../devices/replacement";
 import { type ImageRead, type PostImage, readImage } from "../images/read";
 import { MINIMUM_AGE } from "../legal/routes";
@@ -719,9 +719,9 @@ export interface AccountApi {
   /**
    * All device keys of the account from every page of the hub's list, which
    * nothing signs: this device's, then those that act, then those that
-   * ended, newest first.
+   * ended, newest first. The same answer says whether the terms changed.
    */
-  readDevices(): Promise<Outcome<readonly Device[]>>;
+  readDevices(): Promise<Outcome<DeviceList>>;
   /**
    * What the replacements of the recovery phrase say of this device,
    * verified. `kept`: when each one was signed that left it signed in.
@@ -2869,7 +2869,7 @@ export class SessionController {
         const devices = listed.devices.map(deviceOf(own));
         const group = (device: Device) => (device.own ? 0 : device.endedAt === null ? 1 : 2);
         devices.sort((a, b) => group(a) - group(b) || b.signedInAt - a.signedInAt);
-        return { ok: true, value: devices };
+        return { ok: true, value: { devices, changedTerms: listed.changedTerms } };
       },
       readReplacements: async () => {
         if (!live() || !(await stored())) return { ok: false, problem: { kind: "unexpected" } };

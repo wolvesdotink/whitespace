@@ -348,6 +348,16 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     reason: "The like store, for the account's own like control on each post of a mixed list.",
   },
   {
+    file: "apps/mobile/src/comments/PostAbove.tsx",
+    name: "likes",
+    reason: "The like store, for the account's own like control on the post of the page.",
+  },
+  {
+    file: "apps/mobile/src/comments/CommentsScreen.tsx",
+    name: "likes",
+    reason: "The like store, which says when the post of the page is gone.",
+  },
+  {
     file: "apps/mobile/src/explore/ExploreScreen.tsx",
     name: "likes",
     reason: "The like store, to take a post that is gone out of the sample.",

@@ -256,6 +256,8 @@ async fn a_creation_retry_matches_only_the_creation_certificate(pool: PgPool) {
 
 /// The SHA-256 of `terms v1`, from `sha256sum`.
 const VERSION_1: &str = "d24a52646caca68ff74fe2234eb81cea6588e7166fc195d54961ec7c0a6a6535";
+/// That of `terms v2`.
+const VERSION_2: &str = "a217e56b4b1f666dfab492b64d8075f24e9536449081d04ecb4031292d810d4f";
 
 #[sqlx::test(migrations = false)]
 async fn a_hub_with_terms_records_which_ones_a_new_account_accepted(pool: PgPool) {
@@ -314,6 +316,19 @@ async fn a_hub_with_terms_records_which_ones_a_new_account_accepted(pool: PgPool
         .assert_status(StatusCode::OK);
 
     let account = Account { id, root, device };
+    // Its devices hear that the terms changed, from a hub that serves others.
+    for (case, server, told) in [
+        ("the accepted terms", &hub, json!([])),
+        ("a hub without terms", &first, json!([])),
+        ("other terms", &changed, json!([VERSION_2])),
+    ] {
+        let reply = server.read_keys(&account, &account.device).await;
+        assert_eq!(
+            reply.assert_status(StatusCode::OK)["changed_terms"],
+            told,
+            "{case}"
+        );
+    }
     let lines = changed.export_lines(&account).await;
     let records: Vec<&Value> = lines.iter().filter(|r| r["kind"] == "terms").collect();
     assert_eq!(records.len(), 1);

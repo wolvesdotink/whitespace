@@ -241,6 +241,7 @@ The browser test fails on any violation the page reports.
 
 ## Decisions
 
+- **One screen after a drawing error.** It is the one of the app people post with, without the session, the router or a font. "Load again" opens the overview as a new document, and "Contact points" reads the operator's text from the hub, unsigned, only on a press. Rejected: a link to the web app's contact page, whose address this build does not know.
 - **The same stack as the app people post with.** Expo's web export with expo-router, `packages/ui`, `packages/i18n` and `packages/crypto`, for the web only. Rejected: a second interface stack, such as Vite with plain React DOM, which would need components, tests and accessibility work of its own. The owner may decide otherwise.
 - **The page of free software open to everyone.** Each visitor gets a copy of the packages with the page, signed in or not, so `/free-software` stands outside the steps. It shows the same file as the app people post with. Rejected: a file of its own for this app, which would repeat most of the other.
 - **The hub on its own origin.** The page calls the hub's address, which the policy names, as a deployment on two origins would. Rejected: forwarding the hub's routes through the admin app's origin, which would make `connect-src 'self'` but puts a proxy in front of every staff request.

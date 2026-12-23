@@ -1,5 +1,9 @@
 {
   "loading": "Wird geladen.",
+  "error.body": "In der App ist etwas schiefgegangen, deshalb kann sie diese Seite nicht zeigen. „Neu laden“ öffnet die Übersicht.",
+  "error.again": "Neu laden",
+  "error.contact": "Kontaktstellen",
+  "error.no_contact": "Die Kontaktstellen wurden nicht geladen. Prüfe deine Verbindung und versuche es noch einmal.",
   "unavailable.title": "Die Admin-App kann hier nicht starten",
   "unavailable.no_hub": "Dieser Build nennt keinen Hub, den er nutzen kann. Baue ihn neu mit der Adresse und dem Root-Schlüssel des Hubs.",
   "unavailable.failed": "Dieser Browser konnte den Speicher oder den Client-Kern der Admin-App nicht öffnen. Lade die Seite neu, um es noch einmal zu versuchen.",

@@ -18,7 +18,12 @@ import {
   type SignedStory,
   unixSecondsFromMillis,
 } from "@whitespace/crypto";
-import { type Device, type Replacements, storedDismissed } from "../devices/devices";
+import {
+  type Device,
+  type DeviceList,
+  type Replacements,
+  storedDismissed,
+} from "../devices/devices";
 import type { ImageRead, PostImage } from "../images/read";
 import { storedSeen } from "../notifications/seen";
 import { NO_PUSH, storedPushChoice } from "../push/push";
@@ -192,6 +197,8 @@ export type World = {
   notifications: Notification[];
   /** The devices of the own account, as the app orders them. */
   devices: Device[];
+  /** The versions of the terms, if the own account accepted none of them. */
+  changedTerms: string[];
   /** What the replacements of the words say of this device. */
   replacements: Replacements;
   /** Every organisation on the hub, by id; the own account sees those it is a member of. */
@@ -310,6 +317,7 @@ export function memoryApi(
     reports: world.reports ?? [],
     notifications: world.notifications ?? [],
     devices: world.devices ?? [],
+    changedTerms: world.changedTerms ?? [],
     replacements: world.replacements ?? { kept: [], endedAt: null },
     organisations: world.organisations ?? new Map(),
     projects: world.projects ?? new Map(),
@@ -1112,7 +1120,8 @@ export function memoryApi(
     seenStorage: () => seen.of(OWN),
     readDevices: async () => {
       requests.push("GET /identity/accounts/{account}/keys");
-      return queued<Device[]>("readDevices") ?? { ok: true, value: [...state.devices] };
+      const value = { devices: [...state.devices], changedTerms: state.changedTerms };
+      return queued<DeviceList>("readDevices") ?? { ok: true, value };
     },
     readReplacements: async () =>
       queued<Replacements>("readReplacements") ?? { ok: true, value: state.replacements },
