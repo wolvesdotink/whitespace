@@ -3,13 +3,20 @@
 
 mod support;
 
-use openmls::prelude::{GroupId, LeafNodeParameters, MlsGroup};
+use std::collections::VecDeque;
+use std::slice::from_ref;
+
+use openmls::group::LeafNodeLifetimePolicy;
+use openmls::prelude::{
+    GroupId, KeyPackageIn, LeafNodeIndex, LeafNodeParameters, MlsGroup, OpenMlsProvider as _,
+    ProtocolVersion, tls_codec::Deserialize as _,
+};
 use support::disk::Disk;
 use support::{NOW, account, serialize};
 use ws_crypto::{SignatureAlgorithm, SigningKey, SymmetricKey};
 use ws_mls::{
-    Basis, Content, Device, DeviceKeyAnswer, DeviceState, DirectoryAnswer, Error, HubGroup,
-    Messenger, MessengerError, Outcome, StateError, Unsaved,
+    Basis, Content, Device, DeviceKeyAnswer, DeviceState, DirectoryAnswer, Error, HubError,
+    HubGroup, Messenger, MessengerError, Outcome, Request, StateError, Unsaved,
 };
 use ws_protocol::message::{Message, MessageContent, MessageId, frank};
 use ws_protocol::{Error as Invalid, KeyId, UnixTime, post::KeyStatus};
@@ -24,13 +31,22 @@ struct Phone {
     key: SigningKey,
     /// What the directory says of the key, `None` when it was not asked.
     listed: Option<KeyStatus>,
+    /// The directory was asked and lists no such key.
+    unlisted: bool,
     disk: Disk,
     /// The number of the last entry of its queue.
     last: u64,
+    /// What waits in its queue, with the time the hub received it.
+    queue: VecDeque<(UnixTime, Content)>,
 }
 
-/// Phones and the last conversation that one of them started.
-struct World(Vec<Phone>, [u8; 32]);
+/// Phones and the last conversation that one of them started, the hub's state
+/// of it, and the time.
+struct World(Vec<Phone>, [u8; 32], Vec<u8>, UnixTime);
+
+fn at(second: u64) -> UnixTime {
+    UnixTime::from_secs(NOW.as_secs() + second)
+}
 
 impl World {
     fn new<const N: usize>(accounts: [u8; N]) -> Self {
@@ -42,15 +58,18 @@ impl World {
                 me: Device { account, key_id },
                 key,
                 listed: Some(KeyStatus::Active),
+                unlisted: false,
                 disk: Disk::default(),
                 last: 0,
+                queue: VecDeque::new(),
             }
         };
-        Self(accounts.map(phone).into(), [0; 32])
+        Self(accounts.map(phone).into(), [0; 32], Vec::new(), NOW)
     }
 
     fn answer(&self, id: &KeyId) -> Option<DeviceKeyAnswer<'_>> {
-        let phone = self.0.iter().find(|phone| phone.me.key_id == *id)?;
+        let mut phones = self.0.iter().filter(|phone| !phone.unlisted);
+        let phone = phones.find(|phone| phone.me.key_id == *id)?;
         Some(DeviceKeyAnswer {
             key: phone.key.verifying_key(),
             account: phone.me.account,
@@ -65,8 +84,14 @@ impl World {
         let (messenger, unsaved) = opened.expect("open");
         phone.disk.write(unsaved.changes());
         messenger.saved(unsaved);
-        let (now, unasked) = (NOW, DirectoryAnswer::Unasked);
-        let directory = &|id: &KeyId| self.answer(id).map_or(unasked, DirectoryAnswer::Listed);
+        let directory = &|id: &KeyId| match self.answer(id) {
+            Some(answer) => DirectoryAnswer::Listed(answer),
+            None if self.0.iter().any(|p| p.unlisted && p.me.key_id == *id) => {
+                DirectoryAnswer::NotListed
+            }
+            None => DirectoryAnswer::Unasked,
+        };
+        let now = self.3;
         run(&messenger, Basis { now, directory })
     }
 
@@ -94,14 +119,17 @@ impl World {
         self.1 = id.expect("create");
         let early = self.send(0, 1).err();
         assert_eq!(early, Some(MessengerError::UnknownConversation));
-        let creation = self.run(0, |m, _| m.creation(&self.1));
-        let new = creation.expect("read").expect("a request");
+        let Some(Request::Create(new)) = self.request(0) else {
+            panic!("no creation");
+        };
         let lookup = |id: &KeyId| self.answer(id);
         let sender = lookup(&self.0[0].me.key_id).expect("listed");
         let group = HubGroup::create(&sender, &new.group_info, &new.tree, NOW).expect("epoch 0");
         let checked = group.check_commit(&sender, &new.commit, Some(&new.welcome), NOW);
         let next = checked.and_then(|commit| commit.certify(&lookup));
-        let tree = next.expect("commit").next.tree().expect("tree");
+        let next = next.expect("commit").next;
+        self.2 = next.to_bytes().expect("state");
+        let tree = next.tree().expect("tree");
         let confirmed = self.get(0, &Content::Commit(new.commit));
         assert_eq!(confirmed, Outcome::Joined(account(2)));
         Content::Welcome(new.welcome, tree)
@@ -118,9 +146,110 @@ impl World {
     /// A phone processes the next entry of its queue.
     fn get(&mut self, n: usize, content: &Content) -> Outcome {
         self.0[n].last += 1;
-        let (id, last) = (&self.1, self.0[n].last);
-        let outcome = self.save(n, |m, basis| m.process(last, id, content, basis));
+        let (id, last, at) = (&self.1, self.0[n].last, self.3);
+        let outcome = self.save(n, |m, basis| m.process(last, at, id, content, basis));
         outcome.expect("process")
+    }
+
+    /// A conversation of these phones, which the first one starts with account
+    /// 2, the last `out` of them left out.
+    fn of<const N: usize>(accounts: [u8; N], out: usize) -> Self {
+        let mut world = Self::new(accounts);
+        let packages: Vec<_> = (1..N - out).map(|n| world.package(n, false, NOW)).collect();
+        let welcome = world.start(&packages);
+        for n in 1..N - out {
+            assert!(matches!(world.get(n, &welcome), Outcome::Joined(_)));
+        }
+        world
+    }
+
+    fn request(&self, n: usize) -> Option<Request> {
+        self.run(n, |m, _| m.request(&self.1)).expect("read")
+    }
+
+    fn change(&self, n: usize, packages: &[Vec<u8>]) -> Result<(), MessengerError> {
+        self.save(n, |m, basis| m.change(&self.1, packages, basis))
+    }
+
+    /// Puts an entry into the queues of `to`, or of all but `from`.
+    fn deliver(&mut self, content: &Content, to: impl Fn(&Device) -> bool) {
+        for phone in self.0.iter_mut().filter(|phone| to(&phone.me)) {
+            phone.queue.push_back((self.3, content.clone()));
+        }
+    }
+
+    /// The hub takes the request of a phone or refuses it, and its answer is
+    /// lost.
+    fn post(&mut self, n: usize) -> Result<(), HubError> {
+        let request = self.request(n).expect("a request");
+        let mut group = HubGroup::from_bytes(&self.2).expect("state");
+        let members = group.devices().expect("devices");
+        let was = |device: &Device| members.iter().any(|m| m.key_id == device.key_id);
+        let me = self.0[n].me;
+        match request {
+            Request::Create(_) => panic!("a creation"),
+            Request::Commit { commit, welcome } => {
+                let lookup = |id: &KeyId| self.answer(id);
+                let sender = lookup(&me.key_id).expect("listed");
+                let checked = group.check_commit(&sender, &commit, welcome.as_deref(), self.3)?;
+                let checked = checked.certify(&lookup)?;
+                self.2 = checked.next.to_bytes().expect("state");
+                let tree = checked.next.tree().expect("tree");
+                let new = checked.change.added;
+                let new = |device: &Device| new.iter().any(|n| n.key_id == device.key_id);
+                self.deliver(&Content::Commit(commit), |to| was(to) && !new(to));
+                if let Some(welcome) = welcome {
+                    self.deliver(&Content::Welcome(welcome, tree), new);
+                }
+            }
+            Request::Leave(proposals) => {
+                let messages: Vec<_> = proposals.iter().map(Vec::as_slice).collect();
+                group.leave(&me.key_id, &messages)?;
+                self.2 = group.to_bytes().expect("state");
+                for proposal in proposals {
+                    self.deliver(&Content::Leave(proposal), |to| was(to) && *to != me);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Sends the request of a phone, which gets the hub's answer.
+    fn exchange(&mut self, n: usize) -> Option<&'static str> {
+        let refusal = self.post(n).err().and_then(HubError::code);
+        let answered = self.save(n, |m, basis| m.answered(&self.1, refusal, basis.now));
+        answered.expect("answered");
+        refusal
+    }
+
+    /// A phone reads its whole queue.
+    fn read(&mut self, n: usize) -> Vec<Outcome> {
+        let mut outcomes = Vec::new();
+        let now = self.3;
+        while let Some((received_at, content)) = self.0[n].queue.pop_front() {
+            self.3 = received_at;
+            outcomes.push(self.get(n, &content));
+        }
+        self.3 = now;
+        outcomes
+    }
+
+    /// A phone sends a message, which reaches the queues of the others.
+    fn say(&mut self, n: usize, message: u8) {
+        let sent = self.send(n, message).expect("encrypt");
+        let me = self.0[n].me;
+        self.deliver(&sent, |to| *to != me);
+    }
+
+    fn revoke(&mut self, n: usize, at: UnixTime) {
+        self.0[n].listed = Some(KeyStatus::RevokedAt(at));
+    }
+
+    /// What a commit brings that adds and removes these phones.
+    fn changed(&self, added: &[usize], removed: &[usize]) -> Outcome {
+        let devices = |phones: &[usize]| phones.iter().map(|n| self.0[*n].me).collect();
+        let (added, removed) = (devices(added), devices(removed));
+        Outcome::Changed { added, removed }
     }
 
     fn send(&self, n: usize, message: u8) -> Result<Content, MessengerError> {
@@ -128,13 +257,14 @@ impl World {
         let sent = self.save(n, |m, basis| {
             m.encrypt(&self.1, message, "hello", None, basis)
         })?;
-        HubGroup::check_application(&self.1, 1, &sent).expect("the hub takes it");
+        let epoch = HubGroup::from_bytes(&self.2).map_or(1, |group| group.epoch());
+        HubGroup::check_application(&self.1, epoch, &sent).expect("the hub takes it");
         Ok(Content::Message(self.0[n].me, sent))
     }
 
     /// What the first phone sends without checks: a message with `data`, or
-    /// else a commit, which it merges.
-    fn forge(&self, commitment: &[u8], data: Option<&[u8]>) -> Vec<u8> {
+    /// else a commit, which it merges and which adds the device of `package`.
+    fn forge(&self, commitment: &[u8], data: Option<&[u8]>, package: Option<&[u8]>) -> Vec<u8> {
         let state = state(&self.0[0].disk);
         let signer = state.identity().expect("read").expect("identity").signer;
         let group = MlsGroup::load(&state, &GroupId::from_slice(&self.1)).expect("load");
@@ -142,6 +272,17 @@ impl World {
         group.set_aad(commitment.to_vec());
         let sent = if let Some(data) = data {
             group.create_message(&state, &signer, data).expect("sent")
+        } else if let Some(package) = package {
+            let package = KeyPackageIn::tls_deserialize_exact(package).expect("package");
+            let (rand, crypto, skip) = (state.rand(), state.crypto(), LeafNodeLifetimePolicy::Skip);
+            let package =
+                package.validate_with_lifetime_policy(crypto, ProtocolVersion::Mls10, skip);
+            let commit = group.commit_builder().leaf_node_lifetime_policy(skip);
+            let commit = commit.propose_adds([package.expect("valid")]);
+            let commit = commit.load_psks(&state).expect("no keys");
+            let commit = commit.build(rand, crypto, &signer, |_| true);
+            let commit = commit.expect("commit").stage_commit(&state).expect("sent");
+            commit.into_commit()
         } else {
             let leaf = LeafNodeParameters::default();
             let bundle = group.self_update(&state, &signer, leaf).expect("sent");
@@ -184,14 +325,16 @@ fn a_crash_loses_no_message_and_shows_none_twice() {
         let id = MessageId::from_bytes([1; 16]);
         let sent = messenger.encrypt(&world.1, id, "hello", None, basis);
         assert!(sent.is_ok());
-        let next = messenger.creation(&world.1).err();
+        let next = messenger.request(&world.1).err();
         assert_eq!(next, Some(MessengerError::Unsaved));
     });
     // The hub took the message, and its answer was lost.
     let [first, second] = [1, 1].map(|id| world.send(0, id).expect("encrypt"));
     // The receiver's process ends before the write.
     world.run(1, |messenger, basis| {
-        let read = messenger.process(2, &world.1, &first, basis).expect("read");
+        let read = messenger
+            .process(2, NOW, &world.1, &first, basis)
+            .expect("read");
         assert_eq!(*read.outcome(), hello(1));
     });
     assert_eq!(world.get(1, &first), hello(1));
@@ -212,7 +355,7 @@ fn a_failure_of_the_store_is_not_blamed_on_the_entry() {
     for name in records.keys() {
         world.run(1, |messenger, basis| {
             disk.0.borrow_mut().insert(*name, vec![0; 64]);
-            let read = messenger.process(1, &world.1, &welcome, basis);
+            let read = messenger.process(1, NOW, &world.1, &welcome, basis);
             let read = read.map(|read| *read.outcome() == joined);
             failures += usize::from(read.is_err());
             assert!(right.contains(&read));
@@ -233,8 +376,8 @@ fn a_bad_message_is_refused_and_the_next_one_is_read() {
     let (commitment, newer) = frank(b"\x02", &key);
     let mismatch = MessengerError::Message(Invalid::CommitmentMismatch);
     let (bob, garbage) = (world.0[1].me, vec![1; 100]);
-    let mismatched = world.forge(&[0; 32], Some(&newer));
-    let newer = world.forge(&commitment, Some(&newer));
+    let mismatched = world.forge(&[0; 32], Some(&newer), None);
+    let newer = world.forge(&commitment, Some(&newer), None);
     for (sender, bytes, outcome) in [
         (
             bob,
@@ -268,7 +411,9 @@ fn a_welcome_leads_only_into_the_conversation_it_should() {
 
     // Nobody asked the directory yet: the entry waits.
     world.0[0].listed = None;
-    let asked = world.run(1, |m, basis| m.process(2, &world.1, &welcome, basis).err());
+    let asked = world.run(1, |m, basis| {
+        m.process(2, NOW, &world.1, &welcome, basis).err()
+    });
     assert_eq!(asked, Some(MessengerError::AskDirectory(account(1))));
     world.0[0].listed = Some(KeyStatus::Active);
     assert_eq!(world.get(1, &welcome), Outcome::Joined(account(1)));
@@ -301,15 +446,118 @@ fn a_conversation_holds_the_valid_devices_of_two_accounts() {
 }
 
 #[test]
-fn a_change_of_the_devices_stops_the_conversation() {
-    let stuck = Outcome::Stuck(MessengerError::DevicesChange);
-    for n in 0..3 {
-        let mut world = World::pair();
-        let sent = world.send(0, 1).expect("encrypt");
-        let commit = Content::Commit(world.forge(&[], None));
-        let after_it = Content::Message(world.0[0].me, world.forge(&[0; 32], Some(b"")));
-        let change = &[Content::DevicesGo, commit, after_it][n];
-        assert_eq!(world.get(1, change), stuck, "change {n}");
+fn a_revoked_device_reads_nothing_that_is_sent_after() {
+    let mut world = World::of([1, 2, 2], 0);
+    let [early, late] = [1, 2].map(|id| world.send(2, id).expect("encrypt"));
+    let revoked = world.0[2].me;
+    world.revoke(2, at(10));
+    assert_eq!(world.send(0, 3).err(), Some(MessengerError::DevicesChange));
+
+    // What the hub had before the revocation counts, in any order.
+    world.3 = at(10);
+    world.deliver(&Content::DeviceRevoked(revoked.key_id), |_| true);
+    world.3 = at(9);
+    world.deliver(&early, |to| *to != revoked);
+    world.3 = at(10);
+    world.deliver(&late, |to| *to != revoked);
+    let refused = Outcome::Refused(MessengerError::SenderGone);
+    let read = [Outcome::DevicesGo, hello(1), refused];
+    assert_eq!(world.read(0), read);
+
+    // Nothing is sent before the queue brings the commit.
+    world.change(0, &[]).expect("change");
+    assert_eq!(world.exchange(0), None);
+    assert_eq!(world.send(0, 3).err(), Some(MessengerError::DevicesChange));
+    let changed = world.changed(&[], &[2]);
+    assert_eq!(world.read(0), from_ref(&changed));
+    world.say(0, 3);
+    assert_eq!(world.read(1)[3..], [changed, hello(3)]);
+
+    // The removed device keeps the state it had, and gets the message.
+    let old = world.0[2].disk.0.borrow().clone();
+    let (_, sent) = world.0[2].queue.pop_back().expect("the message");
+    let unread = Outcome::Stuck(MessengerError::DevicesChange);
+    assert_eq!(world.get(2, &sent), unread);
+    world.0[2].disk.0.borrow_mut().clone_from(&old);
+    assert_eq!(world.read(2), [Outcome::DevicesGo, Outcome::Ended]);
+    let ended = Outcome::Refused(MessengerError::UnknownConversation);
+    assert_eq!(world.get(2, &sent), ended);
+}
+
+#[test]
+fn the_word_of_the_hub_alone_revokes_nobody() {
+    let mut world = World::pair();
+    let notice = Content::DeviceRevoked(world.0[1].me.key_id);
+    let refused = Outcome::Refused(MessengerError::NotRevoked);
+    assert_eq!(world.get(0, &notice), refused);
+    assert!(world.send(0, 1).is_ok());
+    world.0[1].listed = None;
+    let asked = world.save(0, |m, basis| m.process(9, NOW, &world.1, &notice, basis));
+    assert_eq!(asked, Err(MessengerError::AskDirectory(account(2))));
+}
+
+#[test]
+fn a_deleted_account_goes_after_its_last_messages() {
+    let mut world = World::of([1, 2, 2], 1);
+    world.say(1, 1);
+    world.0[1].unlisted = true;
+    world.deliver(&Content::AccountDeleted(account(2)), |_| true);
+    assert_eq!(world.read(0), [hello(1), Outcome::DevicesGo]);
+    let package = world.package(2, false, NOW);
+    let back = world.change(0, &[package]).err();
+    assert_eq!(back, Some(MessengerError::WrongDevices));
+    world.change(0, &[]).expect("change");
+    assert_eq!(world.exchange(0), None);
+    assert_eq!(world.read(0), [world.changed(&[], &[1])]);
+    assert_eq!(world.send(0, 2).err(), Some(MessengerError::Ended));
+}
+
+#[test]
+fn a_device_that_nobody_certified_gets_no_message() {
+    let mut world = World::of([1, 2, 2], 1);
+    // The hub and the first phone bring it in.
+    let package = world.package(2, false, NOW);
+    world.change(0, from_ref(&package)).expect("change");
+    world.post(0).expect("commit");
+    world.0[2].unlisted = true;
+    assert_eq!(world.read(1), [world.changed(&[2], &[])]);
+    assert_eq!(world.send(1, 1).err(), Some(MessengerError::DevicesChange));
+    let refused = Error::CertificateInvalid(0, Invalid::WrongSigner);
+    let again = world.change(1, &[package]).err();
+    assert_eq!(again, Some(MessengerError::Group(refused)));
+    world.change(1, &[]).expect("change");
+    assert_eq!(world.exchange(1), None);
+    assert_eq!(world.read(1), [world.changed(&[], &[2])]);
+    assert!(world.send(1, 1).is_ok());
+}
+
+#[test]
+fn a_commit_that_no_member_may_make_stops_the_conversation() {
+    for n in 0..4 {
+        let mut world = World::of([1, 2, 2, 3], 2);
+        let (sent, me) = (world.send(0, 1).expect("encrypt"), world.0[0].me);
+        // It adds a device of a third account, or a revoked one, or comes from
+        // a revoked one, or the phone did not see it.
+        let package = [3, 2].map(|n| world.package(n, false, NOW));
+        let mut forged = world.forge(&[], None, package.get(n).map(Vec::as_slice));
+        let mut stuck = MessengerError::SenderGone;
+        match n {
+            0 => stuck = MessengerError::WrongDevices,
+            1 => world.revoke(2, NOW),
+            2 => world.revoke(0, NOW),
+            _ => stuck = MessengerError::DevicesChange,
+        }
+        let content = if n == 3 {
+            forged = world.forge(&[0; 32], Some(b""), None);
+            Content::Message(me, forged)
+        } else {
+            Content::Commit(forged)
+        };
+        world.3 = at(1);
+        // A request of its own would be sent for ever.
+        world.change(1, &[]).expect("change");
+        assert_eq!(world.get(1, &content), Outcome::Stuck(stuck), "{n}");
+        assert!(world.request(1).is_none());
         let refused = Outcome::Refused(MessengerError::Stuck);
         assert_eq!(world.get(1, &sent), refused);
         assert_eq!(world.send(1, 2).err(), Some(MessengerError::Stuck));
@@ -317,11 +565,248 @@ fn a_change_of_the_devices_stops_the_conversation() {
 }
 
 #[test]
-fn nothing_is_encrypted_for_a_device_the_directory_revoked() {
+fn of_two_commits_at_once_one_counts_and_both_go_on() {
+    let mut world = World::of([1, 2, 2, 1], 1);
+    // The message comes to the hub after the commit, which a hub could hide.
+    let old = world.send(1, 1).expect("encrypt");
+    let package = world.package(3, false, NOW);
+    world.change(0, from_ref(&package)).expect("change");
+    world.revoke(2, NOW);
+    world.change(1, &[]).expect("change");
+    // The answer to the winner is lost, and it sends the request again.
+    assert_eq!(world.post(1), Ok(()));
+    assert_eq!(world.exchange(1), Some("epoch_conflict"));
+    assert_eq!(world.exchange(0), Some("epoch_conflict"));
+    let removed = world.changed(&[], &[2]);
+    assert_eq!(world.read(0), from_ref(&removed));
+    assert_eq!(world.read(1), [removed]);
+    let refused = Outcome::Refused(MessengerError::Mls);
+    assert_eq!(world.get(0, &old), refused);
+
+    // The loser makes its change again.
+    assert!(world.request(0).is_none() && world.request(1).is_none());
+    world.change(0, &[package]).expect("change");
+    assert_eq!(world.exchange(0), None);
+    for n in [0, 1] {
+        assert_eq!(world.read(n), [world.changed(&[3], &[])], "{n}");
+    }
+    assert_eq!(world.read(3), [Outcome::Joined(account(2))]);
+    world.say(1, 1);
+    world.say(3, 2);
+    assert_eq!(world.read(0), [hello(1), hello(2)]);
+}
+
+#[test]
+fn a_commit_that_the_hub_refuses_is_dropped() {
+    let mut world = World::of([1, 2, 2], 1);
+    let package = world.package(2, false, NOW);
+    // The process ends before the write: there is nothing to send.
+    world.run(0, |messenger, basis| {
+        let change = messenger.change(&world.1, from_ref(&package), basis);
+        assert!(change.is_ok());
+    });
+    assert!(world.request(0).is_none());
+    world.change(0, &[package]).expect("change");
+    world.revoke(2, NOW);
+    assert_eq!(world.exchange(0), Some("wrong_signer"));
+    assert!(world.request(0).is_none());
+    world.say(0, 1);
+    assert_eq!(world.read(1), [hello(1)]);
+
+    // A suspended account may still remove a device.
+    let suspended = |world: &World| {
+        let answered = world.save(0, |m, basis| {
+            m.answered(&world.1, Some("account_suspended"), basis.now)
+        });
+        answered.expect("answered");
+        world.request(0).is_some()
+    };
+    world.revoke(1, NOW);
+    world.change(0, &[]).expect("change");
+    assert!(!suspended(&world));
+    // The hub may have taken a creation before.
+    let mut world = World::new([1, 2]);
+    let packages = [world.package(1, false, NOW)];
+    let id = world.save(0, |m, basis| m.create(account(2), &packages, basis));
+    world.1 = id.expect("create");
+    assert!(suspended(&world));
+}
+
+#[test]
+fn in_the_second_of_a_revocation_the_queue_decides() {
+    for told in [false, true] {
+        let mut world = World::of([1, 2, 1], 0);
+        let sent = world.send(0, 1).expect("encrypt");
+        let commit = Content::Commit(world.forge(&[], None, None));
+        world.revoke(0, NOW);
+        if told {
+            let notice = Content::DeviceRevoked(world.0[0].me.key_id);
+            assert_eq!(world.get(1, &notice), Outcome::DevicesGo);
+        }
+        let gone = MessengerError::SenderGone;
+        let (message, change) = match told {
+            false => (hello(1), world.changed(&[], &[])),
+            true => (Outcome::Refused(gone.clone()), Outcome::Stuck(gone)),
+        };
+        assert_eq!(world.get(1, &sent), message);
+        assert_eq!(world.get(1, &commit), change);
+        assert!(world.send(1, 2).is_err());
+    }
+    // An earlier commit after the notice does not undo what the notice said.
     let mut world = World::pair();
-    world.0[1].listed = Some(KeyStatus::RevokedAt(NOW));
-    let revoked = Error::CertificateInvalid(1, Invalid::WrongSigner);
-    assert_eq!(world.send(0, 1).err(), Some(MessengerError::Group(revoked)));
+    world.revoke(0, at(1));
+    let notice = Content::DeviceRevoked(world.0[0].me.key_id);
+    assert_eq!(world.get(1, &notice), Outcome::DevicesGo);
+    let commit = Content::Commit(world.forge(&[], None, None));
+    assert_eq!(world.get(1, &commit), world.changed(&[], &[]));
+    world.3 = at(1);
+    let sent = world.forge(&[0; 32], Some(b""), None);
+    let sent = Content::Message(world.0[0].me, sent);
+    let refused = Outcome::Refused(MessengerError::SenderGone);
+    assert_eq!(world.get(1, &sent), refused);
+}
+
+#[test]
+fn an_account_that_left_and_is_then_revoked_stays_away() {
+    let mut world = World::of([1, 2, 2], 1);
+    let leave = world.save(1, |m, basis| m.leave(&world.1, basis));
+    leave.expect("leave");
+    assert_eq!(world.exchange(1), None);
+    world.revoke(1, NOW);
+    let notice = Content::DeviceRevoked(world.0[1].me.key_id);
+    world.deliver(&notice, |_| true);
+    assert_eq!(world.read(0), [Outcome::DevicesGo, Outcome::DevicesGo]);
+    world.change(0, &[]).expect("change");
+    assert_eq!(world.exchange(0), None);
+    assert_eq!(world.read(0), [world.changed(&[], &[1])]);
+    let package = world.package(2, false, NOW);
+    let back = world.change(0, &[package]).err();
+    assert_eq!(back, Some(MessengerError::WrongDevices));
+}
+
+#[test]
+fn nobody_leaves_for_another_account() {
+    let mut world = World::pair();
+    let state = state(&world.0[0].disk);
+    let signer = state.identity().expect("read").expect("identity").signer;
+    let group = MlsGroup::load(&state, &GroupId::from_slice(&world.1)).expect("load");
+    let mut group = group.expect("a group");
+    let bob = LeafNodeIndex::new(1);
+    let proposal = group.propose_remove_member(&state, &signer, bob);
+    let leave = Content::Leave(serialize(&proposal.expect("propose").0));
+    let refused = Outcome::Refused(MessengerError::WrongSender);
+    assert_eq!(world.get(1, &leave), refused);
+    assert!(world.send(1, 1).is_ok());
+}
+
+#[test]
+fn an_old_copy_of_the_state_ends_until_a_new_welcome() {
+    let mut world = World::of([1, 2, 1], 0);
+    let old = world.0[1].disk.0.borrow().clone();
+    world.revoke(2, NOW);
+    world.change(1, &[]).expect("change");
+    assert_eq!(world.exchange(1), None);
+    world.0[1].disk.0.borrow_mut().clone_from(&old);
+    let stuck = Outcome::Stuck(MessengerError::Mls);
+    assert_eq!(world.read(1), [stuck]);
+    assert_eq!(world.read(0), [world.changed(&[], &[2])]);
+    let package = world.package(1, false, NOW);
+    world.change(0, &[package]).expect("change");
+    assert_eq!(world.exchange(0), None);
+    assert_eq!(world.read(0), [world.changed(&[1], &[1])]);
+    assert_eq!(world.read(1), [Outcome::Joined(account(1))]);
+    world.say(1, 1);
+    assert_eq!(world.read(0), [hello(1)]);
+}
+
+#[test]
+fn an_account_leaves_with_every_device() {
+    let mut world = World::of([1, 2, 1, 2, 1], 2);
+    // Another commit comes first, so the leave is made again.
+    let package = world.package(3, false, NOW);
+    world.change(1, &[package]).expect("change");
+    world
+        .save(0, |m, basis| m.leave(&world.1, basis))
+        .expect("leave");
+    assert_eq!(world.send(0, 1).err(), Some(MessengerError::Ended));
+    assert_eq!(world.exchange(1), None);
+    assert_eq!(world.exchange(0), Some("epoch_conflict"));
+    let added = world.changed(&[3], &[]);
+    for n in 0..3 {
+        assert_eq!(world.read(n), from_ref(&added));
+    }
+    world.read(3);
+    world.change(0, &[]).expect("change");
+
+    // It overtakes a commit, which the hub then refuses.
+    world.revoke(3, NOW);
+    world.change(1, &[]).expect("change");
+    assert_eq!(world.exchange(0), None);
+    assert_eq!(world.exchange(1), Some("epoch_conflict"));
+    let go = [Outcome::DevicesGo, Outcome::DevicesGo];
+    assert_eq!(world.read(1), go);
+    assert_eq!(world.read(2), [Outcome::Ended, Outcome::Ended]);
+    assert_eq!(world.send(1, 1).err(), Some(MessengerError::DevicesChange));
+    world.change(1, &[]).expect("change");
+    assert_eq!(world.exchange(1), None);
+    assert_eq!(world.read(1), [world.changed(&[], &[0, 2, 3])]);
+    for n in [0, 2] {
+        assert_eq!(world.read(n), [Outcome::Ended]);
+    }
+    let back = world.package(4, false, NOW);
+    let back = world.change(1, &[back]).err();
+    assert_eq!(back, Some(MessengerError::WrongDevices));
+}
+
+#[test]
+fn a_leave_that_nobody_commits_ends_after_30_days() {
+    let mut world = World::pair();
+    world
+        .save(0, |m, basis| m.leave(&world.1, basis))
+        .expect("leave");
+    assert_eq!(world.exchange(0), None);
+    for (day, error) in [
+        (29, MessengerError::Ended),
+        (30, MessengerError::UnknownConversation),
+    ] {
+        world.3 = at(day * 86_400);
+        world.change(0, &[]).expect("change");
+        assert_eq!(world.send(0, 1).err(), Some(error), "day {day}");
+    }
+}
+
+#[test]
+fn a_new_device_comes_in_also_after_the_last_one_was_revoked() {
+    let mut world = World::of([1, 2, 1, 2], 2);
+    let package = world.package(2, false, NOW);
+    world.change(0, &[package]).expect("change");
+    assert_eq!(world.exchange(0), None);
+    world.read(0);
+    world.read(1);
+    let late = world.send(1, 9).expect("encrypt");
+    world.revoke(1, NOW);
+    // It meets a tree with a device that has to go.
+    assert_eq!(world.read(2), [Outcome::Joined(account(2))]);
+    world.3 = at(1);
+    let refused = Outcome::Refused(MessengerError::SenderGone);
+    assert_eq!(world.get(2, &late), refused);
+    assert_eq!(world.send(2, 1).err(), Some(MessengerError::DevicesChange));
+    world.change(2, &[]).expect("change");
+    assert_eq!(world.exchange(2), None);
+    for n in [0, 2] {
+        assert_eq!(world.read(n), [world.changed(&[], &[1])]);
+    }
+    assert_eq!(world.send(0, 1).err(), Some(MessengerError::Ended));
+
+    let package = world.package(3, false, NOW);
+    world.change(0, &[package]).expect("change");
+    assert_eq!(world.exchange(0), None);
+    let here = world.run(0, |m, _| m.devices(&world.1)).expect("devices");
+    assert!(!here.contains(&world.0[3].me));
+    assert_eq!(world.read(0), [world.changed(&[3], &[])]);
+    assert_eq!(world.read(3), [Outcome::Joined(account(1))]);
+    world.say(3, 1);
+    assert_eq!(world.read(0), [hello(1)]);
 }
 
 #[test]

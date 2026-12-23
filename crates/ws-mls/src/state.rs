@@ -205,7 +205,7 @@ pub(crate) enum Kind {
     Published = 20,
     QueuePosition = 21,
     Conversation = 22,
-    Creation = 23,
+    Request = 23,
     Seen = 24,
 }
 

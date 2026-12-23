@@ -24,7 +24,7 @@ Every route is signed. Every answer carries `Cache-Control: no-store`.
 
 Publishing and deleting key packages have the rate limit class `key_package_publish`, the fetch has `key_package_fetch`, the count `account_read`, a new group `group_create`, a commit and a leave `group_commit`, a message `message_send`, and the three queue routes `message_queue`. No route names another device's queue: the device is the one that signed the request.
 
-A creation or a commit whose answer was lost is sent again as it was. The hub answers `epoch_conflict`, and the device finds its own commit in its queue if the first one counted (section 8.2). A leave sent again answers `not_a_member` if the first one counted.
+A creation or a commit whose answer was lost is sent again as it was. The hub answers `epoch_conflict`, and the device finds its own commit in its queue if the first one counted (section 8.2). It answers so before it judges the packages and accounts of a repeated creation, which may have expired or gone since. It keeps nothing of a creation by which it could give the first answer again. A leave sent again answers `not_a_member` if the first one counted.
 
 A message whose answer was lost is encrypted again, so the hub cannot tell it from a new one. Each device gets both and drops the second by its message id (section 9.1). The repeat costs one more stored message, an entry in each queue and a request of the sender's budget.
 

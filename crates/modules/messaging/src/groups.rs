@@ -224,6 +224,9 @@ async fn lock_at(
 
 /// Creates a group from its epoch 0 and its first commit (messaging section
 /// 7.3). Returns its id and its epoch.
+///
+/// A group id it knows ends in `epoch_conflict` before any other check of the
+/// group, so a creator that got no answer learns that the first try counted.
 pub async fn create(
     state: &AppState,
     caller: Caller,
@@ -234,6 +237,11 @@ pub async fn create(
 ) -> Result<(GroupId, i64), Failure> {
     if group_info.len().max(tree.len()) > MAX_SINGLE_LEAF_SIZE {
         return Err(HubError::OverLimit.into());
+    }
+    let known = "SELECT EXISTS (SELECT 1 FROM messaging.groups WHERE group_id = $1)";
+    let known = sqlx::query_scalar(known).bind(HubGroup::id_in(&group_info)?);
+    if known.fetch_one(state.pool()).await? {
+        return Err(HubError::EpochConflict.into());
     }
     let base =
         move |sender: &DeviceKeyAnswer<'_>| HubGroup::create(sender, &group_info, &tree, now);

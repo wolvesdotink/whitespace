@@ -86,6 +86,20 @@ pub struct CheckedCommit {
 }
 
 impl HubGroup {
+    /// The group id that a serialized `GroupInfo` message names, with nothing
+    /// checked. The caller looks for it first, so that a creation sent again
+    /// is not judged anew after a package in it expired.
+    ///
+    /// # Errors
+    ///
+    /// [`HubError::Malformed`] for any other message.
+    pub fn id_in(group_info: &[u8]) -> Result<Vec<u8>, HubError> {
+        match message(group_info)? {
+            MlsMessageBodyIn::GroupInfo(info) => Ok(info.group_id().to_vec()),
+            _ => Err(HubError::Malformed),
+        }
+    }
+
     /// Starts a group from its epoch 0: the serialized `GroupInfo` message
     /// and the serialized tree, which is the creator's one leaf. `creator` is
     /// the directory's answer for the device that signed the request. The

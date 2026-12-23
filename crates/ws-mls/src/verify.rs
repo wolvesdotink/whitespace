@@ -5,15 +5,18 @@ use openmls::prelude::{
     tls_codec::{Deserialize as _, Serialize, VLBytes},
 };
 use ws_crypto::{EncapsulationKey, VerifyingKey};
-use ws_protocol::identity::SignedMlsKeyCertificate;
+use ws_protocol::identity::{MLS_KEY_CERTIFICATE_VERSION, SignedMlsKeyCertificate};
 use ws_protocol::post::KeyStatus;
-use ws_protocol::{AccountId, UnixTime};
+use ws_protocol::{AccountId, ENVELOPE_HEADER_LEN, UnixTime};
 
 use crate::guard::ensure_leaf_post_quantum;
 use crate::{CERTIFICATE_EXTENSION_TYPE_ID, Error, leaves, untagged};
 
 /// The `ws-crypto` tag of an encoded ML-KEM-1024 encapsulation key.
 const ML_KEM_1024_ENCAPSULATION_KEY_TAG: u8 = 0x21;
+
+/// The `ws-crypto` tag of an encoded ML-DSA-87 verifying key.
+const ML_DSA_87_VERIFYING_KEY_TAG: u8 = 0x41;
 
 /// The standing of a device key, as the directory answered.
 #[derive(Clone, Copy)]
@@ -24,6 +27,35 @@ pub struct DeviceKeyAnswer<'a> {
     pub account: AccountId,
     /// Whether the key is revoked.
     pub status: KeyStatus,
+}
+
+/// Why a leaf has to leave the group, though it was right when the hub took
+/// it (messaging section 5.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Mark {
+    /// Its device key was revoked.
+    Revoked {
+        /// The second at which the hub recorded it.
+        at: u64,
+        /// The notice of it came. What comes later in the queue the hub
+        /// received after the revocation, also in the same second.
+        told: bool,
+    },
+    /// The directory lists no such key, or its account left or was deleted.
+    Gone,
+}
+
+impl Mark {
+    /// Whether an entry counts that the hub received at `received_at` from
+    /// the marked device, and that comes next in the queue.
+    pub(crate) fn permits(self, received_at: UnixTime) -> bool {
+        match self {
+            Self::Revoked { at, told } => {
+                received_at.as_secs() < at || received_at.as_secs() == at && !told
+            }
+            Self::Gone => false,
+        }
+    }
 }
 
 /// Checks one leaf against the seven steps of messaging section 5.3.
@@ -49,6 +81,23 @@ pub fn verify_leaf<'a>(
     lookup: &dyn Fn(&ws_protocol::KeyId) -> Option<DeviceKeyAnswer<'a>>,
     now: UnixTime,
 ) -> Result<(), Error> {
+    match inspect_leaf(leaf, leaf_index, lookup, now)? {
+        None => Ok(()),
+        Some(Mark::Revoked { .. } | Mark::Gone) => Err(Error::CertificateInvalid(
+            leaf_index,
+            ws_protocol::Error::WrongSigner,
+        )),
+    }
+}
+
+/// [`verify_leaf`] for a leaf that others took into the group: it marks a
+/// leaf that fails only because its device key is revoked or not listed.
+pub(crate) fn inspect_leaf<'a>(
+    leaf: &LeafNode,
+    leaf_index: u32,
+    lookup: &dyn Fn(&ws_protocol::KeyId) -> Option<DeviceKeyAnswer<'a>>,
+    now: UnixTime,
+) -> Result<Option<Mark>, Error> {
     let invalid = |error| Error::CertificateInvalid(leaf_index, error);
 
     if !starts_with_ml_kem_1024_key(leaf.encryption_key()) {
@@ -58,24 +107,47 @@ pub fn verify_leaf<'a>(
     // Steps 1 to 3.
     let (account, certificate) = claims(leaf, leaf_index)?;
 
+    let Some(signer) = lookup(&certificate.signer_key_id()) else {
+        // Steps 4 and 5 alone. Nobody can check the signature, so this only
+        // compares the start of the payload with what the leaf says.
+        let claim = [
+            &[MLS_KEY_CERTIFICATE_VERSION],
+            &account.as_bytes()[..],
+            &[ML_DSA_87_VERIFYING_KEY_TAG],
+            leaf.signature_key().as_slice(),
+        ]
+        .concat();
+        let payload = certificate.as_bytes().get(ENVELOPE_HEADER_LEN..);
+        if !payload.is_some_and(|payload| payload.starts_with(&claim)) {
+            return Err(Error::CertificateKeyMismatch(leaf_index));
+        }
+        return Ok(Some(Mark::Gone));
+    };
+
     // Step 6: the signer is a device of the account the credential names.
     // Without this a device of one account could certify a key under
     // another account's name.
-    let signer = lookup(&certificate.signer_key_id())
-        .filter(|signer| signer.account == account)
-        .ok_or(invalid(ws_protocol::Error::WrongSigner))?;
+    if signer.account != account {
+        return Err(invalid(ws_protocol::Error::WrongSigner));
+    }
 
-    // Steps 7, 4 and the rest of 6: the signature, the account the
-    // certificate names, its time and the device key's standing.
+    // Steps 7 and 4: the signature, the account the certificate names and
+    // its time. The device key's standing decides about the mark below.
     let verified = certificate
-        .verify(signer.key, &account, signer.status, now)
+        .verify(signer.key, &account, KeyStatus::Active, now)
         .map_err(invalid)?;
 
     // Step 5: the certified MLS key is the key this leaf signs with.
     if untagged(verified.contents().mls_key().as_bytes()) != leaf.signature_key().as_slice() {
         return Err(Error::CertificateKeyMismatch(leaf_index));
     }
-    Ok(())
+    Ok(match signer.status {
+        KeyStatus::Active => None,
+        KeyStatus::RevokedAt(time) => Some(Mark::Revoked {
+            at: time.as_secs(),
+            told: false,
+        }),
+    })
 }
 
 /// What a leaf claims to be: the account of its credential, and the
@@ -188,8 +260,20 @@ pub fn verify_staged_commit_leaves<'a>(
     lookup: &dyn Fn(&ws_protocol::KeyId) -> Option<DeviceKeyAnswer<'a>>,
     now: UnixTime,
 ) -> Result<(), Error> {
+    let verify = &mut |leaf: &LeafNode, index| verify_leaf(leaf, index, lookup, now);
+    verify_staged_commit(group, committer, commit, crypto, verify)
+}
+
+/// [`verify_staged_commit_leaves`] with `verify` in place of [`verify_leaf`].
+pub(crate) fn verify_staged_commit<E: From<Error>>(
+    group: &MlsGroup,
+    committer: &Sender,
+    commit: &StagedCommit,
+    crypto: &impl OpenMlsCrypto,
+    verify: &mut dyn FnMut(&LeafNode, u32) -> Result<(), E>,
+) -> Result<(), E> {
     let Sender::Member(committer) = *committer else {
-        return Err(Error::NotAMember);
+        return Err(Error::NotAMember.into());
     };
     let before = group
         .public_group()
@@ -197,32 +281,32 @@ pub fn verify_staged_commit_leaves<'a>(
         .ok_or(Error::NotAMember)?;
     for queued in commit.queued_proposals() {
         if !matches!(queued.sender(), Sender::Member(_)) {
-            return Err(Error::NotAMember);
+            return Err(Error::NotAMember.into());
         }
         match queued.proposal() {
             Proposal::Add(add) => {
                 let leaf = add.key_package().leaf_node();
                 ensure_leaf_post_quantum(leaf, 0)?;
-                verify_leaf(leaf, 0, lookup, now)?;
+                verify(leaf, 0)?;
             }
             Proposal::Remove(_) => {}
-            _ => return Err(Error::ForbiddenProposal),
+            _ => return Err(Error::ForbiddenProposal.into()),
         }
     }
     if let Some(leaf) = commit.update_path_leaf_node() {
         let index = committer.u32();
         if leaf.credential() != before.credential() {
-            return Err(Error::AccountChanged(index));
+            return Err(Error::AccountChanged(index).into());
         }
         ensure_leaf_post_quantum(leaf, index)?;
-        verify_leaf(leaf, index, lookup, now)?;
+        verify(leaf, index)?;
     }
     // There is no such tree when the commit removes this device.
     let tree = commit
         .export_ratchet_tree(crypto, group.export_ratchet_tree())
         .map_err(|_| Error::BadParentNode)?;
     if tree.is_some_and(|tree| !tree.parents().all(starts_with_ml_kem_1024_key)) {
-        return Err(Error::BadParentNode);
+        return Err(Error::BadParentNode.into());
     }
     Ok(())
 }

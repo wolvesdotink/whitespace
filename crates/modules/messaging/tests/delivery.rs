@@ -235,10 +235,17 @@ async fn a_commit_and_its_welcome_wait_until_each_device_acknowledged_them(pool:
     let created = post(&site, &alice, "/groups", &body).await;
     created.assert(StatusCode::CREATED);
     assert_eq!(created.body, json!({"group_id": hex(&[7; 32]), "epoch": 1}));
-    // The answer was lost. The second try does nothing, and the queue holds
-    // the commit that counted.
+    // The answer was lost. The second try does nothing, also when the hub
+    // would not take the creation any more, and the queue holds the commit
+    // that counted.
+    revoke(&site, &tablet);
     let again = post(&site, &alice, "/groups", &body).await;
     again.assert_refused(409, "epoch_conflict");
+    let set_active = |site: &Site| {
+        let mut world = site.others.world();
+        world.devices.get_mut(&tablet.id).expect("known").revoked_at = None;
+    };
+    set_active(&site);
     assert_eq!(waiting(&site, &alice).await, entries(&[(1, "commit")]));
     let page = queue(&site, &alice).await;
     assert_eq!(page["entries"][0]["data"], body["commit"]);
