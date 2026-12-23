@@ -18,6 +18,7 @@ import {
 } from "../photos/nativePhotos";
 import { nativePush } from "../push/nativePush";
 import { storedPushChoice } from "../push/push";
+import { storedWords } from "../state/keptWords";
 import { storedNodes } from "../state/nodeChoices";
 import { storedOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
@@ -68,6 +69,7 @@ export function defaultEnvironment(): SessionEnvironment {
     dismissed: storedDismissed(values),
     pushChoice: storedPushChoice(values),
     payment: storedPayment(values),
+    kept: storedWords(values),
     hub: hub.config,
     fetch: timedFetch(),
     saveFile,

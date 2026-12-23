@@ -74,6 +74,7 @@ import { type ProjectsApi, projectsApi } from "../projects/api";
 import { NO_PUSH, type PushPlatform } from "../push/push";
 import type { RecordingCopy, RecordingKit } from "../recordings/prepare";
 import type { ImageGate, ReadImage } from "../state/images";
+import type { Kept } from "../state/keptWords";
 import type { OpenedStorage } from "../stories/opened";
 import {
   checkBundle,
@@ -785,6 +786,8 @@ export interface AccountApi {
   removePush(): Promise<Outcome<null>>;
   /** What the person chose about pushes on this device (`push/push.ts`). */
   pushChoice(): AccountValue<string>;
+  /** The words not sent, where this device keeps them (`state/keptWords.ts`). */
+  keptWords(): AccountValue<Kept> | null;
   readonly push: PushPlatform;
   /**
    * Picking photos and writing their copies, where the platform can: the
@@ -1033,6 +1036,7 @@ export class SessionController {
     this.#ready?.nodes.clear(account);
     this.#ready?.dismissed.clear(account);
     this.#ready?.pushChoice.clear(account);
+    this.#ready?.kept?.clear(account);
     this.#ready?.removeRecordings?.().catch(() => {});
     this.#ready?.payment.clear(account);
   }
@@ -1888,6 +1892,8 @@ export class SessionController {
     const told = this.#told;
     this.#told = undefined;
     if (record === null) {
+      // An app that ended while it signed out left them.
+      env.kept?.clear(null);
       // Another tab ended the session, if this one was signed in until now.
       // Its message can come after an earlier one already led here.
       const left = ended ?? told ?? (this.#state.status === "signed_in" ? "signed_out" : undefined);
@@ -1938,6 +1944,8 @@ export class SessionController {
         await this.#signIn(env, crypto, record, problem);
         return;
       case "signed_out":
+        // As above.
+        this.#forget(record.account);
         this.#set({
           status: "signed_out",
           record: record.id,
@@ -3148,6 +3156,7 @@ export class SessionController {
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
       pushChoice: () => whileLive(env.pushChoice.of(account)),
+      keptWords: () => (env.kept === undefined ? null : whileLive(env.kept.of(account))),
       push: env.push ?? NO_PUSH,
       deletePost: async (postId) => {
         const answer = await hub.delete("/posts/{post_id}", { path: { post_id: postId } });

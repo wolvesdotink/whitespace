@@ -1,5 +1,5 @@
 import type { SignedComment } from "@whitespace/crypto";
-import { PillButton, Text, TextField, useTheme } from "@whitespace/ui";
+import { Notice, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { useLocales } from "expo-localization";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
@@ -11,6 +11,7 @@ import { useUnloadGuard } from "../compose/UnloadGuard";
 import type { AccountApi, OwnComment } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
+import { NO_WORDS } from "../state/keptWords";
 
 /** One send: the signed comment, and the comment the hub deletes for it. */
 type Request = { readonly comment: SignedComment; readonly replaces: string | undefined };
@@ -68,16 +69,26 @@ export function useCommentMode(
   onNotReplaceable: () => void,
 ) {
   const locales = useLocales();
-  const { announcer } = storesFor(api);
-  const [text, setText] = useState("");
+  const { announcer, kept } = storesFor(api);
+  const name = `comment:${post}`;
+  const [text, setText] = useState(() => kept.read(name).text);
   // The words `replace` put in the field, which a reload does not lose.
   const [given, setGiven] = useState("");
   /** Whether leaving would lose words the person wrote. */
   const unsent = text.trim() !== "" && text !== given;
   useUnloadGuard(unsent);
+  // Whoever leaves the screen was asked, and lets the words go.
+  useEffect(() => () => kept.keep(name, NO_WORDS), [kept, name]);
   const [sending, setSending] = useState<Sending>(OPEN);
   /** The hub may take these words, or have them, without an answer here. */
   const mayArrive = sending.kind === "sending" || sending.kept !== null;
+  /** The last run of the app ended before the answer to these words. */
+  const [cutOff, setCutOff] = useState(() => kept.read(name).sent !== null);
+  const maybe = mayArrive || cutOff;
+  useEffect(
+    () => kept.keep(name, unsent ? { ...NO_WORDS, text, sent: maybe ? "maybe" : null } : NO_WORDS),
+    [kept, name, text, unsent, maybe],
+  );
   const [replacing, setReplacing] = useState<string | null>(null);
   const [faults, setFaults] = useState(0);
   const field = useRef<FocusTarget>(null);
@@ -124,6 +135,7 @@ export function useCommentMode(
       request = { comment: signed.comment, replaces: replacing ?? undefined };
     }
     setSending({ kind: "sending" });
+    setCutOff(false);
     const answer = await api.sendComment(request.comment, signal, request.replaces);
     if (signal.aborted) return;
     if (!answer.ok) return fail(answer.problem, keepsComment(answer.problem) ? request : null);
@@ -177,6 +189,7 @@ export function useCommentMode(
     text,
     unsent,
     mayArrive,
+    cutOff,
     changeText,
     sending,
     faults,
@@ -261,6 +274,7 @@ export function CommentWriter({ mode }: { mode: CommentMode }) {
           />
         </View>
       )}
+      {mode.cutOff && <Notice text={intl.formatMessage({ id: "cutOff.comment" })} />}
       {otherProblem !== null && <ProblemNotice problem={otherProblem} testID="comment-problem" />}
       <View style={{ flexDirection: "row" }}>
         <PillButton

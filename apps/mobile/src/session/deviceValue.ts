@@ -13,8 +13,8 @@ export type AccountValue<T> = {
 /** The same for whichever account is signed in: it holds the value of one account at most. */
 export type DeviceValue<T> = {
   readonly of: (account: string) => AccountValue<T>;
-  /** Forgets the value of `account`. That of another account stays. */
-  readonly clear: (account: string) => void;
+  /** Forgets the value of `account`, or with `null` of any. That of another account stays. */
+  readonly clear: (account: string | null) => void;
 };
 
 /**
@@ -52,7 +52,7 @@ export function storedValue<T>(
       clear: () => device.clear(account),
     }),
     clear: (account) => {
-      if (read(account) === null) return;
+      if (account !== null && read(account) === null) return;
       try {
         storage?.removeItem(key);
       } catch {

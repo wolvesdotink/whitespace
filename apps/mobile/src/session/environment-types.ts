@@ -10,6 +10,7 @@ import type { DeviceSeen } from "../notifications/seen";
 import type { PhotoEncoder, PickedPhoto } from "../photos/prepare";
 import type { PushPlatform } from "../push/push";
 import type { RecordingKit } from "../recordings/prepare";
+import type { Kept } from "../state/keptWords";
 import type { DeviceOpened } from "../stories/opened";
 import type { ExportFile } from "./accountExport";
 import type { HubConfig } from "./config";
@@ -134,6 +135,8 @@ export type SessionEnvironment =
       readonly pushChoice: DeviceValue<string>;
       /** The id of the payment that the signed-in account has under way (`money/api.ts`). */
       readonly payment: DeviceValue<string>;
+      /** The words the person did not send. A browser, which asks before it closes a page, has none. */
+      readonly kept?: DeviceValue<Kept>;
       /** How this device takes a push. Without it, it takes none. */
       readonly push?: PushPlatform;
       readonly hub: HubConfig;

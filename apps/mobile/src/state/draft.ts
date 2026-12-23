@@ -23,6 +23,7 @@ import type {
 } from "../recordings/prepare";
 import type { AccountApi, ComposedPhoto, ComposedRecording } from "../session/controller";
 import { type Problem, problemOf } from "../session/problems";
+import { KeptWords } from "./keptWords";
 
 /**
  * The most photos a post holds: the posts protocol allows 32 blocks
@@ -264,6 +265,7 @@ export class DraftStore {
   readonly #events: DraftEvents;
   readonly #clock: DraftClock;
   readonly #pending: PendingStore;
+  readonly #kept: KeptWords;
   /** The picked file of each photo, for a copy in another frame. Never uploaded. */
   readonly #sources = new Map<string, FileBytes>();
   /** The copy of each photo by key: the bytes `publishPost` asks for, and the address to free. */
@@ -291,11 +293,15 @@ export class DraftStore {
     events: DraftEvents,
     pending: PendingStore,
     clock: DraftClock = platformClock,
+    kept = new KeptWords(),
   ) {
     this.#api = api;
     this.#events = events;
     this.#pending = pending;
     this.#clock = clock;
+    this.#kept = kept;
+    const { text, language, paidPartnership } = kept.read("post");
+    this.#draft = { ...this.#draft, text, language, paidPartnership };
   }
 
   getSnapshot = (): Draft => this.#draft;
@@ -318,6 +324,11 @@ export class DraftStore {
             ? "signed"
             : "unsigned";
     this.#draft = { ...next, pending };
+    const { text, language, paidPartnership, photos, publishing } = next;
+    const signed = pending === "signed" || pending === "abandoning_signed";
+    const settled = publishing.kind === "open" || publishing.kind === "published";
+    const sent = settled ? null : signed ? "maybe" : "no";
+    this.#kept.keep("post", { text, language, paidPartnership, photos: photos.length, sent });
     for (const listener of this.#listeners) listener();
   }
 

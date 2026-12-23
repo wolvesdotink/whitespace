@@ -109,6 +109,8 @@ describe("keeping the storage", () => {
     const environment = defaultEnvironment();
     if (environment.kind !== "available") throw new Error("expected an environment");
     expect(await environment.persist?.()).toBe(false);
+    // A browser keeps no words that were not sent.
+    expect(environment.kept).toBeUndefined();
     expect(persist).toHaveBeenCalledTimes(1);
     expect(persisted).toHaveBeenCalledTimes(1);
   });

@@ -9,6 +9,7 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { PushControl, usePushWords } from "../push/PushControl";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
+import type { KeptWords } from "../state/keptWords";
 import { dateOf } from "../statements/sentences";
 import { type AccountNotice, DEVICES_PATH, noticesOf, someoneElse } from "./devices";
 import { ReplacementOutcome } from "./ReplacementOutcome";
@@ -21,7 +22,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * Above every screen: what happened to the account's keys, until the person
  * dismisses it, that the terms changed, until the person dismisses that
- * version, and otherwise the offer of a push. It sends a waiting replacement
+ * version, what the end of the app cut off, and otherwise the offer of a push. It sends a waiting replacement
  * of the words again, reads the devices and the replacements, and checks the
  * push, when the app starts, when it comes to the front, once a day and when
  * the worker says so.
@@ -41,7 +42,8 @@ export function AccountNotices({
   const router = useRouter();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
-  const { devices, push, replacement } = storesFor(api);
+  const { devices, push, replacement, kept } = storesFor(api);
+  const cutOff = useSnapshot(kept).length > 0;
   const { meta, first } = useSnapshot(devices);
   const { said, seen: replacements } = useSnapshot(replacement);
   const { offered } = useSnapshot(push);
@@ -70,9 +72,10 @@ export function AccountNotices({
   useEffect(() => {
     // What it was last holds until the next answer.
     if (loading) return;
+    kept.block(ended || pausedUntil !== null);
     if (ended) onStopped({ kind: "ended", replaced });
     else onStopped(pausedUntil === null ? null : { kind: "paused", until: pausedUntil, replaces });
-  }, [onStopped, loading, pausedUntil, ended, replaced, replaces]);
+  }, [kept, onStopped, loading, pausedUntil, ended, replaced, replaces]);
   useEffect(() => () => onStopped(null), [onStopped]);
 
   useEffect(() => {
@@ -116,7 +119,7 @@ export function AccountNotices({
   const shown =
     !stopped &&
     pathname !== REPLACE_PATH &&
-    (said !== null || notices.length > 0 || terms.length > 0 || reminder || offered);
+    (said !== null || notices.length > 0 || terms.length > 0 || reminder || cutOff || offered);
   // Before paint, or the screen below would jump.
   useLayoutEffect(() => {
     onShown(shown);
@@ -166,7 +169,8 @@ export function AccountNotices({
             />
           ))}
           {terms.length > 0 && <TermsNotice dismiss={() => dismiss(terms)} />}
-          {said === null && notices.length === 0 && terms.length === 0 && !reminder && (
+          <CutOffNotices kept={kept} />
+          {said === null && notices.length === 0 && terms.length === 0 && !reminder && !cutOff && (
             <Panel testID="push-offer">
               <PushControl push={push} offer />
             </Panel>
@@ -228,6 +232,34 @@ function Notice({
       </View>
     </Panel>
   );
+}
+
+/** After a start: that a post or a story did not go out, or lost its photos. */
+function CutOffNotices({ kept }: { kept: KeptWords }) {
+  const intl = useIntl();
+  const theme = useTheme();
+  const router = useRouter();
+  return useSnapshot(kept).map(({ name, sent, photos }) => (
+    <Panel key={name} testID={`cut-off-${name}`}>
+      {sent !== null && (
+        <Text role="alert">{intl.formatMessage({ id: `cutOff.${name}.${sent}` })}</Text>
+      )}
+      {photos > 0 && <Text>{intl.formatMessage({ id: "cutOff.photos" })}</Text>}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+        <PillButton
+          label={intl.formatMessage({ id: "cutOff.open" })}
+          onPress={() => {
+            kept.dismiss(name);
+            router.navigate(name === "post" ? "/create" : "/new-story");
+          }}
+        />
+        <PillButton
+          label={intl.formatMessage({ id: "devices.dismiss" })}
+          onPress={() => kept.dismiss(name)}
+        />
+      </View>
+    </Panel>
+  ));
 }
 
 /** The terms differ from those the account accepted. It asks for no consent. */

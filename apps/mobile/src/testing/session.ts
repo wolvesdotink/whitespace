@@ -8,8 +8,10 @@ import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import { storedPushChoice } from "../push/push";
 import { SessionController, type SessionState } from "../session/controller";
+import type { DeviceValue } from "../session/deviceValue";
 import type { SessionChannel, SessionEnvironment } from "../session/environment-types";
 import { memoryProgress } from "../session/progress";
+import { type Kept, storedWords } from "../state/keptWords";
 import { storedNodes } from "../state/nodeChoices";
 import { storedOpened } from "../stories/opened";
 import { memoryStorage } from "./memoryStorage";
@@ -27,7 +29,7 @@ export type TestDevice = Pick<
   | "dismissed"
   | "pushChoice"
   | "payment"
->;
+> & { readonly kept: DeviceValue<Kept> };
 
 /** A device: its key store and what it remembers, which outlive one controller. */
 export function newDevice(): TestDevice {
@@ -41,6 +43,7 @@ export function newDevice(): TestDevice {
     dismissed: storedDismissed(memoryStorage()),
     pushChoice: storedPushChoice(memoryStorage()),
     payment: storedPayment(memoryStorage()),
+    kept: storedWords(memoryStorage()),
   };
 }
 

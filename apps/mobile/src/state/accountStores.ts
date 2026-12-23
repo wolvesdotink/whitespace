@@ -16,9 +16,10 @@ import { readStatementsPage, type StatementEntry } from "../statements/read";
 import { OpenedStories } from "../stories/opened";
 import { Announcer } from "./announcer";
 import { BlockStore } from "./blocks";
-import { DraftStore } from "./draft";
+import { DraftStore, platformClock } from "./draft";
 import { FollowStore } from "./follows";
 import { ImageStore } from "./images";
+import { KeptWords } from "./keptWords";
 import { LikeStore } from "./likes";
 import { NodeChoices } from "./nodeChoices";
 import { PagedList, type PageReader } from "./pagedList";
@@ -52,6 +53,8 @@ export type AccountStores = {
    * post, shared by the feed, the account pages and the own profile.
    */
   readonly likes: LikeStore;
+  /** What a phone keeps of the words not sent, and what the last run did not finish. */
+  readonly kept: KeptWords;
   readonly draft: DraftStore;
   /** The story being written, with the signed story kept for "Try again". */
   readonly storyDraft: StoryDraftStore;
@@ -145,6 +148,7 @@ export function storesFor(api: AccountApi): AccountStores {
     feed.filter((entry) => entry.id !== postId);
     ownPosts.filter((post) => post.id !== postId);
   });
+  const kept = new KeptWords(api.keptWords());
   const draft = new DraftStore(
     api,
     {
@@ -160,10 +164,12 @@ export function storesFor(api: AccountApi): AccountStores {
       say: (message) => announcer.say(message),
     },
     api.pendingStore(),
+    platformClock,
+    kept,
   );
   const nodes = new NodeChoices(api.account, api.nodeStorage());
   const images = new ImageStore(api.readImage, { nodes });
-  const storyDraft = new StoryDraftStore(api, announcer);
+  const storyDraft = new StoryDraftStore(api, announcer, platformClock, kept);
   const newNotifications = new NewNotifications(api.seenStorage(), async (newerThan) => {
     const answer = await api.readNotifications({ cursor: null, newerThan });
     return answer.ok ? { ok: true, value: answer.value.notifications[0]?.id ?? null } : answer;
@@ -175,6 +181,7 @@ export function storesFor(api: AccountApi): AccountStores {
     followStore,
     blockStore,
     likes,
+    kept,
     draft,
     storyDraft,
     announcer,
@@ -228,6 +235,7 @@ export function endStores(api: AccountApi): void {
   ended?.images.end();
   ended?.draft.end();
   ended?.storyDraft.end();
+  ended?.kept.end();
 }
 
 export function authorOf(post: Post): string | null {

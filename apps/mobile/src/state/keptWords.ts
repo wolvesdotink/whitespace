@@ -1,0 +1,137 @@
+// The words a person did not send, kept on a phone, whose system ends an app
+// behind others to free memory. Their owners write them here and read them
+// back at the next start, which also tells what that end cut off.
+
+import { AppState } from "react-native";
+import { type AccountValue, type DeviceValue, storedValue } from "../session/deviceValue";
+import type { KeyValue } from "../stories/opened";
+
+export type Words = {
+  readonly text: string;
+  readonly language?: string | null | undefined;
+  readonly paidPartnership: boolean;
+  /** How many photos were with the text. They are not kept. */
+  readonly photos: number;
+  /** While a send is not settled: whether the hub may have it. */
+  readonly sent: "no" | "maybe" | null;
+};
+
+export const NO_WORDS: Words = { text: "", paidPartnership: false, photos: 0, sent: null };
+
+/** By `post`, `story`, or `comment:` and the id of the post it is for. */
+export type Kept = Readonly<Record<string, Words>>;
+
+/** What the last run of the app did not finish. */
+type CutOff = Pick<Words, "sent" | "photos"> & { readonly name: "post" | "story" };
+
+function wordsIn(value: unknown): Words {
+  const { text, language, paidPartnership, photos, sent }: Partial<Record<keyof Words, unknown>> =
+    Object(value);
+  return {
+    text: typeof text === "string" ? text : "",
+    language: typeof language === "string" || language === null ? language : undefined,
+    paidPartnership: paidPartnership === true,
+    photos: typeof photos === "number" ? photos : 0,
+    sent: sent === "no" || sent === "maybe" ? sent : null,
+  };
+}
+
+export const storedWords = (storage: KeyValue): DeviceValue<Kept> =>
+  storedValue(storage, "whitespace.unsentWords", (all) =>
+    Object.fromEntries(Object.entries(all ?? {}).map(([name, words]) => [name, wordsIn(words)])),
+  );
+
+export class KeptWords {
+  readonly #storage: AccountValue<Kept> | null;
+  readonly #listeners = new Set<() => void>();
+  #front: { remove(): void } | null = null;
+  #all: Kept;
+  #cutOff: readonly CutOff[];
+  #blocked = false;
+  /** The storage did not take the last write. */
+  #stale = false;
+
+  /** Without a storage, as in a browser, it keeps nothing. */
+  constructor(storage: AccountValue<Kept> | null = null) {
+    this.#storage = storage;
+    this.#all = storage?.read() ?? {};
+    this.#cutOff = (["post", "story"] as const)
+      .map((name) => ({ name, sent: this.read(name).sent, photos: this.read(name).photos }))
+      .filter(({ sent, photos }) => sent !== null || photos > 0);
+    for (const { name } of this.#cutOff) {
+      this.#all = { ...this.#all, [name]: { ...this.read(name), sent: null, photos: 0 } };
+    }
+    this.start();
+  }
+
+  /** Writes from now on. */
+  start(): void {
+    if (this.#storage === null) return;
+    // The app leaves the front before a system ends it.
+    this.#front ??= AppState.addEventListener("change", (state) => {
+      if (state !== "active" || this.#stale) this.#write();
+    });
+  }
+
+  /** Writes no more: the storage may belong to another run or session now. */
+  end(): void {
+    this.#front?.remove();
+    this.#front = null;
+  }
+
+  getSnapshot = (): readonly CutOff[] => this.#cutOff;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  read(name: string): Words {
+    return this.#all[name] ?? NO_WORDS;
+  }
+
+  /**
+   * Takes the place of what is kept under `name`. A write waits for the disk,
+   * too long for each letter: a change of the text alone waits for the front.
+   */
+  keep(name: string, words: Words): void {
+    const { [name]: before, ...others } = this.#all;
+    const { text, photos, sent } = words;
+    const empty = text.trim() === "" && photos === 0 && sent === null;
+    if (this.#storage === null || (empty && before === undefined)) return;
+    this.#all = empty ? others : { ...others, [name]: words };
+    // The person sent it again.
+    if (sent !== null) this.#settle(name);
+    if (this.#stale || empty || before?.sent !== sent || before?.photos !== photos) this.#write();
+  }
+
+  /** The person read the notice about `name`. */
+  dismiss(name: string): void {
+    this.#settle(name);
+    this.#write();
+  }
+
+  /** While the device is blocked, its storage holds none of the words. */
+  block(blocked: boolean): void {
+    if (blocked === this.#blocked) return;
+    this.#blocked = blocked;
+    this.#write();
+  }
+
+  /** A notice nobody dismissed is there again after the next end. */
+  #write(): void {
+    if (this.#front === null) return;
+    const all = { ...this.#all };
+    for (const { name, sent, photos } of this.#cutOff) {
+      const words = this.read(name);
+      all[name] = { ...words, sent, photos: words.photos || photos };
+    }
+    this.#stale = this.#storage?.write(this.#blocked ? {} : all) === false;
+  }
+
+  #settle(name: string): void {
+    if (!this.#cutOff.some((entry) => entry.name === name)) return;
+    this.#cutOff = this.#cutOff.filter((entry) => entry.name !== name);
+    for (const listener of this.#listeners) listener();
+  }
+}

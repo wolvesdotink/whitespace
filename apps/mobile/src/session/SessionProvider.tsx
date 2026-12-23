@@ -6,7 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { endStores } from "../state/accountStores";
+import { endStores, storesFor } from "../state/accountStores";
 import {
   type AccountApi,
   type ReaderApi,
@@ -49,10 +49,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         endStores(last);
         if (environment.kind === "available") environment.emptyCaches?.();
       }
+      if (api !== null && last !== api) storesFor(api).kept.start();
       last = api;
     };
     check();
-    return controller.subscribe(check);
+    const stop = controller.subscribe(check);
+    return () => {
+      stop();
+      if (last === null) return;
+      // Android can build the app's screens anew in the same process. From here
+      // on the new ones keep the words, and this run sends nothing by itself.
+      const { kept, draft, storyDraft } = storesFor(last);
+      kept.end();
+      draft.stop();
+      storyDraft.stop();
+    };
   }, [controller, environment]);
   return <ControllerContext value={controller}>{children}</ControllerContext>;
 }
