@@ -74,6 +74,8 @@ export WS_WEB_APP_URL WS_APP_VERSION WS_APP_BUILD EXPO_PUBLIC_WEB_APP_URL=$WS_WE
 cd "$root"
 name=whitespace-$WS_APP_VERSION-$WS_APP_BUILD-$(git rev-parse --short=12 HEAD)
 [ -z "$(git status --porcelain)" ] || name=$name-modified
+# The page "Free software" names it.
+export EXPO_PUBLIC_VERSION=${name#whitespace-}
 # Metro keeps its cache there, and does not know that an EXPO_PUBLIC_ value changed.
 TMPDIR=$(mktemp -d)
 export TMPDIR

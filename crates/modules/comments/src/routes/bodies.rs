@@ -140,6 +140,9 @@ pub struct WithheldComment {
     pub published_at: u64,
     /// The comment envelope, in base64url without padding.
     pub comment: String,
+    /// The directory answers for its signing key (section 9.1 of
+    /// docs/protocol/comments.md).
+    pub directory: CommentDirectory,
 }
 
 /// One page of the caller's comments that are not published.
@@ -147,6 +150,9 @@ pub struct WithheldComment {
 pub struct MyComments {
     /// The comments of this page, newest first.
     pub comments: Vec<OwnComment>,
+    /// The directory answers for every comment of the page (section 9.1 of
+    /// docs/protocol/comments.md).
+    pub directory: CommentDirectory,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,

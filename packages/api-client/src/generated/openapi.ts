@@ -5246,6 +5246,11 @@ export interface components {
             /** @description The comments of this page, newest first. */
             comments: components["schemas"]["OwnComment"][];
             /**
+             * @description The directory answers for every comment of the page (section 9.1 of
+             *     docs/protocol/comments.md).
+             */
+            directory: components["schemas"]["CommentDirectory"];
+            /**
              * @description The cursor of the next page, or null on the last page. Treat it as
              *     opaque.
              */
@@ -7302,6 +7307,11 @@ export interface components {
             comment: string;
             /** @description The comment id, 66 lowercase hex digits. */
             comment_id: string;
+            /**
+             * @description The directory answers for its signing key (section 9.1 of
+             *     docs/protocol/comments.md).
+             */
+            directory: components["schemas"]["CommentDirectory"];
             /** @description The post the comment answers, 66 lowercase hex digits. */
             post_id: string;
             /**
@@ -7738,6 +7748,26 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Internal error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key. `busy`: it reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     get_withheld: {
@@ -7809,6 +7839,26 @@ export interface operations {
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key. `busy`: it reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

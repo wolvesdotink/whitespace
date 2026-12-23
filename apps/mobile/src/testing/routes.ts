@@ -17,6 +17,7 @@ import ExportDataScreen from "../app/export-data";
 import FollowersScreen from "../app/followers";
 import FollowingScreen from "../app/following";
 import FootprintScreen from "../app/footprint";
+import FreeSoftwareScreen from "../app/free-software";
 import HiddenCommentsScreen from "../app/hidden-comments/[post]";
 import NotificationsScreen from "../app/inbox";
 import InvitationScreen from "../app/invitation";
@@ -50,6 +51,7 @@ export const ROUTES = {
   "(tabs)/create": CreateScreen,
   "(tabs)/profile": ProfileScreen,
   "edit-profile": EditProfileScreen,
+  "free-software": FreeSoftwareScreen,
   followers: FollowersScreen,
   following: FollowingScreen,
   "blocked-accounts": BlockedAccountsScreen,
