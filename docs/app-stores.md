@@ -284,5 +284,5 @@ Du musst mindestens 16 Jahre alt sein. Der Quellcode ist öffentlich.
 | How Apple signs | A key of App Store Connect, with which Xcode makes the certificate | An account signed in to Xcode: it changes the Mac for all projects. A certificate by hand: more steps, and it runs out unnoticed |
 | Who signs the Android app | Google, with an upload key of ours | A key of ours alone: Google takes no new app without its own signing, and a lost key would end the app |
 | Which processors | 64-bit ARM alone | 32-bit ARM too: the client core is built and tested for 64 bits, and a phone without it could not start the app |
-| Which links open the app | Two paths | All paths: the pages above would leave the browser, where they belong |
+| Which links open the app | Three paths | All paths: the pages above would leave the browser, where they belong |
 | Which iPhone app opens them | The one the hub sends pushes to | Settings of their own: the team id would stand in the site file twice. The cost: no links to an iPhone app without its push key |
