@@ -3,6 +3,7 @@ import {
   directionOf,
   formatCurrency,
   MESSAGES,
+  regionalLocale,
   resolveLocale,
   SUPPORTED_LOCALES,
 } from "@whitespace/i18n";
@@ -73,6 +74,15 @@ describe("formatCurrency", () => {
     expect(() => formatCurrency(intlFor("en"), 5, "eur")).toThrow(RangeError);
     expect(() => formatCurrency(intlFor("en"), 5, "")).toThrow(RangeError);
   });
+});
+
+it("writes dates and numbers as the region of the language shown does, or as that language alone", () => {
+  expect(regionalLocale(["fr-FR", "en-GB", "en-US"], "en")).toBe("en-GB");
+  expect(regionalLocale(["en-GB", "DE-at"], "de")).toBe("de-AT");
+  expect(regionalLocale(["en"], "en")).toBe("en");
+  expect(regionalLocale(["fr-FR"], "en")).toBe("en");
+  // A tag that Intl throws on.
+  expect(regionalLocale(["en-GB@calendar"], "en")).toBe("en");
 });
 
 describe("resolveLocale", () => {

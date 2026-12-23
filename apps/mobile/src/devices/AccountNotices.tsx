@@ -196,19 +196,35 @@ function Notice({
   const theme = useTheme();
   const values = { times: ids.length, date: dateOf(at) };
   return (
-    <Panel testID="account-notice">
-      <Text role="alert">{intl.formatMessage({ id: SENTENCES[kind] }, values)}</Text>
-      {kind === "replaced" && (
-        <Text>{intl.formatMessage({ id: "devices.wordsReplacedHelp" })}</Text>
-      )}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
-        <PillButton label={intl.formatMessage({ id: "devices.dismiss" })} onPress={dismiss} />
-        {kind !== "replaced" && (
-          <PillButton
-            label={intl.formatMessage({ id: "devices.someoneElse" })}
-            onPress={wasSomeoneElse}
-          />
-        )}
+    <Panel testID="account-notice" padding="lg">
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: theme.space.sm,
+        }}
+      >
+        <View
+          // The buttons stand beside the sentence where it keeps a readable width.
+          style={{ flexGrow: 1, flexShrink: 1, flexBasis: 200, gap: theme.space.sm }}
+        >
+          <Text role="alert">{intl.formatMessage({ id: SENTENCES[kind] }, values)}</Text>
+          {kind === "replaced" && (
+            <Text>{intl.formatMessage({ id: "devices.wordsReplacedHelp" })}</Text>
+          )}
+        </View>
+        <View
+          style={{ flexDirection: "row", flexShrink: 1, flexWrap: "wrap", gap: theme.space.sm }}
+        >
+          <PillButton label={intl.formatMessage({ id: "devices.dismiss" })} onPress={dismiss} />
+          {kind !== "replaced" && (
+            <PillButton
+              label={intl.formatMessage({ id: "devices.someoneElse" })}
+              onPress={wasSomeoneElse}
+            />
+          )}
+        </View>
       </View>
     </Panel>
   );

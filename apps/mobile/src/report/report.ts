@@ -29,7 +29,7 @@ export const CATEGORIES: Readonly<Record<Category, MessageId>> = {
   other: "report.category.other",
 };
 
-function isCategory(value: string): value is Category {
+export function isCategory(value: string): value is Category {
   return Object.hasOwn(CATEGORIES, value);
 }
 

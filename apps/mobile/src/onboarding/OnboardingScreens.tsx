@@ -244,7 +244,7 @@ function Agreement({ terms }: { terms: LegalState }) {
               { age: MINIMUM_AGE, terms: linkOf("terms"), privacy: linkOf("privacy") },
             )}
           </Text>
-          {terms.text.language !== intl.locale && (
+          {!intl.locale.startsWith(terms.text.language) && (
             <Text>
               {intl.formatMessage({ id: "welcome.termsOnlyIn" }, { language: terms.text.language })}
             </Text>

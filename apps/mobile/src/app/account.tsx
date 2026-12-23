@@ -35,9 +35,11 @@ const MEMBERSHIPS = [
 ] as const;
 
 /**
- * The account: the way to its export and its deletion, and this device's
- * sign-in. Signing out follows the identity protocol: the hub records the
- * sign-out, then the device deletes its key.
+ * The account, in the order people come for something: what is new, the
+ * devices and the words, who sees what, organisations and projects,
+ * decisions and reports, the data, costs and the legal texts. Signing out
+ * follows the identity protocol: the hub records the sign-out, then the
+ * device deletes its key.
  */
 export default function AccountScreen() {
   const { state, actions } = useSession();
@@ -126,44 +128,19 @@ function SignedInDevice({
       </Text>
       <Panel gap="lg">
         <Text variant="title" level={2}>
-          {intl.formatMessage({ id: "account.dataTitle" })}
+          {intl.formatMessage({ id: "notifications.title" })}
         </Text>
-        <Text>{intl.formatMessage({ id: "account.dataBody" })}</Text>
+        <Text>{intl.formatMessage({ id: "notifications.accountBody" })}</Text>
         <PillButton
-          label={intl.formatMessage({ id: "account.export" })}
-          onPress={() => router.push("/export-data")}
+          label={intl.formatMessage({ id: fresh ? "notifications.linkNew" : "notifications.link" })}
+          {...linkTo("/inbox")}
           disabled={busy}
         />
-        <PillButton
-          label={intl.formatMessage({ id: "account.delete" })}
-          onPress={() => router.push("/delete-account")}
-          disabled={busy}
-        />
-        <PillButton
-          label={intl.formatMessage({ id: "footprint.link" })}
-          onPress={() => router.push("/footprint")}
-          disabled={busy}
-        />
-      </Panel>
-      <Panel gap="lg">
-        <Text variant="title" level={2}>
-          {intl.formatMessage({ id: "recovery.title" })}
-        </Text>
-        <Text>
-          {intl.formatMessage({ id: state.phraseDue ? "account.phraseDue" : "account.phraseKept" })}
-        </Text>
-        {state.phraseDue && (
-          <PillButton
-            label={intl.formatMessage({ id: "account.phraseWrite" })}
-            {...linkTo("/recovery-phrase")}
-            disabled={busy}
-          />
-        )}
       </Panel>
       {!needsOnboarding(state) && (
         <Panel gap="lg">
           <Text variant="title" level={2}>
-            {intl.formatMessage({ id: "push.heading" })}
+            {intl.formatMessage({ id: "account.devicesTitle" })}
           </Text>
           <PushControl push={storesFor(state.api).push} />
           <PillButton
@@ -173,44 +150,6 @@ function SignedInDevice({
           />
         </Panel>
       )}
-      <ReadersPanel disabled={busy} />
-      {!needsOnboarding(state) &&
-        MEMBERSHIPS.map(({ title, what, link, path }) => (
-          <Panel key={path} gap="lg">
-            <Text variant="title" level={2}>
-              {intl.formatMessage({ id: title })}
-            </Text>
-            <Text>{intl.formatMessage({ id: what })}</Text>
-            <PillButton
-              label={intl.formatMessage({ id: link })}
-              {...linkTo(path)}
-              disabled={busy}
-            />
-          </Panel>
-        ))}
-      <Panel gap="lg">
-        <Text variant="title" level={2}>
-          {intl.formatMessage({ id: "statements.accountTitle" })}
-        </Text>
-        <Text>{intl.formatMessage({ id: "notifications.accountBody" })}</Text>
-        <PillButton
-          label={intl.formatMessage({ id: fresh ? "notifications.linkNew" : "notifications.link" })}
-          {...linkTo("/inbox")}
-          disabled={busy}
-        />
-        <Text>{intl.formatMessage({ id: "statements.accountBody" })}</Text>
-        <PillButton
-          label={intl.formatMessage({ id: "statements.link" })}
-          onPress={() => router.push("/decisions")}
-          disabled={busy}
-        />
-        <Text>{intl.formatMessage({ id: "reports.accountBody" })}</Text>
-        <PillButton
-          label={intl.formatMessage({ id: "reports.link" })}
-          onPress={() => router.push("/reports")}
-          disabled={busy}
-        />
-      </Panel>
       <Panel gap="lg">
         <Text variant="title" level={2}>
           {intl.formatMessage({ id: "account.deviceTitle" })}
@@ -230,6 +169,74 @@ function SignedInDevice({
             />
           </>
         )}
+      </Panel>
+      <Panel gap="lg">
+        <Text variant="title" level={2}>
+          {intl.formatMessage({ id: "recovery.title" })}
+        </Text>
+        <Text>
+          {intl.formatMessage({ id: state.phraseDue ? "account.phraseDue" : "account.phraseKept" })}
+        </Text>
+        {state.phraseDue && (
+          <PillButton
+            label={intl.formatMessage({ id: "account.phraseWrite" })}
+            {...linkTo("/recovery-phrase")}
+            disabled={busy}
+          />
+        )}
+      </Panel>
+      <ReadersPanel disabled={busy} />
+      {!needsOnboarding(state) &&
+        MEMBERSHIPS.map(({ title, what, link, path }) => (
+          <Panel key={path} gap="lg">
+            <Text variant="title" level={2}>
+              {intl.formatMessage({ id: title })}
+            </Text>
+            <Text>{intl.formatMessage({ id: what })}</Text>
+            <PillButton
+              label={intl.formatMessage({ id: link })}
+              {...linkTo(path)}
+              disabled={busy}
+            />
+          </Panel>
+        ))}
+      <Panel gap="lg">
+        <Text variant="title" level={2}>
+          {intl.formatMessage({ id: "statements.accountTitle" })}
+        </Text>
+        <Text>{intl.formatMessage({ id: "statements.accountBody" })}</Text>
+        <PillButton
+          label={intl.formatMessage({ id: "statements.link" })}
+          onPress={() => router.push("/decisions")}
+          disabled={busy}
+        />
+        <Text>{intl.formatMessage({ id: "reports.accountBody" })}</Text>
+        <PillButton
+          label={intl.formatMessage({ id: "reports.link" })}
+          onPress={() => router.push("/reports")}
+          disabled={busy}
+        />
+      </Panel>
+      <Panel gap="lg">
+        <Text variant="title" level={2}>
+          {intl.formatMessage({ id: "account.dataTitle" })}
+        </Text>
+        <Text>{intl.formatMessage({ id: "account.dataBody" })}</Text>
+        <PillButton
+          label={intl.formatMessage({ id: "account.export" })}
+          onPress={() => router.push("/export-data")}
+          disabled={busy}
+        />
+        <PillButton
+          label={intl.formatMessage({ id: "account.delete" })}
+          onPress={() => router.push("/delete-account")}
+          disabled={busy}
+        />
+        <PillButton
+          label={intl.formatMessage({ id: "footprint.link" })}
+          onPress={() => router.push("/footprint")}
+          disabled={busy}
+        />
       </Panel>
       <Panel gap="lg">
         <Text variant="title" level={2}>

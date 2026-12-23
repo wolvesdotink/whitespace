@@ -53,7 +53,7 @@ function Body({ text }: { text: LegalText }) {
   return (
     <>
       <Text tone="muted">{intl.formatMessage({ id: "legal.appliesFrom" }, { date })}</Text>
-      {text.language !== intl.locale && (
+      {!intl.locale.startsWith(text.language) && (
         <Text tone="muted">
           {intl.formatMessage({ id: "legal.onlyIn" }, { language: text.language })}
         </Text>

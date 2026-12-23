@@ -3,9 +3,11 @@
 // states, deleting one, replacing one, and the appeal.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import { AppState, type AppStateStatus } from "react-native";
 import type { Outcome, OwnComments } from "../session/controller";
 import type { Problem } from "../session/problems";
+import { Announcer } from "../state/announcer";
 import {
   C,
   comment,
@@ -153,6 +155,86 @@ it("shows each own comment that others do not see with its state and reason, and
     [en["comments.state.hidden"], "Words of o5."],
     [en["comments.state.unknown"], "Words of o6."],
   ]);
+});
+
+describe("a comment that waits for review", () => {
+  const asked = (memory: ReturnType<typeof memoryApi>) => memory.count("GET /comments/mine");
+  const pass = (seconds: number) => act(() => jest.advanceTimersByTimeAsync(seconds * 1000));
+  const turn = (to: AppStateStatus) =>
+    act(async () => {
+      for (const [, changed] of jest.mocked(AppState.addEventListener).mock.calls) changed(to);
+    });
+  let said: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    said = jest.spyOn(Announcer.prototype, "say");
+  });
+  afterEach(() => {
+    said.mockRestore();
+    jest.useRealTimers();
+  });
+
+  it("moves into the list once it is published, said once, and takes no comment off the screen", async () => {
+    const memory = memoryApi(
+      { ...world(), ownComments: new Map([[P, [own("o1", "waiting"), own("o2", "waiting")]]]) },
+      { pageSize: 2 },
+    );
+    await renderComments(memory);
+    await fireEvent.press(await screen.findByRole("button", { name: en["comments.loadMore"] }));
+    expect(await screen.findByText("No profile here.")).toBeOnTheScreen();
+    memory.world.comments.get(P)?.push(comment("o1", OWN, "Words of o1."));
+    memory.world.ownComments.set(P, [own("o2", "held", "mockery")]);
+    await pass(3);
+    expect(screen.getAllByText("Words of o1.")).toHaveLength(1);
+    expect(screen.getByTestId("own-comment")).toHaveTextContent(/Words of o2\.$/);
+    expect(screen.getByText("No profile here.")).toBeOnTheScreen();
+    expect(said.mock.calls).toEqual([["comments.reviewed"]]);
+    // Nobody the list named already is asked for again.
+    expect(memory.count(`GET /profiles/by-account/${C}`)).toBe(1);
+    const before = asked(memory);
+    await pass(600);
+    expect(asked(memory)).toBe(before);
+  });
+
+  it("moves into the list also when its review is over before the first read after the send", async () => {
+    const memory = memoryApi(world());
+    await renderComments(memory);
+    await write("New one.");
+    memory.queue("readOwnComments", { ok: true, value: { comments: [], failed: false } });
+    const send = memory.api.sendComment;
+    memory.api.sendComment = async (signed, ...rest) => {
+      const answer = await send(signed, ...rest);
+      memory.world.comments.get(P)?.push(comment(signed.commentIdText, OWN, "New one."));
+      return answer;
+    };
+    await press(en["comments.send"]);
+    expect(await screen.findByText("New one.")).toBeOnTheScreen();
+    expect(screen.queryByTestId("own-comment")).toBeNull();
+    expect(said.mock.calls).toEqual([["comments.sent"], ["comments.published"]]);
+  });
+
+  it("is asked for less and less often, only in front, and then no more", async () => {
+    const memory = await renderOwn(own("o1", "waiting"));
+    const start = asked(memory);
+    const after: number[] = [];
+    for (const wait of [3, 7, 3, 30, 60, 120, 600]) {
+      await pass(wait);
+      after.push(asked(memory) - start);
+    }
+    expect(after).toEqual([1, 1, 2, 3, 4, 5, 5]);
+    await turn("active");
+    await pass(3);
+    expect(asked(memory) - start).toBe(6);
+    // As iOS says it, on the way to the back.
+    await turn("inactive");
+    await pass(600);
+    expect(asked(memory) - start).toBe(6);
+    await turn("background");
+    await pass(600);
+    expect(asked(memory) - start).toBe(6);
+    expect(said).not.toHaveBeenCalled();
+  });
 });
 
 it("keeps a comment just sent when another is deleted before the read of the own comments returns", async () => {

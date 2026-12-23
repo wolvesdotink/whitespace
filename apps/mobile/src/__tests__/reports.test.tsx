@@ -3,12 +3,14 @@
 // redress beside each decided report, and a complaint that names the report.
 
 import { MESSAGES } from "@whitespace/i18n";
+import { Link } from "expo-router";
 import { fireEvent, screen, within } from "expo-router/testing-library";
 import { createIntl } from "react-intl";
+import { isolate } from "../i18n/isolate";
 import { ReportsScreen } from "../reports/ReportsScreen";
-import { reportText } from "../reports/reports";
+import { linkOf, reportText } from "../reports/reports";
 import type { OwnReport } from "../session/controller";
-import { memoryApi } from "../testing/memoryApi";
+import { memoryApi, profileOf } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
@@ -25,7 +27,8 @@ type Named =
   | { organisation_id: string };
 const OF_COMMENT: Named = { post_id: POST, comment_id: COMMENT };
 const OF_STORY: Named = { story_id: STORY };
-const OF_PROFILE: Named = { account: "a".repeat(32) };
+const ADA = "a".repeat(32);
+const OF_PROFILE: Named = { account: ADA };
 const OF_ORGANISATION: Named = { organisation_id: ORGANISATION };
 const intl = createIntl({ locale: "en", messages: en });
 
@@ -34,7 +37,12 @@ function report(
   id = REPORT,
   named: Named = { post_id: POST },
 ): OwnReport {
-  const base: OwnReport = { report_id: id, received_at: DECIDED - 3600, ...named };
+  const base: OwnReport = {
+    report_id: id,
+    received_at: DECIDED - 3600,
+    category: "hate",
+    ...named,
+  };
   // A newer hub's values, which the generated types do not name.
   return Object.assign(base, { decision });
 }
@@ -315,6 +323,36 @@ describe("the sentences of a report", () => {
   );
 });
 
+it("leads to what still stands and has an address, and to nothing that a decision keeps removed", () => {
+  const removed = decided({ outcome: "removed", ground: "illegal" });
+  const links = [
+    report(null),
+    report(decided(), REPORT, OF_COMMENT),
+    report(null, REPORT, OF_ORGANISATION),
+    report(null, REPORT, OF_PROFILE),
+    report(null, REPORT, OF_STORY),
+    report(removed),
+    report({ ...removed, reversed_at: DECIDED }),
+    report(replaced()),
+    report(replaced({ reversed_at: REVERSED_AT })),
+  ].map((one) => {
+    const link = linkOf(one);
+    return link && [link.label, Link.resolveHref(link.href)];
+  });
+  const post = ["reports.openPost", `/post-comments/${POST}`];
+  expect(links).toEqual([
+    post,
+    ["comments.open", `/post-comments/${POST}`],
+    ["reports.openOrganisation", `/organisation-page/${ORGANISATION}`],
+    null,
+    null,
+    null,
+    post,
+    null,
+    post,
+  ]);
+});
+
 describe("the page", () => {
   const heading = (seconds: number) =>
     intl.formatMessage({ id: "reports.heading" }, { date: new Date(seconds * 1000) });
@@ -331,6 +369,7 @@ describe("the page", () => {
     const decision = report(decided({ outcome: "suspended" }));
     const memory = memoryApi({
       reports: [decision, ofComment, older, ofStory, ofProfile, ofPage],
+      profiles: new Map([[ADA, profileOf(ADA, "ada", "Ada")]]),
     });
     await renderScreens(memory.api, { index: () => <ReportsScreen api={memory.api} /> });
     const [first, middle, second, fourth, last, sixth] = await screen.findAllByTestId("report");
@@ -339,14 +378,12 @@ describe("the page", () => {
     expect(
       within(sixth).getByRole("heading", { name: /^Your report of an organisation's page, / }),
     ).toBeVisible();
-    expect(within(sixth).getByText(`Reported organisation: ${ORGANISATION}`)).toBeOnTheScreen();
     expect(
       within(last).getByRole("heading", { name: /^Your report of a profile, / }),
     ).toBeVisible();
     expect(
       within(fourth).getByRole("heading", { name: /^Your report of a story, / }),
     ).toBeVisible();
-    expect(within(fourth).getByText(`Reported story: ${STORY}`)).toBeOnTheScreen();
     expect(
       within(middle).getByRole("heading", {
         name: intl.formatMessage(
@@ -355,8 +392,6 @@ describe("the page", () => {
         ),
       }),
     ).toBeOnTheScreen();
-    expect(within(middle).getByText(`Reported comment: ${COMMENT}`)).toBeOnTheScreen();
-    expect(within(middle).getByText(`Under the post: ${POST}`)).toBeOnTheScreen();
     expect(screen.getByRole("heading", { name: en["reports.title"] })).toBeOnTheScreen();
     expect(within(first).getByRole("heading", { name: heading(DECIDED - 3600) })).toBeOnTheScreen();
     expect(
@@ -364,11 +399,14 @@ describe("the page", () => {
     ).toBeOnTheScreen();
     expect(within(first).getByText(en["statements.incomplete"])).toBeOnTheScreen();
     expect(within(first).getByText(en["statements.courts"])).toBeOnTheScreen();
-    expect(within(first).getByText(`Reported post: ${POST}`)).toBeOnTheScreen();
     expect(within(second).getByText(en["reports.open"])).toBeOnTheScreen();
     expect(within(second).queryByText(en["statements.courts"])).toBeNull();
     expect(within(second).getByText(`Reference: ${"4".repeat(32)}`)).toBeOnTheScreen();
-    expect(memory.requests).toEqual(["GET /moderation/reports"]);
+    expect(screen.getAllByText("What you said is wrong: Hate")).toHaveLength(6);
+    expect(within(second).getByRole("link", { name: en["reports.openPost"] })).toBeOnTheScreen();
+    const named = `${isolate("Ada")}, @${isolate("ada")}, open their page`;
+    expect(within(last).getByRole("link", { name: named })).toBeOnTheScreen();
+    expect(memory.requests).toEqual(["GET /moderation/reports", `GET /profiles/by-account/${ADA}`]);
   });
 
   it("reads the next page with Show older reports", async () => {

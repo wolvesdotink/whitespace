@@ -178,7 +178,9 @@ export function storesFor(api: AccountApi): AccountStores {
     storyRow,
     opened,
     statements: new PagedList((cursor) => readStatementsPage(api, cursor)),
-    reports: new PagedList((cursor) => readReportsPage(api, cursor)),
+    reports: new PagedList((cursor) =>
+      readReportsPage(api, cursor, (accounts) => bylinesOf(api, accounts)),
+    ),
     notifications: new PagedList((cursor) =>
       readNotificationsPage(
         api,

@@ -53,7 +53,7 @@ const EMAIL = "rae@example.org";
 
 /** Message `id` with the day of `seconds`, in the browser's zone. */
 function onDay(id: MessageId, seconds: number): string {
-  const intl = createIntl({ locale: "en", messages: MESSAGES.en, timeZone: "UTC" });
+  const intl = createIntl({ locale: "en-GB", messages: MESSAGES.en, timeZone: "UTC" });
   return intl.formatMessage({ id }, { date: new Date(seconds * 1000), content: "story" });
 }
 
@@ -255,7 +255,6 @@ test("a person reports the story on screen, comes back to it, and reads its remo
   for (const sentence of [
     onDay("reports.removed", decided.data.decided_at),
     text("reports.guideline", { content: "story" }),
-    text("reports.story", { storyId: story.storyIdText }),
   ]) {
     await expect(form.getByText(sentence, { exact: true })).toBeVisible();
   }

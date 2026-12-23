@@ -11,10 +11,11 @@ import { MESSAGES, type MessageId } from "@whitespace/i18n";
 import { fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { Text } from "react-native";
 import { AccountNotices } from "../devices/AccountNotices";
-import type { Device } from "../devices/devices";
+import { type Device, noticesOf, replacedId } from "../devices/devices";
 import { ReplaceWords } from "../devices/ReplaceWords";
 import { answerOf, type ReplacementApi, type Settled } from "../devices/replacement";
 import type { AccountApi } from "../session/controller";
+import { storesFor } from "../state/accountStores";
 import { memoryApi } from "../testing/memoryApi";
 import { memoryStorage } from "../testing/memoryStorage";
 import { typePhrase } from "../testing/phrase";
@@ -57,7 +58,7 @@ function account(sent: ReplacePhraseResult[] = [], more: Partial<ReplacementApi>
     resume: async () => stored,
     replace: async (change) => {
       changes.push(change);
-      const result = sent.shift() ?? { ok: true };
+      const result = sent.shift() ?? { ok: true, at: AT };
       const answer = answerOf(result);
       const wrong = !result.ok && result.step === "other_root_key" ? result.which : null;
       if (wrong === "old") counts = stored === null ? "theirs" : change.fresh;
@@ -229,7 +230,7 @@ it.each<Row>([
   await walk();
   for (const id of sentences) expect(await screen.findByText(en[id])).toBeOnTheScreen();
   if (sentences.includes("replace.waitingHelp")) {
-    api.replacement.resume = async () => ({ kind: "replaced" });
+    api.replacement.resume = async () => ({ kind: "replaced", at: AT });
   }
   await press(next);
   await then();
@@ -271,7 +272,9 @@ it("says that the new words count when another window sent the refused change ag
 it("says at the next start which words count, and then no more of the own replacement", async () => {
   let answered = false;
   const resume = async () =>
-    answered ? answerOf({ ok: true }) : answerOf({ ...no, step: "waiting", error: offline });
+    answered
+      ? answerOf({ ok: true, at: AT })
+      : answerOf({ ...no, step: "waiting", error: offline });
   const { api, memory } = account([], { resume });
   memory.world.devices = [device("own")];
   await renderScreens(api, routes(api));
@@ -284,6 +287,65 @@ it("says at the next start which words count, and then no more of the own replac
   await press("replace.done");
   await waitFor(() => expect(screen.queryByTestId("replacement-outcome")).toBeNull());
   expect(screen.queryByTestId("account-notice")).toBeNull();
+});
+
+/** What the store takes in before the person looks at the notices again. */
+type Steps = (account: { memory: ReturnType<typeof memoryApi>; api: AccountApi }) => Promise<void>;
+const store = (api: AccountApi) => storesFor(api).replacement;
+const OTHER = AT - 5;
+const LATER = AT + 5;
+it.each<[string, number | null, Steps, number[]]>([
+  [
+    "a change that waited until its answer came",
+    AT,
+    async ({ memory, api }) => {
+      memory.world.replacements = { kept: [AT], endedAt: null };
+      const resume = async (): Promise<Settled> => ({ kind: "waiting", problem: null });
+      const waits = { ...api, replacement: { ...api.replacement, resume } };
+      await store(waits).look();
+      Object.assign(waits.replacement, { resume: api.replacement.resume });
+      memory.world.replacements = { kept: [AT, LATER], endedAt: null };
+      await store(waits).look();
+    },
+    [LATER],
+  ],
+  [
+    "a start that finds an older one of another device",
+    AT,
+    ({ api }) => store(api).look(),
+    [OTHER],
+  ],
+  [
+    "another tab that took the same answer",
+    AT,
+    async ({ api }) => {
+      await store({ ...api }).look();
+      await store(api).look();
+    },
+    [OTHER],
+  ],
+  [
+    'the person\'s "Done"',
+    AT,
+    async ({ api }) => {
+      await store(api).look();
+      store(api).dismiss();
+    },
+    [OTHER],
+  ],
+  [
+    "an answer that does not say which one is its own",
+    null,
+    ({ api }) => store(api).look(),
+    [OTHER, AT],
+  ],
+])("keeps the notice of every replacement but its own after %s", async (_, at, steps, left) => {
+  const { api, memory } = account([], { resume: async () => ({ kind: "replaced", at }) });
+  memory.world.replacements = { kept: [OTHER, AT], endedAt: null };
+  await steps({ api, memory });
+  const dismissed = api.dismissedStorage().read() ?? [];
+  const [notice] = noticesOf([device("own")], memory.world.replacements, dismissed);
+  expect(notice?.ids).toEqual(left.map(replacedId));
 });
 
 it("says nothing more of a change that another window settled", async () => {

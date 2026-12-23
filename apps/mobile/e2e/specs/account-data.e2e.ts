@@ -89,14 +89,15 @@ test("the export downloads one checked file and keeps nothing in the browser @de
   const accountScreen = page.getByTestId("account");
   await expect(accountScreen.locator("h1")).toHaveText([text("account.title")]);
   await expect(accountScreen.locator("h2")).toHaveText([
-    text("account.dataTitle"),
+    text("notifications.title"),
+    text("account.devicesTitle"),
+    text("account.deviceTitle"),
     text("recovery.title"),
-    text("push.heading"),
     text("readers.title"),
     text("organisations.title"),
     text("projects.title"),
     text("statements.accountTitle"),
-    text("account.deviceTitle"),
+    text("account.dataTitle"),
     text("costs.accountTitle"),
     text("legal.accountTitle"),
   ]);

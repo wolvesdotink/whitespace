@@ -41,7 +41,7 @@ export async function readLegalText(
  * may be used again is the hub's to say, in its cache header.
  */
 export function useLegalText(document: LegalDocument): { state: LegalState; retry: () => void } {
-  const language = useIntl().locale === "de" ? "de" : "en";
+  const language = useIntl().locale.startsWith("de") ? "de" : "en";
   const [state, setState] = useState(LOADING);
   const [attempt, setAttempt] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new attempt reads again.

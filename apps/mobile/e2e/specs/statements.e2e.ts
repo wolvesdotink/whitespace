@@ -71,7 +71,7 @@ const REASONS = "The post quotes the call in order to criticise it.";
 
 /** The sentence `id` for the day of `seconds`, in the browser's zone. */
 function onDay(id: MessageId, seconds: number): string {
-  const intl = createIntl({ locale: "en", messages: MESSAGES.en, timeZone: "UTC" });
+  const intl = createIntl({ locale: "en-GB", messages: MESSAGES.en, timeZone: "UTC" });
   return intl.formatMessage({ id }, { date: new Date(seconds * 1000) });
 }
 const lodgedOn = (seconds: number) => onDay("statements.complaintLodged", seconds);
@@ -311,11 +311,13 @@ test("the account page marks a notification of a removal until the author opened
     await Promise.all(asked);
   };
   await openWholeProfile();
-  // The tab bar asked as it opened: the tab and the gear carry the mark.
+  // The tab bar asked as it opened: the tab and the link beside the gear say so.
   await expect(
     page.getByRole("tab", { name: new RegExp(`^${text("tabs.profileNew")}`) }),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: text("ownProfile.accountNew") })).toBeVisible();
+  await expect(
+    page.getByTestId("profile-actions").getByRole("link", { name: text("notifications.linkNew") }),
+  ).toBeVisible();
   await expectAccessible(page, "own profile with the mark");
   const onAccount = recordHubRequests(page);
   await openAccount(page);
@@ -399,7 +401,7 @@ test("the writer of a removed comment reads the statement with the comment and c
   if (!decided.ok) throw new Error(decided.error.message);
   const decidedAt = decided.data.decided_at;
   const named = (id: MessageId) =>
-    createIntl({ locale: "en", messages: MESSAGES.en, timeZone: "UTC" }).formatMessage(
+    createIntl({ locale: "en-GB", messages: MESSAGES.en, timeZone: "UTC" }).formatMessage(
       { id },
       { date: new Date(decidedAt * 1000), content: "comment" },
     );

@@ -166,6 +166,16 @@ describe("the like control", () => {
     );
   });
 
+  it("leads a suspended person from the refused like to the decision", async () => {
+    const memory = memoryApi(world());
+    memory.queue("setLike", refused({ kind: "account_suspended" }));
+    await renderFeed(memory);
+    await screen.findByText("Low tide again.");
+    await fireEvent.press(controlOf("Morning light on the harbour."));
+    const problem = within(screen.getByTestId("like-problem"));
+    expect(problem.getByRole("button", { name: en["statements.link"] })).toBeOnTheScreen();
+  });
+
   it("offers to send the like again after a lost answer, and shows no heart meanwhile", async () => {
     const memory = memoryApi(world());
     memory.queue("setLike", refused({ kind: "unreachable" }));

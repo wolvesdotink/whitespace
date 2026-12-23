@@ -11,7 +11,7 @@ use super::complaints::{ComplaintDecided, Lodged, complaint_decided};
 use super::decisions::{Decided, decided};
 use super::{Content, PAGE, Person, Received, content, content_columns, id16, owned, received};
 use crate::error::Failure;
-use crate::{Complaint, Ground, Outcome, Party, StartedBy, hex};
+use crate::{Category, Complaint, Ground, Outcome, Party, StartedBy, hex};
 
 /// A decision that restricts content of its author, with what it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +154,8 @@ pub(crate) struct OwnDecision {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OwnReport {
     pub(crate) received: Received,
+    /// What the reporter said is wrong.
+    pub(crate) category: Category,
     /// What the report named. Its author is the reporter's to read only for
     /// a profile, which the report named by its account, and the words of a
     /// profile's case are not.
@@ -176,7 +178,7 @@ pub(crate) async fn own_reports(
     let rows = sqlx::query(concat!(
         "SELECT ",
         content_columns!(),
-        ", r.report_id, r.received_at, r.case_id,
+        ", r.report_id, r.received_at, r.category, r.case_id,
                 d.outcome, d.ground, d.automated, d.decided_at
          FROM moderation.reports r JOIN moderation.cases c USING (case_id)
               LEFT JOIN moderation.decisions d USING (case_id)
@@ -212,6 +214,8 @@ pub(crate) async fn own_reports(
             };
             Ok(OwnReport {
                 received: received((row.try_get("report_id")?, row.try_get("received_at")?))?,
+                category: Category::parse(row.try_get("category")?)
+                    .ok_or(Failure::Internal("a stored category is unknown"))?,
                 content: content(row)?,
                 decision,
             })

@@ -79,7 +79,7 @@ test("new words lock out whoever learned the old ones", async ({ page, newContex
 
   const phone = await startSignIn();
   await signIn(phone, old);
-  const [refused] = text("signIn.error.replaced", { date: new Date(0) }).split("January");
+  const [refused] = text("signIn.error.replaced", { date: new Date(0) }).split("1 January");
   await expect(phone.getByText(refused ?? "", { exact: false })).toBeVisible();
   await signIn(phone, fresh);
   await expectTabs(phone);

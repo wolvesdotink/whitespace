@@ -55,7 +55,7 @@ async fn a_report_of_a_comment_opens_a_case_the_staff_reads_name_with_its_post(p
         page["comment_reports"],
         json!([{"report_id": first["report_id"], "received_at": first["received_at"],
                 "post_id": under.to_text(), "comment_id": comment.to_text(),
-                "decision": null}])
+                "category": "spam", "decision": null}])
     );
     let exported = export(&site, ada).await;
     let named_in_export: Vec<&Value> = exported

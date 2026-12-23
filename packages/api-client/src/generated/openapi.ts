@@ -1898,7 +1898,8 @@ export interface paths {
         /**
          * The reports the caller sent, and what became of each.
          * @description Each report the caller sent, newest first, with its id and the time
-         *     the hub received it, as the confirmation gave them, the post it named,
+         *     the hub received it, as the confirmation gave them, what the caller
+         *     said is wrong, the post it named,
          *     the comment and the post it stands under, the story, the account whose
          *     profile it named, or the organisation, the reports of each kind but posts in a list of their own,
          *     and the decision of its case once a moderator decided it: when, no
@@ -6174,6 +6175,8 @@ export interface components {
          *     case.
          */
         OwnOrganisationReport: {
+            /** @description What the caller said is wrong. */
+            category: components["schemas"]["ReportCategory"];
             decision?: components["schemas"]["OwnReportDecision"] | null;
             /** @description The organisation the report named, 32 lowercase hex digits. */
             organisation_id: string;
@@ -6195,6 +6198,8 @@ export interface components {
              *     or null once the hub deleted that account.
              */
             account?: string | null;
+            /** @description What the caller said is wrong. */
+            category: components["schemas"]["ReportCategory"];
             decision?: components["schemas"]["OwnReportDecision"] | null;
             /**
              * Format: int64
@@ -6258,6 +6263,8 @@ export interface components {
         };
         /** @description A report the caller sent, with the decision of its case. */
         OwnReport: {
+            /** @description What the caller said is wrong. */
+            category: components["schemas"]["ReportCategory"];
             /**
              * @description For a report of a comment only: the comment id, 66 lowercase hex
              *     digits.
@@ -6334,6 +6341,8 @@ export interface components {
         };
         /** @description A report of a story the caller sent, with the decision of its case. */
         OwnStoryReport: {
+            /** @description What the caller said is wrong. */
+            category: components["schemas"]["ReportCategory"];
             decision?: components["schemas"]["OwnReportDecision"] | null;
             /**
              * Format: int64

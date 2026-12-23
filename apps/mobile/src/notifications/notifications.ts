@@ -6,8 +6,8 @@ import type { MessageId } from "@whitespace/i18n";
 import type { Href } from "expo-router";
 import { ORGANISATIONS_PATH } from "../organisations/routes";
 import { commentsHref } from "../people/routes";
-import type { AccountApi, Notification, Outcome } from "../session/controller";
-import type { Byline } from "../state/accountStores";
+import type { AccountApi, Notification, Outcome, Post } from "../session/controller";
+import { type Byline, inBatches } from "../state/accountStores";
 import type { Page } from "../state/pagedList";
 import { onlyKnownMembers } from "../statements/sentences";
 
@@ -17,15 +17,20 @@ export type NotificationEntry = {
   readonly notification: Notification;
   /** The account that follows now, if that is what the notification says. */
   readonly follower?: { readonly account: string; readonly byline: Byline };
+  /** The own post that others commented on, if the app could read it. */
+  readonly post?: Extract<Post, { kind: "text" }>;
 };
+
+/** How many own posts are read at once for one page. */
+const POSTS_AT_ONCE = 4;
 
 /** The account a notification names, whose block takes it off the list. */
 export const followerOf = (entry: NotificationEntry): string | null =>
   entry.follower?.account ?? null;
 
 /**
- * Reads one page of notifications with the names of the followers, and
- * tells `shown` the highest id of a first page, or null if it is empty.
+ * Reads one page of notifications with the names of the followers and the
+ * posts that others commented on, and tells `shown` the highest id of a first page, or null if it is empty.
  */
 export async function readNotificationsPage(
   api: AccountApi,
@@ -37,10 +42,18 @@ export async function readNotificationsPage(
   if (!answer.ok) return answer;
   const { notifications, nextCursor } = answer.value;
   const bylines = await bylinesOf(notifications.flatMap((entry) => followerIn(entry) ?? []));
+  const posts = new Map<string, Post>();
+  const commented = notifications.flatMap((entry) => commentedIn(entry) ?? []);
+  await inBatches(commented, POSTS_AT_ONCE, async (id) => {
+    const read = await api.readPost(id, new AbortController().signal);
+    if (read.ok) posts.set(id, read.value);
+  });
   // Newest first: the first of a first page is the highest id.
   if (cursor === null) shown(notifications[0]?.id ?? null);
   const items = notifications.map((notification): NotificationEntry => {
     const entry = { id: String(notification.id), notification };
+    const post = posts.get(commentedIn(notification) ?? "");
+    if (post?.kind === "text") return { ...entry, post };
     const account = followerIn(notification);
     if (account === null) return entry;
     const byline = bylines.get(account) ?? { kind: "unknown" };
@@ -54,6 +67,15 @@ function followerIn(notification: Notification): string | null {
   const { about } = notification;
   const { sentence } = notificationSentence(notification, "");
   return sentence === "notifications.followed" && about.kind === "followed" ? about.account : null;
+}
+
+/** The own post that a notification this version can show says others commented on. */
+function commentedIn(notification: Notification): string | null {
+  const { about } = notification;
+  const { sentence } = notificationSentence(notification, "");
+  return sentence === "notifications.postCommented" && about.kind === "post_commented"
+    ? about.post_id
+    : null;
 }
 
 /** What an entry says, by message id, and where its links lead. */

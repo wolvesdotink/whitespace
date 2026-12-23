@@ -179,13 +179,13 @@ async fn a_reporter_reads_each_own_report_with_its_case_decision_and_nothing_els
     let (_, bobs) = site.report(bob, &guideline(reported)).await;
     // Ada again while the case is open: still one report of hers.
     site.report(ada, &guideline(reported)).await;
-    let mine = |received: &Value, post_id: ContentId, decision: Value| {
+    let mine = |received: &Value, category: &str, post_id: ContentId, decision: Value| {
         json!({"report_id": received["report_id"], "received_at": received["received_at"],
-               "post_id": post_id.to_text(), "decision": decision})
+               "category": category, "post_id": post_id.to_text(), "decision": decision})
     };
     assert_eq!(
         own_list(&site, ada, "reports").await,
-        [mine(&first, reported, Value::Null)]
+        [mine(&first, "hate", reported, Value::Null)]
     );
     let no_action = json!({"outcome": "no_action", "explanation": "Satire, not a call."});
     let case_a = site.first_case().await;
@@ -194,7 +194,7 @@ async fn a_reporter_reads_each_own_report_with_its_case_decision_and_nothing_els
     // another post; each is decided on its own.
     let (_, second) = site.report(ada, &guideline(reported)).await;
     let case_b = site.first_case().await;
-    let rule = json!({"outcome": "removed", "ground": "guideline", "rule": "spam",
+    let rule = json!({"outcome": "removed", "ground": "guideline", "rule": "fraud",
                       "explanation": "You posted the same advert again."});
     site.decide(&case_b, "staff moderate", &rule).await;
     let (_, third) = site.report(ada, &illegal(other)).await;
@@ -237,16 +237,19 @@ async fn a_reporter_reads_each_own_report_with_its_case_decision_and_nothing_els
     let expected = by_id(vec![
         mine(
             &third,
+            "hate",
             other,
             decided(decided_at(&third), "removed", json!("illegal")),
         ),
         mine(
             &second,
+            "spam",
             reported,
             decided(decided_at(&second), "removed", json!("guideline")),
         ),
         mine(
             &first,
+            "hate",
             reported,
             decided(decided_at(&first), "no_action", Value::Null),
         ),
@@ -258,6 +261,7 @@ async fn a_reporter_reads_each_own_report_with_its_case_decision_and_nothing_els
         own_list(&site, bob, "reports").await,
         [mine(
             &bobs,
+            "spam",
             reported,
             decided(no_action_at, "no_action", Value::Null)
         )]
@@ -274,7 +278,7 @@ async fn a_reporter_reads_each_own_report_with_its_case_decision_and_nothing_els
         case_c.clone(),
         hex(&MODERATOR),
         "Section 130".to_owned(),
-        "spam".to_owned(),
+        "fraud".to_owned(),
         "Satire".to_owned(),
         "advert".to_owned(),
         "violence".to_owned(),
