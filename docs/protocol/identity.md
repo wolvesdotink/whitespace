@@ -1,6 +1,6 @@
 # Whitespace identity protocol, version 1
 
-Status: draft, 2026-12-22. The reference implementation is the `identity` module of `crates/ws-protocol`. The hub's records and checks are implemented in `crates/modules/identity`. Replacing the recovery phrase is designed here and not built: sections 6.4, 6.5, 9.6 and 9.7. Section 19 gives the order of building it. Until then the hub works as the other sections say.
+Status: draft, 2026-12-22. The reference implementation is the `identity` module of `crates/ws-protocol`. The hub's records and checks are implemented in `crates/modules/identity`. Replacing the recovery phrase (sections 6.4, 6.5, 9.6 and 9.7) is built in the order of section 19.
 
 This document defines which keys act for which account, how an account's root key certifies and revokes device keys and deletes the account, and how the app signs every API request with a device key. It is written so that anyone can build a hub, an app or a verifier from this text alone, under any licence, without our code.
 
@@ -299,15 +299,15 @@ Rejected alternatives:
 The device MUST do this in order. Its account record is what it stores of the account by section 6.2.
 
 1. Read the account's root key statement and changes from the directory and verify them (directory section 8.6), and the hub's list of the account's device keys (section 9.7), page by page. If this device is new, say from when it can replace the phrase, and stop. If the account has 32 changes, say that it can have no more, and stop.
-2. Let the person type the old phrase, and check that it gives the account's current root key.
-3. Generate the new root key in memory, show its phrase, and let the person confirm that they wrote it down, as at the creation of the account. Say that the old phrase holds until the app says otherwise.
-4. Show the account's other devices that are not revoked, those that are not new first, with the day each signed in. None is selected. The person selects those to keep. This device stays.
-5. Ask the hub which account the new root key belongs to, as section 6.3 does. If it names one, the person needs new words: go back to step 3. Nothing is signed yet, so a false answer costs nothing else. Check the devices to keep and sign the change with both root keys (section 9.6), store the signed envelope in the account record in one write, and wipe both root keys. The envelope holds no secret.
+2. Let the person type the old phrase, unless this device still holds it, and check that it gives the account's current root key.
+3. Show the account's other devices that are not revoked, those that are not new first, with the day each signed in. None is selected. The person selects those to keep. This device stays.
+4. Generate the new root key in memory, show its phrase, and let the person confirm that they wrote it down, as at the creation of the account. Say that the old phrase holds until the app says otherwise.
+5. Ask the hub which account the new root key belongs to, as section 6.3 does. If it names one, the person needs new words: go back to step 4. Nothing is signed yet, so a false answer costs nothing else. Check the devices to keep and sign the change with both root keys (section 9.6), store the signed envelope in the account record in one write, and wipe both root keys. The envelope holds no secret.
 6. Send the envelope in a signed request. If no answer comes, also after a restart, send the same envelope again under a new request signature.
 7. Read the root key statement and the changes from the directory, whatever the hub answered, because the answer is not signed. The last root key of the verified chain decides:
    - The new root key of the stored change. Store the new pin. Then replace the public half of the root key in the account record and drop the envelope, in one write. A crash between the two repeats this step. Only then say that the new phrase holds and that the old one can be destroyed.
    - Still the old root key. Go back to step 6. But if the statement was answered more than 86700 seconds after the stored change's signed at, the change can no longer be recorded (section 9.6): drop the envelope and say that the old phrase still holds.
-   - Another root key. The words were replaced on another device, instead of this change or after it. Drop the envelope and say: "Your recovery words were replaced on another device. The words on both of your papers no longer work."
+   - Another root key. The words were replaced on another device, instead of this change or after it. Drop the envelope and say that only the words the other device showed count, and that those on both papers do not.
 
 Until the envelope is dropped, the app says to keep both papers.
 
@@ -321,7 +321,7 @@ If the hub refuses the change, for example with `revoked` because a device to ke
 
 So at every moment one of the two papers holds, unless another device replaced the words too, and the person has confirmed both. The person can also type a phrase to ask whether it is the account's: the app compares it with the pinned root key and sends nothing. A device that signs in with a phrase whose root key the changes show as replaced says so at step 3 of section 6.3.
 
-Rejected alternatives: keeping the new root key on the device until the hub answered, which would put it back into storage (section 6.2), where the signed envelope does the same job; and sending first and showing the words afterwards, which loses the account in a crash between the two.
+Rejected alternatives: keeping the new root key on the device until the hub answered, which would put it back into storage (section 6.2), where the signed envelope does the same job; and sending first and showing the words afterwards, which loses the account in a crash between the two. Also rejected: showing the new words before the choice of the devices. The change is sent right after the person typed the new words back, so nothing stands between a confirmed paper and the change that makes it count.
 
 **Notices.** A device compares the account's keys and changes with those it has shown, when the app starts, when it comes to the front, and once a day. It shows each difference until the person dismisses it on that device. A key that has signed out again counts too. The hub also wakes the other devices with a push: the branch `push-hub` builds `PushProvider` and the event `identity.account_keys_changed`, which the identity module publishes when it adds a device. A pause and a replaced phrase publish the same event, with the device that asked for it as the one that is not told.
 
@@ -330,7 +330,7 @@ Rejected alternatives: keeping the new root key on the device until the hub answ
 | A device signed in | every other device | "Someone signed in to your account with your recovery words on 22 December." | dismiss it, or say that it was someone else |
 | This device was paused | this device, in place of the app | "Another device that signed in with your recovery words blocked this one." | type the words and replace them, if this device is not new, or sign out |
 | Another device was paused | the devices still active | "A device of your account was blocked and will be signed out for good on 5 January." | dismiss it, or say that it was someone else |
-| The words were replaced, this device stays | every device kept | "Your recovery words were replaced on another device, and the old ones no longer work." | dismiss it, or read that only the new words help if it was not them |
+| The words were replaced, this device stays | every device kept | "Your recovery words were replaced on 22 December. Only the words shown on that day count now." The device that replaced them shows it too, unless the person already read there that the new words count | dismiss it, or read that only the new words help if it was not them |
 | The words were replaced, this device ended | this device, in place of the app | "Your recovery words were replaced on another device, and this one was signed out." | sign in with the new words |
 
 "Someone else" means that someone has the words, and blocking one device does not stop them from signing in again. So the app then offers to replace the words. A new device cannot do that yet and says from which day it can. Until then, the notice of a sign-in blocks the device that signed in, and the notice of a pause opens the list of devices, where the person can block one they do not know. The app says so at each start until the words are replaced.

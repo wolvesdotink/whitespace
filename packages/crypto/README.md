@@ -132,7 +132,7 @@ After every result from `phrase` to `lookup` the device has enrolled nothing and
 `src/phrase.ts` follows identity protocol section 6.5, on a signed-in device that is not new:
 
 1. `prepareReplacement` reads the root key changes and every page of the device list. It says why the phrase cannot be replaced now, or gives the devices to show.
-2. The app makes the new phrase with `crypto.generateRootKey().phrase()`, lets the person confirm it, and lets them pick the devices to keep.
+2. The app lets the person pick the devices to keep, then makes the new phrase with `crypto.generateRootKey().phrase()` and lets them confirm it.
 3. `replacePhrase` takes both phrases and those devices as shown, checks each against the hub's signed answer, stores the signed change in the account record and sends it.
 
 While `AccountRecord.replacing` is true either phrase can hold, and the app says to keep both papers and calls `resumeReplacement` at each start. Only `ok: true` means that the new one holds. Only `expired` means that the old one does. `new_phrase_used` comes before anything is signed, and the person needs other new words. `replaced_elsewhere` means that neither does. After a refusal, such as `revoked`, the same two phrases go into `replacePhrase` again.

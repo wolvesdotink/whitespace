@@ -210,12 +210,12 @@ Somebody who lost the 24 words cannot sign the deletion. The operator then acts 
 
 ## The reviewers' account
 
-An account signs in with a handle and 24 words, and there is no password. **Owner:** create one on the real hub, with a profile, a few posts and photos and an account it follows, and enter the handle and the words in the two consoles, nowhere else. Whoever has the words can delete the account, so make it for this alone.
+An account signs in with its 24 words alone, and there is no password. **Owner:** create one on the real hub, with a profile, a few posts and photos and an account it follows, and enter the words in the two consoles, nowhere else. A console that also asks for a user name gets the handle, which the app does not ask for. Whoever has the words can delete the account, so make it for this alone.
 
 Notes for the reviewers, in English for both stores:
 
 ```text
-Sign in: on the first screen choose "I already have an account", then enter the handle as user name and the 24 words as recovery phrase. There is no password.
+Sign in: on the first screen choose "I already have an account", then enter the 24 words as recovery phrase. The app asks for no user name and no password.
 Report: at a post, a comment, a story or an account's page. Block: an account's page.
 Delete the account: profile, "Your account", "Delete your account". A device that signed in with the words can do it after 14 days, and the screen names the day. To see a deletion at once, create an account in the app and delete that one.
 Notifications: the app offers them after the sign-in. They tell a person that another device signed in to their account.

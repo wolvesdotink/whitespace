@@ -44,7 +44,8 @@ import type {
 } from "@whitespace/crypto";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
 import { problemOfImageStory } from "../compose/refusals";
-import type { Device, Replacements } from "../devices/devices";
+import { type Device, deviceOf, type Replacements } from "../devices/devices";
+import { answerOf, type ReplacementApi } from "../devices/replacement";
 import { type ImageRead, type PostImage, readImage } from "../images/read";
 import { MINIMUM_AGE } from "../legal/routes";
 import type { LegalText } from "../legal/useLegalText";
@@ -727,6 +728,8 @@ export interface AccountApi {
    * `endedAt`: when the one was signed that signed it out, or `null`.
    */
   readReplacements(): Promise<Outcome<Replacements>>;
+  /** Replaces the recovery phrase. `ReplacementStore` alone calls all but `check` and `fresh`. */
+  readonly replacement: ReplacementApi;
   /**
    * Signs another device out with the recovery phrase as the person typed
    * it: for good, with `null`, or while this device is new paused until the
@@ -1356,7 +1359,7 @@ export class SessionController {
           const gone = state.status === "signed_out" ? state.gone : null;
           await this.#settle({ ended: gone ?? "signed_out", resumePending: false });
         } else if (left === null) await this.#settle({ resumePending: false });
-        else this.#phraseGone();
+        else this.#phraseIs(false);
       } catch (error: unknown) {
         problem = problemOfThrown(error);
       }
@@ -1907,15 +1910,15 @@ export class SessionController {
     }
     if (record !== null) this.#told = undefined;
     if (!this.#shows(record)) await this.#settle({ resumePending: false });
-    else if (record?.rootKey === "phrase_only") this.#phraseGone();
+    else if (record !== null) this.#phraseIs(isPhraseDue(record));
   }
 
-  /** The device no longer has the recovery phrase, so the person has it. */
-  #phraseGone(): void {
+  /** Follows the record. A phrase that is due again waits for the next start to ask. */
+  #phraseIs(phraseDue: boolean): void {
     const state = this.#state;
-    if (state.status !== "signed_in" || !state.phraseDue) return;
+    if (state.status !== "signed_in" || state.phraseDue === phraseDue) return;
     const step = state.step === "recovery" ? this.#stepOf(state.account) : state.step;
-    this.#set({ ...state, step, phraseDue: false });
+    this.#set({ ...state, step, phraseDue });
   }
 
   /** Whether the state still describes `record`. */
@@ -1961,7 +1964,7 @@ export class SessionController {
     }
     this.#session = session;
     const client = this.#signing(env, session);
-    const phraseDue = record.rootKey === "held";
+    const phraseDue = isPhraseDue(record);
     const step = this.#stepOf(record.account);
     const kept = this.#kept?.record === record.id ? this.#kept.value : null;
     this.#set({
@@ -2124,6 +2127,31 @@ export class SessionController {
       read: stored.read,
       write: (value) => live() && stored.write(value),
     });
+    /** Runs a call that can store a change of the recovery phrase, a new root key and a viewer state. */
+    const replacing = async <T>(run: (own: string) => Promise<T>) => {
+      const session = this.#session;
+      if (!live() || session === undefined || !(await stored())) {
+        return answerOf({ ok: false, step: "not_signed_in" });
+      }
+      const own = env.core.toHex(session.deviceKeyId);
+      try {
+        return await run(own);
+      } catch (error: unknown) {
+        if (isNamed(error, "AccountRecordChangedError")) return { kind: "other_window" } as const;
+        const problem = problemOfThrown(error);
+        // The store can fail after the change was stored and sent.
+        const record = await env.core.readAccountRecord(env.store).catch(() => null);
+        if (record?.replacing !== true) return { kind: "problem", problem } as const;
+        return { kind: "waiting", refused: false, problem } as const;
+      } finally {
+        if (live()) {
+          this.#viewer?.dispose();
+          this.#viewer = undefined;
+          env.channel?.post();
+          this.#heard();
+        }
+      }
+    };
     const api: AccountApi = {
       organisations: organisationsApi(hub),
       projects: projectsApi(hub),
@@ -2832,16 +2860,7 @@ export class SessionController {
             listed.error === null ? { kind: "server" } : problemOf(listed.error, "signed");
           return { ok: false, problem };
         }
-        const devices = listed.devices.map(
-          (device): Device => ({
-            id: device.key_id,
-            own: device.key_id === own,
-            signedInAt: device.recorded_at,
-            newUntil: device.new_until ?? null,
-            pausedUntil: device.revocation_due_at ?? null,
-            endedAt: device.revoked_at ?? null,
-          }),
-        );
+        const devices = listed.devices.map(deviceOf(own));
         const group = (device: Device) => (device.own ? 0 : device.endedAt === null ? 1 : 2);
         devices.sort((a, b) => group(a) - group(b) || b.signedInAt - a.signedInAt);
         return { ok: true, value: devices };
@@ -2863,6 +2882,41 @@ export class SessionController {
           }
         }
         return { ok: true, value: { kept: read.kept, endedAt: read.endedAt } };
+      },
+      replacement: {
+        prepare: () =>
+          replacing(async (own) => {
+            const ready = await env.core.prepareReplacement(crypto, this.#options(env));
+            if (!ready.ok) return answerOf(ready);
+            const held = (await env.core.readAccountRecord(env.store))?.rootKey === "held";
+            return { kind: "ready", devices: ready.devices.map(deviceOf(own)), held };
+          }),
+        check: async (phrase) => {
+          const opened = await env.core.openRootKey(crypto, env.store, phrase);
+          if (opened.ok) opened.rootKey.dispose();
+          else if (opened.step === "not_signed_in") return { kind: "unexpected" };
+          return opened.ok ? null : problemOfSignIn(opened);
+        },
+        fresh: () => phraseOf(crypto.generateRootKey()),
+        replace: ({ old, fresh, keep }) =>
+          replacing(async () => {
+            const held = old === null ? await env.core.loadRootKey(crypto, env.store) : null;
+            const replaced = await env.core.replacePhrase(crypto, {
+              ...this.#options(env),
+              oldPhrase: old ?? (held === null ? "" : phraseOf(held)),
+              newPhrase: fresh,
+              keep: keep.map(({ id, signedInAt }) => ({ key_id: id, recorded_at: signedInAt })),
+            });
+            return answerOf(replaced);
+          }),
+        resume: async () => {
+          const record = await env.core.readAccountRecord(env.store).catch(() => null);
+          if (record?.replacing !== true) return null;
+          return replacing(async () => {
+            const resumed = await env.core.resumeReplacement(crypto, this.#options(env));
+            return resumed === null ? null : answerOf(resumed);
+          });
+        },
       },
       blockDevice: async (device, phrase) => {
         if (!live() || !(await stored())) return { ok: false, problem: { kind: "unexpected" } };
@@ -3467,6 +3521,20 @@ function readersOf(
   return answer.ok
     ? { ok: true, value: answer.data.readers }
     : { ok: false, problem: problemOf(answer.error, "signed") };
+}
+
+/** Whether the person has to write the phrase down here, and no other is about to replace it. */
+function isPhraseDue(record: AccountRecord): boolean {
+  return record.rootKey === "held" && !record.replacing;
+}
+
+/** The phrase of `rootKey`, which it wipes. */
+function phraseOf(rootKey: RootKey): string {
+  try {
+    return rootKey.phrase();
+  } finally {
+    rootKey.dispose();
+  }
 }
 
 function isWrongHub(error: unknown): boolean {
