@@ -16,6 +16,18 @@ pub(crate) struct Hub<'a> {
     pub(crate) hosted: &'a HostedMedia,
 }
 
+/// When [`Hub::attach`] records a derivation of an original of a manifest.
+pub(crate) enum Attach<'a> {
+    /// In place of an earlier one.
+    Always,
+    /// Only where there is none. So a registration that read what the scan
+    /// stored takes nothing away from a job that ended since.
+    First,
+    /// In place of an earlier one, unless no post shows the manifest any more
+    /// and only a case needs it.
+    Shown(&'a dyn ManifestUsers),
+}
+
 impl Hub<'_> {
     /// Signs a grant for the hub's own upload of `entry`, derived from the
     /// original `source`, charged to `account`, and records that origin, by
@@ -64,7 +76,7 @@ impl Hub<'_> {
 
     /// Leases `objects` with the manifest `manifest_id`, signs the derivation
     /// that says the hub made them from its original `source`, and records
-    /// both in place of an earlier derivation of that original.
+    /// both as `when` says.
     ///
     /// Every object must be one [`Self::grant_derived`] recorded for `source`.
     /// Then a delisting of the original that commits meanwhile finds them all,
@@ -81,6 +93,7 @@ impl Hub<'_> {
         manifest_id: &ContentId,
         source: &ContentId,
         objects: Vec<ObjectEntry>,
+        when: Attach<'_>,
     ) -> Result<(), Failure> {
         let not_served = || {
             Failure::refuse(
@@ -101,8 +114,14 @@ impl Hub<'_> {
             tx.commit().await?;
             return Err(not_served());
         }
-        let retain_until: Option<i64> = sqlx::query_scalar(
-        "SELECT l.retain_until FROM media.leases l JOIN media.manifest_objects o USING (manifest_id)
+        if let Attach::Shown(users) = when {
+            let needed = users.manifest_use(&mut tx, manifest_id).await?;
+            if matches!(needed, ManifestUse::Withheld | ManifestUse::Kept) {
+                return Err(not_served());
+            }
+        }
+        let original: Option<(i64, bool)> = sqlx::query_as(
+        "SELECT l.retain_until, o.derivation IS NOT NULL FROM media.leases l JOIN media.manifest_objects o USING (manifest_id)
          WHERE o.manifest_id = $1 AND o.content_id = $2 AND o.role = $3 AND o.source IS NULL",
     )
     .bind(id)
@@ -110,9 +129,13 @@ impl Hub<'_> {
     .bind(i16::from(ObjectRole::Original.code()))
     .fetch_optional(&mut *tx)
     .await?;
-        let retain_until = time(retain_until.ok_or(Failure::Internal(
+        let (retain_until, derived) = original.ok_or(Failure::Internal(
             "the source of a derivation is no original of the manifest",
-        ))?)?;
+        ))?;
+        if derived && matches!(when, Attach::First) {
+            return Ok(());
+        }
+        let retain_until = time(retain_until)?;
         let ids: Vec<ContentId> = objects.iter().map(ObjectEntry::id).collect();
         self.check_origin(&mut tx, source, &objects, &ids).await?;
         signer.check_signing(now).map_err(|why| {

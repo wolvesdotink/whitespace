@@ -352,6 +352,8 @@ impl Hub<'_> {
     /// hub derived from each of its videos, where nothing is attached yet. If
     /// the provider no longer holds that, the scan runs again and the answer
     /// is `scan_pending`. A video that was delisted meanwhile gets nothing.
+    /// One that was converted before gets its smaller versions at once, if the
+    /// provider holds them and the account has room.
     pub(crate) async fn attach_videos(
         &self,
         signer: Option<&dyn DerivationSigner>,
@@ -387,13 +389,36 @@ impl Hub<'_> {
         self.check_videos(account, false, &videos).await?;
         let mut pending = Vec::new();
         for (id, media_type) in videos {
+            let smaller = renditions::finished(self.pool, &id).await?;
+            if !smaller.is_empty() {
+                let attached = self.attach(signer, manifest_id, &id, smaller, Attach::First);
+                match attached.await {
+                    Err(Failure::Refused {
+                        code: Code::ObjectsMissing,
+                        ..
+                    }) => renditions::forget(self.pool, &id).await?,
+                    Err(Failure::Refused {
+                        code: Code::StorageFull,
+                        ..
+                    }) => {}
+                    Ok(())
+                    | Err(Failure::Refused {
+                        code: Code::ManifestNotFound | Code::Delisted,
+                        ..
+                    }) => continue,
+                    Err(failure) => return Err(failure),
+                }
+            }
             let objects = self.scanned_objects(id, media_type).await?;
             if objects.is_empty() {
                 // Another account had the scan run again meanwhile.
                 pending.push((Code::ScanPending, id));
                 continue;
             }
-            match self.attach(signer, manifest_id, &id, objects).await {
+            match self
+                .attach(signer, manifest_id, &id, objects, Attach::First)
+                .await
+            {
                 Ok(()) => {}
                 Err(Failure::Refused {
                     code: Code::ObjectsMissing,
@@ -431,19 +456,28 @@ impl Hub<'_> {
         .bind(PARSER)
         .fetch_all(self.pool)
         .await?;
-        let entry = |(id, size, role): (Vec<u8>, i64, i16)| {
-            let playlist = role == i16::from(ObjectRole::HlsPlaylist.code());
-            let (role, media_type) = if playlist {
-                (ObjectRole::HlsPlaylist, MediaType::HlsPlaylist)
-            } else {
-                (ObjectRole::HlsSegment, media_type)
-            };
-            let id = text::content_id_from_db(&id)?;
-            ObjectEntry::new(id, text::u64_from_db(size)?, media_type, role, Vec::new())
-                .map_err(|_| Failure::Internal("a derived object that is none"))
-        };
-        rows.into_iter().map(entry).collect()
+        entries(rows, media_type)
     }
+}
+
+/// The kept objects of a derivation of an original of the type `media_type`,
+/// each with its content id, its size and its role.
+pub(super) fn entries(
+    rows: Vec<(Vec<u8>, i64, i16)>,
+    media_type: MediaType,
+) -> Result<Vec<ObjectEntry>, Failure> {
+    let entry = |(id, size, role): (Vec<u8>, i64, i16)| {
+        let playlist = role == i16::from(ObjectRole::HlsPlaylist.code());
+        let (role, media_type) = if playlist {
+            (ObjectRole::HlsPlaylist, MediaType::HlsPlaylist)
+        } else {
+            (ObjectRole::HlsSegment, media_type)
+        };
+        let id = text::content_id_from_db(&id)?;
+        ObjectEntry::new(id, text::u64_from_db(size)?, media_type, role, Vec::new())
+            .map_err(|_| Failure::Internal("a derived object that is none"))
+    };
+    rows.into_iter().map(entry).collect()
 }
 
 fn media_type_from_db(code: i32) -> Result<MediaType, Failure> {

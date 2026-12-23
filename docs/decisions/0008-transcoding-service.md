@@ -1,6 +1,6 @@
 # 0008: The service that converts videos
 
-Status: proposed, 2026-12-23. The decision document that step 19 of [0004](0004-video-and-audio.md) asks for. Applies to `crates/ws-video`, `crates/modules/media`, a new crate and a new program, `deploy/` and `infra/`. Steps 2 to 4 and 6 are built.
+Status: proposed, 2026-12-23. The decision document that step 19 of [0004](0004-video-and-audio.md) asks for. Applies to `crates/ws-video`, `crates/modules/media`, a new crate and a new program, `deploy/` and `infra/`. Steps 2 to 4, 6 and 7 are built.
 
 Marks: **[M]** measured for this document, **[R]** read in the linked source on 2026-12-23, **[?]** not checked. Everything else is a decision or follows from the marked facts.
 
@@ -192,9 +192,9 @@ Each is one change of at most about 500 lines with its tests. The sizes are esti
 | 4 | **Done:** [`bins/ws-transcode`](../../bins/ws-transcode/README.md). One job from standard input to output, the check that there is no network, `clean_copy` of what ffmpeg wrote | 2, 3 | A script in the place of ffmpeg that copies a fixture, hangs, or writes too much | 450 |
 | 5 | The build of ffmpeg and x264 from pinned sources, in CI and `release.sh`, one real conversion there that passes the checks of step 2, the source beside the archive, and a weekly CI job that fails when a fixed version is out | 4 | It is the test | 250 |
 | 6 | **Done:** [`ws-media`](../../crates/modules/media/README.md), "Smaller versions of videos". The table, the question for the next video, the claim, the tries; deletion and export | Nothing | Postgres, as the scan's jobs | 450 |
-| 7 | Media module: run a job, check, store, sign for every live manifest and at a later registration; leave out a rendition that repeats a segment; the setting; the metering | 2, 3, 6 | The double of step 3, a real Postgres and storage: a viewer reads a derivation with four renditions; with the double away, the original plays | 500 |
-| 8 | Moderators see the original's rendition; the app's player starts with the smallest one and changes by itself | 7; 0004, step 15 | The browser suite, with a derivation from fixtures | 300 |
-| 9 | `infra/` and `deploy/`, section 4 | 4, 5, 7 | `tofu test`; the units in step 10 | 450 |
+| 7 | **Done:** [`ws-media`](../../crates/modules/media/README.md), "Smaller versions of videos", and `WS_TRANSCODER_URLS`. Run a job, check, store, sign for every live manifest and at a later registration; leave out a rendition that repeats a segment; the metering | 2, 3, 6 | The double of step 3, a real Postgres and storage: a viewer reads a derivation with four renditions; with the double away, the original plays | 500 |
+| 8 | `readPlayback` in `packages/crypto` takes a list of several renditions, which it refuses now: until apps with this step are out, `WS_TRANSCODER_URLS` stays unset. Moderators see the original's rendition; the app's player starts with the smallest one and changes by itself | 7; 0004, step 15 | The browser suite, with a derivation from fixtures | 300 |
+| 9 | `infra/` and `deploy/`, section 4. The hub's unit gets `TMPDIR=/var/tmp`: it holds up to half a gigabyte of returned files for each job, and `/tmp` can be memory | 4, 5, 7 | `tofu test`; the units in step 10 | 450 |
 | 10 | **End to end** in `deploy/prove/run.sh`: a fourth container. A phone's video is posted and plays at once; it gets three more renditions; Chromium plays the smallest; the service is stopped, a second video is posted and plays, and is converted after the start; a job finds no network, sees no process of a job beside it, and leaves no file | 7, 8, 9 | It is the test | 350 |
 | 11 | The peaks on the hub, and the waveform in the player | 0004, step 14 | Recordings with known loud and quiet parts | 400 |
 

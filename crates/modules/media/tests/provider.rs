@@ -8,6 +8,8 @@
 //! the provider's sweep.
 
 mod common;
+#[path = "provider/renditions.rs"]
+mod renditions;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -49,6 +51,11 @@ type TestProvider = Provider<FsBackend, PgStateStore, HubKeys, ManualClock>;
 #[derive(Default)]
 struct DeliveryGate {
     armed: AtomicBool,
+    /// Which upload from now on waits instead, or 0. The test lets it go
+    /// through `release` itself.
+    upload: AtomicUsize,
+    /// Whether the provider can store nothing.
+    away: AtomicBool,
     reached: Notify,
     release: Notify,
     finished: Notify,
@@ -60,11 +67,15 @@ impl DeliveryGate {
         self.armed.store(true, Ordering::SeqCst);
     }
 
-    /// Waits until a delivery waits at the gate.
+    fn stop_upload(&self, number: usize) {
+        self.upload.store(number, Ordering::SeqCst);
+    }
+
+    /// Waits until a delivery or an upload waits at the gate.
     async fn reached(&self) {
         tokio::time::timeout(WAIT_LIMIT, self.reached.notified())
             .await
-            .unwrap_or_else(|_| panic!("no delivery reached the gate"));
+            .unwrap_or_else(|_| panic!("nothing reached the gate"));
     }
 
     /// Lets the waiting delivery go on, and returns the provider's answer
@@ -139,7 +150,18 @@ impl HostedStorage for GatedStorage {
         grant: Vec<u8>,
         bytes: tokio::sync::mpsc::Receiver<Vec<u8>>,
     ) -> StorageFuture<'_, Result<(), &'static str>> {
-        self.inner.store_object(grant, bytes)
+        Box::pin(async move {
+            if self.gate.away.load(Ordering::SeqCst) {
+                return Err(StorageFailure::Unavailable);
+            }
+            let count = |left: usize| left.checked_sub(1);
+            let upload = &self.gate.upload;
+            if upload.try_update(Ordering::SeqCst, Ordering::SeqCst, count) == Ok(1) {
+                self.gate.reached.notify_one();
+                self.gate.release.notified().await;
+            }
+            self.inner.store_object(grant, bytes).await
+        })
     }
 
     fn deliver_lease(&self, envelope: Vec<u8>, apply: Apply) -> StorageFuture<'_, LeaseAnswer> {
@@ -2147,6 +2169,20 @@ impl World {
         derivations[0].clone()
     }
 
+    /// The objects of that derivation, whose signatures hold.
+    async fn derived(&self, creator: &Creator, envelope: &[u8]) -> Vec<ObjectEntry> {
+        let served = self.derivation(envelope).await;
+        let now = UnixTime::from_secs(START);
+        let manifest = SignedManifest::from_bytes(envelope)
+            .and_then(|signed| signed.verify(creator.key.verifying_key(), now))
+            .unwrap_or_else(|err| panic!("{err}"));
+        let signed = unb64(served["derivation"].as_str().unwrap_or_default());
+        let derivation = SignedDerivation::from_bytes(&signed)
+            .and_then(|signed| signed.verify(media_key().verifying_key(), &manifest, now))
+            .unwrap_or_else(|err| panic!("{err}"));
+        derivation.contents().objects().to_vec()
+    }
+
     /// Where the hub stands with the only original of the manifest
     /// `envelope`, as another module asks.
     async fn recording(&self, envelope: &[u8]) -> Recording {
@@ -2214,20 +2250,8 @@ async fn a_manifest_is_served_with_the_derivation_the_hub_signed(pool: PgPool) {
         (&served["lost"], &served["delisted"]),
         (&json!([]), &json!([]))
     );
-    let now = UnixTime::from_secs(START);
-    let manifest = SignedManifest::from_bytes(&envelope)
-        .and_then(|signed| signed.verify(quill.key.verifying_key(), now))
-        .unwrap_or_else(|err| panic!("{err}"));
-    let signed = unb64(served["derivation"].as_str().unwrap_or_default());
-    let derivation = SignedDerivation::from_bytes(&signed)
-        .and_then(|signed| signed.verify(media_key().verifying_key(), &manifest, now))
-        .unwrap_or_else(|err| panic!("{err}"));
-    let ids: Vec<ContentId> = derivation
-        .contents()
-        .objects()
-        .iter()
-        .map(ObjectEntry::id)
-        .collect();
+    let objects = world.derived(&quill, &envelope).await;
+    let ids: Vec<ContentId> = objects.iter().map(ObjectEntry::id).collect();
     assert_eq!(ids, [ContentId::of(&long), ContentId::of(&short)]);
     assert_eq!(bytes_of(&world.provider, ids[0]).await, long);
 
@@ -2555,19 +2579,7 @@ async fn a_scanned_video_registers_with_its_segments(pool: PgPool) {
             .register(&quill, &envelope)
             .await
             .assert_status(StatusCode::CREATED);
-        let signed = unb64(
-            world.derivation(&envelope).await["derivation"]
-                .as_str()
-                .unwrap_or_default(),
-        );
-        let now = UnixTime::from_secs(START);
-        let manifest = SignedManifest::from_bytes(&envelope)
-            .and_then(|signed| signed.verify(quill.key.verifying_key(), now))
-            .unwrap_or_else(|err| panic!("{err}"));
-        let derivation = SignedDerivation::from_bytes(&signed)
-            .and_then(|signed| signed.verify(media_key().verifying_key(), &manifest, now))
-            .unwrap_or_else(|err| panic!("{err}"));
-        let objects = derivation.contents().objects();
+        let objects = world.derived(&quill, &envelope).await;
         let types: Vec<MediaType> = objects.iter().map(ObjectEntry::media_type).collect();
         let list = MediaType::HlsPlaylist;
         assert_eq!(types, [media_type, media_type, list, list], "{file}");

@@ -44,8 +44,8 @@ pub enum UsageKind {
     /// chunk; a download that ends early counts the chunks handed out
     /// before it ended.
     ServedBytes,
-    /// Milliseconds of worker time spent transcoding media. No source
-    /// reports it yet; the video pipeline will.
+    /// Milliseconds for which a server worked on smaller versions of a video,
+    /// as the media module measures them. Tries that failed count too.
     TranscodeMilliseconds,
 }
 

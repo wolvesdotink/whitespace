@@ -13,16 +13,17 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use tokio::runtime::Handle;
+use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tracing::warn;
 use utoipa::ToSchema;
 use ws_core::{AppState, CancellationToken};
-use ws_protocol::{MediaType, ObjectEntry, ObjectRole, ObjectVerifier};
+use ws_protocol::{ContentId, MediaType, ObjectEntry, ObjectRole, ObjectVerifier};
 use ws_storage::ByteRange;
 use ws_video::{Limit, Object, ObjectKind, POST_MAX_DURATION_SECS, Refusal, VideoInput};
 
 use crate::derivation::{DerivationError, hub, store_derived};
-use crate::error::Code;
+use crate::error::{Code, Failure};
 use crate::hosted::{HostedMedia, StorageFuture};
 use crate::store::{CLAIM_SECS, Job, MAX_ATTEMPTS, claim, settle, storage};
 
@@ -53,7 +54,7 @@ const PAUSE_SECS: i32 = 30;
 
 /// How the original is read. A segment is written twice, first to learn its
 /// content id, so as many blocks stay in memory as the largest one spans.
-const BLOCK: u64 = 4 * 1024 * 1024;
+pub(crate) const BLOCK: u64 = 4 * 1024 * 1024;
 const BLOCKS: usize = 9;
 
 /// Where the scan of a video stands.
@@ -100,12 +101,22 @@ pub(crate) struct Facts {
 
 /// Why a scan did not accept its file.
 #[derive(Debug)]
-enum End {
+pub(crate) enum End {
     /// Refused or stopped, and why.
     Not(ScanState, Code),
     /// Without a verdict, for a reason that may pass. The text is for the log
     /// and names no account.
     Again(String),
+}
+
+impl End {
+    /// For the log.
+    pub(crate) fn text(self) -> String {
+        match self {
+            Self::Not(_, code) => code.as_str().to_owned(),
+            Self::Again(why) => why,
+        }
+    }
 }
 
 /// Takes the scan that waits longest and runs it to its end on a blocking
@@ -126,27 +137,16 @@ pub async fn scan_next_video(state: &AppState) -> Result<bool, DerivationError> 
     let stop = CancellationToken::new();
     // Also when this call is dropped.
     let _stop = stop.clone().drop_guard();
-    let mut work = {
+    let work = {
         let (state, job, stop) = (state.clone(), job.clone(), stop.clone());
         tokio::task::spawn_blocking(move || scan(&state, &job, &stop))
     };
-    let started = Instant::now();
-    let ended = loop {
-        if let Ok(ended) = timeout(BEAT, &mut work).await {
-            break ended;
-        }
+    let working = || {
         let working = (ScanState::Waiting, None, None);
-        let keep = settle(state.pool(), &job, CLAIM_SECS, working);
-        if started.elapsed() > MAX_SCAN || !matches!(keep.await, Ok(true)) {
-            stop.cancel();
-            // A thread that hangs all the same keeps no slot of the process.
-            break match timeout(BEAT, &mut work).await {
-                Ok(ended) => ended,
-                Err(_) => Ok(Err(End::Again("the scan does not stop".to_owned()))),
-            };
-        }
+        settle(state.pool(), &job, CLAIM_SECS, working)
     };
-    let outcome = match ended.unwrap_or_else(|err| Err(End::Again(err.to_string()))) {
+    let ended = watch(work, &stop, MAX_SCAN, working).await;
+    let outcome = match ended.unwrap_or_else(|why| Err(End::Again(why))) {
         Ok(facts) => (ScanState::Accepted, None, Some(facts)),
         Err(End::Not(state, code)) => (state, Some(code), None),
         Err(End::Again(why)) => {
@@ -163,21 +163,72 @@ pub async fn scan_next_video(state: &AppState) -> Result<bool, DerivationError> 
     Ok(true)
 }
 
+/// Waits for the job that runs on the thread of `work`, and says every [`BEAT`]
+/// with `working` that it goes on. Once that answers `false` or fails twice in a
+/// row, or after `most`, it cancels `stop`. The error is for the log.
+pub(crate) async fn watch<T, F>(
+    mut work: JoinHandle<T>,
+    stop: &CancellationToken,
+    most: Duration,
+    working: impl Fn() -> F,
+) -> Result<T, String>
+where
+    F: Future<Output = Result<bool, Failure>>,
+{
+    let (started, mut failed) = (Instant::now(), false);
+    loop {
+        if let Ok(ended) = timeout(BEAT, &mut work).await {
+            return ended.map_err(|err| err.to_string());
+        }
+        let goes_on = match working().await {
+            Ok(goes_on) => {
+                failed = false;
+                goes_on
+            }
+            Err(_) => !std::mem::replace(&mut failed, true),
+        };
+        if started.elapsed() > most || !goes_on {
+            stop.cancel();
+            // A thread that hangs all the same keeps no slot of the process.
+            return match timeout(BEAT, &mut work).await {
+                Ok(ended) => ended.map_err(|err| err.to_string()),
+                Err(_) => Err("the job does not stop".to_owned()),
+            };
+        }
+    }
+}
+
 /// The scan of `job`, on a thread that may block.
 fn scan(state: &AppState, job: &Job, stop: &CancellationToken) -> Result<Facts, End> {
-    let source = Source::open(state, job, stop)?;
-    source.repackage(state).map_err(|refusal| match refusal {
-        Refusal::Io(why) => source.failed.take().unwrap_or(End::Again(why)),
-        refusal => End::Not(ScanState::Refused, code_of(&refusal)),
-    })
+    let source = Source::open(state, job.id, stop)?;
+    source.check()?;
+    source
+        .repackage(state, job)
+        .map_err(|refusal| match refusal {
+            Refusal::Io(why) => source.failed.take().unwrap_or(End::Again(why)),
+            refusal => End::Not(ScanState::Refused, code_of(&refusal)),
+        })
+}
+
+/// The role and the media type of what `ws-video` makes of an original of the
+/// type `original`.
+pub(crate) fn entry_type(kind: ObjectKind, original: MediaType) -> (ObjectRole, MediaType) {
+    match kind {
+        ObjectKind::MediaPlaylist | ObjectKind::MultivariantPlaylist => {
+            (ObjectRole::HlsPlaylist, MediaType::HlsPlaylist)
+        }
+        ObjectKind::InitialisationSegment | ObjectKind::MediaSegment => {
+            (ObjectRole::HlsSegment, original)
+        }
+    }
 }
 
 /// The original at the hosted provider, as `ws-video` reads it.
-struct Source<'a> {
-    job: &'a Job,
+pub(crate) struct Source<'a> {
+    id: ContentId,
     hosted: &'a HostedMedia,
     size: u64,
-    /// Cancelled once nobody waits for the scan any more.
+    /// Cancelled once nobody waits for the job any more.
     stop: &'a CancellationToken,
     /// The blocks read last, with where each starts.
     blocks: RefCell<VecDeque<(u64, Rc<Vec<u8>>)>>,
@@ -187,27 +238,35 @@ struct Source<'a> {
 }
 
 impl<'a> Source<'a> {
-    /// Opens the original and checks its bytes against its content id.
-    fn open(state: &'a AppState, job: &'a Job, stop: &'a CancellationToken) -> Result<Self, End> {
+    /// Opens the original `id`, and reads nothing of it yet.
+    pub(crate) fn open(
+        state: &'a AppState,
+        id: ContentId,
+        stop: &'a CancellationToken,
+    ) -> Result<Self, End> {
         let hosted = hub(state).map_err(ended_by)?.hosted;
-        let size = ask(stop, hosted.storage.object_size(job.id))?;
-        let source = Self {
-            job,
+        let size = ask(stop, hosted.storage.object_size(id))?;
+        Ok(Self {
+            id,
             hosted,
             size,
             stop,
             blocks: RefCell::default(),
             failed: RefCell::default(),
-        };
-        let mut verifier = ObjectVerifier::new(job.id, size);
+        })
+    }
+
+    /// Checks the bytes against the content id.
+    pub(crate) fn check(&self) -> Result<(), End> {
+        let mut verifier = ObjectVerifier::new(self.id, self.size);
         let mut at = 0;
-        while at < size {
+        while at < self.size {
             // A piece that is too long fails the end too.
-            let _ = verifier.update(&source.block(at)?);
+            let _ = verifier.update(&self.block(at)?);
             at += BLOCK;
         }
         match verifier.finish() {
-            Ok(()) => Ok(source),
+            Ok(()) => Ok(()),
             Err(_) => Err(End::Not(ScanState::Stopped, Code::HashMismatch)),
         }
     }
@@ -225,7 +284,7 @@ impl<'a> Source<'a> {
         if blocks.len() == BLOCKS {
             blocks.pop_front();
         }
-        let read = self.hosted.storage.read_range(self.job.id, range);
+        let read = self.hosted.storage.read_range(self.id, range);
         let block = Rc::new(ask(self.stop, read)?);
         blocks.push_back((start, Rc::clone(&block)));
         Ok(block)
@@ -238,16 +297,10 @@ impl<'a> Source<'a> {
     }
 
     /// Judges the file and stores what a player streams.
-    fn repackage(&self, state: &AppState) -> Result<Facts, Refusal> {
-        let job = self.job;
+    fn repackage(&self, state: &AppState, job: &Job) -> Result<Facts, Refusal> {
         let mut objects = Vec::new();
         let store = |object: &Object<'_, Self>| {
-            let (role, media_type) = match object.kind() {
-                ObjectKind::MediaPlaylist | ObjectKind::MultivariantPlaylist => {
-                    (ObjectRole::HlsPlaylist, MediaType::HlsPlaylist)
-                }
-                _ => (ObjectRole::HlsSegment, job.media_type),
-            };
+            let (role, media_type) = entry_type(object.kind(), job.media_type);
             let write = |out: &mut dyn io::Write| object.write_to(out);
             let entry = store_derived(state, job.account, &job.id, role, media_type, &write)
                 .map_err(|error| self.fail(ended_by(error)))?;
@@ -304,7 +357,7 @@ impl VideoInput for Source<'_> {
 fn ask<T>(stop: &CancellationToken, answer: StorageFuture<'_, Option<T>>) -> Result<T, End> {
     let found = Handle::current().block_on(stop.run_until_cancelled(answer));
     found
-        .ok_or_else(|| End::Again("the scan lost its job or its time".to_owned()))?
+        .ok_or_else(|| End::Again("the job lost its video or its time".to_owned()))?
         .map_err(|failure| ended_by(storage(failure)))?
         .ok_or(End::Not(ScanState::Stopped, Code::ObjectsMissing))
 }
@@ -340,5 +393,35 @@ fn code_of(refusal: &Refusal) -> Code {
         | R::NonAllowlistBoxes
         | R::NotACleanCopy => Code::VideoNotCleanCopy,
         _ => Code::VideoMalformed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    /// One failed word to the database is not the end of a job that runs for
+    /// minutes. Two in a row are, and so is the loss of the claim.
+    #[tokio::test(start_paused = true)]
+    async fn a_job_survives_one_failed_beat() {
+        const FAILS: Result<bool, Failure> = Err(Failure::Internal("away"));
+        for beats in [
+            vec![FAILS, Ok(true), FAILS, FAILS],
+            vec![Ok(true), Ok(false)],
+        ] {
+            let (count, said) = (beats.len(), Cell::new(0));
+            let beats = RefCell::new(beats.into_iter());
+            let stop = CancellationToken::new();
+            let work = tokio::spawn(stop.clone().cancelled_owned());
+            let working = || {
+                said.set(said.get() + 1);
+                let beat = beats.borrow_mut().next();
+                async move { beat.expect("the job goes on") }
+            };
+            let ended = watch(work, &stop, Duration::from_secs(600), working).await;
+            assert_eq!((ended, said.get()), (Ok(()), count));
+        }
     }
 }

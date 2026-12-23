@@ -389,13 +389,6 @@ macro_rules! still_needed {
 }
 pub(crate) mod previews;
 pub(crate) mod publish;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the task that runs the jobs comes in the next step of 0008"
-    )
-)]
 pub(crate) mod renditions;
 mod video;
 
@@ -414,6 +407,7 @@ use ws_protocol::{
     MediaType, ObjectEntry, ObjectRole, ProviderId, SignedLease, SignedManifest, UnixTime,
     UploadGrant, UploadGrantFields,
 };
+use ws_storage::AccountUsage;
 
 use crate::check;
 use crate::env::Env;
@@ -429,7 +423,7 @@ use crate::scan::{self, Verdict};
 use crate::text;
 use crate::video::VIDEO_TYPES;
 
-pub(crate) use derivation::{Hub, ServedDerivation};
+pub(crate) use derivation::{Attach, Hub, ServedDerivation};
 pub(crate) use video::{
     CLAIM_SECS, Job, KeptScan, MAX_ATTEMPTS, claim, reclaim_scans, recordings, settle,
 };
@@ -787,20 +781,31 @@ async fn check_room(
     object: ContentId,
     size: u64,
 ) -> Result<(), Failure> {
-    let limits = hosted.limits;
-    let usage = hosted
-        .storage
-        .upload_usage(account, object, size)
-        .await
-        .map_err(storage)?;
-    if usage.uploads >= limits.max_uploads {
+    let usage = hosted.storage.upload_usage(account, object, size);
+    let usage = usage.await.map_err(storage)?;
+    if usage.uploads >= hosted.limits.max_uploads {
         return Err(Failure::refuse(
             Code::RateLimited,
             "The account has as many uploads running as it may have at once.",
         ));
     }
+    refuse_full(hosted, usage, 0)
+}
+
+/// Refuses `more` bytes, in objects the account does not hold, that would take
+/// it above the bytes it may store. An upload still asks for its own room.
+pub(crate) async fn check_room_for(
+    hosted: &HostedMedia,
+    account: AccountId,
+    more: u64,
+) -> Result<(), Failure> {
+    let usage = hosted.storage.account_usage(account).await;
+    refuse_full(hosted, usage.map_err(storage)?, more)
+}
+
+fn refuse_full(hosted: &HostedMedia, usage: AccountUsage, more: u64) -> Result<(), Failure> {
     let total = usage.stored_bytes.saturating_add(usage.pending_bytes);
-    if total > limits.max_stored_bytes {
+    if total.saturating_add(more) > hosted.limits.max_stored_bytes {
         return Err(Failure::refuse(
             Code::StorageFull,
             "The object would take the account above the bytes it may store.",

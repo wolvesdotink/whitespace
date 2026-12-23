@@ -48,7 +48,7 @@ pub enum Failure {
 pub struct InvalidAddress;
 
 /// How long the hub waits.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Limits {
     /// For a server to take a job, the connection included.
     pub take: Duration,
@@ -59,7 +59,7 @@ pub(crate) struct Limits {
 }
 
 /// The servers that convert videos.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct Transcoders {
     /// The host and the port of each.
     servers: Vec<String>,
@@ -101,6 +101,11 @@ impl Transcoders {
                 job: Duration::from_secs(120),
             },
         })
+    }
+
+    /// How many servers there are.
+    pub fn servers(&self) -> usize {
+        self.servers.len()
     }
 
     /// Has a video of the length `lasts` converted, and returns the file of

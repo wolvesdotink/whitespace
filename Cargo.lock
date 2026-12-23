@@ -4838,6 +4838,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64",
+ "futures-util",
  "png",
  "serde",
  "serde_json",
@@ -4853,6 +4854,7 @@ dependencies = [
  "ws-imaging",
  "ws-protocol",
  "ws-storage",
+ "ws-transcode-http",
  "ws-video",
  "zeroize",
 ]

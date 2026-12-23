@@ -8134,8 +8134,8 @@ export interface components {
              */
             stored_byte_seconds: string;
             /**
-             * @description Milliseconds of transcoding of the caller's media. Always "0" until
-             *     the video pipeline exists.
+             * @description Milliseconds a server worked on smaller versions of the caller's
+             *     videos. Always "0" on a hub without such a server.
              * @example 0
              */
             transcode_milliseconds: string;

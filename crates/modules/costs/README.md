@@ -283,7 +283,7 @@ Kinds and their units:
 |---|---|---|
 | `stored_byte_seconds` | Byte-seconds: 1 GB kept all day is 86,400,000,000,000 | The hub's storage provider |
 | `served_bytes` | Bytes | The hub's storage provider |
-| `transcode_milliseconds` | Milliseconds of transcoding | None yet: the video pipeline will report it |
+| `transcode_milliseconds` | Milliseconds a server worked on smaller versions of videos, by the hub's clock | The media module, after each job a server worked on |
 
 Usage is keyed by an account that keeps a resource and the day, never by the account or device that asked for it. Nothing in this module, in the event or in the provider links a reader to what it read (principle 3).
 
@@ -323,7 +323,7 @@ These are the rules and defaults of the first version. The project owner may cha
 | When a served byte counts | When the provider hands the chunk to the reader's connection, not when the reader received it | Counting delivered bytes: the provider cannot tell, and a reader that hangs up early still cost the reads and the sending of what was handed out |
 | What the route and the export show of the current day | Nothing: only finished UTC days, by the hub's system time | Showing the current day as it grows: a caller that polled it every interval would see when its objects were read, to the interval. Serving the current day in the export only, as the account's data: at three exports an hour, an account would see its served count about every 20 minutes |
 | Amounts | Whole numbers held as `u128`, stored as `numeric(39, 0)` within the `u128` range and sent as decimal strings. A sum stops at the largest `u128` | `bigint` and JSON numbers: a year of byte-seconds of a large hub passes 2^63, and JSON numbers lose digits above 2^53 in JavaScript. Refusing a sum past the range: the delivery would fail for good and block erasures |
-| Transcoding | Milliseconds of processing time, a kind with no source yet | Seconds: too coarse for short clips. Compute-dollars: a price, not usage |
+| Transcoding | Milliseconds of processing time | Seconds: too coarse for short clips. Compute-dollars: a price, not usage |
 | Redelivered events | The id of every added event stays in `applied_events` for good, so a redelivery adds nothing | Removing ids after a while: a delivery late enough would count twice. The table grows by one row per usage event; a step publishes one event per 500 entries: one entry per account that keeps bytes and day, and one more for each account charged that day for serving its uploads |
 | Platform totals after a deletion | They stay as they were. A deletion changes no past day | Taking the account's share out: the platform did use those bytes, and the totals name nobody |
 | Usage of an account that is not active | Dropped by the sink, and again by the handler, under a lock of the account's standing. It counts for the platform only | Keeping it until the erasure: a late event could bring a deleted account's rows back. An unknown account: the hub never made it, so there is nobody to charge |
@@ -443,7 +443,6 @@ Every test runs on a manual or a fixed clock, or on Tokio's paused clock, with t
 - Changing the ledger's currency, and currencies with other than two minor digits.
 - A check of the system clock before a month is closed. A system clock far ahead closes a month that has not ended, with the accounts of that moment, and the count stays: the triggers keep it, and the closing in the real month after finds it. A fix: skip the closing while the system clock and the database's `now()` differ by more than an hour.
 - Validators for the cost months. A cached answer carries the `x-request-id` of the caller that first got it, and there is no `ETag`, so `If-None-Match` always gets the whole answer.
-- Transcoding usage, which comes with the video pipeline.
 - Storage providers the hub does not run: they report nothing to the hub.
 - A read of the platform's usage totals. `ws_costs::platform_totals` reads them; see "The platform's costs" for why the public read does not serve them.
 - Exact stored bytes for holds that start, change or are removed inside an interval. It needs the time of every hold change, a second accounting beside the provider's.

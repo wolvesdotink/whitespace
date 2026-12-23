@@ -22,7 +22,7 @@ use ws_protocol::{AccountId, ContentId, MediaType, ObjectEntry, ObjectRole};
 
 use crate::error::{Code, Failure};
 use crate::hosted::HostedMedia;
-use crate::store::Hub;
+use crate::store::{Attach, Hub};
 
 /// The most bytes one piece on its way to the provider holds.
 const PIECE: usize = 64 * 1024;
@@ -142,11 +142,21 @@ pub fn store_derived(
     media_type: MediaType,
     write: &dyn Fn(&mut dyn Write) -> io::Result<()>,
 ) -> Result<ObjectEntry, DerivationError> {
-    let unwritten = |err: io::Error| DerivationError::Failed(format!("a derived object: {err}"));
-    let hub = hub(state)?;
-    let runtime = Handle::try_current()
-        .map_err(|_| Failure::Internal("a derived object is stored outside a runtime"))?;
+    let entry = measure(role, media_type, write)?;
+    upload(state, account, source, &entry, write)?;
+    Ok(entry)
+}
 
+fn unwritten(err: io::Error) -> DerivationError {
+    DerivationError::Failed(format!("a derived object: {err}"))
+}
+
+/// The entry of the object that `write` writes, as [`store_derived`] says.
+pub(crate) fn measure(
+    role: ObjectRole,
+    media_type: MediaType,
+    write: &dyn Fn(&mut dyn Write) -> io::Result<()>,
+) -> Result<ObjectEntry, DerivationError> {
     if role == ObjectRole::Original {
         return Err(Failure::Internal("an original is not a derived object").into());
     }
@@ -161,10 +171,24 @@ pub fn store_derived(
     }
     measured.map_err(unwritten)?;
     let id = ContentId::from_hash(measure.hasher.finalize());
-    let entry = ObjectEntry::new(id, measure.size, media_type, role, Vec::new())
-        .map_err(Failure::protocol)?;
+    Ok(
+        ObjectEntry::new(id, measure.size, media_type, role, Vec::new())
+            .map_err(Failure::protocol)?,
+    )
+}
 
-    let grant = runtime.block_on(hub.grant_derived(account, source, &entry))?;
+/// Stores the object of `entry`, as [`store_derived`] says.
+pub(crate) fn upload(
+    state: &AppState,
+    account: AccountId,
+    source: &ContentId,
+    entry: &ObjectEntry,
+    write: &dyn Fn(&mut dyn Write) -> io::Result<()>,
+) -> Result<(), DerivationError> {
+    let hub = hub(state)?;
+    let runtime = Handle::try_current()
+        .map_err(|_| Failure::Internal("a derived object is stored outside a runtime"))?;
+    let grant = runtime.block_on(hub.grant_derived(account, source, entry))?;
     let (sender, pieces) = mpsc::channel(WAITING_PIECES);
     let hosted = hub.hosted.clone();
     let upload = runtime.spawn(async move { hosted.storage.store_object(grant, pieces).await });
@@ -180,7 +204,7 @@ pub fn store_derived(
         _ => {}
     }
     match stored.map_err(crate::store::storage)? {
-        Ok(()) => Ok(entry),
+        Ok(()) => Ok(()),
         Err(code) => Err(refused_upload(code)),
     }
 }
@@ -192,6 +216,7 @@ fn refused_upload(code: &'static str) -> DerivationError {
         "delisted" => DerivationError::Refused(Code::Delisted),
         "account_not_served" => DerivationError::Refused(Code::AccountDeleted),
         "rate_limited" => DerivationError::Refused(Code::RateLimited),
+        "storage_full" => DerivationError::Refused(Code::StorageFull),
         other => DerivationError::Failed(format!("the provider refused an upload: {other}")),
     }
 }
@@ -219,7 +244,7 @@ pub async fn attach_derivation(
         .derivation_signer()
         .ok_or(Failure::Internal("the app has no signer of derivations"))?;
     Ok(hub(state)?
-        .attach(signer, manifest_id, source, objects)
+        .attach(signer, manifest_id, source, objects, Attach::Always)
         .await?)
 }
 
