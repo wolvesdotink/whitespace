@@ -8,6 +8,7 @@ mod invitations;
 mod members;
 mod search;
 mod verification;
+mod voice;
 
 use std::sync::Arc;
 
@@ -19,8 +20,9 @@ use axum::{Extension, Json};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AppState, BlockCheck, LimitClass, PathId, Problem, SignedRequest, created,
-    hex, limited, no_query, open_to_suspended, page_query, parse_hex, path_id,
+    AccountStanding, AppState, BlockCheck, LimitClass, OrganisationAccounts, PathId, Problem,
+    SignedRequest, created, hex, limited, no_query, open_to_suspended, page_query, parse_hex,
+    path_id,
 };
 
 pub use bodies::*;
@@ -53,6 +55,14 @@ pub(crate) fn router(reader: Arc<dyn WebsiteReader>) -> OpenApiRouter<AppState> 
         .routes(limited(
             LimitClass::OrganisationWrite,
             routes!(verification::set_website),
+        ))
+        .routes(limited(
+            LimitClass::OrganisationWrite,
+            routes!(voice::approve_voice_key),
+        ))
+        .routes(limited(
+            LimitClass::OrganisationWrite,
+            routes!(voice::revoke_voice_key),
         ))
         .layer(DefaultBodyLimit::max(BODY_LIMIT));
     // A body of one byte or more gets 413 before the signature is checked.
@@ -111,6 +121,12 @@ fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
     state
         .account_standing()
         .ok_or(Failure::Internal("the app has no account standing"))
+}
+
+fn accounts(state: &AppState) -> Result<&dyn OrganisationAccounts, Failure> {
+    state.organisation_accounts().ok_or(Failure::Internal(
+        "the app holds no accounts of organisations",
+    ))
 }
 
 fn block_check(state: &AppState) -> Result<&dyn BlockCheck, Failure> {
@@ -308,7 +324,8 @@ async fn set_words(
 /// Delete an organisation.
 ///
 /// An owner closes the organisation for good, also while it has other owners
-/// and members: the page, the memberships and the invitations go. A caller
+/// and members: the page, the memberships, the invitations and the account
+/// with its voice keys go. A caller
 /// who is not a member always gets 204, so a repeat succeeds and the route
 /// tells nobody whether the organisation exists.
 #[utoipa::path(
@@ -321,7 +338,8 @@ async fn set_words(
             body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`.",
+        (status = 403, description = "`forbidden`. `device_too_new`: the owner signed in on \
+            this device less than 14 days ago.",
             body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.",
             body = Problem, content_type = "application/problem+json"),
@@ -336,8 +354,8 @@ async fn delete_organisation(
 ) -> Result<StatusCode, Failure> {
     let org = org_id(path)?;
     no_query::<Code>(&signed)?;
-    let caller = signed.caller().account();
-    store::delete(state.pool(), standing(&state)?, &caller, &org).await?;
+    let (standing, accounts) = (standing(&state)?, accounts(&state)?);
+    store::delete(state.pool(), standing, accounts, &signed.caller(), &org).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

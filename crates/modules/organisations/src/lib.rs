@@ -40,6 +40,8 @@
 //! | `PUT /organisations/{id}/legal-notice` | An owner sets the legal notice |
 //! | `PUT /organisations/{id}/website` | An owner names the website and gets the code that proves it |
 //! | `POST /organisations/{id}/website/check` | The hub fetches the code from the website (owner) |
+//! | `PUT /organisations/{id}/voice-key/approval` | An owner approves the next voice key |
+//! | `POST /organisations/{id}/voice-key/revocations` | An owner revokes a voice key that was replaced |
 //!
 //! # Who sees what
 //!
@@ -70,7 +72,7 @@
 //!
 //! When an account is deleted, its memberships go. If the account was
 //! the last owner and no admin exists, the organisation closes: its
-//! rows go. An admin who becomes the owner that way starts without the
+//! rows and its own account go. An admin who becomes the owner that way starts without the
 //! legal notice and the verification. The invitations the account received go, and `invited_by`
 //! is set to null on the ones it sent.
 
@@ -106,6 +108,7 @@ mod search;
 mod store;
 mod text;
 mod verification;
+mod voice;
 
 use std::sync::Arc;
 
@@ -118,10 +121,11 @@ pub use moderation::OrganisationRecords;
 pub use routes::{
     AcceptView, CreateInput, FoundOrganisation, FoundPage, InvitationPage, InvitationView,
     InviteInput, MemberEntry, MemberPage, OnAccountDeletion, OrgInvitationEntry, OrgInvitationPage,
-    OrganisationEntry, OrganisationPage, OrganisationView, SetRoleInput, WebsiteCode, WebsiteInput,
-    WordsInput,
+    OrganisationEntry, OrganisationPage, OrganisationView, SetRoleInput, VoiceKeyApproval,
+    VoiceKeyInput, VoiceKeyRevocation, VoiceKeyRevoked, WebsiteCode, WebsiteInput, WordsInput,
 };
 pub use verification::{ReadFuture, WebsiteReader};
+pub use voice::Roles;
 
 /// The organisations module.
 pub struct Organisations {

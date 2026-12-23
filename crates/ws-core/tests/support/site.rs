@@ -11,13 +11,13 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tower::ServiceExt;
 use ws_core::{
-    AppState, BlockCheck, Caller, LookupFuture, Module, ModuleRegistry, Problem, RequestVerifier,
-    UnverifiedRequest, VerifyFuture,
+    AppState, BlockCheck, Caller, LookupFuture, Module, ModuleRegistry, OrganisationAccounts,
+    OrganisationFuture, Problem, RequestVerifier, UnverifiedRequest, VerifyFuture,
 };
-use ws_protocol::{AccountId, KeyId};
+use ws_protocol::{AccountId, KeyId, UnixTime};
 
 pub use ws_core::hex;
 
@@ -238,6 +238,73 @@ impl TestStanding {
     }
 }
 
+/// A stand-in for the accounts of organisations, which says yes to every
+/// decision about a key. One that ended counts as deleted for
+/// [`TestStanding`].
+pub struct TestAccounts;
+
+impl OrganisationAccounts for TestAccounts {
+    fn refuse_new_device<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: KeyId,
+    ) -> OrganisationFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn lock_organisation<'a>(
+        &'a self,
+        _: &'a mut Transaction<'static, Postgres>,
+        _: &'a AccountId,
+    ) -> OrganisationFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn reserve<'a>(
+        &'a self,
+        _: &'a mut Transaction<'static, Postgres>,
+        _: &'a AccountId,
+        _: &'a [u8],
+        _: KeyId,
+        _: &'a Caller,
+    ) -> OrganisationFuture<'a, UnixTime> {
+        Box::pin(async { Ok(UnixTime::from_secs(1)) })
+    }
+
+    fn approve<'a>(
+        &'a self,
+        _: &'a mut Transaction<'static, Postgres>,
+        _: &'a AccountId,
+        _: KeyId,
+        _: KeyId,
+        _: &'a Caller,
+    ) -> OrganisationFuture<'a, UnixTime> {
+        Box::pin(async { Ok(UnixTime::from_secs(2)) })
+    }
+
+    fn revoke<'a>(
+        &'a self,
+        _: &'a mut Transaction<'static, Postgres>,
+        _: &'a AccountId,
+        _: &'a [u8],
+    ) -> OrganisationFuture<'a, UnixTime> {
+        Box::pin(async { Ok(UnixTime::from_secs(3)) })
+    }
+
+    fn end<'a>(
+        &'a self,
+        tx: &'a mut Transaction<'static, Postgres>,
+        organisation: &'a AccountId,
+    ) -> OrganisationFuture<'a, ()> {
+        Box::pin(async move {
+            let end = sqlx::query("INSERT INTO test_identity.deleted (account) VALUES ($1)");
+            let end = end.bind(&organisation.as_bytes()[..]);
+            end.execute(&mut **tx).await.unwrap();
+            Ok(())
+        })
+    }
+}
+
 /// A stand-in for the social module's blocks, in the test schema
 /// `test_social`.
 pub struct TestBlockCheck;
@@ -368,6 +435,7 @@ impl Site {
             .with_request_verifier(TestVerifier)
             .with_account_standing(TestStanding)
             .with_block_check(TestBlockCheck)
+            .with_organisation_accounts(TestAccounts)
             .with_account_exports(registry.account_exports());
         let (router, _openapi) = registry.router().split_for_parts();
         Self {
@@ -381,7 +449,9 @@ impl Site {
     /// Works off the outbox.
     pub async fn run_outbox(&self) {
         let dispatcher = ws_core::Dispatcher::new(
-            AppState::new(self.pool.clone()).with_account_standing(TestStanding),
+            AppState::new(self.pool.clone())
+                .with_account_standing(TestStanding)
+                .with_organisation_accounts(TestAccounts),
             &self.registry,
             ws_core::DispatcherConfig::default(),
         )

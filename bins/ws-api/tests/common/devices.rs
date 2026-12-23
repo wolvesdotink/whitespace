@@ -81,6 +81,7 @@ pub fn manual_registry(clock: &Arc<ManualClock>) -> ModuleRegistry {
         .and_then(|r| r.register(ws_stories::Stories::new()))
         .and_then(|r| r.register(ws_moderation::Moderation::new()))
         .and_then(|r| r.register(ws_organisations::Organisations::new()))
+        .and_then(|r| r.register(ws_projects::Projects::new()))
         .and_then(|r| r.register(ws_profiles::Profiles::new()))
         .unwrap_or_else(|err| panic!("{err}"));
     registry
@@ -310,6 +311,8 @@ impl Setup {
             .with_account_suspension(ws_identity::IdentityDirectory::with_clock(clock.clone()))
             .with_follow_graph(ws_social::SocialGraph::new())
             .with_block_check(ws_social::SocialBlockCheck::new())
+            .with_acts_for(ws_organisations::Roles)
+            .with_organisation_accounts(ws_identity::IdentityDirectory::with_clock(clock.clone()))
             .with_open_invitations(ws_organisations::InvitationRecords)
             .with_project_places(ws_projects::PlaceRecords)
             .with_account_exports(registry.account_exports())

@@ -94,6 +94,8 @@ pub enum Code {
     WebsiteFileWrong,
     /// `website_check_busy`: the hub checks too many websites right now.
     WebsiteCheckBusy,
+    /// `voices_closed`: no organisation of this hub has a voice yet.
+    VoicesClosed,
 }
 
 impl RefusalCode for Code {
@@ -140,6 +142,7 @@ impl RefusalCode for Code {
             Self::WebsiteFileTooLarge => "website_file_too_large",
             Self::WebsiteFileWrong => "website_file_wrong",
             Self::WebsiteCheckBusy => "website_check_busy",
+            Self::VoicesClosed => "voices_closed",
         }
     }
 
@@ -161,7 +164,7 @@ impl RefusalCode for Code {
             | Self::InvalidWebsite => StatusCode::BAD_REQUEST,
             Self::NotFound | Self::InvitationNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
-            Self::Forbidden => StatusCode::FORBIDDEN,
+            Self::Forbidden | Self::VoicesClosed => StatusCode::FORBIDDEN,
             Self::CannotInviteAccount
             | Self::InvalidRole
             | Self::WebsiteUnreachable

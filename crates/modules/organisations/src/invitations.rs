@@ -4,16 +4,16 @@
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use ws_core::{
-    AccountInvited, AccountStanding, BlockCheck, Caller, LookupFuture, OpenInvitations, Page,
-    Position, Standing, begin_read_as, begin_write, begin_write_as, begin_write_on, hex, one_more,
-    publish, without_blocked,
+    AccountInvited, AccountStanding, BlockCheck, Caller, LookupFuture, OpenInvitations,
+    OrganisationAccounts, Page, Position, Standing, begin_read_as, begin_write, begin_write_as,
+    begin_write_on, hex, one_more, publish, without_blocked,
 };
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
 use crate::store::{
-    ERASE_BATCH, EXPORT_PAGE, ROLE_ADMIN, id, lock_for_member, membership, not_a_member, random_id,
-    require_member,
+    ERASE_BATCH, EXPORT_PAGE, ROLE_ADMIN, ROLE_OWNER, id, lock_for_member, membership,
+    not_a_member, random_id, require_member,
 };
 
 /// How many open invitations one organisation may hold at most.
@@ -103,16 +103,23 @@ fn invitation_not_found() -> Failure {
 /// The caller's right to invite comes before everything the answer could
 /// tell about `target`, so only who may send this invitation reaches the
 /// neutral refusal. The lock on the organisation makes the count of open
-/// invitations and the look for an existing one hold until the commit.
+/// invitations and the look for an existing one hold until the commit. No new
+/// device invites an owner.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "three answers of other modules, the signer and what the invitation says"
+)]
 pub(crate) async fn invite(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    accounts: &dyn OrganisationAccounts,
     blocks: &dyn BlockCheck,
-    caller: &AccountId,
+    signer: &Caller,
     org: &[u8; 16],
     target: &AccountId,
     role: i16,
 ) -> Result<(Invitation, bool), Failure> {
+    let caller = &signer.account();
     let (mut tx, target_standing) = begin_write_on::<Code>(pool, standing, caller, target).await?;
 
     let (org_name, caller_role) = lock_for_member(&mut tx, org, caller)
@@ -126,6 +133,10 @@ pub(crate) async fn invite(
             Code::InvalidRole,
             "Only an owner may invite an owner.",
         ));
+    }
+    if role == ROLE_OWNER {
+        let device = signer.key_id();
+        accounts.refuse_new_device(&mut tx, device).await?;
     }
     if caller == target {
         return Err(cannot_invite());

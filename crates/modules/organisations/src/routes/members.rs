@@ -9,7 +9,7 @@ use ws_core::{
 use ws_protocol::AccountId;
 
 use super::bodies::{MemberEntry, MemberPage, SetRoleInput};
-use super::{malformed, org_id, role, standing};
+use super::{accounts, malformed, org_id, role, standing};
 use crate::error::{Code, Failure};
 use crate::{members, store};
 
@@ -88,7 +88,9 @@ pub(super) async fn list_members(
             body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`.",
+        (status = 403, description = "`forbidden`. `device_too_new`: the owner signed in on \
+            this device less than 14 days ago, and \
+            the role of owner would be given or taken away.",
             body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.",
             body = Problem, content_type = "application/problem+json"),
@@ -115,7 +117,8 @@ pub(super) async fn set_role(
     let joined_at = members::set_role(
         state.pool(),
         standing(&state)?,
-        &signed.caller().account(),
+        accounts(&state)?,
+        &signed.caller(),
         &org,
         &AccountId::from_bytes(account),
         role,
@@ -143,7 +146,9 @@ pub(super) async fn set_role(
             body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`.",
+        (status = 403, description = "`forbidden`. `device_too_new`: the owner signed in on \
+            this device less than 14 days ago, and \
+            the role of owner would be given or taken away.",
             body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`last_owner`.",
             body = Problem, content_type = "application/problem+json"),
@@ -167,7 +172,8 @@ pub(super) async fn remove_member(
     members::remove(
         state.pool(),
         standing(&state)?,
-        &signed.caller().account(),
+        accounts(&state)?,
+        &signed.caller(),
         &org,
         &account,
     )
@@ -189,6 +195,10 @@ pub(super) async fn remove_member(
             body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.",
             body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`device_too_new`: the owner signed in on \
+            this device less than 14 days ago, and \
+            cannot give up the role of owner.",
+            body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`last_owner`.",
             body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.",
@@ -204,7 +214,7 @@ pub(super) async fn leave_organisation(
 ) -> Result<StatusCode, Failure> {
     let org = org_id(path)?;
     no_query::<Code>(&signed)?;
-    let caller = signed.caller().account();
-    members::leave(state.pool(), standing(&state)?, &caller, &org).await?;
+    let (standing, accounts) = (standing(&state)?, accounts(&state)?);
+    members::leave(state.pool(), standing, accounts, &signed.caller(), &org).await?;
     Ok(StatusCode::NO_CONTENT)
 }

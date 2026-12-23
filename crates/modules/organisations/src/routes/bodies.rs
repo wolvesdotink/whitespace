@@ -255,3 +255,41 @@ pub struct FoundPage {
     /// The cursor of the next page, or null on the last page.
     pub next_cursor: Option<String>,
 }
+
+/// The body of `PUT /organisations/{id}/voice-key/approval`. It names either
+/// `root_key` or `replaces`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct VoiceKeyInput {
+    /// The key id of the voice key, 64 lowercase hex digits.
+    pub key_id: String,
+    /// For the first voice key: the organisation's encoded ML-DSA-87 root key,
+    /// in base64url without padding. It stays the root key.
+    pub root_key: Option<String>,
+    /// For a later one: the key id of the current voice key, which this one
+    /// replaces.
+    pub replaces: Option<String>,
+}
+
+/// An approval of a voice key.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct VoiceKeyApproval {
+    /// Until when the voice key can enrol, by the hub clock, in seconds since
+    /// the Unix epoch.
+    pub expires_at: u64,
+}
+
+/// The body of `POST /organisations/{id}/voice-key/revocations`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct VoiceKeyRevocation {
+    /// The device revocation envelope, signed by the organisation's root key,
+    /// in base64url without padding.
+    pub revocation: String,
+}
+
+/// A revoked voice key.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct VoiceKeyRevoked {
+    /// When the hub recorded the first revocation of the key, by the hub
+    /// clock, in seconds since the Unix epoch.
+    pub recorded_at: u64,
+}

@@ -2485,7 +2485,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The hub deleted the account.",
+            "description": "The hub deleted the account, or closed the organisation with this id.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8538,7 +8538,7 @@
           "organisations"
         ],
         "summary": "Delete an organisation.",
-        "description": "An owner closes the organisation for good, also while it has other owners\nand members: the page, the memberships and the invitations go. A caller\nwho is not a member always gets 204, so a repeat succeeds and the route\ntells nobody whether the organisation exists.",
+        "description": "An owner closes the organisation for good, also while it has other owners\nand members: the page, the memberships, the invitations and the account\nwith its voice keys go. A caller\nwho is not a member always gets 204, so a repeat succeeds and the route\ntells nobody whether the organisation exists.",
         "operationId": "delete_organisation",
         "parameters": [
           {
@@ -8576,7 +8576,7 @@
             }
           },
           "403": {
-            "description": "`forbidden`.",
+            "description": "`forbidden`. `device_too_new`: the owner signed in on this device less than 14 days ago.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8831,7 +8831,7 @@
             }
           },
           "403": {
-            "description": "`forbidden`.",
+            "description": "`forbidden`. `device_too_new`: the owner signed in on this device less than 14 days ago, and invites nobody as owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9153,6 +9153,16 @@
           },
           "401": {
             "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`device_too_new`: the owner signed in on this device less than 14 days ago, and cannot give up the role of owner.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9519,7 +9529,7 @@
             }
           },
           "403": {
-            "description": "`forbidden`.",
+            "description": "`forbidden`. `device_too_new`: the owner signed in on this device less than 14 days ago, and the role of owner would be given or taken away.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9648,7 +9658,7 @@
             }
           },
           "403": {
-            "description": "`forbidden`.",
+            "description": "`forbidden`. `device_too_new`: the owner signed in on this device less than 14 days ago, and the role of owner would be given or taken away.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9704,6 +9714,274 @@
           }
         ],
         "x-whitespace-limit-class": "invitation_write"
+      }
+    },
+    "/organisations/{id}/voice-key/approval": {
+      "put": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Approve a voice key.",
+        "description": "An owner says which key speaks for the organisation next (section 20.2 of\nthe identity protocol). That key then enrols at `POST\n/identity/accounts/{account}/certificates` with the organisation's id as the\naccount. The first voice key names the root key, a later one the voice key\nit replaces. Another approval takes the place of this one.",
+        "operationId": "approve_voice_key",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceKeyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The voice key can enrol.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceKeyApproval"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`, `unsupported_algorithm`: the root key is not ML-DSA-87.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`voices_closed`: organisations have no voice on this hub yet. `forbidden`. `device_too_new`: the owner signed in on this device less than 14 days ago.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`. `unknown_account`: the organisation has no voice key to replace.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`account_exists`: the organisation has a root key. `voice_key_replaced`: `replaces` is not the current voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "organisation_write"
+      }
+    },
+    "/organisations/{id}/voice-key/revocations": {
+      "post": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Revoke a voice key.",
+        "description": "An owner ends a voice key that another one replaced, with a device\nrevocation that the organisation's root key signed (section 9.1 of the\nidentity protocol). A repeat answers with the time of the first.",
+        "operationId": "revoke_voice_key",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceKeyRevocation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The voice key is revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceKeyRevoked"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`, or a format error of the envelope.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`voices_closed`, `forbidden`, `device_too_new`. The envelope is not signed by the organisation's root key (`wrong_signer`, `bad_signature`) or names no voice key of it (`wrong_account`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`. `unknown_account`: the organisation has no voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`last_voice_key`: this is the current voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_yet_valid`: the revocation is dated in the future.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "organisation_write"
       }
     },
     "/organisations/{id}/website": {
@@ -13708,7 +13986,7 @@
             }
           },
           "403": {
-            "description": "`forbidden`: the caller's role does not allow this change.",
+            "description": "`forbidden`: the caller's role does not allow this change. `device_too_new`: the owner signed in on this device less than 14 days ago, and cannot hand the project over.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24158,6 +24436,76 @@
           "unnamed",
           "public"
         ]
+      },
+      "VoiceKeyApproval": {
+        "type": "object",
+        "description": "An approval of a voice key.",
+        "required": [
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Until when the voice key can enrol, by the hub clock, in seconds since\nthe Unix epoch.",
+            "minimum": 0
+          }
+        }
+      },
+      "VoiceKeyInput": {
+        "type": "object",
+        "description": "The body of `PUT /organisations/{id}/voice-key/approval`. It names either\n`root_key` or `replaces`.",
+        "required": [
+          "key_id"
+        ],
+        "properties": {
+          "key_id": {
+            "type": "string",
+            "description": "The key id of the voice key, 64 lowercase hex digits."
+          },
+          "replaces": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a later one: the key id of the current voice key, which this one\nreplaces."
+          },
+          "root_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For the first voice key: the organisation's encoded ML-DSA-87 root key,\nin base64url without padding. It stays the root key."
+          }
+        }
+      },
+      "VoiceKeyRevocation": {
+        "type": "object",
+        "description": "The body of `POST /organisations/{id}/voice-key/revocations`.",
+        "required": [
+          "revocation"
+        ],
+        "properties": {
+          "revocation": {
+            "type": "string",
+            "description": "The device revocation envelope, signed by the organisation's root key,\nin base64url without padding."
+          }
+        }
+      },
+      "VoiceKeyRevoked": {
+        "type": "object",
+        "description": "A revoked voice key.",
+        "required": [
+          "recorded_at"
+        ],
+        "properties": {
+          "recorded_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub recorded the first revocation of the key, by the hub\nclock, in seconds since the Unix epoch.",
+            "minimum": 0
+          }
+        }
       },
       "WaitingRevocation": {
         "type": "object",

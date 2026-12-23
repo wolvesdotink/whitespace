@@ -21,7 +21,9 @@
 //! # Rules for handlers
 //!
 //! - A handler of [`AccountDeleted`] must be idempotent and must publish no
-//!   event: a redelivery must find nothing left to do.
+//!   event that names the account: a redelivery must find nothing left to do.
+//!   The organisations module's handler publishes one that names another: with
+//!   its last owner an organisation ends, and with it an account of its own.
 //! - Any handler that writes data about an account must first lock the
 //!   account's standing through [`AccountStanding`](crate::AccountStanding)
 //!   and write nothing for a deleted account. Otherwise an event published

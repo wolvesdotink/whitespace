@@ -5,7 +5,7 @@
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use ws_core::{KeyDirectory, OrganisationAccounts};
+use ws_core::{Caller, KeyDirectory, OrganisationAccounts};
 use ws_crypto::SigningKey;
 use ws_protocol::AccountId;
 use ws_protocol::limits::NEW_DEVICE_SECS;
@@ -305,6 +305,7 @@ async fn expired_approvals_go_without_waiting_for_one_in_use(pool: PgPool) {
     let env = Env::new(hub.clock.clone());
     let directory = IdentityDirectory::with_clock(hub.clock.clone());
     let owner = hub.create_account().await;
+    let owner = Caller::new(owner.id, key_id(&owner.device));
     let [held, expired, open] = [1, 2, 3].map(|seed| AccountId::from_bytes([seed; 16]));
     for organisation in [held, expired, open] {
         if organisation == open {
@@ -312,7 +313,7 @@ async fn expired_approvals_go_without_waiting_for_one_in_use(pool: PgPool) {
         }
         let mut tx = ws_core::begin_write(&pool).await.unwrap();
         let (root, key) = (root_key().verifying_key().clone(), key_id(&device_key()));
-        let reserved = directory.reserve(&mut tx, &organisation, &root, key, &owner.id);
+        let reserved = directory.reserve(&mut tx, &organisation, root.as_bytes(), key, &owner);
         reserved.await.unwrap();
         tx.commit().await.unwrap();
     }

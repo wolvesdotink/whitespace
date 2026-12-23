@@ -5,7 +5,8 @@
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, Page, Position, begin_read_as, begin_write_as, begin_write_on, one_more,
+    AccountStanding, Caller, OrganisationAccounts, Page, Position, begin_read_as, begin_write_as,
+    begin_write_on, one_more,
 };
 use ws_protocol::AccountId;
 
@@ -63,16 +64,19 @@ fn owner_stays() -> Failure {
 /// admin, and any member but the owner lowers their own role. The owner
 /// hands the project over by making another member owner, and becomes an
 /// admin. The role a member has already changes nothing, so a repeat of a
-/// hand-over, which then comes from an admin, converges.
+/// hand-over, which then comes from an admin, converges. No new device hands
+/// a project over.
 pub(crate) async fn set_role(
     pool: &PgPool,
     standing: &dyn AccountStanding,
-    caller: &AccountId,
+    accounts: &dyn OrganisationAccounts,
+    signer: &Caller,
     project: &[u8; 16],
     target: &AccountId,
     role: i16,
 ) -> Result<OffsetDateTime, Failure> {
     let refuse = |code, detail| Err(Failure::refuse(code, detail));
+    let caller = &signer.account();
     let (mut tx, _) = begin_write_on::<Code>(pool, standing, caller, target).await?;
     let (_, caller_role) = lock_to_change(&mut tx, project, caller)
         .await?
@@ -111,6 +115,8 @@ pub(crate) async fn set_role(
         if !hidden.is_empty() {
             return refuse(Code::NotFound, no_member);
         }
+        let device = signer.key_id();
+        accounts.refuse_new_device(&mut tx, device).await?;
         // First, because the database allows no second owner.
         write_role(&mut tx, project, caller, ROLE_ADMIN).await?;
         tell(&mut tx, project, id(target), true).await?;

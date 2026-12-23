@@ -2,28 +2,33 @@
 //!
 //! # Lock order
 //!
+//! 0. Where an organisation may close or an owner decides about its voice
+//!    key: its own account, through `OrganisationAccounts::lock_organisation`,
+//!    in ascending id order.
 //! 1. Account standings (shared, through `AccountStanding::lock_standing`).
 //! 2. Organisation rows: `FOR UPDATE` in [`lock_for_member`], which every
 //!    change of an organisation or its members and an invite go through, and in
 //!    both erasures, in ascending id order there. `FOR SHARE` in
-//!    [`crate::invitations::accept`].
+//!    [`crate::invitations::accept`] and [`crate::voice::Roles`].
 //! 3. Invitation rows: `FOR UPDATE` in an accept, through the unique
 //!    constraint in an invite, through the delete in a removal.
 //! 4. Rows of verified websites, after the row of the organisation that
 //!    takes or gives up the website.
+//! 5. The hub clock, by which the account of a closed organisation ends.
 
 use std::collections::HashSet;
 
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, LegalNotice, LookupError, Page, Position, begin_read_as, begin_write,
-    begin_write_as,
+    AccountStanding, Caller, LegalNotice, LookupError, OrganisationAccounts, Page, Position,
+    begin_read_as, begin_write, begin_write_as,
 };
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
 use crate::verification::lock_for_owner;
+use crate::voice::begin_as_owner;
 
 /// An account that owns this many organisations creates no other. An
 /// owner's invitation or promotion, and the deletion handler, can still
@@ -32,6 +37,9 @@ const OWNER_LIMIT: i64 = 10;
 
 /// The first key of every advisory lock of this module, "orgs" in ASCII.
 const LOCK_CLASS: i32 = 0x6f72_6773;
+
+/// The role integer for an editor.
+pub(crate) const ROLE_EDITOR: i16 = 1;
 
 /// The role integer for an admin.
 pub(crate) const ROLE_ADMIN: i16 = 2;
@@ -63,7 +71,7 @@ pub(crate) fn role_name(role: i16) -> &'static str {
 pub(crate) fn parse_role(name: &str) -> Option<i16> {
     match name {
         "member" => Some(0),
-        "editor" => Some(1),
+        "editor" => Some(ROLE_EDITOR),
         "admin" => Some(ROLE_ADMIN),
         "owner" => Some(ROLE_OWNER),
         _ => None,
@@ -415,31 +423,34 @@ pub(crate) async fn set_words(
 pub(crate) async fn delete(
     pool: &PgPool,
     standing: &dyn AccountStanding,
-    caller: &AccountId,
+    accounts: &dyn OrganisationAccounts,
+    caller: &Caller,
     org: &[u8; 16],
 ) -> Result<(), Failure> {
-    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
-    let Some((_, role)) = lock_for_member(&mut tx, org, caller).await? else {
+    let Some(mut tx) = begin_as_owner(pool, standing, accounts, caller, org).await? else {
         return Ok(());
     };
-    if role < ROLE_OWNER {
-        return Err(Failure::refuse(
-            Code::Forbidden,
-            "Only an owner may delete the organisation.",
-        ));
-    }
-    close(&mut tx, org).await?;
+    close(&mut tx, accounts, &[*org]).await?;
     tx.commit().await?;
     Ok(())
 }
 
-/// Closes an organisation: every row about it goes with its own. The caller
-/// must hold its `FOR UPDATE` lock.
-async fn close(conn: &mut PgConnection, org: &[u8]) -> Result<(), Failure> {
-    sqlx::query("DELETE FROM organisations.organisations WHERE id = $1")
-        .bind(org)
-        .execute(conn)
+/// Closes organisations: every row about one goes with its own, and so does
+/// its account. The caller must hold the locks of their accounts and the
+/// `FOR UPDATE` locks of their rows, and takes no other lock afterwards.
+async fn close(
+    tx: &mut Transaction<'static, Postgres>,
+    accounts: &dyn OrganisationAccounts,
+    orgs: &[[u8; 16]],
+) -> Result<(), Failure> {
+    let ids: Vec<&[u8]> = orgs.iter().map(|org| &org[..]).collect();
+    sqlx::query("DELETE FROM organisations.organisations WHERE id = ANY($1)")
+        .bind(ids)
+        .execute(&mut **tx)
         .await?;
+    for org in orgs {
+        accounts.end(tx, &AccountId::from_bytes(*org)).await?;
+    }
     Ok(())
 }
 
@@ -495,11 +506,15 @@ pub(crate) async fn list(
 /// keys go last, in a transaction that holds no organisation. It locks
 /// them in the order of their organisations, the order in which the
 /// cascade of another erasure takes them, so the two never deadlock.
-pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
+pub(crate) async fn erase(
+    pool: &PgPool,
+    accounts: &dyn OrganisationAccounts,
+    account: &AccountId,
+) -> Result<(), Failure> {
     let me = id(account);
     loop {
         let mut tx = begin_write(pool).await?;
-        let orgs: Vec<Vec<u8>> = sqlx::query_scalar(
+        let orgs: Vec<[u8; 16]> = sqlx::query_scalar(
             "SELECT organisation FROM organisations.members
              WHERE account = $1 ORDER BY organisation LIMIT $2",
         )
@@ -510,6 +525,13 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         if orgs.is_empty() {
             break;
         }
+        // All of them, because which one closes shows only under the locks of
+        // the rows, and one after another in the order of their ids.
+        for org in &orgs {
+            let organisation = AccountId::from_bytes(*org);
+            accounts.lock_organisation(&mut tx, &organisation).await?;
+        }
+        let orgs: Vec<&[u8]> = orgs.iter().map(|org| &org[..]).collect();
         sqlx::query(
             "SELECT 1 FROM organisations.organisations
              WHERE id = ANY($1) ORDER BY id FOR UPDATE",
@@ -525,7 +547,7 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         .bind(&orgs)
         .execute(&mut *tx)
         .await?;
-        let ownerless: Vec<Vec<u8>> = sqlx::query_scalar(
+        let ownerless: Vec<[u8; 16]> = sqlx::query_scalar(
             "SELECT o.id FROM organisations.organisations o
              WHERE o.id = ANY($1) AND NOT EXISTS (
                  SELECT 1 FROM organisations.members m
@@ -536,6 +558,7 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         .bind(ROLE_OWNER)
         .fetch_all(&mut *tx)
         .await?;
+        let mut closing = Vec::new();
         for org in &ownerless {
             let promoted = sqlx::query(
                 "UPDATE organisations.members SET role = $2
@@ -545,13 +568,13 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
                      ORDER BY joined_at, account
                      LIMIT 1)",
             )
-            .bind(org)
+            .bind(&org[..])
             .bind(ROLE_OWNER)
             .bind(ROLE_ADMIN)
             .execute(&mut *tx)
             .await?;
             if promoted.rows_affected() == 0 {
-                close(&mut tx, org).await?;
+                closing.push(*org);
                 continue;
             }
             for sql in [
@@ -560,9 +583,10 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
                  SET legal_entity = NULL, legal_address = NULL, legal_contact = NULL
                  WHERE id = $1",
             ] {
-                sqlx::query(sql).bind(org).execute(&mut *tx).await?;
+                sqlx::query(sql).bind(&org[..]).execute(&mut *tx).await?;
             }
         }
+        close(&mut tx, accounts, &closing).await?;
         tx.commit().await?;
     }
 

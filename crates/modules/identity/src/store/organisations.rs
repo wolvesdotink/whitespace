@@ -5,24 +5,25 @@
 //! row `FOR UPDATE` and its device key rows in key id order. The rest follows
 //! the order of the parent module.
 
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    ActingRole, ActsFor, LookupError, OrganisationAccounts, OrganisationFuture, Standing,
+    ActingRole, ActsFor, Caller, LookupError, OrganisationAccounts, OrganisationFuture, Standing,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::identity::{SignedDeviceRevocation, VerifiedRequest};
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
 use super::{
-    Device, NewDevice, RESERVATION_LIFETIME_SECS, RevocationKind, account_deleted, account_id,
-    add_device, begin, check_dated, check_fresh, conflict_refusal, deleted_at, end_keys, erase,
-    from_db, hub_clock, insert_account, insert_device, load_device, lock_keys, lock_standing,
-    peek_hub_clock, record_nonce, stamp_device, to_db, unknown_account, unstage_account,
-    unstage_device,
+    Device, KeyState, NewDevice, RESERVATION_LIFETIME_SECS, RevocationKind, account_deleted,
+    account_id, add_device, begin, check_dated, check_fresh, conflict_refusal, deleted_at,
+    end_keys, erase, from_db, hub_clock, insert_account, insert_device, key_state, load_device,
+    lock_keys, lock_standing, peek_hub_clock, record_nonce, refuse_new_signer, stamp_device, to_db,
+    unknown_account, unstage_account, unstage_device,
 };
 use crate::IdentityDirectory;
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
+use crate::routes::check_root_key;
 
 type Tx = Transaction<'static, Postgres>;
 
@@ -100,23 +101,26 @@ async fn store_approval(
     organisation: &AccountId,
     root_key: &[u8],
     key_id: &KeyId,
-    owner: &AccountId,
+    owner: &Caller,
     env: &Env,
 ) -> Result<UnixTime, Failure> {
     let clock = hub_clock(tx, env).await?;
     let expires_at = clock.saturating_add(RESERVATION_LIFETIME_SECS);
     issue_id(tx, organisation, clock).await?;
     sqlx::query(
-        "INSERT INTO identity.voice_approvals (account, root_key, key_id, owner, expires_at)
-         VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO identity.voice_approvals
+             (account, root_key, key_id, owner, expires_at, device)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (account) DO UPDATE SET root_key = EXCLUDED.root_key,
-             key_id = EXCLUDED.key_id, owner = EXCLUDED.owner, expires_at = EXCLUDED.expires_at",
+             key_id = EXCLUDED.key_id, owner = EXCLUDED.owner, expires_at = EXCLUDED.expires_at,
+             device = EXCLUDED.device",
     )
     .bind(&organisation.as_bytes()[..])
     .bind(root_key)
     .bind(&key_id.as_bytes()[..])
-    .bind(&owner.as_bytes()[..])
+    .bind(&owner.account().as_bytes()[..])
     .bind(to_db(expires_at.as_secs())?)
+    .bind(&owner.key_id().as_bytes()[..])
     .execute(&mut **tx)
     .await?;
     Ok(expires_at)
@@ -138,15 +142,16 @@ async fn issue_id(tx: &mut Tx, organisation: &AccountId, clock: UnixTime) -> Res
 async fn reserve(
     tx: &mut Tx,
     organisation: &AccountId,
-    root_key: &VerifyingKey,
+    root_key: &[u8],
     key_id: &KeyId,
-    owner: &AccountId,
+    owner: &Caller,
     env: &Env,
 ) -> Result<UnixTime, Failure> {
+    check_root_key(root_key)?;
     if lock_open(tx, organisation).await?.is_some() {
         return refuse(Code::AccountExists, "The organisation has an account.");
     }
-    store_approval(tx, organisation, root_key.as_bytes(), key_id, owner, env).await
+    store_approval(tx, organisation, root_key, key_id, owner, env).await
 }
 
 async fn approve(
@@ -154,7 +159,7 @@ async fn approve(
     organisation: &AccountId,
     key_id: &KeyId,
     replaces: &KeyId,
-    owner: &AccountId,
+    owner: &Caller,
     env: &Env,
 ) -> Result<UnixTime, Failure> {
     let keys = lock_open(tx, organisation).await?;
@@ -298,8 +303,8 @@ pub(crate) async fn enrol(
         drop(tx);
         return add_device(pool, organisation, root_key, device, request, env).await;
     }
-    let approval: Option<(Vec<u8>, i64)> = sqlx::query_as(
-        "SELECT owner, expires_at FROM identity.voice_approvals
+    let approval: Option<(Vec<u8>, i64, [u8; 32])> = sqlx::query_as(
+        "SELECT owner, expires_at, device FROM identity.voice_approvals
          WHERE account = $1 AND root_key = $2 AND key_id = $3",
     )
     .bind(&organisation.as_bytes()[..])
@@ -307,15 +312,22 @@ pub(crate) async fn enrol(
     .bind(&device.key_id.as_bytes()[..])
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((owner, expires_at)) = approval else {
+    let Some((owner, expires_at, approver)) = approval else {
         return not_approved();
     };
     let owner = account_id(&owner)?;
     let expires_at = UnixTime::from_secs(from_db(expires_at)?);
     // Without the owner's lock their role could outlive their account.
     let standing = lock_standing(&mut tx, std::slice::from_ref(&owner)).await?;
+    // Its revocation takes the same row, so it comes before this enrolment or
+    // after it.
+    let approver = KeyId::from_bytes(approver);
+    let device_row = "SELECT 1 FROM identity.device_keys WHERE key_id = $1 FOR SHARE";
+    let device_row = sqlx::query(device_row).bind(&approver.as_bytes()[..]);
+    let known = device_row.fetch_optional(&mut *tx).await?.is_some();
     let acts_for = acts_for.ok_or(Failure::Internal("nobody says who acts for organisations"))?;
-    if standing != [Standing::Active]
+    if !known
+        || standing != [Standing::Active]
         || !acts_for
             .acts_for(&mut tx, &owner, organisation, ActingRole::Owner)
             .await
@@ -331,7 +343,8 @@ pub(crate) async fn enrol(
         Err(conflict) => Some(conflict_refusal(&conflict)),
         Ok(()) => {
             let clock = hub_clock(&mut tx, env).await?;
-            let checked = if clock > expires_at {
+            let approver = key_state(&mut tx, &approver, clock).await?;
+            let checked = if clock > expires_at || approver != KeyState::Acts {
                 not_approved()
             } else {
                 check_dated(device.issued_at, clock, "certificate")
@@ -400,6 +413,14 @@ fn lookup_failure(error: LookupError) -> Failure {
 }
 
 impl OrganisationAccounts for IdentityDirectory {
+    fn refuse_new_device<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        device: KeyId,
+    ) -> OrganisationFuture<'a, ()> {
+        Box::pin(async move { Ok(refuse_new_signer(conn, &device, self.env()).await?) })
+    }
+
     fn lock_organisation<'a>(
         &'a self,
         tx: &'a mut Tx,
@@ -412,9 +433,9 @@ impl OrganisationAccounts for IdentityDirectory {
         &'a self,
         tx: &'a mut Tx,
         organisation: &'a AccountId,
-        root_key: &'a VerifyingKey,
+        root_key: &'a [u8],
         key_id: KeyId,
-        owner: &'a AccountId,
+        owner: &'a Caller,
     ) -> OrganisationFuture<'a, UnixTime> {
         let env = self.env();
         Box::pin(async move { Ok(reserve(tx, organisation, root_key, &key_id, owner, env).await?) })
@@ -426,7 +447,7 @@ impl OrganisationAccounts for IdentityDirectory {
         organisation: &'a AccountId,
         key_id: KeyId,
         replaces: KeyId,
-        owner: &'a AccountId,
+        owner: &'a Caller,
     ) -> OrganisationFuture<'a, UnixTime> {
         let env = self.env();
         Box::pin(

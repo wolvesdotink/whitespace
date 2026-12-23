@@ -371,6 +371,11 @@ impl Module for Identity {
                 "accounts of organisations",
                 include_str!("../migrations/0018_organisation_accounts.sql"),
             ),
+            Migration::new(
+                19,
+                "devices that approved a voice key",
+                include_str!("../migrations/0019_approving_devices.sql"),
+            ),
         ]
     }
 

@@ -795,6 +795,7 @@ export const organisationProblemCodes = [
   "website_file_too_large",
   "website_file_wrong",
   "website_check_busy",
+  "voices_closed",
 ] as const;
 
 /** A `code` of the organisations module, for `/organisations/...`. */

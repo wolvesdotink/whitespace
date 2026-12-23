@@ -206,7 +206,7 @@ The decision and the statement of reasons go to the organisation, read by its ow
 - **A member's export** lists the ids and times of what they published in a voice, not the content. The content belongs to the organisation.
 - **A member's deletion** leaves the post up. It clears `published_by` and the stored request, whose header names the member. These request columns must become nullable. Owners then see "a former member".
 - **An organisation's closing** ends its account and publishes `identity.account_deleted` for its id. The modules then erase its data through the handlers they already have. The projects module's handler finds people only **[code]** and must learn organisations: it passes on a project the organisation owned and takes it out of the others. Attached posts stay with their authors, and the posts module clears their attachment.
-- **Automatic closing** does the same. Today it deletes the organisation's rows and tells no other module **[code]**. Every transaction locks accounts and their keys before organisations, as the organisations and the social module do today **[code]**. Closing locks the organisation's account and keys, then its row, then its members. The erasure of a person first locks the accounts of all organisations they own, because one of them may close.
+- **Automatic closing** does the same. Every transaction locks accounts and their keys before organisations, as the organisations and the social module do today **[code]**. Closing locks the organisation's account and keys, then its row, then its members. The erasure of a person first locks the accounts of the organisations they belong to, because which of them closes shows only under the locks of the rows.
 - **An organisation's export** is for owners and comes in step 20.
 
 The hub closes an orphaned organisation without a root-signed statement, because no one is left to sign. Readers lose nothing by this: the hub can stop serving any account anyway.
@@ -281,14 +281,14 @@ Followers of an organisation are counted for its members, and followers of a pro
 
 Each step is one pull request of at most about 600 lines with its tests. The sizes are estimates. The order is the order of merging.
 
-Two switches keep the early steps safe on `main`. The website check and the public page of an organisation exist already, so an organisation can be verified before it has a voice. Publishing in a voice, attaching and following an organisation therefore stay behind a setting of the hub that is off until step 18. No project can be published until step 16.
+Two switches keep the early steps safe on `main`. The website check and the public page of an organisation exist already, so an organisation can be verified before it has a voice. Setting up a voice key, publishing in a voice, attaching and following an organisation therefore stay behind a switch of the hub that is off until step 18. No project can be published until step 16.
 
 | Step | What | Needs | Lines |
 |---|---|---|---|
 | 1 | Protocol text. Types and test vectors for the receiving key and the share. **Built**: identity section 20 | | 600 |
-| 2 | Identity: account kind, the refusals for organisations, the trait that reserves, approves, revokes and ends. `AccountCount` counts people. **Built**: `OrganisationAccounts` in `ws-core`, which nothing calls before step 3 | 1 | 550 |
-| 3 | Organisations: owner routes for keys, `ActsFor`, closing ends the account | 2 | 550 |
-| 4 | Receiving keys and stored shares | 1, 3 | 500 |
+| 2 | Identity: account kind, the refusals for organisations, the trait that reserves, approves, revokes and ends. `AccountCount` counts people. **Built**: `OrganisationAccounts` in `ws-core`, which step 3 calls | 1 | 550 |
+| 3 | Organisations: owner routes for keys, `ActsFor`, closing ends the account. **Built**: the routes refuse everybody until step 18 | 2 | 550 |
+| 4 | Receiving keys and stored shares, and a read that names the current voice key, which an owner needs to replace it | 1, 3 | 500 |
 | 5 | Media: grants, manifests, usage and upload target for an organisation | 3 | 400 |
 | 6 | Moderation and notifications: statements, complaints and rows for an organisation | 3 | 500 |
 | 7 | Comments and likes: who acts as the post's author, who sees counts | 3 | 350 |
@@ -328,7 +328,9 @@ Every module that asks for the standing of an account gets `Standing::Organisati
 | Export and deletion by the operator without a signature | Answered as for an unknown account | 20 for the export |
 | Root key and key standing in the directory | Shown. A reader needs them to verify a post | |
 
-Step 3 gives `OrganisationAccounts` a place in the `AppState`, implements `ActsFor`, and calls `lock_organisation` before every other lock, for several organisations in the order of their ids. It must also decide whether an owner's device that is new (identity section 9.7) may approve and revoke voice keys and close the organisation. Recommendation: it may not, as with a person's root key change and deletion.
+Since step 3 the hub has all it needs for these accounts, and one switch keeps them out: `VoicesOpen` of `ws-core`, which no hub puts into its state. Without it, the owner routes for the voice key refuse everybody with `voices_closed`, so no organisation gets an account. Every later step that opens something for the voice asks for the same switch, and step 18 sets it. The routes stay shut although a voice key alone can publish nothing, because an account is for good: until steps 4, 15 and 19, its root key can neither be passed on nor replaced, and an organisation set up too early could only be closed.
+
+An owner's device that is new (identity section 9.7) approves and revokes no voice key, closes no organisation, and neither gives nor takes away the role of owner, and an approval ends with the device that gave it. Rejected: letting a new device do it, which hands an organisation to whoever has just stolen the recovery phrase. Rejected: deleting the approvals of a device where it is revoked, which every way of ending a device would have to do.
 
 Step 15 also depends on the app's flow for a second device and on accounts in native builds. Both exist now **[text]**. The plan asks for a short legal check of the legal notice and the website check before phase 4.
 

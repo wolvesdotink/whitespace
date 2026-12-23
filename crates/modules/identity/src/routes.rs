@@ -412,7 +412,13 @@ fn envelope(text: &str, what: &str) -> Result<Vec<u8>, Failure> {
 fn root_key_bytes(text: &str) -> Result<Vec<u8>, Failure> {
     let bytes = text::parse_base64(text)
         .ok_or_else(|| malformed("The root key is not base64url without padding."))?;
-    let root_key = VerifyingKey::from_bytes(&bytes)
+    check_root_key(&bytes)?;
+    Ok(bytes)
+}
+
+/// Refuses bytes that are not an encoded root key.
+pub(crate) fn check_root_key(bytes: &[u8]) -> Result<(), Failure> {
+    let root_key = VerifyingKey::from_bytes(bytes)
         .map_err(|_| malformed("The root key is not an encoded verifying key."))?;
     if root_key.algorithm() != ROOT_KEY_ALGORITHM {
         return Err(Failure::refuse(
@@ -421,7 +427,7 @@ fn root_key_bytes(text: &str) -> Result<Vec<u8>, Failure> {
             "A root key is ML-DSA-87.",
         ));
     }
-    Ok(bytes)
+    Ok(())
 }
 
 /// [`store::missing_account`], on a connection of its own.
@@ -1421,7 +1427,8 @@ async fn replace_root_key(
         Some(at) => (at, false),
         None => {
             let signer = signed.caller().key_id();
-            store::refuse_new_signer(state.pool(), &signer, &shared.env).await?;
+            store::refuse_new_signer(&mut *state.pool().acquire().await?, &signer, &shared.env)
+                .await?;
             let audience = IdentityVerifier::of(state)?.audience();
             let change = SignedRootKeyChange::from_bytes(&bytes)
                 .and_then(|c| c.verify(&root_key, &account, &audience, shared.env.now()))
@@ -1550,7 +1557,7 @@ async fn record_deletion(
     let deletion = SignedAccountDeletion::from_bytes(&bytes)
         .map_err(|err| Failure::protocol(err, Place::Content, "account deletion"))?;
     let signer = signed.caller().key_id();
-    store::refuse_new_signer(state.pool(), &signer, &shared.env).await?;
+    store::refuse_new_signer(&mut *state.pool().acquire().await?, &signer, &shared.env).await?;
     let audience = IdentityVerifier::of(state)?.audience();
     let deleted_at = store::delete_account(
         state.pool(),
@@ -1583,7 +1590,7 @@ async fn record_deletion(
     tag = "identity",
     params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
     responses(
-        (status = 200, description = "The hub deleted the account.", body = DeletionView),
+        (status = 200, description = "The hub deleted the account, or closed the organisation with this id.", body = DeletionView),
         (
             status = 400,
             description = "`malformed`: the account id does not parse.",
