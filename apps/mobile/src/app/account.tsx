@@ -1,6 +1,7 @@
 import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text } from "@whitespace/ui";
 import { useRouter } from "expo-router";
+import { useEffect, useState } from "react";
 import { useIntl } from "react-intl";
 import { ReadersPanel } from "../account/Readers";
 import { ActionScreen } from "../components/ActionScreen";
@@ -8,6 +9,7 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
 import { DEVICES_PATH } from "../devices/devices";
 import { LegalLinks } from "../legal/LegalLinks";
+import { VOICES_OFFERED } from "../members/offered";
 import { MESSAGES_OFFERED } from "../messages/offered";
 import { MoneyPanel } from "../money/ReceiveScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -86,9 +88,15 @@ function SignedInDevice({
   // The tab bar asks the hub (`useNewMark`).
   const fresh = useSnapshot(storesFor(state.api).newNotifications);
   const nodeAccounts = useSnapshot(storesFor(state.api).nodes);
+  const { voice } = state.api;
+  const [decides, setDecides] = useState(false);
+  useEffect(() => {
+    if (VOICES_OFFERED) void voice.readDecides().then((read) => setDecides(read.ok && read.value));
+  }, [voice]);
   const asks: MessageId[] = ["account.confirm"];
   if (MESSAGES_OFFERED) asks.push("account.confirmMessages");
   if (state.phraseDue) asks.push("account.confirmDue");
+  if (decides) asks.push("account.confirmDecides");
   if (atStake) asks.push("account.confirmUnsent");
   const { confirming, ask, cancel, trigger } = useConfirmation(asks.join());
   const running = state.busy;

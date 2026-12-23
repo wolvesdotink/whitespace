@@ -83,6 +83,7 @@ import type { Kept } from "../state/keptWords";
 import { storedNodes } from "../state/nodeChoices";
 import type { Page } from "../state/pagedList";
 import { type KeyValue, storedOpened } from "../stories/opened";
+import type { VoiceApi } from "../voice/api";
 import {
   memoryOrganisations,
   memoryProjects,
@@ -96,6 +97,22 @@ export const OWN = "a".repeat(32);
 
 /** What a hub without a payment provider answers to every request about money. */
 const OFF = { kind: "payment", code: "payments_off" } as const;
+const CLOSED = { kind: "organisation", code: "voices_closed" } as const;
+
+/** A hub on which no organisation posts in its own name. */
+const NO_VOICE: VoiceApi = {
+  readOwnCode: async () => ({ ok: true, value: null }),
+  readDecides: async () => ({ ok: true, value: false }),
+  receiveAll: async () => {},
+  read: async () => ({
+    ok: true,
+    value: { held: [], damaged: [], unfinished: false, exists: false },
+  }),
+  setUp: async () => refused(CLOSED),
+  readMembers: async () => refused(CLOSED),
+  confirm: async () => refused(CLOSED),
+  share: async () => refused(CLOSED),
+};
 
 type Method = Exclude<
   keyof AccountApi | keyof MoneyApi | PagesMethod,
@@ -107,6 +124,7 @@ type Method = Exclude<
   | "saveFile"
   | "organisations"
   | "projects"
+  | "voice"
   | "photos"
   | "recordings"
   | "preparePost"
@@ -512,6 +530,7 @@ export function memoryApi(
 
   const api: AccountApi = {
     organisations: memoryOrganisations(state.organisations, { own: OWN, requests, queued, page }),
+    voice: NO_VOICE,
     projects: memoryProjects(state.projects, { own: OWN, requests, queued, page }),
     money: {
       readReceiving: async () =>

@@ -110,6 +110,14 @@ const MEMBER_MESSAGES = {
     MessageId
   >
 >;
+/** The codes of the identity module that a request for an organisation can meet. */
+const IDENTITY_CODES = [
+  "device_too_new",
+  "organisation_not_found",
+  "not_approved",
+  "voice_key_replaced",
+  "not_a_recipient",
+] as const;
 /** The refusals of each of the two modules, with the words that name what it is about. */
 const PAGE_MESSAGES = {
   organisation: {
@@ -131,10 +139,24 @@ const PAGE_MESSAGES = {
     website_file_too_large: "organisations.error.fileTooLarge",
     website_file_wrong: "organisations.error.fileWrong",
     website_check_busy: "organisations.error.checkBusy",
-    // The identity module's, which this one passes on.
+    voices_closed: "organisations.error.voicesClosed",
+    // The identity module's, which this one passes on or which answers itself
+    // for an organisation.
     device_too_new: "organisations.error.deviceTooNew",
+    organisation_not_found: "organisations.error.role",
+    not_approved: "organisations.error.voiceApproval",
+    voice_key_replaced: "organisations.error.voiceRenewed",
+    not_a_recipient: "organisations.error.voiceDevice",
+    // The app's own: see `share` in voice/api.ts.
+    other_code: "organisations.error.voiceCode",
   } as const satisfies Partial<
-    Record<OrganisationProblemCode | keyof typeof MEMBER_MESSAGES | "device_too_new", MessageId>
+    Record<
+      | OrganisationProblemCode
+      | keyof typeof MEMBER_MESSAGES
+      | (typeof IDENTITY_CODES)[number]
+      | "other_code",
+      MessageId
+    >
   >,
   project: {
     ...MEMBER_MESSAGES,

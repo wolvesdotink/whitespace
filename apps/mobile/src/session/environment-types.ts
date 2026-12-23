@@ -77,6 +77,7 @@ export type CryptoCore = Pick<
   | "setCommentsClosed"
   | "MemoryPendingStore"
   | "Messages"
+  | "OrganisationKeys"
 >;
 
 /** Why this build cannot hold an account. */

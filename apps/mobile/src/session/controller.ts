@@ -81,6 +81,7 @@ import type { RecordingCopy, RecordingKit } from "../recordings/prepare";
 import type { ImageGate, ReadImage } from "../state/images";
 import type { Kept } from "../state/keptWords";
 import type { OpenedStorage } from "../stories/opened";
+import { type VoiceApi, voiceApi } from "../voice/api";
 import {
   checkBundle,
   EXPORT_MEDIA_TYPE,
@@ -549,6 +550,8 @@ export type OwnNode = components["schemas"]["NodeView"];
 /** What a signed-in screen can ask the hub, as this account. */
 export interface AccountApi {
   readonly organisations: OrganisationsApi;
+  /** Posting as one of them. */
+  readonly voice: VoiceApi;
   readonly projects: ProjectsApi;
   readonly money: MoneyApi;
   /** The account id, 32 lowercase hex digits. */
@@ -1093,12 +1096,13 @@ export class SessionController {
       this.#forget(before.account);
     }
     // However the account left, no push to this device has a reader any
-    // more, and nobody the key of its conversations. The hub ends its own
-    // part with the sign-out or the deletion. A start without a session
-    // comes here too, and erases what an interrupted erasing left.
+    // more, and nobody the key of its conversations or of what it held for
+    // organisations. The hub ends its own part with the sign-out or the
+    // deletion. A start without a session comes here too, and erases what an
+    // interrupted erasing left.
     if (before.status !== state.status && ["none", "signed_out"].includes(state.status)) {
       this.#ready?.push?.end().catch(() => {});
-      this.#eraseMessages().catch(() => {});
+      this.#eraseSealed().catch(() => {});
     }
     this.#state = state;
     for (const listener of this.#listeners) listener();
@@ -1121,15 +1125,41 @@ export class SessionController {
   }
 
   /**
-   * Erases the conversations of every account that left. A tab can come to
-   * this late, when another one has signed in again: they are that
-   * account's then, and nobody could bring them back.
+   * Erases the conversations and the keys of organisations of every account
+   * that left. A tab can come to this late, when another one has signed in
+   * again: they are that account's then, and nobody could bring them back.
    */
-  async #eraseMessages(): Promise<void> {
+  async #eraseSealed(): Promise<void> {
     if (this.#ready === undefined) return;
     const { core, store, messages } = this.#ready;
     const record = await core.readAccountRecord(store);
-    if (record?.state !== "finalized") await messages.erase();
+    if (record?.state === "finalized") return;
+    await Promise.all([store.delete("organisation-keys"), messages.erase()]);
+  }
+
+  /**
+   * `store` for a call that can outlive its session. What it writes after the
+   * end would bring back what the end erased, and no later end would come. So
+   * it asks `signedIn` before the write, for a new account may own the place,
+   * and after it, for the end may have come in between.
+   */
+  #whileSignedIn(store: SecretStore, signedIn: () => Promise<boolean>): SecretStore {
+    return {
+      get: (name) => store.get(name),
+      set: (name, value) => store.set(name, value),
+      delete: (name) => store.delete(name),
+      replace: async (name, expected, next) => {
+        const over = async () => {
+          if (await signedIn()) return;
+          await this.#eraseSealed();
+          throw new Error("the session ended");
+        };
+        await over();
+        const written = await store.replace(name, expected, next);
+        await over();
+        return written;
+      },
+    };
   }
 
   /** Loads the client core and reads the stored record. Safe to call more than once. */
@@ -2414,8 +2444,20 @@ export class SessionController {
         return { kind: "refused", problem: { kind: "unexpected" }, resumable };
       }
     };
+    const organisationKeys = async () => {
+      const session = this.#session;
+      if (!live() || session === undefined || !(await stored())) return null;
+      const store = this.#whileSignedIn(env.store, async () => live() && (await stored()));
+      const viewer = async () =>
+        this.#pinning(env, crypto, account, await env.core.loadRootPublicKey(crypto, env.store));
+      const clock = this.#clock(env);
+      const clientOf = (by: Session) => (by === session ? hub : this.#signing(env, by));
+      return new env.core.OrganisationKeys({ crypto, store, clientOf, session, viewer, clock });
+    };
+    const organisations = organisationsApi(hub);
     const api: AccountApi = {
-      organisations: organisationsApi(hub),
+      organisations,
+      voice: voiceApi(organisationKeys, organisations),
       projects: projectsApi(hub),
       money: moneyApi(hub, whileLive(env.payment.of(account)), {
         versionOf: (text) => crypto.legalTextVersion(text),
@@ -3583,6 +3625,23 @@ export class SessionController {
     }
   }
 
+  /** A viewer state in memory that has pinned the own `rootKey`, if there is one. */
+  #pinning(
+    env: Available,
+    crypto: WhitespaceCrypto,
+    account: string,
+    rootKey: Uint8Array | null,
+  ): ViewerState {
+    const made = crypto.createViewerState(env.hub.hubRootKey, this.#clock(env));
+    try {
+      if (rootKey !== null) made.pinOwnRootKey(env.core.fromHex(account), rootKey);
+    } catch (error: unknown) {
+      made.dispose();
+      throw error;
+    }
+    return made;
+  }
+
   /**
    * The viewer state of other accounts, made on the first read of posts,
    * comments or stories. It pins the own root key first hand, from this device's store,
@@ -3604,13 +3663,7 @@ export class SessionController {
     if (!(await stored()) || !live()) return null;
     // Only a visitor, whose account id is empty, has no root key of their own to pin.
     if (rootKey === null && account !== "") return null;
-    const made = crypto.createViewerState(env.hub.hubRootKey, this.#clock(env));
-    try {
-      if (rootKey !== null) made.pinOwnRootKey(env.core.fromHex(account), rootKey);
-    } catch (error: unknown) {
-      made.dispose();
-      throw error;
-    }
+    const made = this.#pinning(env, crypto, account, rootKey);
     // Two first reads at once keep the state of the one that ended first.
     this.#othersPins ??= made;
     if (this.#othersPins !== made) made.dispose();

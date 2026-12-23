@@ -89,7 +89,7 @@ export interface WorkerFixtures {
   recordings: boolean;
   /** Whether the app offers messages. `true` gets a stack of its own. */
   messages: boolean;
-  /** Whether projects can be made public and organisations followed. `true` gets a stack of its own. */
+  /** Whether projects can be made public and organisations followed and post. `true` gets a stack of its own. */
   pages: boolean;
   stack: Stack;
 }
