@@ -1,23 +1,64 @@
 //! What a deletion leaves to do at the provider: the open sessions of the
 //! account's payments end, and a charge that lands all the same goes back.
-//! Section 9 of `docs/decisions/0006-money.md`, "Deletion".
+//! Section 9 of `docs/decisions/0006-money.md`, "Deletion". When a moderator
+//! closes an account, the sessions in which it would receive end too, and a
+//! charge that lands all the same stays.
 //!
-//! The deletion sets `next_try` on each payment that is neither paid nor
-//! ended. A step claims one of them for [`LEASE`] seconds and calls the
-//! provider without a lock. It decides only from what is stored and what the
-//! provider says, so one that died or failed is made again.
+//! Both set `next_try` on each payment that is neither paid nor ended. A step
+//! claims one of them for [`LEASE`] seconds and calls the provider without a
+//! lock. It decides only from what is stored and what the provider says, so
+//! one that died or failed is made again.
 
 use serde::Deserialize;
 use sqlx::PgPool;
 use sqlx::types::Json;
 use uuid::Uuid;
-use ws_core::{ChargeId, CheckoutId, CheckoutState, ProviderError, day_of, format_day};
+use ws_core::{
+    AccountSuspended, AppState, ChargeId, CheckoutId, CheckoutState, Delivery, Event,
+    ProviderError, Subscription, begin_write, day_of, format_day,
+};
 use ws_protocol::UnixTime;
 
 use crate::PaymentService;
-use crate::onboarding::CLOCK_MARGIN;
+use crate::error::Failure;
+use crate::onboarding::{CLOCK_MARGIN, standing};
 use crate::store::{Error, Seen, apply, change, seconds};
 use crate::transfers::{DAY, LEASE, ask};
+
+/// The handler of `moderation.account_suspended`: hands the open payments to a
+/// closed account to the worker.
+pub(crate) fn end_on_closing() -> Subscription {
+    let handler = |state: AppState, delivery: Delivery<AccountSuspended>| async move {
+        let end = end_open(&state, &delivery.event).await;
+        end.map_err(Failure::into_handler_error)
+    };
+    Subscription::new("end_support_of_closed", handler)
+}
+
+async fn end_open(state: &AppState, event: &AccountSuspended) -> Result<(), Failure> {
+    let [account] = event.accounts()[..] else {
+        return Err(Failure::Internal("the event names nobody"));
+    };
+    let mut tx = begin_write(state.pool()).await?;
+    // Who stores a payment locks this row before asking whether the account
+    // is closed. So they learn it, or the next statement sees the payment.
+    let payee = "SELECT payee FROM payments.payees WHERE account = $1 FOR UPDATE";
+    let payee = sqlx::query_scalar::<_, Uuid>(payee).bind(&account.as_bytes()[..]);
+    let payee = payee.fetch_optional(&mut *tx).await?;
+    // The decision suspended the account for a time, or was reversed since.
+    if standing(state)?
+        .hidden(&mut tx, &[account])
+        .await?
+        .is_empty()
+    {
+        return Ok(());
+    }
+    let end = "UPDATE payments.support s SET next_try = 0 FROM payments.payments p \
+               WHERE p.id = s.payment AND p.payee = $1 AND p.charge_id IS NULL AND NOT s.ended";
+    sqlx::query(end).bind(payee).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
 
 /// A payment the worker has claimed.
 #[derive(Deserialize)]
@@ -34,8 +75,9 @@ struct Due {
     refunded: bool,
 }
 
-/// Does what one payment of a deleted account needs now. Answers `false` if
-/// none needs anything. `now` is the database's time when the step begins.
+/// Does what one payment of a deleted or closed account needs now. Answers
+/// `false` if none needs anything. `now` is the database's time when the step
+/// begins.
 pub async fn closing_step(
     pool: &PgPool,
     service: &PaymentService,

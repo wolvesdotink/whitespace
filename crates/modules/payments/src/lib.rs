@@ -6,7 +6,8 @@
 //! functions enter what moves the platform's balance beside the payments.
 //! `POST /payments/support` is how a person gives money to another,
 //! `POST /payments/webhook` hears from the provider what changed, and a task
-//! of the worker sends the transfers and closes what a deletion left open.
+//! of the worker sends the transfers and closes what the deletion or the
+//! closing of an account left open.
 //! [`LedgerTotals`] answers what the cost page may show. See the README.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
@@ -117,7 +118,7 @@ impl Module for Payments {
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {
-        vec![payees::erase_on_deletion()]
+        vec![payees::erase_on_deletion(), closing::end_on_closing()]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
