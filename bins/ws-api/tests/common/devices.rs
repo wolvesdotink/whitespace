@@ -576,15 +576,28 @@ impl Setup {
     /// reply and, for a 200, the opened bundle, verified with a keyring
     /// that holds only the hub root key.
     pub async fn export(&self, device: &Device) -> (Reply, Option<Vec<u8>>) {
+        self.export_for(device, None).await
+    }
+
+    /// As [`export`](Self::export), of the organisation with the account
+    /// `organisation` in place of `device`'s own.
+    pub async fn export_for(
+        &self,
+        device: &Device,
+        organisation: Option<AccountId>,
+    ) -> (Reply, Option<Vec<u8>>) {
         use ws_crypto::{DecapsulationKey, KemAlgorithm};
         use ws_protocol::directory::HubKeyring;
         use ws_protocol::identity::{ExpectedExport, open_sealed_export, request_id};
         let key = DecapsulationKey::generate(KemAlgorithm::MlKem1024)
             .unwrap_or_else(|err| panic!("{err}"));
-        let path = format!(
+        let mut path = format!(
             "/identity/accounts/{}/export",
             hex(device.account.as_bytes())
         );
+        if let Some(organisation) = organisation {
+            path = format!("{path}?organisation={}", hex(organisation.as_bytes()));
+        }
         let body =
             json!({"recipient_key": URL_SAFE_NO_PAD.encode(key.encapsulation_key().as_bytes())})
                 .to_string();
@@ -605,7 +618,7 @@ impl Setup {
             &key,
             keyring,
             ExpectedExport {
-                account: device.account,
+                account: organisation.unwrap_or(device.account),
                 request: request_hash,
                 recipient: key.encapsulation_key(),
             },

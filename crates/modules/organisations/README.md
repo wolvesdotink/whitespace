@@ -114,6 +114,8 @@ When an account is deleted, its memberships go. When the last owner goes, the lo
 
 The `organisations` section of the account export lists the account's memberships (organisation id, name and role, and for an owner the website and the legal notice) and open invitations the account received (invitation id, organisation id and name, role, who invited or null, when). It leaves out the invitations that the account's own list leaves out.
 
+In an organisation's own export, which its owners ask for, the section holds one `organisation` (name, description, website, legal notice, when it was made and verified, and the cases that removed its page), each `member` (account, role, when they joined) and each open `sent_invitation` (id, account, role, who invited or null, when). It leaves out members whose account is deleted.
+
 ## Decisions
 
 - **The creation key is the caller and 16 client bytes.** Two callers cannot collide because the caller's account id is part of the key. The client draws the random part, so a retry after a lost answer uses the same key and gets the existing organisation. Rejected: a server-drawn key returned in a reservation step, which adds a round trip and a table for a problem the client can solve.

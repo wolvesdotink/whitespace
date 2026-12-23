@@ -15,8 +15,8 @@ use tokio::time::Instant;
 use tracing::{debug, warn};
 use utoipa::ToSchema;
 use ws_core::{
-    AppState, BundleHeader, ExportChunk, ExportError, ExportHeaderSigner, ExportSink, Problem,
-    UnspentSignedRequest,
+    ActingRole, AppState, BundleHeader, ExportChunk, ExportError, ExportHeaderSigner, ExportSink,
+    Problem, UnspentSignedRequest, reading_account,
 };
 use ws_crypto::EncapsulationKey;
 use ws_protocol::identity::{
@@ -88,7 +88,10 @@ fn malformed(detail: &'static str) -> Failure {
 /// The format is described in the README of the identity crate. It is the
 /// snapshot of its successful export transaction.
 ///
-/// Signed by any device key of the account, for this account. The hub
+/// Signed by any device key of the account, for this account. With the query
+/// `organisation`, an owner of that organisation gets its export in place of
+/// their own, sealed for the organisation's account: the README of each module
+/// says what it leaves out about other people. It spends the owner's budget. The hub
 /// allows four export transactions across all processes and one per
 /// account. An export spends the account's rate limit budget only once it
 /// holds its slot, so a 409, 429 `export_busy` or 503 costs nothing of
@@ -110,7 +113,10 @@ fn malformed(detail: &'static str) -> Failure {
     post,
     path = "/accounts/{account}/export",
     tag = "identity",
-    params(("account" = String, Path, description = "The account id, 32 lowercase hex digits.")),
+    params(
+        ("account" = String, Path, description = "The account id of the caller, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "The id of the organisation to export, 32 lowercase hex digits."),
+    ),
     request_body = NewExport,
     security(("whitespace_signature" = [])),
     responses(
@@ -143,6 +149,13 @@ fn malformed(detail: &'static str) -> Failure {
             status = 403,
             description = "`wrong_account`: the request is signed for another account. An \
                            account exports only itself.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`organisation_not_found`: the caller owns no organisation with this \
+                           id that has an account.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -191,7 +204,7 @@ pub(crate) async fn export(
     // The deadline covers the whole export from here on.
     let deadline = Instant::now() + shared.env.export.deadline;
     hook!(shared.env, ExportAccepted);
-    let account = own_account(&account, signed)?;
+    own_account(&account, signed)?;
     // An account without budget is refused before the export takes its
     // own pool connection, a slot or a lock; the extractor has already read
     // the device key and recorded the nonce, as for every signed request.
@@ -203,6 +216,9 @@ pub(crate) async fn export(
     if let Err(limited) = unspent.check_account() {
         return Ok(limited.into_response());
     }
+    // The role holds as of here. An export that began goes on when it ends,
+    // as one does when its device is revoked.
+    let account = reading_account(&state, signed, ActingRole::Owner).await?;
     let verifier = IdentityVerifier::of(&state)?;
     let request: NewExport = signed.json()?;
     let recipient = text::parse_base64(&request.recipient_key)

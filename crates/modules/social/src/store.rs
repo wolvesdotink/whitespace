@@ -1012,12 +1012,21 @@ pub(crate) async fn page_followers(
     if !belongs {
         return Err(page_not_found());
     }
+    let followers = follower_count(&mut tx, page).await?;
+    tx.commit().await?;
+    Ok(followers)
+}
+
+/// How many accounts follow `account`, for a caller that checked who asks.
+pub(crate) async fn follower_count(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<u64, Failure> {
     let followers: Option<i64> =
         sqlx::query_scalar("SELECT follower_count FROM social.accounts WHERE account = $1")
-            .bind(id(page))
-            .fetch_optional(&mut *tx)
+            .bind(id(account))
+            .fetch_optional(conn)
             .await?;
-    tx.commit().await?;
     u64::try_from(followers.unwrap_or(0))
         .map_err(|_| Failure::Internal("a negative count in the database"))
 }
@@ -1624,6 +1633,32 @@ pub(crate) async fn export_likes_given(
     }
     let next = if full { posts.last().copied() } else { None };
     Ok((posts, next))
+}
+
+/// One page of how many like each post of the organisation `account`, for the
+/// export: up to [`EXPORT_PAGE`] liked posts after `after`, by post id, and the
+/// one to read on after, or `None` after the last page.
+pub(crate) async fn export_like_totals(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    after: Option<ContentId>,
+) -> Result<(Vec<(ContentId, i64)>, Option<ContentId>), Failure> {
+    let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT post_id, like_total FROM social.liked_posts
+         WHERE author = $1 AND post_id > $2 AND like_total > 0 ORDER BY post_id LIMIT $3",
+    )
+    .bind(id(account))
+    .bind(after.map_or_else(Vec::new, |post| post.to_bytes().to_vec()))
+    .bind(EXPORT_PAGE)
+    .fetch_all(conn)
+    .await?;
+    let full = rows.len() == usize::try_from(EXPORT_PAGE).unwrap_or(usize::MAX);
+    let totals = rows
+        .into_iter()
+        .map(|(post, total)| Ok((text::post_id_from_db(&post)?, total)))
+        .collect::<Result<Vec<_>, Failure>>()?;
+    let next = totals.last().filter(|_| full).map(|(post, _)| *post);
+    Ok((totals, next))
 }
 
 /// Where a page of [`export_likes_received`] starts: after this post, or

@@ -11,8 +11,8 @@ use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
 use crate::store::{
-    ROLE_ADMIN, ROLE_OWNER, id, lock_for_member, membership, not_a_member, require_member,
-    tell_owner_left,
+    EXPORT_PAGE, ROLE_ADMIN, ROLE_OWNER, id, lock_for_member, membership, not_a_member,
+    require_member, tell_owner_left,
 };
 use crate::voice::acting_role;
 
@@ -49,6 +49,24 @@ pub(crate) async fn list(
     Ok(Page::new(rows, limit, CURSOR, |&(account, _, at)| {
         (at, account)
     }))
+}
+
+/// One page of the members of `org`, for its export: up to [`EXPORT_PAGE`]
+/// after the account `after`, by account.
+pub(crate) async fn export_page(
+    conn: &mut PgConnection,
+    org: &[u8; 16],
+    after: Option<[u8; 16]>,
+) -> Result<Vec<Member>, Failure> {
+    Ok(sqlx::query_as(
+        "SELECT account, role, joined_at FROM organisations.members
+         WHERE organisation = $1 AND account > $2 ORDER BY account LIMIT $3",
+    )
+    .bind(&org[..])
+    .bind(after.map(|id| id.to_vec()).unwrap_or_default())
+    .bind(EXPORT_PAGE)
+    .fetch_all(conn)
+    .await?)
 }
 
 /// Refuses when no owner would remain without `leaving`. An owner whose

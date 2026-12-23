@@ -448,8 +448,15 @@ pub(crate) async fn voice_page(
 }
 
 /// One row of the account for the export: the story id, P, and for a
-/// story its author did not delete its envelope and record.
-pub(crate) type ExportRow = (Vec<u8>, i64, Option<Vec<u8>>, Option<Vec<u8>>);
+/// story its author did not delete its envelope, its record and the member who
+/// published it for an organisation, until that member is erased.
+pub(crate) type ExportRow = (
+    Vec<u8>,
+    i64,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+);
 
 /// The rows of `account` its author learns of after `after`, a publication
 /// time and a story id, oldest first, at most [`BATCH`].
@@ -460,7 +467,8 @@ pub(crate) async fn export_page(
 ) -> Result<Vec<ExportRow>, Failure> {
     Ok(sqlx::query_as(concat!(
         "SELECT story_id, published_at, CASE WHEN NOT author_deleted THEN envelope END,
-                CASE WHEN NOT author_deleted THEN record END
+                CASE WHEN NOT author_deleted THEN record END,
+                CASE WHEN NOT author_deleted THEN published_by END
          FROM stories.stories
          WHERE account = $1 AND (published_at, story_id) > ($2, $3) AND ",
         author_sees!(),

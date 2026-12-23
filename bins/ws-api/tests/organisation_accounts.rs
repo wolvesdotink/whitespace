@@ -4481,3 +4481,95 @@ async fn an_organisation_that_takes_no_new_money_is_charged_for_no_further_month
     till.is_over(&id, 60, "the organisation closed").await;
     assert_eq!(till.monthly().await["recipient"], Value::Null);
 }
+
+#[sqlx::test(migrations = false)]
+async fn an_owner_takes_an_organisation_along_without_the_names_of_its_readers(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, reader) = (&site.setup, &site.owner, &site.reporter);
+    let (admin, editor) = (setup.device().await, setup.device().await);
+    let (guest, blocked) = (setup.device().await, setup.device().await);
+    let org = with_account(&site).await;
+    join(setup, owner, &admin, &path(&org), "admin").await;
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    invited(setup, owner, &guest, &path(&org), "member").await;
+    let post = post_of(setup, &editor, &org).await;
+    let story = story_of(setup, &editor, &org, "Rain.").await;
+    assert_eq!(follow(setup, reader, &org).await.0, StatusCode::CREATED);
+    let like = format!("/social/post-likes/{post}");
+    let liked = setup.call(reader, "PUT", &like).await;
+    assert_eq!(liked.status, StatusCode::OK);
+    let block = format!("/social/blocks/{}?organisation={}", id(&blocked), id(&org));
+    let block = setup.call(&admin, "PUT", &block).await;
+    assert_eq!(block.status, StatusCode::CREATED, "{:?}", block.body);
+    let gone = setup.device().await;
+    join(setup, owner, &gone, &path(&org), "member").await;
+    site.delete_account(&gone).await;
+    // Likes in a private project that the organisation left are not its to read.
+    let project = project(&site, "02").await;
+    let project_path = format!("/projects/{project}");
+    let place = invited(setup, owner, &org, &project_path, "contributor").await;
+    let accept = as_org(&format!("{place}/accept"), &org);
+    worked(&setup.call(&admin, "POST", &accept).await);
+    let hidden = post_by(setup, &org, &org, "Ferns.");
+    let there = at(&hidden, [None, Some(&*project)]);
+    assert_eq!(put(setup, &admin, &there).await.status, StatusCode::CREATED);
+    let like = hidden.0.replace("/posts/", "/social/post-likes/");
+    worked(&setup.call(owner, "PUT", &like).await);
+    let leave = as_org(&format!("{project_path}/leave"), &org);
+    worked(&setup.call(&admin, "POST", &leave).await);
+
+    for by in [&admin, &editor, reader] {
+        not_acting(&setup.export_for(by, Some(org.account)).await.0);
+    }
+    let (reply, bundle) = setup.export_for(owner, Some(org.account)).await;
+    let bundle = bundle.unwrap_or_else(|| panic!("{:?}", reply.body));
+    let lines = String::from_utf8(bundle).unwrap();
+    let lines: Vec<Value> = lines
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let of = |section: &str, kind: &str| -> Vec<&Value> {
+        let kinds = lines.iter().filter(|line| line["section"] == section);
+        kinds
+            .filter(|line| line["kind"] == kind)
+            .map(|line| &line["data"])
+            .collect()
+    };
+    assert_eq!(lines[0]["account"], id(&org));
+    assert_eq!(of("social", "followers"), [&json!({"total": 1})]);
+    assert_eq!(
+        of("social", "likes_received"),
+        [&json!({"post_id": post, "total": 1})]
+    );
+    assert_eq!(of("social", "block"), [&json!({"account": id(&blocked)})]);
+    assert_eq!(of("organisations", "organisation")[0]["name"], "Moss Works");
+    let mut roles: Vec<_> = of("organisations", "member")
+        .iter()
+        .map(|member| (text(&member["account"]), text(&member["role"])))
+        .collect();
+    roles.sort_by(|a, b| a.1.cmp(&b.1));
+    let expected = [(&admin, "admin"), (&editor, "editor"), (owner, "owner")];
+    assert_eq!(
+        roles,
+        expected.map(|(who, role)| (id(who), role.to_owned()))
+    );
+    assert_eq!(
+        of("organisations", "sent_invitation")[0]["account"],
+        id(&guest)
+    );
+    let posts = of("posts", "post");
+    for (published, published_id) in [
+        (posts[0], ("post_id", &post)),
+        (of("stories", "story")[0], ("story_id", &story)),
+    ] {
+        assert_eq!(&text(&published[published_id.0]), published_id.1);
+        assert_eq!(published["published_by"], id(&editor));
+    }
+    for line in &lines {
+        for other in [reader, &gone] {
+            assert!(!names(line, other.account.as_bytes()), "{line}");
+        }
+        // The request of a publication is the member's own.
+        assert!(!names(line, key_id(&editor).as_bytes()), "{line}");
+    }
+}
