@@ -29,13 +29,16 @@
 //! reads in its statements or its reports; the handler of
 //! `moderation.complaint_decided` ([`ws_core::ComplaintDecided`]) writes it.
 //!
-//! Three kinds say what another account did: [`About::PostCommented`], once
-//! per post however many comments it gets, [`About::Followed`] and
-//! [`About::OrganisationInvited`], from [`ws_core::CommentPublished`],
-//! [`ws_core::Followed`] and [`ws_core::AccountInvited`].
+//! Five kinds say what another account did: [`About::PostCommented`], once
+//! per post however many comments it gets, [`About::Followed`],
+//! [`About::OrganisationInvited`], [`About::ProjectInvited`] and
+//! [`About::ProjectOwned`], from [`ws_core::CommentPublished`],
+//! [`ws_core::Followed`], [`ws_core::AccountInvited`]
+//! and [`ws_core::ProjectPlaceOffered`].
 //! [`About::CommentNotPublished`] and [`About::AppealDecided`] say what became
 //! of a comment of the account, from [`ws_core::CommentDecided`]. The list
-//! leaves out one whose comment, follow or invitation no longer stands.
+//! leaves out one whose comment, follow, invitation or ownership no longer
+//! stands.
 //!
 //! The account reads its own at `GET /notifications/mine`, newest first,
 //! in pages, or only those newer than the newest its device has shown.
@@ -88,7 +91,8 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AccountInvited, AccountSuspended, AppState, CommentDecided, CommentPublished,
     CommentRemoved, ComplaintDecided, Followed, Migration, Module, OrganisationRemoved,
-    PostRemoved, ProfileRemoved, ReportDecided, StoryRemoved, Subscription, SuspensionEnded, Task,
+    PostRemoved, ProfileRemoved, ProjectPlaceOffered, ReportDecided, StoryRemoved, Subscription,
+    SuspensionEnded, Task,
 };
 
 pub use push::{NewPushTarget, PushSettings, wake_due};
@@ -178,6 +182,11 @@ impl Module for Notifications {
                 "suspension_ended",
                 include_str!("../migrations/0013_suspension_ended.sql"),
             ),
+            Migration::new(
+                14,
+                "projects",
+                include_str!("../migrations/0014_projects.sql"),
+            ),
         ]
     }
 
@@ -200,6 +209,7 @@ impl Module for Notifications {
             events::notify::<CommentDecided>("notify_comment_decided"),
             events::notify::<Followed>("notify_followed"),
             events::notify::<AccountInvited>("notify_organisation_invited"),
+            events::notify::<ProjectPlaceOffered>("notify_project_place"),
             events::wake_on_changed_keys(),
             events::end_target_on_revocation(),
             events::erase_on_deletion(),

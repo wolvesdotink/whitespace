@@ -1,5 +1,5 @@
 //! What other accounts did, in the notifications of the account it was done
-//! to, with the real comments, social and organisations modules and outbox.
+//! to, with the real comments, social, organisations and projects modules and outbox.
 
 mod common;
 
@@ -119,34 +119,87 @@ async fn a_follow_shows_while_it_stands_and_is_new_once(pool: PgPool) {
     assert_eq!(told(&setup, &quill, 1).await.len(), 1);
 }
 
+/// `device` creates something with `body` at `path`. Returns its id.
+async fn made(setup: &Setup, device: &Device, path: &str, body: Value) -> String {
+    let reply = setup
+        .send(setup.signed(device, "POST", path, &body.to_string()))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    reply.json()["id"].as_str().unwrap_or_default().to_owned()
+}
+
 #[sqlx::test(migrations = false)]
 async fn an_invitation_shows_while_it_is_open_and_no_block_stands(pool: PgPool) {
     let setup = Setup::start(pool).await;
     let (quill, moss) = (setup.device().await, setup.device().await);
-    let post = async |path: &str, body: Value| {
-        let request = setup.signed(&moss, "POST", path, &body.to_string());
+    let mut before = 0;
+    for (kind, what, role) in [
+        ("organisation_invited", "organisation", "editor"),
+        ("project_invited", "project", "admin"),
+    ] {
+        let key = "ab".repeat(16);
+        let body = json!({"name": "Press", "creation_key": key});
+        let press = made(&setup, &moss, &format!("/{what}s"), body).await;
+        let path = format!("/{what}s/{press}/invitations");
+        let quills = json!({"account": hex(quill.account.as_bytes()), "role": role});
+        let invitation = made(&setup, &moss, &path, quills.clone()).await;
+        let shown = told(&setup, &quill, before).await;
+        assert_eq!(shown.len(), 1, "{kind}");
+        assert_eq!(shown[0].1, json!({"kind": kind, what: press}));
+        ok(&setup, &quill, "PUT", &on("blocks", &moss)).await;
+        assert_eq!(told(&setup, &quill, before).await, [], "{kind}: blocked");
+        ok(&setup, &quill, "DELETE", &on("blocks", &moss)).await;
+        assert_eq!(told(&setup, &quill, before).await, shown, "{kind}");
+        ok(&setup, &moss, "DELETE", &format!("{path}/{invitation}")).await;
+        assert_eq!(told(&setup, &quill, before).await, [], "{kind}: withdrawn");
+        // The same one asks again: nothing new.
+        made(&setup, &moss, &path, quills).await;
+        assert_eq!(told(&setup, &quill, before).await, shown, "{kind}: again");
+        before = shown[0].0;
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_new_owner_is_told_while_the_project_is_theirs(pool: PgPool) {
+    let setup = Setup::start(pool).await;
+    let (quill, moss) = (setup.device().await, setup.device().await);
+    let wren = setup.device().await;
+    let body = json!({"name": "Press", "description": "", "creation_key": "ab".repeat(16)});
+    let press = made(&setup, &moss, "/projects", body).await;
+    let path = format!("/projects/{press}");
+    for admin in [&quill, &wren] {
+        let body = json!({"account": hex(admin.account.as_bytes()), "role": "admin"});
+        let invitation = made(&setup, &moss, &format!("{path}/invitations"), body).await;
+        let accept = format!("{path}/invitations/{invitation}/accept");
+        ok(&setup, admin, "POST", &accept).await;
+        assert_eq!(told(&setup, admin, 0).await, []);
+    }
+
+    let hand_over = async |from: &Device, to: &Device| {
+        let member = format!("{path}/members/{}", hex(to.account.as_bytes()));
+        let request = setup.signed(from, "PUT", &member, r#"{"role":"owner"}"#);
         let reply = setup.send(request).await;
-        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
-        reply.json()["id"].as_str().unwrap_or_default().to_owned()
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
     };
-    let key = "ab".repeat(16);
-    let body = json!({"name": "Press", "creation_key": key});
-    let press = post("/organisations", body).await;
-    let path = format!("/organisations/{press}/invitations");
-    let quills = json!({"account": hex(quill.account.as_bytes()), "role": "editor"});
-    let invitation = post(&path, quills.clone()).await;
+    let about = json!({"kind": "project_owned", "project": press});
+    hand_over(&moss, &quill).await;
     let shown = told(&setup, &quill, 0).await;
-    let about = json!({"kind": "organisation_invited", "organisation": press});
-    assert_eq!(shown, [(1, about)]);
-    ok(&setup, &quill, "PUT", &on("blocks", &moss)).await;
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].1, about);
+    // Whoever creates a project is not told, and whoever gets it back is.
+    assert_eq!(told(&setup, &moss, 0).await, []);
+    hand_over(&quill, &moss).await;
     assert_eq!(told(&setup, &quill, 0).await, []);
-    ok(&setup, &quill, "DELETE", &on("blocks", &moss)).await;
+    assert_eq!(told(&setup, &moss, 0).await, [(1, about.clone())]);
+
+    // The owners' accounts go, and the project passes from admin to admin.
+    deliver(&setup, &AccountDeleted::new(&moss.account)).await;
     assert_eq!(told(&setup, &quill, 0).await, shown);
-    ok(&setup, &moss, "DELETE", &format!("{path}/{invitation}")).await;
-    assert_eq!(told(&setup, &quill, 0).await, []);
-    // The same organisation asks again: nothing new.
-    post(&path, quills).await;
-    assert_eq!(told(&setup, &quill, 0).await, shown);
+    assert_eq!(told(&setup, &wren, 0).await, []);
+    deliver(&setup, &AccountDeleted::new(&quill.account)).await;
+    let told_wren = told(&setup, &wren, 0).await;
+    assert_eq!(told_wren.len(), 1);
+    assert_eq!(told_wren[0].1, about);
 }
 
 #[sqlx::test(migrations = false)]

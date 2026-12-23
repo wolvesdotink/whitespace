@@ -144,6 +144,19 @@ pub enum About {
         /// The organisation's id, 32 lowercase hex digits.
         organisation: String,
     },
+    /// A project invited the caller. The invitation is the one of this
+    /// `project` at `GET /projects/invitations`.
+    ProjectInvited {
+        /// The project's id, 32 lowercase hex digits.
+        project: String,
+    },
+    /// The caller became the owner of a project, by a hand-over or because
+    /// its owner's account was deleted. The project is at
+    /// `GET /projects/{project}`.
+    ProjectOwned {
+        /// The project's id, 32 lowercase hex digits.
+        project: String,
+    },
 }
 
 /// One notification of the caller.
@@ -225,6 +238,12 @@ pub(crate) fn view(stored: Stored, decided: &[DecidedComment]) -> Notification {
         Subject::OrganisationInvited(organisation) => About::OrganisationInvited {
             organisation: hex(&organisation),
         },
+        Subject::ProjectInvited(project) => About::ProjectInvited {
+            project: hex(&project),
+        },
+        Subject::ProjectOwned(project) => About::ProjectOwned {
+            project: hex(&project),
+        },
     };
     Notification {
         id: stored.seq,
@@ -262,17 +281,17 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 
 /// The caller's notifications.
 ///
-/// Newest first, 50 a page: what was done to the caller or decided about
+/// Newest first, 75 a page: what was done to the caller or decided about
 /// them, each a pointer to where they read it. The kinds are
 /// `post_removed`, `report_decided`, `comment_removed`,
 /// `complaint_decided`, `story_removed`, `profile_removed`,
 /// `organisation_removed`, `account_suspended`, `account_closed`,
 /// `suspension_ended`, `comment_not_published`, `appeal_decided`,
-/// `post_commented`, `followed` and `organisation_invited`. The last five are
-/// left out while the comments, the follow or the invitation do not stand, a
-/// follow and an invitation also while a block stands between the
-/// caller and the other account. Pass `cursor` from the last page for the
-/// next. Pass `newer_than`, the highest `id` the device has shown, to get
+/// `post_commented`, `followed`, `organisation_invited`, `project_invited` and
+/// `project_owned`. The last seven are left out while the comments, the
+/// follow, the invitation or the ownership do not stand, a follow and an
+/// invitation also while a block stands between the caller and the other
+/// account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get
 /// only the newer ones. The hub keeps no record of what the caller read,
 /// and reading writes nothing.
 #[utoipa::path(
