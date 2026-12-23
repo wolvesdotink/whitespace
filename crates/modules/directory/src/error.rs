@@ -10,8 +10,9 @@ use ws_core::{LookupError, Problem};
 pub enum Code {
     /// `malformed`: a path or query that does not parse.
     Malformed,
-    /// `unknown_key`: the hub has no record of the device key. A verifier
-    /// treats it as no answer (section 7.1 of the directory protocol).
+    /// `unknown_key`: the hub has no record of the device key, or a root key
+    /// change of its account left it out. A verifier treats it as no answer
+    /// (sections 7.1 and 13 of the directory protocol).
     UnknownKey,
     /// `unknown_account`: the account does not exist.
     UnknownAccount,

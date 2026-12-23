@@ -220,6 +220,10 @@ export class RootKey {
      */
     certifyDevice(account: Uint8Array | number[], device_key: Uint8Array | number[], issued_at: number): Uint8Array;
     /**
+     * Signs a root key change to `new_root_key`.
+     */
+    change(account: Uint8Array | number[], hub_root_key: Uint8Array | number[], new_root_key: RootKey, previous_change: Uint8Array | number[] | null | undefined, keep: Uint8Array[], end: Uint8Array[], signed_at: number): Uint8Array;
+    /**
      * Signs an account deletion.
      */
     deleteAccount(account: Uint8Array | number[], hub_root_key: Uint8Array | number[], signed_at: number): SignedStatement;
@@ -713,9 +717,10 @@ export class ViewerState {
      */
     pinOwnRootKey(account: Uint8Array | number[], root_key: Uint8Array | number[]): void;
     /**
-     * Pins a root key from a root key statement.
+     * Pins a root key from a root key statement and the root key changes
+     * served with it.
      */
-    pinRootKey(account: Uint8Array | number[], envelope: Uint8Array | number[], system_time: number): void;
+    pinRootKey(account: Uint8Array | number[], envelope: Uint8Array | number[], changes: Uint8Array[], system_time: number): void;
     /**
      * The pinned root key of `account`, if any.
      */
@@ -885,6 +890,7 @@ export interface InitOutput {
     readonly postdraft_addText: (a: number, b: number, c: number) => void;
     readonly postdraft_new: (a: number, b: number, c: number) => number;
     readonly rootkey_certifyDevice: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly rootkey_change: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number, number, number];
     readonly rootkey_deleteAccount: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly rootkey_exportForDeviceStorage: (a: number) => any;
     readonly rootkey_fromPhrase: (a: number, b: number) => [number, number, number];
@@ -983,7 +989,7 @@ export interface InitOutput {
     readonly viewerstate_knowsRevocation: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly viewerstate_new: (a: number, b: number) => [number, number, number];
     readonly viewerstate_pinOwnRootKey: (a: number, b: number, c: number, d: number, e: number) => [number, number];
-    readonly viewerstate_pinRootKey: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
+    readonly viewerstate_pinRootKey: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
     readonly viewerstate_pinnedRootKey: (a: number, b: number, c: number) => [number, number, number, number];
     readonly viewerstate_restore: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly viewerstate_verifyComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];

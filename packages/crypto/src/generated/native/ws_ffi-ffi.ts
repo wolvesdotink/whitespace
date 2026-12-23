@@ -407,6 +407,11 @@ const DEFINITIONS = {
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_method_rootkey_change": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_method_rootkey_delete_account": {
       args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
       ret: FfiType.RustBuffer,
@@ -553,7 +558,7 @@ const DEFINITIONS = {
       hasRustCallStatus: true,
     },
     "uniffi_ws_ffi_fn_method_viewerstate_pin_root_key": {
-      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
       ret: FfiType.Void,
       hasRustCallStatus: true,
     },
@@ -673,6 +678,11 @@ const DEFINITIONS = {
       hasRustCallStatus: false,
     },
     "uniffi_ws_ffi_checksum_method_rootkey_certify_device": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_rootkey_change": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
@@ -965,6 +975,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_method_objectcheck_update(uniffiSelf: bigint, data: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_constructor_rootkey_generate(uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_method_rootkey_certify_device(uniffiSelf: bigint, account: Uint8Array, deviceKey: Uint8Array, issuedAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_rootkey_change(uniffiSelf: bigint, account: Uint8Array, hubRootKey: Uint8Array, newRootKey: bigint, previousChange: Uint8Array, keep: Uint8Array, end: Uint8Array, signedAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_rootkey_delete_account(uniffiSelf: bigint, account: Uint8Array, hubRootKey: Uint8Array, signedAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_rootkey_key_id(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_rootkey_reservation_body(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
@@ -994,7 +1005,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_method_viewerstate_export_for_device_storage(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_viewerstate_knows_revocation(uniffiSelf: bigint, account: Uint8Array, deviceKeyId: Uint8Array, uniffi_out_err: UniffiRustCallStatus): number;
     uniffi_ws_ffi_fn_method_viewerstate_pin_own_root_key(uniffiSelf: bigint, account: Uint8Array, rootKey: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
-    uniffi_ws_ffi_fn_method_viewerstate_pin_root_key(uniffiSelf: bigint, account: Uint8Array, envelope: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_ffi_fn_method_viewerstate_pin_root_key(uniffiSelf: bigint, account: Uint8Array, envelope: Uint8Array, changes: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_method_viewerstate_pinned_root_key(uniffiSelf: bigint, account: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_viewerstate_verify_comment(uniffiSelf: bigint, record: Uint8Array, comment: Uint8Array, standings: Uint8Array, requestedPost: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_viewerstate_verify_post(uniffiSelf: bigint, record: Uint8Array, post: Uint8Array, manifest: Uint8Array, standings: Uint8Array, requestedPost: Uint8Array, requestedAccount: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
@@ -1019,6 +1030,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_method_objectcheck_update(): number;
     uniffi_ws_ffi_checksum_constructor_rootkey_generate(): number;
     uniffi_ws_ffi_checksum_method_rootkey_certify_device(): number;
+    uniffi_ws_ffi_checksum_method_rootkey_change(): number;
     uniffi_ws_ffi_checksum_method_rootkey_delete_account(): number;
     uniffi_ws_ffi_checksum_method_rootkey_key_id(): number;
     uniffi_ws_ffi_checksum_method_rootkey_reservation_body(): number;

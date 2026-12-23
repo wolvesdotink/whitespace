@@ -418,7 +418,10 @@ async function findAccount(
   try {
     addCertificates(viewer, keys.data.certificates);
     viewer.pinOwnRootKey(id, rootKey.verifyingKey);
-    viewer.pinRootKey(id, fromBase64(statement.data.statement));
+    // Without the root key changes the hub serves: they would lead from a
+    // replaced phrase to the current root key, and a replaced phrase signs
+    // nobody in.
+    viewer.pinRootKey(id, fromBase64(statement.data.statement), []);
     return id;
   } catch (error: unknown) {
     if (!(error instanceof CryptoError)) throw error;

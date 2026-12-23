@@ -163,6 +163,7 @@ const PLATFORM_NAMES = new Set([
   "View",
   "viewer",
   "createViewerState",
+  "deleteViewerState",
   "loadViewerState",
   "saveViewerState",
 ]);

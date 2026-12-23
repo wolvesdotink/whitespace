@@ -9,6 +9,7 @@ mod concurrency;
 mod deletion;
 mod export;
 mod proxy;
+mod root_key;
 
 use std::collections::HashMap;
 use std::future::Future;

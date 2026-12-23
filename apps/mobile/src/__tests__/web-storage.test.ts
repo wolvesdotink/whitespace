@@ -26,7 +26,7 @@ describe("IndexedDbSecretStore", () => {
     await new IndexedDbSecretStore(factory).set("account", bytes(1, 2, 3));
     const again = new IndexedDbSecretStore(factory);
     expect(list(await again.get("account"))).toEqual([1, 2, 3]);
-    expect(await again.get("viewer-state")).toBeNull();
+    expect(await again.get("viewer-state-2")).toBeNull();
     await again.delete("account");
     expect(await new IndexedDbSecretStore(factory).get("account")).toBeNull();
   });

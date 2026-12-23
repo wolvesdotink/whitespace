@@ -1122,7 +1122,7 @@ export class SessionController {
       // tab that still showed "none" would otherwise delete the viewer state
       // of an account another tab had just made. A failed reservation wrote
       // no record, so it deletes nothing either.
-      if (result.ok || result.step === "account") await forgetViewerState(env.store);
+      if (result.ok || result.step === "account") await forgetViewerState(env);
       await this.#afterCreation(env, crypto, result);
     });
   }
@@ -1148,7 +1148,7 @@ export class SessionController {
         return;
       }
       // As in `create`: this call holds the record slot now.
-      await forgetViewerState(env.store);
+      await forgetViewerState(env);
       await this.#afterCreation(env, crypto, result);
     });
     return problem;
@@ -1195,7 +1195,7 @@ export class SessionController {
           record.attempts === state.attempts
         ) {
           if (await env.core.discardPendingAccount(env.store, record)) {
-            await forgetViewerState(env.store);
+            await forgetViewerState(env);
             env.progress.clear(record.account);
           }
         }
@@ -1245,7 +1245,7 @@ export class SessionController {
               (await env.store.replace("account", snapshot, null));
           }
           if (removed) {
-            await forgetViewerState(env.store);
+            await forgetViewerState(env);
             // A record whose header still reads names its account. Of one
             // that does not read, the step and the other values stay; they
             // name an account no record holds, so nothing reads them again.
@@ -1318,7 +1318,7 @@ export class SessionController {
             : null;
         if (left === "removed") {
           env.progress.clear(state.account);
-          await forgetViewerState(env.store);
+          await forgetViewerState(env);
           const gone = state.status === "signed_out" ? state.gone : null;
           await this.#settle({ ended: gone ?? "signed_out", resumePending: false });
         } else if (left === null) await this.#settle({ resumePending: false });
@@ -1439,7 +1439,7 @@ export class SessionController {
         marked = await env.core.markSignedOut(env.store, record);
         if (marked === "removed") {
           env.progress.clear(state.account);
-          await forgetViewerState(env.store);
+          await forgetViewerState(env);
         }
       } catch (error: unknown) {
         await this.#settle({ problem: problemOfThrown(error), resumePending: false });
@@ -1490,7 +1490,7 @@ export class SessionController {
           read.state === "signed_out" &&
           (await env.store.replace("account", snapshot, null))
         ) {
-          await forgetViewerState(env.store);
+          await forgetViewerState(env);
           env.progress.clear(state.account);
         }
         await this.#settle({ resumePending: false });
@@ -1602,7 +1602,7 @@ export class SessionController {
         marked = await env.core.markSignedOut(env.store, record);
         if (marked === "removed") {
           env.progress.clear(state.account);
-          await forgetViewerState(env.store);
+          await forgetViewerState(env);
         }
       } catch (error: unknown) {
         await this.#settle({ problem: problemOfThrown(error), resumePending: false });
@@ -3142,7 +3142,8 @@ export class SessionController {
 
   /**
    * Pins the root key of `author` in `viewer` from the hub's signed root
-   * key statement, once per author. A statement that does not verify pins
+   * key statement and the changes that led to it, once per author. An
+   * answer that does not verify pins
    * nothing, and the author's posts then fail to verify on their own.
    */
   async #pin(env: Available, viewer: ViewerState, hub: ApiClient, author: string): Promise<void> {
@@ -3156,7 +3157,7 @@ export class SessionController {
         });
         if (!answer.ok || this.#othersPins !== viewer) return;
         try {
-          viewer.pinRootKey(bytes, env.core.fromBase64(answer.data.statement));
+          env.core.pinServedRootKey(viewer, bytes, answer.data);
         } catch {
           // Nothing pinned: the author's posts show as unverified.
         }
@@ -3302,8 +3303,8 @@ async function withinTime<T>(limit: number, run: () => Promise<T>): Promise<T> {
 }
 
 /** Deletes the stored viewer state, which belongs to the account that was removed. */
-async function forgetViewerState(store: SecretStore): Promise<void> {
-  await store.delete("viewer-state").catch(() => {});
+async function forgetViewerState(env: Available): Promise<void> {
+  await env.core.deleteViewerState(env.store).catch(() => {});
 }
 
 /**

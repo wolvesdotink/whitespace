@@ -113,8 +113,8 @@
 //!
 //! The root key deletes the account (section 9.5 of the identity
 //! protocol). The hub records the deletion at once, in one transaction that
-//! removes the account's keys, revocations and replay records, keeps the
-//! account id and the bare key ids, and publishes
+//! removes the account's keys, root key changes, revocations and replay
+//! records, keeps the account id and the bare key ids, and publishes
 //! [`ws_core::AccountDeleted`] through [`ws_core::erase_account`]. Every
 //! other module that stores data about an account (profiles, social,
 //! posts, directory and media) removes it in its handler of that event,
@@ -310,6 +310,16 @@ impl Module for Identity {
                 13,
                 "reasons of the operator's exports and deletions",
                 include_str!("../migrations/0013_operator_reasons.sql"),
+            ),
+            Migration::new(
+                14,
+                "root key changes",
+                include_str!("../migrations/0014_root_key_changes.sql"),
+            ),
+            Migration::new(
+                15,
+                "device keys that a root key change leaves out",
+                include_str!("../migrations/0015_left_out_keys.sql"),
             ),
         ]
     }

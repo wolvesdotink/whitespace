@@ -22,6 +22,23 @@ export function addCertificates(viewer: ViewerState, certificates: readonly stri
 }
 
 /**
+ * Pins the root key of `account` in `viewer` from the hub's answer to
+ * `GET /directory/accounts/{account}/root-key`: the statement and the root
+ * key changes served with it. Throws what `ViewerState.pinRootKey` throws.
+ *
+ * `changes` can be missing: a browser keeps an answer for up to 12 hours,
+ * also one from before the hub served them.
+ */
+export function pinServedRootKey(
+  viewer: ViewerState,
+  account: Uint8Array,
+  answer: { readonly statement: string; readonly changes?: readonly string[] },
+): void {
+  const changes = (answer.changes ?? []).map(fromBase64);
+  viewer.pinRootKey(account, fromBase64(answer.statement), changes);
+}
+
+/**
  * Pins the root key of `account` (hex) in `viewer` from the hub's signed
  * statement (`GET /directory/accounts/{account}/root-key`), unless it is
  * pinned. A statement that does not verify pins nothing, and what the
@@ -42,7 +59,7 @@ export async function pinAccount(
   });
   if (!statement.ok) return statement.error;
   try {
-    viewer.pinRootKey(id, fromBase64(statement.data.statement));
+    pinServedRootKey(viewer, id, statement.data);
   } catch {
     // Pins nothing.
   }

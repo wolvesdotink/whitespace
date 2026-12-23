@@ -376,7 +376,10 @@ export interface paths {
          * @description The hub directory key states which root key the hub recorded for the
          *     account, and when (section 8 of docs/protocol/directory.md). A
          *     verifier pins it on first use and refuses a later statement that names
-         *     another key. Signed and cached as the key standing answers are.
+         *     another key, unless `changes` lead there from the pinned one (section
+         *     8.6). The statement and the changes are of one moment. The hub signs
+         *     nothing about the changes: the account's root keys signed them. Signed
+         *     and cached as the key standing answers are.
          */
         get: operations["root_key"];
         put?: never;
@@ -449,16 +452,18 @@ export interface paths {
         /**
          * The key standing answer of one device key.
          * @description The hub directory key states that the device key acts for an account,
-         *     with its certificate exactly as the hub recorded it and, if the hub
-         *     recorded a revocation or sign-out, that envelope with R, the first time
-         *     the hub recorded one (section 7 of docs/protocol/directory.md). The
-         *     hub serves a stored answer younger than 21600 seconds whose facts match
-         *     the current records, and signs a new one otherwise. A lookup whose
-         *     shared lock is granted after a revocation commits sees that revocation.
-         *     The oldest answer and the remaining signing window determine `max-age`
-         *     at the final clock reading. A key the
-         *     hub has no record of gets 404 and no signed answer: a verifier treats
-         *     that as no answer (section 7.1).
+         *     with its certificate exactly as the hub recorded it and, if a
+         *     revocation, a sign-out or a root key change ended the key, that envelope
+         *     with R, the first time the hub recorded one (section 7 of
+         *     docs/protocol/directory.md). The hub serves a stored answer younger
+         *     than 21600 seconds whose facts match the current records, and signs a
+         *     new one otherwise. A lookup whose shared lock is granted after a
+         *     revocation commits sees that revocation. The oldest answer and the
+         *     remaining signing window determine `max-age` at the final clock
+         *     reading. A key the hub has no record of gets 404 and no signed answer,
+         *     and so does one that a root key change of its account left out
+         *     (section 13), also if it was revoked before: a verifier treats that as
+         *     no answer (section 7.1).
          */
         get: operations["key_standing"];
         put?: never;
@@ -4900,7 +4905,8 @@ export interface components {
             /**
              * @description One key standing envelope (structure type 49) for each device key
              *     the hub recorded for the account, revoked ones included, in
-             *     ascending order of key id, in base64url without padding.
+             *     ascending order of key id, in base64url without padding. A key that
+             *     the root key changes of the account leave out has none.
              */
             answers: string[];
         };
@@ -6765,6 +6771,13 @@ export interface components {
         /** @description The root key statement of an account. */
         RootKeyView: {
             /**
+             * @description Every root key change the hub recorded for the account, oldest
+             *     first: the envelopes (structure type 20 of docs/protocol/identity.md)
+             *     exactly as received, in base64url without padding. The last one leads
+             *     to the root key of `statement`. Empty if the root key never changed.
+             */
+            changes: string[];
+            /**
              * @description The root key statement envelope (structure type 50), signed by the
              *     hub directory key, in base64url without padding.
              */
@@ -8436,7 +8449,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Internal error. The hub also answers 500 when a recorded device certificate, revocation or sign-out of a key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure. */
+            /** @description Internal error. The hub also answers 500 when a recorded device certificate, revocation, sign-out or root key change of a key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure. */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -8647,7 +8660,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `unknown_key`: the hub has no record of the key. */
+            /** @description `unknown_key`: the hub has no record of the key, or a root key change of its account left it out. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -8665,7 +8678,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Internal error. The hub also answers 500 when a recorded device certificate, revocation or sign-out of a key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure. */
+            /** @description Internal error. The hub also answers 500 when a recorded device certificate, revocation, sign-out or root key change of a key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure. */
             500: {
                 headers: {
                     [name: string]: unknown;

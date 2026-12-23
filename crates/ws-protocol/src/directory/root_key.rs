@@ -469,4 +469,9 @@ impl RootKeyPins {
     pub fn chain(&self, account: &AccountId) -> Option<&RootKeyChain> {
         self.pins.get(account)
     }
+
+    /// Every pinned chain with its account, to store.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = (&AccountId, &RootKeyChain)> {
+        self.pins.iter()
+    }
 }

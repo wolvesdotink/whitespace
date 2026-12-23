@@ -1,11 +1,18 @@
 // The viewer state against the fixture that crates/ws-ffi/tests/viewer.rs
 // builds from test seeds and checks against its own expectations.
 
+import { createApiClient } from "@whitespace/api-client";
 import {
   type Clock,
   CryptoError,
   loadCrypto,
+  MemorySecretStore,
   maxUnixSeconds,
+  type RootKey,
+  readPost,
+  signInWithPhrase,
+  toBase64Url,
+  toHex,
   type UnixSeconds,
   unixSeconds,
   type ViewerState,
@@ -25,7 +32,7 @@ const fixed: Clock = () => f.now;
 function ready(clock: Clock = fixed): ViewerState {
   const state = crypto.createViewerState(f.hubRootKey, clock);
   for (const certificate of f.hubKeyCertificates) state.addHubKeyCertificate(certificate);
-  state.pinRootKey(f.account, f.rootKeyStatement);
+  state.pinRootKey(f.account, f.rootKeyStatement, []);
   return state;
 }
 
@@ -182,6 +189,76 @@ test("stored state refuses damage and another hub", () => {
   expect(codeOf(() => crypto.restoreViewerState(otherHub, stored, fixed))).toBe("wrong_hub");
 });
 
+function rootKeyOf(phrase: string): RootKey {
+  const read = crypto.readPhrase(phrase);
+  if (!read.ok) throw new Error(read.fault.kind);
+  return read.rootKey;
+}
+
+/** The change from the account's root key to its successor, as the hub serves it. */
+function changeToSuccessor(): string {
+  const change = rootKeyOf(f.accountPhrase).change({
+    account: f.account,
+    hubRootKey: f.hubRootKey,
+    newRootKey: rootKeyOf(f.successorPhrase),
+    previous: null,
+    keep: [f.active.deviceKeyId],
+    end: [f.revoked.deviceKeyId],
+    signedAt: unixSeconds(f.now - 60),
+  });
+  return toBase64Url(change);
+}
+
+test("a replaced phrase signs nobody in", async () => {
+  const served: Record<string, object> = {
+    "account-lookups": { account: toHex(f.account) },
+    "hub-keys": { certificates: f.hubKeyCertificates.map(toBase64Url) },
+    "root-key": {
+      statement: toBase64Url(f.successorStatement),
+      changes: [changeToSuccessor()],
+    },
+  };
+  const result = await signInWithPhrase(crypto, {
+    baseUrl: "http://127.0.0.1",
+    fetch: async (url) =>
+      Response.json(served[/hub-keys|root-key|account-lookups/.exec(url)?.[0] ?? ""]),
+    hubRootKey: f.hubRootKey,
+    store: new MemorySecretStore(),
+    clock: fixed,
+    phrase: f.accountPhrase,
+  });
+  expect(result).toEqual({ ok: false, step: "unverified", code: "root_key_changed" });
+});
+
+test("a reader follows the root key changes the hub serves with the statement", async () => {
+  const read = (rootKey: object) => {
+    const post = {
+      post: toBase64Url(f.active.post),
+      publication: toBase64Url(f.active.record),
+      directory: {
+        key_standings: [toBase64Url(f.active.standing)],
+        hub_key_certificates: f.hubKeyCertificates.map(toBase64Url),
+      },
+    };
+    const client = createApiClient({
+      baseUrl: "http://127.0.0.1",
+      fetch: async (url) => Response.json(url.endsWith("/root-key") ? rootKey : post),
+    });
+    const viewer = crypto.createViewerState(f.hubRootKey, fixed);
+    return readPost({ client, viewer, postId: hexOf(f.active.postId) });
+  };
+  const statement = toBase64Url(f.successorStatement);
+  // The replaced root key certified the device that signed the post.
+  expect(await read({ statement, changes: [changeToSuccessor()] })).toMatchObject({
+    kind: "verified",
+  });
+  expect(await read({ statement, changes: [] })).toEqual({ kind: "unverified" });
+  // The browser still has the answer from before the hub served changes.
+  expect(await read({ statement: toBase64Url(f.rootKeyStatement) })).toMatchObject({
+    kind: "verified",
+  });
+});
+
 describe("protocol times at the JavaScript bound", () => {
   const b = f.boundary;
   const atBound: Clock = () => b.now;
@@ -189,7 +266,7 @@ describe("protocol times at the JavaScript bound", () => {
   function readyAtBound(): ViewerState {
     const state = crypto.createViewerState(f.hubRootKey, atBound);
     for (const certificate of b.hubKeyCertificates) state.addHubKeyCertificate(certificate);
-    state.pinRootKey(f.account, b.rootKeyStatement);
+    state.pinRootKey(f.account, b.rootKeyStatement, []);
     return state;
   }
 

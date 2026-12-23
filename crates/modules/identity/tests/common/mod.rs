@@ -687,6 +687,54 @@ impl Hub {
     }
 }
 
+/// Records a change of the account's root key to `root`, as the change
+/// number `number`, with the locks the hub takes for one: the account, then
+/// its device keys. `ended` are the keys it revokes at `at`. Returns the
+/// envelope, which only stands for one: the records do not read it. No
+/// route records a change yet.
+pub async fn change_root_key(
+    tx: &mut sqlx::PgConnection,
+    account: AccountId,
+    number: u8,
+    root: &SigningKey,
+    ended: &[KeyId],
+    at: u64,
+) -> Vec<u8> {
+    let id = &account.as_bytes()[..];
+    let at = i64::try_from(at).unwrap_or_else(|err| panic!("{err}"));
+    let envelope = vec![number; 40];
+    let ended: Vec<Vec<u8>> = ended.iter().map(|key| key.as_bytes().to_vec()).collect();
+    for query in [
+        sqlx::query("SELECT 1 FROM identity.accounts WHERE account = $1 FOR UPDATE").bind(id),
+        sqlx::query("SELECT 1 FROM identity.device_keys WHERE account = $1 FOR UPDATE").bind(id),
+        sqlx::query("INSERT INTO identity.root_key_changes VALUES ($1, $2, $3, $4, $5)")
+            .bind(id)
+            .bind(i32::from(number))
+            .bind(&envelope)
+            .bind(vec![number; 32])
+            .bind(at),
+        sqlx::query(
+            "UPDATE identity.accounts SET root_key = $2, recorded_at = $3 WHERE account = $1",
+        )
+        .bind(id)
+        .bind(root.verifying_key().as_bytes())
+        .bind(at),
+        sqlx::query(
+            "INSERT INTO identity.revocations (key_id, kind, change_number, recorded_at)
+             SELECT unnest($1::bytea[]), 'root_key_change', $2, $3",
+        )
+        .bind(&ended)
+        .bind(i32::from(number))
+        .bind(at),
+    ] {
+        query
+            .execute(&mut *tx)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+    envelope
+}
+
 /// The `Whitespace-Signature` value for a request.
 #[expect(
     clippy::too_many_arguments,

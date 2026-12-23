@@ -46,7 +46,7 @@ From the moment the hub accepts the deletion:
 
 A profile found by a public read may be stored by a cache only if the cache asks the hub again before each use (`Cache-Control: public, no-cache`). Answers cached before this rule, with a lifetime of 60 seconds, can be served until that lifetime ends. The posts and social reads are never cached (`no-store`).
 
-The deletion transaction removes the stored root public key, device keys and certificates, revocations, sign-outs, remembered requests, and the record of the accepted terms. It retains the account tombstone and unlinked device key IDs.
+The deletion transaction removes the stored root public key and its changes, device keys and certificates, revocations, sign-outs, remembered requests, and the record of the accepted terms. It retains the account tombstone and unlinked device key IDs.
 
 Then each other module removes its data in the background:
 

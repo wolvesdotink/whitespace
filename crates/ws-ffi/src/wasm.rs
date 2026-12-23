@@ -487,6 +487,29 @@ impl RootKey {
         .map(SignedStatement::from)
     }
 
+    /// Signs a root key change to `new_root_key`.
+    #[expect(clippy::too_many_arguments, reason = "the fields of a change")]
+    pub fn change(
+        &self,
+        account: &[u8],
+        hub_root_key: &[u8],
+        new_root_key: &RootKey,
+        previous_change: Option<Vec<u8>>,
+        keep: Vec<Uint8Array>,
+        end: Vec<Uint8Array>,
+        signed_at: f64,
+    ) -> JsResult<Vec<u8>> {
+        wrap(self.0.change(
+            account,
+            hub_root_key,
+            &new_root_key.0,
+            previous_change,
+            keep.iter().map(Uint8Array::to_vec).collect(),
+            end.iter().map(Uint8Array::to_vec).collect(),
+            time(signed_at)?,
+        ))
+    }
+
     /// Signs an account deletion.
     #[wasm_bindgen(js_name = deleteAccount)]
     pub fn delete_account(
@@ -892,10 +915,21 @@ impl ViewerState {
         wrap(self.0.add_hub_key_certificate(envelope, time(system_time)?))
     }
 
-    /// Pins a root key from a root key statement.
+    /// Pins a root key from a root key statement and the root key changes
+    /// served with it.
     #[wasm_bindgen(js_name = pinRootKey)]
-    pub fn pin_root_key(&self, account: &[u8], envelope: &[u8], system_time: f64) -> JsResult<()> {
-        wrap(self.0.pin_root_key(account, envelope, time(system_time)?))
+    pub fn pin_root_key(
+        &self,
+        account: &[u8],
+        envelope: &[u8],
+        changes: Vec<Uint8Array>,
+        system_time: f64,
+    ) -> JsResult<()> {
+        let changes = changes.iter().map(Uint8Array::to_vec).collect();
+        wrap(
+            self.0
+                .pin_root_key(account, envelope, changes, time(system_time)?),
+        )
     }
 
     /// Pins the account's own root key.
