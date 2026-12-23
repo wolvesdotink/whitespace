@@ -125,7 +125,7 @@ What converges, each tested in `src/tests/media.rs`:
 - A deletion of the manifest while a publication holds its lock: the deletion waits, then finds the post and is refused with `manifest_in_use`. A publication that waits for a deletion finds no envelope and gets `manifest_mismatch`.
 - A revocation of the manifest's signing key: as for the post's key, with the manifest's receipt time. A revocation that waits for a publication reads R after it; if R equals the manifest's receipt time, the post was published and the hub withholds it from then on, otherwise it stays served. A publication that waits for a revocation at or before the manifest's receipt time is refused with `wrong_signer`.
 
-A manifest that a post names is not deleted. The media module asks this module, through `ManifestUsers` of ws-core, whether a post the hub keeps names the manifest, under the manifest's exclusive lock, and refuses the deletion with 409 `manifest_in_use`. The account deletes the post first. A deleted post keeps no manifest id, so the manifest can go after it.
+A manifest that a post names is not deleted. The media module asks this module, through `ManifestUsers` of ws-core, whether a post the hub keeps names the manifest, under the manifest's exclusive lock, and refuses the deletion with 409 `manifest_in_use`. The account deletes the post first. A deleted post keeps no manifest id, and `media.manifest_released`, in the deletion's transaction, tells the media module to delete the manifest.
 
 ### Pixel size and display hints
 

@@ -72,8 +72,9 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
 /// identity module's hub clock, the social module's block check, which the
 /// comments module's handler of a block asks too, and the posts module's
 /// published posts,
-/// and for the delisting of a removed post's media the posts module's
-/// answer which manifest a post names, and for the removal of ended stories
+/// and for the delisting of a removed post's media and the deletion of what
+/// a deleted post or story named the answers of the posts and the stories
+/// module which manifests they name, and for the removal of ended stories
 /// the moderation module's answer which of them a case needs.
 ///
 /// It holds no comment reviewer: the worker adds the one its settings name
@@ -88,7 +89,10 @@ pub fn handler_state(pool: PgPool) -> AppState {
         .with_key_directory(ws_identity::IdentityDirectory::new())
         .with_block_check(ws_social::SocialBlockCheck::new())
         .with_published_posts(ws_posts::PostsRecords)
-        .with_manifest_users(ws_posts::PostsManifests)
+        .with_manifest_users(ws_stories::ChainedManifestUsers::new(
+            ws_posts::PostsManifests,
+            ws_identity::IdentityDirectory::new(),
+        ))
         .with_story_cases(ws_moderation::Cases)
 }
 

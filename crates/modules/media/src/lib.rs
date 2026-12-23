@@ -304,6 +304,8 @@ impl Module for Media {
             erasure::erase_on_deletion(),
             erasure::delist_on_removal(),
             erasure::delist_on_story_removal(),
+            erasure::delete_on_release(),
+            erasure::end_on_deletion(),
         ]
     }
 

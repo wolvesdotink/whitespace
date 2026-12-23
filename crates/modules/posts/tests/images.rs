@@ -642,6 +642,13 @@ async fn a_deleted_post_keeps_no_manifest_id(pool: PgPool) {
         .await
         .assert_status(StatusCode::NO_CONTENT);
     assert_eq!(named().await, None);
+    // The media module learns which manifest the post gave up.
+    let released = json!({"manifest_id": manifest_id.to_text(), "account": id(quill.account)});
+    assert!(
+        site.all_events()
+            .await
+            .contains(&("media.manifest_released".to_owned(), released))
+    );
     let _: AccountId = quill.account;
 }
 

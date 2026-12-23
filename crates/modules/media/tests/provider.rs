@@ -424,52 +424,95 @@ impl World {
 /// it is no longer live.
 const HOLD_ENDS: u64 = START + UPLOAD_HOLD_SECS + MAX_CLOCK_SKEW_SECS;
 
+/// The photos of a deleted post: one that nothing else names is served to
+/// nobody at once and frees its place, and one that another manifest of the
+/// account, a story of it or another account names goes on being served.
 #[sqlx::test(migrations = false)]
-async fn a_deleted_manifest_leaves_hosted_storage_once_its_lease_ends(pool: PgPool) {
+async fn what_only_a_deleted_post_named_is_served_to_nobody(pool: PgPool) {
     let world = World::new(pool).await;
     let quill = world.site.creator(account(1), 1).await;
-    let bytes = object(1, 2500);
-    let id = world.upload(&quill, &bytes).await;
-    let envelope = quill.manifest(&[&bytes]);
-    let manifest = manifest_id(&envelope);
+    let wren = world.site.creator(account(2), 2).await;
+    let photos = [2500, 1000, 700, 900].map(|size| object(1, size));
+    let [alone, both, told, shared] = &photos;
+    for photo in &photos {
+        world.upload(&quill, photo).await;
+    }
+    let ends = START + 86_400;
+    let envelope = quill.manifest(&photos.each_ref().map(Vec::as_slice));
+    for (creator, envelope) in [
+        (&quill, &envelope),
+        (&quill, &quill.manifest(&[both])),
+        (
+            &quill,
+            &quill.manifest_with(&[Item::of(told)], START, Some(ends)),
+        ),
+        (&wren, &wren.manifest(&[shared])),
+    ] {
+        world
+            .site
+            .register(creator, envelope)
+            .await
+            .assert_status(StatusCode::CREATED);
+    }
+    let files = world.stored_files();
+    let manifest = ContentId::of(&envelope);
+
+    // Another post still names the manifest.
+    world.site.name_manifest(&manifest, true).await;
+    world.site.release(quill.account, &manifest).await;
+    assert!(world.served(ContentId::of(alone)).await);
+
+    world.site.name_manifest(&manifest, false).await;
+    world.site.release(quill.account, &manifest).await;
+    assert!(!world.served(ContentId::of(alone)).await);
+    for photo in [both, told, shared] {
+        assert!(world.served(ContentId::of(photo)).await);
+    }
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 1700);
+    world.sweep().await;
+    assert_eq!(world.stored_files(), files - 1);
+
+    // The story's photo stays no longer than the story.
+    world.set_clock(ends + MAX_CLOCK_SKEW_SECS).await;
+    assert!(!world.served(ContentId::of(told)).await);
+    assert!(world.served(ContentId::of(both)).await);
+}
+
+/// The holds of a deleted manifest end while a new manifest that names the
+/// same photo registers: the ending waits, and the new one keeps the photo.
+#[sqlx::test(migrations = false)]
+async fn a_photo_registered_again_during_the_ending_stays(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let photo = object(1, 2500);
+    let id = world.upload(&quill, &photo).await;
+    let old = quill.manifest_with(&[Item::of(&photo)], START - 1, None);
+    let new = quill.manifest(&[&photo]);
     world
         .site
-        .register(&quill, &envelope)
+        .register(&quill, &old)
         .await
         .assert_status(StatusCode::CREATED);
-    let read = world.site.read(&manifest).await;
-    assert_eq!(
-        read.assert_status(StatusCode::OK)["objects"][0]["locations"][0]["base_url"],
-        BASE_URL
-    );
-
-    // The lease, not the upload hold, keeps the object.
-    world.set_clock(HOLD_ENDS).await;
-    world.sweep().await;
-    assert!(world.served(id).await);
-
     world
         .site
-        .delete(quill.account, &manifest)
+        .delete(quill.account, &manifest_id(&old))
         .await
         .assert_status(StatusCode::NO_CONTENT);
-    // Still live by the last lease: one second before its end plus the
-    // skew, the object is served; at that point it is not.
-    let ends = START + TERM + MAX_CLOCK_SKEW_SECS;
-    world.set_clock(ends - 1).await;
-    let report = world.site.renew().await;
-    assert_eq!(
-        report,
-        ws_media::RenewReport {
-            grants_reclaimed: report.grants_reclaimed,
-            ..ws_media::RenewReport::default()
-        }
-    );
-    world.sweep().await;
+
+    world.gate.arm();
+    let site = world.site.clone();
+    let register = tokio::spawn(async move { site.register_as(account(1), &new).await });
+    world.gate.reached().await;
+    let site = world.site.clone();
+    let ending = tokio::spawn(async move { site.run_outbox().await });
+    world.site.wait_for_lock_waiters(1).await;
+    assert!(world.gate.release().await.is_ok());
+    register
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+        .assert_status(StatusCode::CREATED);
+    ending.await.unwrap_or_else(|err| panic!("{err}"));
     assert!(world.served(id).await);
-    world.set_clock(ends).await;
-    world.sweep().await;
-    assert!(!world.served(id).await);
 }
 
 #[sqlx::test(migrations = false)]

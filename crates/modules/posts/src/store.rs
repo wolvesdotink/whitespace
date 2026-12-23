@@ -285,8 +285,8 @@
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, Caller, DeviceKeyRecord, FollowGraph, HeldManifest, HeldPost, HubDirectory,
-    ImageHints, KeyDirectory, ManifestReceipt, ManifestRecords, PostStanding, Reader, SignedParts,
-    Standing, publish as publish_event,
+    ImageHints, KeyDirectory, ManifestReceipt, ManifestRecords, ManifestReleased, PostStanding,
+    Reader, SignedParts, Standing, publish as publish_event,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::post::{Publication, Receipts, SignedPost, SignedPublication};
@@ -946,13 +946,15 @@ pub(crate) async fn delete(
 
 /// Deletes the row of `post_id` of `account` as its author's deletion
 /// does, with the cases [`lift`] recorded for it, and publishes
-/// [`PostDeleted`], on the caller's transaction. The caller holds the post
+/// [`PostDeleted`], and [`ManifestReleased`] if it named a manifest, on the
+/// caller's transaction. The caller holds the post
 /// id lock.
 async fn delete_row(
     tx: &mut Transaction<'_, Postgres>,
     post_id: &ContentId,
     account: &AccountId,
 ) -> Result<(), Failure> {
+    let manifest = post_manifest(tx, post_id).await?;
     sqlx::query(
         "UPDATE posts.posts
          SET deleted = true, envelope = NULL, signer_key_id = NULL, record = NULL,
@@ -971,10 +973,16 @@ async fn delete_row(
         post_id: post_id.to_text(),
         account: text::hex(account.as_bytes()),
     };
-    publish_event(tx, &event)
-        .await
-        .map(drop)
-        .map_err(|_| Failure::Internal("publishing an event failed"))
+    let failed = |_| Failure::Internal("publishing an event failed");
+    publish_event(tx, &event).await.map_err(failed)?;
+    if let Some(manifest) = manifest {
+        let event = ManifestReleased {
+            manifest_id: manifest.to_text(),
+            account: text::hex(account.as_bytes()),
+        };
+        publish_event(tx, &event).await.map_err(failed)?;
+    }
+    Ok(())
 }
 
 /// A stored post that is not deleted, as a page or a read selects it,
