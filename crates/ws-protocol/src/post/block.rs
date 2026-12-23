@@ -391,22 +391,27 @@ impl AspectRatio {
     /// b - height * a|` is at most the larger of `a` and `b`, for the ratio
     /// `a:b`. An image without pixels has no aspect ratio.
     pub const fn matches(self, width: u32, height: u32) -> bool {
-        if width == 0 || height == 0 {
-            return false;
-        }
-        let (a, b) = self.ratio();
-        // Two products of u32 values fit in u64, so neither check fails.
-        let (Some(lhs), Some(rhs)) = (
-            (width as u64).checked_mul(b as u64),
-            (height as u64).checked_mul(a as u64),
-        ) else {
-            return false;
-        };
-        let max = if a > b { a } else { b };
-        match lhs.abs_diff(rhs).checked_mul(2) {
-            Some(twice) => twice <= max as u64,
-            None => false,
-        }
+        same_shape((width, height), self.ratio())
+    }
+}
+
+/// Whether a picture of `width` by `height` pixels has the ratio `a:b`, by the
+/// rule of [`AspectRatio::matches`].
+const fn same_shape((width, height): (u32, u32), (a, b): (u32, u32)) -> bool {
+    if width == 0 || height == 0 {
+        return false;
+    }
+    // Two products of u32 values fit in u64, so neither check fails.
+    let (Some(lhs), Some(rhs)) = (
+        (width as u64).checked_mul(b as u64),
+        (height as u64).checked_mul(a as u64),
+    ) else {
+        return false;
+    };
+    let max = if a > b { a } else { b };
+    match lhs.abs_diff(rhs).checked_mul(2) {
+        Some(twice) => twice <= max as u64,
+        None => false,
     }
 }
 
@@ -542,6 +547,28 @@ impl VideoBlock {
     /// The width and the height of the video in pixels, as it is shown.
     pub fn size(&self) -> [NonZeroU16; 2] {
         self.size
+    }
+
+    /// Whether a poster of `width` by `height` pixels has the shape of the
+    /// video, up to the rounding of one side to whole pixels, as
+    /// [`AspectRatio::matches`] has it.
+    pub fn fits_poster(&self, width: u32, height: u32) -> bool {
+        same_shape((width, height), self.shown_at())
+    }
+
+    /// Whether the video is as a hub publishes one: from 9:16 to 16:9, up to
+    /// the rounding of one side to whole pixels. A viewer never asks.
+    pub fn has_publishable_ratio(&self) -> bool {
+        let (width, height) = self.shown_at();
+        let (tall, wide) = (AspectRatio::Portrait9x16, AspectRatio::Landscape16x9);
+        let between = width.saturating_mul(16) >= height.saturating_mul(9)
+            && width.saturating_mul(9) <= height.saturating_mul(16);
+        between || tall.matches(width, height) || wide.matches(width, height)
+    }
+
+    fn shown_at(&self) -> (u32, u32) {
+        let [width, height] = self.size.map(|side| u32::from(side.get()));
+        (width, height)
     }
 
     /// How long the video plays, in milliseconds, as the creator signed it.

@@ -11,7 +11,7 @@
 //! [`ws_core::KeyDirectory`], which the identity module implements, and
 //! the follow graph through [`ws_core::FollowGraph`], which the social
 //! module implements, and the manifests posts name, with the display hints
-//! of their images, through [`ws_core::ManifestRecords`], which the media
+//! of their images and what the scan found of their videos and sound, through [`ws_core::ManifestRecords`], which the media
 //! module implements. It answers the media module through
 //! [`PostsManifests`] whether a post names a manifest. It reads no other
 //! module's tables and depends on no other module crate. The app puts
@@ -47,16 +47,17 @@
 //! its own table, for later signing and serving decisions. Nothing public
 //! reads it yet.
 //!
-//! # Posts with images
+//! # Posts with images, video and sound
 //!
-//! A post with an image block names a manifest the media module accepted
+//! A post with an image, a video or a recording names a manifest the media module accepted
 //! through its publish gate. The hub checks the post with that manifest by
-//! section 11, then the publish rule of section 12.1, then each image's
-//! pixel size against its block's aspect ratio (section 10.5), using the
-//! size the media module's scan found. The record names the manifest with
+//! section 11, then the publish rule of section 12.1, then each file
+//! against what its block says of it, using what the media module's scans
+//! found. The record names the manifest with
 //! the time the hub received it. Every route serves the manifest envelope
-//! beside the post, and the display hints of each original, which are the
-//! hub's own data and signed by nobody. See the README for the order of
+//! beside the post, and the display hints of each image, which are the
+//! hub's own data and signed by nobody. The read of one post also serves the
+//! signed derivations its videos and sound play from. See the README for the order of
 //! the checks, the locks and the shape.
 //!
 //! # Times

@@ -1608,8 +1608,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The bytes of an image of the post or the story a case is about. Requires
-         *     `moderate`.
+         * The bytes of an image of the post or the story a case is about, or of an
+         *     object the hub derived from its video or sound. Requires `moderate`.
          * @description Also of one that a removal withholds, that its author deleted or that
          *     ended, whose images storage serves to nobody else. The caller checks the bytes against
          *     the content id and the size in the manifest. Every read writes an entry
@@ -2626,7 +2626,9 @@ export interface paths {
          *     directory's answers a viewer needs to verify them (section 11 of
          *     docs/protocol/posts.md): the key standing of the post's device key,
          *     signed by the hub directory key, and the hub key certificates of the
-         *     media key that signed the record and of the directory key.
+         *     media key that signed the record and of the directory key. A post with a
+         *     video or a recording also carries the derivations a player reads: no list
+         *     of posts has them.
          *     A viewer can verify the post from this response after it authenticates and pins the account's root key.
          *     The directory answers are read after the post: a revocation recorded in
          *     between shows in them. A post id the hub never published, one that was deleted, one whose
@@ -2654,16 +2656,16 @@ export interface paths {
          *        names: `manifest_mismatch` if the hub holds none of that id, then
          *        the manifest's own signer, signature and account, `expired`,
          *        `expiring_manifest` for a story's manifest, `unknown_source` and
-         *        `media_mismatch` for an image block.
+         *        `media_mismatch` for a block.
          *     5. A post id that was deleted: `post_deleted`. One that was published:
          *        200 with the first record, whose times never change.
          *     6. The publish rule, in block order, with the block's index in
          *        `block`: `unsupported_block` and the text rules for each block, then
          *        `too_long` for all text together, then `unused_media` for an
-         *        original no image block names, then for each image block in order
-         *        `media_not_scanned` if the hub holds no pixel size for it and
-         *        `aspect_mismatch` if its pixel size does not match the block's
-         *        ratio (section 10.5).
+         *        original no block names, then for each block in order whether its
+         *        files are ready and what it says of them: `poster_missing`,
+         *        `media_refused`, `media_not_scanned`, `duration_mismatch`,
+         *        `aspect_mismatch` and `unsupported_ratio`.
          *
          *     The hub then records the receipt time, read when the checks before the
          *     publication counter passed, and the publication time, read under the
@@ -3989,10 +3991,17 @@ export interface components {
              *     bytes its provider no longer serves.
              */
             delisted: string[];
+            /**
+             * @description What the hub derived from each video and each file of sound of the
+             *     post, as `GET /posts/{post_id}` answers it. `GET
+             *     /moderation/cases/{case_id}/images/{content_id}` serves the derived
+             *     objects, also when nobody else gets them. Absent if there is none.
+             */
+            derivations?: components["schemas"]["DerivationView"][];
             /** @description The directory answers to verify the post, empty when gone. */
             directory: components["schemas"]["CaseDirectory"];
             /**
-             * @description The manifest envelope of a post with images in base64url without
+             * @description The manifest envelope of a post with media in base64url without
              *     padding, null for one without and when gone.
              */
             manifest?: string | null;
@@ -6431,8 +6440,17 @@ export interface components {
          * @enum {string}
          */
         Permission: "manage_staff" | "moderate" | "operate_infrastructure" | "enter_costs" | "read_staff_log";
-        /** @description One post with its record and the directory answers that verify it. */
+        /**
+         * @description One post with its record, the directory answers that verify it, and what
+         *     a viewer plays its videos and sound from.
+         */
         PostAnswer: components["schemas"]["PostView"] & {
+            /**
+             * @description What the hub derived from each video and each file of sound of the
+             *     manifest, in the manifest's order. The member is absent if there is
+             *     none. No list of posts carries it.
+             */
+            derivations?: components["schemas"]["DerivationView"][];
             /**
              * @description The directory answers for the post's and its manifest's signing
              *     keys and the record's media key.
@@ -6455,7 +6473,7 @@ export interface components {
         };
         /**
          * @description One post as a viewer verifies it: the envelope and the record, exactly
-         *     as the hub stores them, and for a post with images the manifest
+         *     as the hub stores them, and for a post with media the manifest
          *     envelope and the hub's display hints. Every route that serves posts
          *     serves them in this shape.
          */
@@ -6470,7 +6488,7 @@ export interface components {
             delisted: string[];
             /**
              * @description Hub data, outside every signature (section 10.4): the display hints
-             *     of each original of the manifest, one for each image block, in the
+             *     of each image of the manifest, posters and covers included, in the
              *     manifest's order. A viewer finds a block's hints by its original,
              *     uses them only to draw a placeholder until it has verified the
              *     image, and never for what the post says or shows. Empty for a post
@@ -11334,7 +11352,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `case_not_found`: no case has this id. `image_not_found`: the hub holds no such image of the post or the story the case is about, or delisted it. */
+            /** @description `case_not_found`: no case has this id. `image_not_found`: the hub holds no such image and no such derived object of the post or the story the case is about, or delisted it. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -14143,7 +14161,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_deleted`: the post id was deleted and is never published again. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub accepted the manifest before it kept pixel sizes; registering the manifest again scans its objects. */
+            /** @description `post_deleted`: the post id was deleted and is never published again. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -14155,7 +14173,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: the manifest's expiry has passed. `expiring_manifest`: the manifest is a story's, with an expiry. `unknown_source`: an image block names no original of the manifest. `media_mismatch`: an image block names an original that is not an image. `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: a text block breaks the publish rule, with the block's index from 0 in `block`. `too_long`: the text blocks together have more than 5000 grapheme clusters, or an alt text more than 1500. `unused_media`: no image block names an original of the manifest. `aspect_mismatch`: an image's pixel size does not match its block's aspect ratio, with the block's index in `block`. */
+            /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: the manifest's expiry has passed. `expiring_manifest`: the manifest is a story's, with an expiry. `unknown_source`: a block names no original of the manifest. `media_mismatch`: a block names an original of another kind than it shows. `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: a block breaks the publish rule, with the block's index from 0 in `block`. `too_long`: the text blocks together have more than 5000 grapheme clusters, an alt text more than 1500 or a title more than 200. `unused_media`: no block names an original of the manifest. The rest name the block in `block`. `aspect_mismatch`: an image's pixel size does not match its block's aspect ratio, a video is shown at another size than its block states, or a poster has another shape than its video. `media_refused`: the hub refused or delisted the video or the recording and publishes no post with it. `duration_mismatch`: it plays for another time than the block states. `unsupported_ratio`: a video is narrower than 9:16 or wider than 16:9. `poster_missing`: a video has no poster. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

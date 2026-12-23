@@ -395,7 +395,9 @@ use crate::text;
 use crate::video::VIDEO_TYPES;
 
 pub(crate) use derivation::{Hub, ServedDerivation};
-pub(crate) use video::{CLAIM_SECS, Job, KeptScan, MAX_ATTEMPTS, claim, reclaim_scans, settle};
+pub(crate) use video::{
+    CLAIM_SECS, Job, KeptScan, MAX_ATTEMPTS, claim, reclaim_scans, recordings, settle,
+};
 
 /// The first key of every advisory lock of this module, "mdia" in ASCII.
 /// The second key comes from the manifest id, see [`manifest_lock_key`].
@@ -2124,17 +2126,19 @@ pub(crate) async fn delete(
         .bind(kept)
         .execute(&mut *tx)
         .await?;
+    // A moderator plays what a case is about from its derivation.
+    sqlx::query(
+        "UPDATE media.manifest_objects SET derivation = NULL
+         WHERE manifest_id = $1 AND derivation IS NOT NULL AND NOT $2",
+    )
+    .bind(id)
+    .bind(kept)
+    .execute(&mut *tx)
+    .await?;
     if existing.envelope.is_none() {
         tx.commit().await?;
         return Ok(false);
     }
-    sqlx::query(
-        "UPDATE media.manifest_objects SET derivation = NULL
-         WHERE manifest_id = $1 AND derivation IS NOT NULL",
-    )
-    .bind(id)
-    .execute(&mut *tx)
-    .await?;
     let event = ManifestDeleted {
         manifest_id: manifest_id.to_text(),
         account: text::hex(account.as_bytes()),
@@ -2285,31 +2289,16 @@ pub(crate) async fn read(
         }
         return Ok(None);
     }
-    let rows: Vec<ObjectRow> = sqlx::query_as(
-        "SELECT o.content_id, o.size, o.media_type, o.role, o.lost_at,
-                EXISTS (SELECT 1 FROM media.delisted d WHERE d.content_id = o.content_id),
-                o.derivation
-         FROM media.manifest_objects o
-         WHERE o.manifest_id = $1 AND o.source IS NULL ORDER BY o.position",
-    )
-    .bind(&manifest_id.to_bytes()[..])
-    .fetch_all(&mut *tx)
-    .await?;
+    let rows = own_objects(&mut tx, manifest_id).await?;
     let mut derivations = derivation::served(&mut tx, manifest_id, &rows).await?;
-    let lease: Option<(Vec<u8>, i64)> =
-        sqlx::query_as("SELECT provider_id, retain_until FROM media.leases WHERE manifest_id = $1")
-            .bind(&manifest_id.to_bytes()[..])
-            .fetch_optional(&mut *tx)
-            .await?;
+    let (provider_id, retain_until) = lease_of(&mut tx, manifest_id).await?;
     tx.commit().await?;
-    let (provider, retain_until) = lease.ok_or(Failure::Internal("a manifest without a lease"))?;
-    let provider_id = text::provider_from_db(&provider)?;
     // The provider keeps the objects until the acknowledged retain until
     // plus its clock skew. Without the skew the hub stops naming the
     // location first. An answer that withholds a location for that reason
     // acted on the reading, so the reading is stored first: a system clock
     // that goes back afterwards never restores the location.
-    let unconfirmed = now >= time(retain_until)?;
+    let unconfirmed = now >= retain_until;
     if unconfirmed && (!derivations.is_empty() || rows.iter().any(|row| row.4.is_none())) {
         persist_clock(pool, directory, now).await?;
     }
@@ -2343,6 +2332,63 @@ pub(crate) async fn read(
         objects,
         derivations,
     }))
+}
+
+/// The objects the manifest `manifest_id` lists, in its order.
+async fn own_objects(
+    conn: &mut PgConnection,
+    manifest_id: &ContentId,
+) -> Result<Vec<ObjectRow>, Failure> {
+    Ok(sqlx::query_as(
+        "SELECT o.content_id, o.size, o.media_type, o.role, o.lost_at,
+                EXISTS (SELECT 1 FROM media.delisted d WHERE d.content_id = o.content_id),
+                o.derivation
+         FROM media.manifest_objects o
+         WHERE o.manifest_id = $1 AND o.source IS NULL ORDER BY o.position",
+    )
+    .bind(&manifest_id.to_bytes()[..])
+    .fetch_all(conn)
+    .await?)
+}
+
+/// The provider that holds the objects of `manifest_id`, and until when.
+async fn lease_of(
+    conn: &mut PgConnection,
+    manifest_id: &ContentId,
+) -> Result<(ws_protocol::ProviderId, UnixTime), Failure> {
+    let lease: Option<(Vec<u8>, i64)> =
+        sqlx::query_as("SELECT provider_id, retain_until FROM media.leases WHERE manifest_id = $1")
+            .bind(&manifest_id.to_bytes()[..])
+            .fetch_optional(conn)
+            .await?;
+    let (provider, retain_until) = lease.ok_or(Failure::Internal("a manifest without a lease"))?;
+    Ok((text::provider_from_db(&provider)?, time(retain_until)?))
+}
+
+/// For [`ws_core::ManifestRecords::derivations`]. The locations end as those
+/// of [`read`] do.
+pub(crate) async fn derivations(
+    pool: &PgPool,
+    directory: &dyn KeyDirectory,
+    manifest_id: &ContentId,
+) -> Result<Vec<ServedDerivation>, Failure> {
+    let mut tx = begin_read(pool).await?;
+    let rows = own_objects(&mut tx, manifest_id).await?;
+    let mut derivations = derivation::served(&mut tx, manifest_id, &rows).await?;
+    if derivations.is_empty() {
+        return Ok(derivations);
+    }
+    let (provider_id, retain_until) = lease_of(&mut tx, manifest_id).await?;
+    let now = directory.peek_hub_clock(&mut tx).await?;
+    tx.commit().await?;
+    if now >= retain_until {
+        persist_clock(pool, directory, now).await?;
+        return Ok(derivations);
+    }
+    for derivation in &mut derivations {
+        derivation.provider_id = Some(provider_id);
+    }
+    Ok(derivations)
 }
 
 // Renewal.

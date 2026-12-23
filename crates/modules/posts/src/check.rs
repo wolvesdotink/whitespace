@@ -1,7 +1,7 @@
 //! The checks the hub runs on a post before it publishes it, section 12.1
 //! of `docs/protocol/posts.md`, given what the store read: the standings
 //! of the post's and the manifest's signing keys, the manifest the post
-//! names with its receipt, the display hints of its originals, the receipt
+//! names with its receipt, what the scan found of its originals, the receipt
 //! time and the hub clock.
 //!
 //! The store runs them in two parts for a new post. [`untimed`] and
@@ -14,7 +14,9 @@
 //! fault, the store runs [`verify`] with the time instead, so a post with
 //! two faults gets the error the protocol names first.
 
-use ws_core::{DeviceKeyRecord, ImageHints, ManifestReceipt};
+use core::num::NonZeroU32;
+
+use ws_core::{DeviceKeyRecord, ImageHints, ManifestReceipt, Recording};
 use ws_crypto::VerifyingKey;
 use ws_protocol::limits::MAX_CLOCK_SKEW_SECS;
 use ws_protocol::post::{Block, DirectoryAnswers, KeyStatus, Receipts, SignedPost, VerifiedPost};
@@ -42,6 +44,59 @@ pub(crate) enum Media {
         standing: Option<DeviceKeyRecord>,
     },
 }
+
+/// What the hub's scan found of the originals of a manifest.
+#[derive(Debug, Default)]
+pub(crate) struct Scans {
+    /// The display hints of the images.
+    pub(crate) hints: Vec<(ContentId, ImageHints)>,
+    /// Where the hub stands with each video and each file of sound.
+    pub(crate) recordings: Vec<(ContentId, Recording)>,
+}
+
+impl Scans {
+    /// The pixel size of the image `id`.
+    fn image(&self, id: ContentId) -> Result<(u32, u32), Fault> {
+        let found = self.hints.iter().find(|(image, _)| *image == id);
+        found.map(|(_, hints)| (hints.width, hints.height)).ok_or((
+            Code::MediaNotScanned,
+            "The hub holds no pixel size for this image. Register its manifest again; \
+             if the hub still holds none, upload the image again in a new manifest.",
+        ))
+    }
+
+    /// The size of the video or the recording `id`, which a viewer can play
+    /// and which `signed` says the duration of.
+    fn recording(&self, id: ContentId, signed: NonZeroU32) -> Result<Option<(u32, u32)>, Fault> {
+        let found = self.recordings.iter().find(|(file, _)| *file == id);
+        match found.map(|(_, recording)| *recording) {
+            Some(Recording::Playable { duration_ms, size }) => {
+                // The whole milliseconds on either side of the file's time, so
+                // it does not matter how the client rounds.
+                let signed = u64::from(signed.get());
+                if signed == duration_ms || signed.checked_add(1) == Some(duration_ms) {
+                    return Ok(size);
+                }
+                Err((
+                    Code::DurationMismatch,
+                    "The file does not play for as long as the block states.",
+                ))
+            }
+            Some(Recording::Refused) => Err((
+                Code::MediaRefused,
+                "The hub does not take this file, whatever post shows it.",
+            )),
+            Some(Recording::Pending) | None => Err((
+                Code::MediaNotScanned,
+                "The hub has not finished with this file. Register its manifest again until \
+                 the hub accepts it, then send the post again.",
+            )),
+        }
+    }
+}
+
+/// Why a file does not fit its block: the code and the detail.
+type Fault = (Code, &'static str);
 
 impl Media {
     /// The manifest of `manifest_id`, given its receipt if the hub has one,
@@ -219,46 +274,76 @@ pub(crate) fn timed(
 }
 
 /// Steps 3 to 6 of section 12.1: each block in order, then the text of all
-/// blocks together, then the originals no image block names (the publish
-/// rule of `ws-protocol`), then each image block's aspect ratio against
-/// the pixel size the scan found (section 10.5). Step 2 holds for every
-/// manifest the hub holds: it accepts one only through the publish gate.
-/// Step 7 concerns collaborations, which this hub does not publish.
-///
-/// `hints` are the display hints of the manifest's originals. An image
-/// block whose original has none is refused with `media_not_scanned`:
-/// the hub accepted the manifest before it kept a pixel size, and cannot
-/// check the ratio.
+/// blocks together, then the originals no block names (the publish rule of
+/// `ws-protocol`), then the files of each block in order against what the
+/// scan found of them ([`check_files`]). Step 2 holds for every manifest the
+/// hub holds: it accepts one only through the publish gate. Step 7 concerns
+/// collaborations, which this hub does not publish.
 pub(crate) fn publishable(
     post: &VerifiedPost,
     manifest: Option<&VerifiedManifest>,
-    hints: &[(ContentId, ImageHints)],
+    scans: &Scans,
 ) -> Result<(), Failure> {
     post.contents()
         .check_publishable(manifest.map(|manifest| manifest.contents()))
         .map_err(Failure::publish)?;
     for (index, block) in post.contents().blocks().iter().enumerate() {
-        let Block::Image(image) = block else {
-            continue;
-        };
-        let at = u32::try_from(index).ok();
-        let refuse = |code, detail| Failure::Refused {
+        check_files(block, scans).map_err(|(code, detail)| Failure::Refused {
             code,
             detail,
-            block: at,
-        };
-        let Some((_, size)) = hints.iter().find(|(id, _)| *id == image.original()) else {
-            return Err(refuse(
-                Code::MediaNotScanned,
-                "The hub holds no pixel size for this image. Register its manifest again; \
-                 if the hub still holds none, upload the image again in a new manifest.",
-            ));
-        };
-        if !image.aspect_ratio().matches(size.width, size.height) {
-            return Err(refuse(
-                Code::AspectMismatch,
-                "The image's pixel size does not match the block's aspect ratio.",
-            ));
+            block: u32::try_from(index).ok(),
+        })?;
+    }
+    Ok(())
+}
+
+/// Step 6 of section 12.1: whether the files `block` shows are ready, and are
+/// what the block says. An image without display hints is not: the hub
+/// accepted its manifest before it kept a pixel size, or delisted it.
+fn check_files(block: &Block, scans: &Scans) -> Result<(), Fault> {
+    match block {
+        Block::Text(_) | Block::Unsupported(_) => {}
+        Block::Image(image) => {
+            let (width, height) = scans.image(image.original())?;
+            if !image.aspect_ratio().matches(width, height) {
+                return Err((
+                    Code::AspectMismatch,
+                    "The image's pixel size does not match the block's aspect ratio.",
+                ));
+            }
+        }
+        Block::Video(video) => {
+            let poster = video.poster().ok_or((
+                Code::PosterMissing,
+                "A video needs a poster: the hub cannot make one.",
+            ))?;
+            let size = scans.recording(video.original(), video.duration_ms())?;
+            let [width, height] = video.size().map(|side| u32::from(side.get()));
+            if size != Some((width, height)) {
+                return Err((
+                    Code::AspectMismatch,
+                    "The video is not shown at the size the block states.",
+                ));
+            }
+            if !video.has_publishable_ratio() {
+                return Err((
+                    Code::UnsupportedRatio,
+                    "The video is narrower than 9:16 or wider than 16:9.",
+                ));
+            }
+            let (width, height) = scans.image(poster)?;
+            if !video.fits_poster(width, height) {
+                return Err((
+                    Code::AspectMismatch,
+                    "The poster does not have the shape of the video.",
+                ));
+            }
+        }
+        Block::Audio(audio) => {
+            scans.recording(audio.original(), audio.duration_ms())?;
+            if let Some(cover) = audio.cover() {
+                scans.image(cover)?;
+            }
         }
     }
     Ok(())
@@ -277,4 +362,108 @@ pub(crate) fn signers(signer: KeyId, manifest: Option<&ManifestReceipt>) -> Vec<
     keys.sort_unstable();
     keys.dedup();
     keys
+}
+
+#[cfg(test)]
+mod tests {
+    use core::num::NonZeroU16;
+
+    use ws_protocol::post::{AudioBlock, VideoBlock};
+
+    use super::*;
+
+    fn id(name: &str) -> ContentId {
+        ContentId::of(name.as_bytes())
+    }
+
+    /// A video block of the file `file` with a poster `poster`.
+    fn video(file: &str, size: [u16; 2], ms: u32, poster: Option<&str>) -> Block {
+        let size = size.map(|side| NonZeroU16::new(side).unwrap_or(NonZeroU16::MIN));
+        let ms = NonZeroU32::new(ms).unwrap_or(NonZeroU32::MIN);
+        VideoBlock::new(id(file), size, ms, poster.map(id), "")
+            .map(Block::Video)
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    fn sound(file: &str, ms: u32, cover: Option<&str>) -> Block {
+        let ms = NonZeroU32::new(ms).unwrap_or(NonZeroU32::MIN);
+        AudioBlock::new(id(file), ms, "Rain")
+            .and_then(|block| match cover {
+                Some(cover) => block.with_cover(id(cover), ""),
+                None => Ok(block),
+            })
+            .map(Block::Audio)
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    #[test]
+    fn a_video_and_a_recording_are_what_their_blocks_say() {
+        let hints = |width, height| ImageHints {
+            width,
+            height,
+            blurhash: String::new(),
+            dominant_colour: [0; 3],
+            luminance: 0,
+        };
+        let playable = |size| Recording::Playable {
+            duration_ms: 1500,
+            size,
+        };
+        let scans = Scans {
+            hints: vec![
+                (id("poster"), hints(1920, 1080)),
+                (id("square"), hints(1000, 1000)),
+            ],
+            recordings: vec![
+                (id("film"), playable(Some((1280, 720)))),
+                (id("tower"), playable(Some((320, 720)))),
+                (id("rain"), playable(None)),
+                (id("scanning"), Recording::Pending),
+                (id("bad"), Recording::Refused),
+            ],
+        };
+        let film = |ms, poster| video("film", [1280, 720], ms, poster);
+        let poster = Some("poster");
+        let of = |file, size| video(file, size, 1500, poster);
+        for (expected, blocks) in [
+            (
+                None,
+                vec![
+                    film(1500, poster),
+                    film(1499, poster),
+                    sound("rain", 1500, Some("square")),
+                    sound("rain", 1500, None),
+                ],
+            ),
+            (Some("poster_missing"), vec![film(1500, None)]),
+            (
+                Some("duration_mismatch"),
+                vec![
+                    film(1501, poster),
+                    film(1498, poster),
+                    sound("rain", 3000, None),
+                ],
+            ),
+            (
+                Some("aspect_mismatch"),
+                vec![of("film", [640, 360]), film(1500, Some("square"))],
+            ),
+            (Some("unsupported_ratio"), vec![of("tower", [320, 720])]),
+            (Some("media_refused"), vec![of("bad", [1280, 720])]),
+            (
+                Some("media_not_scanned"),
+                vec![
+                    of("scanning", [1280, 720]),
+                    film(1500, Some("gone")),
+                    sound("rain", 1500, Some("gone")),
+                    sound("unknown", 1500, None),
+                ],
+            ),
+        ] {
+            for block in blocks {
+                let found = check_files(&block, &scans).map_err(|(code, _)| code.as_str());
+                assert_eq!(found.err(), expected, "{block:?}");
+            }
+        }
+    }
 }

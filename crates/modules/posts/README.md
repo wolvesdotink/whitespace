@@ -1,6 +1,6 @@
 # ws-posts
 
-The posts module: publishing, reading and deleting posts with text and images, a creator's posts and the following feed, in the Postgres schema `posts`. A post is the signed envelope of [the post protocol](../../../docs/protocol/posts.md). The hub publishes it by section 12.1, signs a publication record with its media key, and serves both exactly as stored. The module depends on no other module crate and reads no other module's tables. It reads key standing and the hub clock through the `KeyDirectory` of ws-core, which the identity module implements, the follow graph through the `FollowGraph`, which the social module implements, the manifests posts name and the display hints of their images through the `ManifestRecords`, which the media module implements, and the signed directory answers it serves next to posts through the `HubDirectory`, which the directory module implements. It answers other modules through two interfaces of ws-core: `ManifestUsers`, whether a post names a manifest and which manifest a post names, for the media module, and `PublishedPosts`, whether a post id names a published post that is not deleted or withheld for a moderation decision and whose it is, for the likes of the social module, and the withholding itself and its lifting, for the moderation module's decisions.
+The posts module: publishing, reading and deleting posts with text, images, video and sound, a creator's posts and the following feed, in the Postgres schema `posts`. A post is the signed envelope of [the post protocol](../../../docs/protocol/posts.md). The hub publishes it by section 12.1, signs a publication record with its media key, and serves both exactly as stored. The module depends on no other module crate and reads no other module's tables. It reads key standing and the hub clock through the `KeyDirectory` of ws-core, which the identity module implements, the follow graph through the `FollowGraph`, which the social module implements, the manifests posts name, the display hints of their images and what the scan found of their videos and sound through the `ManifestRecords`, which the media module implements, and the signed directory answers it serves next to posts through the `HubDirectory`, which the directory module implements. It answers other modules through two interfaces of ws-core: `ManifestUsers`, whether a post names a manifest and which manifest a post names, for the media module, and `PublishedPosts`, whether a post id names a published post that is not deleted or withheld for a moderation decision and whose it is, for the likes of the social module, and the withholding itself and its lifting, for the moderation module's decisions.
 
 The crate docs (`cargo doc -p ws-posts --open`) hold the full rules. This file is the short version.
 
@@ -55,11 +55,15 @@ Every refusal is a problem detail with a `code`. When one block is at fault, the
 | `expiring_manifest` | 422 | The manifest is a story's, with an expiry |
 | `unknown_source` | 422 | A block names no original of the manifest |
 | `media_mismatch` | 422 | A block names an original of a media type that does not fit, such as an image block a video |
-| `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long` | 422 | A block breaks the publish rule, with `block`. `unsupported_block` also answers a video or audio block, which the hub cannot check against its file yet, and an image block whose original has a media type this version does not know |
-| `too_long` | 422 | The text blocks together have more than 5000 grapheme clusters, or an alt text more than 1500, with `block` for the alt text |
+| `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long` | 422 | A block breaks the publish rule, with `block`. `unsupported_block` also answers a block whose original has a media type this version does not know |
+| `too_long` | 422 | The text blocks together have more than 5000 grapheme clusters, an alt text more than 1500 or the title of a recording more than 200, with `block` for the last two |
 | `unused_media` | 422 | No block names an original of the manifest |
-| `media_not_scanned` | 409 | The hub holds no pixel size for an image, with `block`: the media module accepted the manifest before it kept them. Registering the manifest again scans it. The module's own code, not one of section 18 |
-| `aspect_mismatch` | 422 | An image's pixel size does not match its block's aspect ratio (section 10.5), with `block` |
+| `media_not_scanned` | 409 | The hub has not finished with a file, with `block`: it holds no pixel size for an image, whose manifest the media module accepted before it kept them, or no verdict or no derivation for a video or a recording. Registering the manifest again does what is missing or says why not. A delisted image, poster or cover gets this code too, and stays so |
+| `media_refused` | 422 | The hub refused or delisted a video or a recording, with `block`. No post with it passes |
+| `poster_missing` | 422 | A video block has no poster, with `block` |
+| `duration_mismatch` | 422 | A video or a recording plays for another time than its block states, with `block` |
+| `aspect_mismatch` | 422 | An image's pixel size does not match its block's aspect ratio (section 10.5), a video is shown at another size than its block states, or a poster does not have the shape of its video, with `block` |
+| `unsupported_ratio` | 422 | A video is narrower than 9:16 or wider than 16:9, with `block` |
 | `post_deleted` | 409 | The post id was deleted and is never published again |
 | `post_not_found` | 404 | No post the hub serves has this id, or, for a deletion, no post of the caller, or, for the author's read of a withheld post, no post of the caller that a moderation decision withholds |
 | `account_deleted` | 410 | The hub deleted the caller's account: a deletion of a post or the feed |
@@ -77,7 +81,7 @@ The checks run in the order of section 12.1. The first one that fails decides th
 3. The envelope layout.
 4. Steps 4 to 11 of section 11, with the hub's receipt times of the post and of its manifest, its records of both signing keys and the hub clock. The manifest comes last, at step 11, after `not_yet_valid` of the post.
 5. A deleted post id gets `post_deleted`. A published one gets 200 with the first record.
-6. Steps 3 to 6 of section 12.1: the publish rule for each block in order, then `too_long`, then `unused_media`, then for each image block in order `media_not_scanned` or `aspect_mismatch`.
+6. Steps 3 to 6 of section 12.1: the publish rule for each block in order, then `too_long`, then `unused_media`, then the files of each block in order, see "The order of the checks".
 
 Then the hub records the receipt time and the publication time, two readings of the hub clock, signs the publication record with the hub media key, and stores the envelope, the record, the publication request and the event, in one transaction.
 
@@ -99,9 +103,9 @@ A revocation of the signing key locks the key's row first. So it either commits 
 
 A copy that reaches the publication transaction while the first holds the post id lock waits for that lock. If the retry passes verification against the original receipt time and the post is still published, the hub returns the original record with both timestamps intact. A revocation recorded at the original receipt time makes the retry fail with `wrong_signer`. A retry leaves the original record's timestamps unchanged. A refused envelope leaves nothing behind, not even a receipt time.
 
-## Posts with images
+## Posts with images, video and sound
 
-A post with an image block names a manifest (section 10): the media module's record of the objects the creator uploaded. The media module accepted it only through its publish gate, which scanned every object with `ws-imaging`. This module reads the manifest through the `ManifestRecords` of ws-core and never calls `ws-imaging` itself.
+A post with an image, a video or a recording names a manifest (section 10): the media module's record of the objects the creator uploaded. The media module accepted it only through its publish gate, which scanned every object with `ws-imaging`. A video or a recording passed the media module's scan by `ws-video`. This module reads the manifest and what the scans found through the `ManifestRecords` of ws-core and never opens a file itself.
 
 ### The order of the checks
 
@@ -109,8 +113,10 @@ Section 11 with the manifest, then section 12.1, with `ws-protocol` doing every 
 
 1. `SignedPost::verify_detailed` with the envelope the media module holds, the receipt times of the post and of the manifest, and the standings of both signing keys: the post's checks, `not_yet_valid`, then the manifest at step 11 (`manifest_mismatch`, its signer, signature and account, `expired`, `expiring_manifest`, `unknown_source`, `media_mismatch`). A manifest the hub never accepted and one its account deleted both give `manifest_mismatch`: the hub holds no envelope to check, as for a viewer who has none.
 2. Step 2 of section 12.1 holds by construction: the hub holds a manifest only after its gate.
-3. `Post::check_publishable` with the manifest: each block, the text together, the alt text (1500 grapheme clusters, `too_long`), then `unused_media`.
-4. Step 6: for each image block in order, the pixel size of its original as the scan found it, after the EXIF orientation, against the block's ratio by `AspectRatio::matches` (section 10.5): `aspect_mismatch`. An original without a pixel size gives `media_not_scanned` at the same place.
+3. `Post::check_publishable` with the manifest: each block with its text, title and alt text, the text together, then `unused_media`.
+4. Step 6, for each block in order. An image: the pixel size of its original as the scan found it, after the EXIF orientation, against the block's ratio by `AspectRatio::matches` (section 10.5): `aspect_mismatch`. A video: `poster_missing`, then `media_refused` or `media_not_scanned`, `duration_mismatch`, `aspect_mismatch` for its size, `unsupported_ratio`, and `aspect_mismatch` for the shape of the poster. A recording: the same for its file and its duration alone. An image, a poster or a cover without a pixel size gives `media_not_scanned` in the place of its own check.
+
+A story takes no video yet: ws-stories refuses the block with `unsupported_block`.
 
 `media_not_supported` is gone, together with every place that read it.
 
@@ -136,6 +142,8 @@ The media module owns them: its scan computes them with `ws-imaging`'s `derive`,
 Every route that serves posts serves each one in one shape, `PostView`: the post id, the post envelope and the publication record as stored, the manifest envelope as the media module holds it (or null), `display_hints`, one entry per original in the manifest's order, and `delisted`, the manifest's objects the hub delisted, which the media module answers through `ManifestRecords::delisted` (section 7.2 of the storage binding: every answer that serves a manifest names them). The hints are the hub's own data: nobody signed them, and the publication record does not cover them. A viewer can check the width and height against the original once it fetched it, and uses the rest only to draw a placeholder. The directory answers of a page also hold the standing of each manifest's signing key, so a viewer can run section 11 with the manifest.
 
 What this adds to an answer: a manifest with one image is about 3.4 KB, 4.6 KB in base64, and each further image about 60 bytes more. Each original's hints are about 200 bytes of JSON with the blurhash `ws-imaging` makes (4 by 3 components). So a post with one image adds about 5 KB, and a page of 20 such posts about 100 KB, about half as much again as the posts and records themselves (about 185 KB for 20 short text posts). A manifest signed by another device key than the post adds that key's standing once per page. No answer holds a count.
+
+`GET /posts/{post_id}`, and the author's read of a withheld post, also answer `derivations`: what plays each video and each recording of the post, in the shape and with the meaning of the media module's `GET /media/manifests/{manifest_id}`, from `ManifestRecords::derivations`. It is read only once the reader may read the post. No list carries it, since a signed derivation of a long video lists about a hundred objects for ten minutes of video and a reader plays few of the posts on a page. Rejected: a route of its own, which would need the same decision about who may read a second time.
 
 A post whose manifest the hub no longer holds, or whose manifest's signing key may not serve it, is withheld like a post whose own key may not.
 
@@ -224,7 +232,7 @@ These are the choices of the first version. The project owner may change any of 
 | Reading manifests | Through `ManifestRecords` of ws-core, which the media module implements, in the publication transaction | Calling `ws-imaging` or the provider from this module: it would fetch and decode every image again, on the publication request |
 | Order of the media checks | Section 11 with the manifest, then section 12.1, all in `ws-protocol`, then the aspect ratio | A check of the manifest before `not_yet_valid` of the post: section 11 puts the manifest last |
 | A manifest the hub does not hold | `manifest_mismatch` (409), at step 11 | A code of its own: a viewer without the envelope fails the same step the same way |
-| An image without a pixel size | `media_not_scanned` (409), the module's own code, at step 6 | Publishing without the aspect check: the protocol requires it. Scanning in this module: see the first row |
+| An image without a pixel size | `media_not_scanned` (409), at step 6 | Publishing without the aspect check: the protocol requires it. Scanning in this module: see the first row |
 | Deleting a manifest a post names | Refused by the media module with `manifest_in_use` while the post is kept | Deleting it and withholding the post: the post would be served by nobody but stay published. Deleting the post with it: a module would delete another's records |
 | Lock of the manifest | Shared, after the configuration row and before the keys, from the unverified payload | Exclusive: two posts of one manifest would wait for each other. Locking after the signature check: the keys would come before the manifest, against the media module's order |
 | Read shape | The envelope, the record, the manifest envelope and the hints, in one `PostView` for every route, and the directory's signed answers for them | The hints inside the record: the record is signed and the hints are not the creator's. A route of its own for manifests: a viewer would need two requests for one post |
@@ -351,7 +359,7 @@ The tests here use stand-ins for the verifier, the key directory, the follow gra
 - An account's choice to stay out of explore: needs an owner decision on how to present the opt-out.
 - Stories in explore.
 - Search of posts.
-- Posts with video and audio blocks. The hub scans neither yet, so the media module refuses manifests with video or audio, and this module refuses the blocks with `unsupported_block`.
+- Making and playing posts with video and sound in the app, which shows the fallback card for them. Build steps 14 to 17 of [the decision](../../../docs/decisions/0004-video-and-audio.md).
 - Previews (section 10.4). `derive` encodes one and the media module drops it: serving it needs storage for derived objects and a route. A viewer draws the blurhash until the original arrives.
 - A composer and rendering of images in the app. The app shows an image block as a placeholder with its alt text.
 - Signing stored records again. This version does not sign stored publication records again under a current media key, which section 6.4 of the directory protocol allows in place of renewing a retired media key's certificate. Until then a record of a revoked or expired media key is not served.

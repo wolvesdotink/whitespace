@@ -133,9 +133,13 @@ pub const MAX_LANGUAGE_TAG_LEN: usize = 35;
 /// `docs/protocol/posts.md`.
 pub const MAX_POST_TEXT_CLUSTERS: usize = 5000;
 
-/// Most grapheme clusters in the alt text of one image block. Not a parser
-/// limit, like [`MAX_POST_TEXT_CLUSTERS`].
+/// Most grapheme clusters in one alt text. Not a parser limit, like
+/// [`MAX_POST_TEXT_CLUSTERS`].
 pub const MAX_ALT_TEXT_CLUSTERS: usize = 1500;
+
+/// Most grapheme clusters in the title of a recording. Not a parser limit,
+/// like [`MAX_POST_TEXT_CLUSTERS`].
+pub const MAX_AUDIO_TITLE_CLUSTERS: usize = 200;
 
 /// Most grapheme clusters in the text of one comment. Not a parser limit:
 /// the hub checks it before it accepts a comment, see section 8 of

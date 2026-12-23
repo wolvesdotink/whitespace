@@ -6,11 +6,10 @@ mod common;
 use axum::http::StatusCode;
 use common::comments::{comment, comment_id, publish, review, send};
 use common::reports::{Site, removed, text};
-use common::staff::{enrolled_owner, staff_reply};
-use common::storage::{photo_post, start_hosted};
+use common::staff::staff_reply;
+use common::storage::photo_post;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::ContentId;
 
 #[sqlx::test(migrations = false)]
@@ -135,16 +134,7 @@ async fn a_reported_post_its_author_deletes_stays_for_its_case_alone_and_not_for
 
 #[sqlx::test(migrations = false)]
 async fn the_photo_of_a_withheld_or_kept_post_is_shown_to_moderators_alone(pool: PgPool) {
-    let moderator =
-        SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
-    let (setup, _hosted, _dir) = start_hosted(&pool, Some(moderator.verifying_key())).await;
-    let site = Site {
-        moderator_id: enrolled_owner(&setup, &moderator).await,
-        owner: setup.device().await,
-        reporter: setup.device().await,
-        setup,
-        moderator,
-    };
+    let (site, _hosted, _dir) = Site::start_hosted(&pool).await;
     let author = common::devices::hex(site.owner.account.as_bytes());
     // PNGs of 64 by 64 pixels.
     let photos = [1, 2].map(|seed| common::images::png(83 + 64 * 193 + 5, seed));

@@ -5,12 +5,14 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_api::config::{Limits, RateLimits};
+use ws_api::hosted::Hosted;
 use ws_core::{Dispatcher, DispatcherConfig};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 
 use super::Reply;
 use super::devices::{Device, Setup, hex};
 use super::staff::{enrolled_owner, staff_call};
+use super::storage::{TempDir, start_hosted};
 
 /// A hub with a moderator, the owner of what is reported and a reporter.
 pub struct Site {
@@ -37,6 +39,22 @@ impl Site {
             setup,
             moderator,
         }
+    }
+
+    /// As [`start`](Self::start), with hosted storage, which runs until the
+    /// other two are dropped.
+    pub async fn start_hosted(pool: &PgPool) -> (Self, Hosted, TempDir) {
+        let moderator =
+            SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
+        let (setup, hosted, dir) = start_hosted(pool, Some(moderator.verifying_key())).await;
+        let site = Self {
+            moderator_id: enrolled_owner(&setup, &moderator).await,
+            owner: setup.device().await,
+            reporter: setup.device().await,
+            setup,
+            moderator,
+        };
+        (site, hosted, dir)
     }
 
     pub async fn send(&self, device: &Device, method: &str, path: &str, body: &Value) -> Reply {

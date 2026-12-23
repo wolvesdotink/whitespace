@@ -615,6 +615,7 @@ fn post_cases() -> Vec<Case> {
     let recording = |rest: &[u8]| raw_audio(&audio(), 3_600_000, b"Rain on the roof", rest);
     let cover = |data: &[u8]| [&[1], &cid(data)[..], &text_body(b"A wet window", &[0])].concat();
     let unsupported = refused(Pc::UnsupportedBlock, Some(0));
+    let unused = refused(Pc::UnusedMedia, None);
 
     let t = hand_text_post;
     let ph = hand_photo_post;
@@ -678,25 +679,36 @@ fn post_cases() -> Vec<Case> {
             None,
             ok,
         ),
-        // Video and audio blocks verify, and the hub refuses them until it
-        // can check them against their files.
+        Case::new(
+            "post-video-and-audio",
+            "A video with its poster, and a recording with its cover: every original of the manifest video-and-audio.",
+            P::new(vec![
+                raw_video(&video(), &photo(), &[0]),
+                recording(&cover(&second_photo())),
+            ])
+            .manifest("video-and-audio")
+            .sign("creator"),
+            Some("video-and-audio"),
+            ok,
+        ),
+        // One block alone leaves originals of the manifest unused.
         of_media(
             "post-video",
             "A video of the manifest video-and-audio with its poster and alt text.",
             raw_video(&video(), &photo(), &[0]),
-            unsupported,
+            unused,
         ),
         of_media(
             "post-audio",
             "A recording of the manifest video-and-audio with its title, cover and alt text.",
             recording(&cover(&second_photo())),
-            unsupported,
+            unused,
         ),
         of_media(
             "post-audio-without-cover",
             "A recording with cover flag 0, and nothing between it and the extension list.",
             recording(&[0, 0]),
-            unsupported,
+            unused,
         ),
         of_media(
             "post-video-of-image",
@@ -738,7 +750,7 @@ fn post_cases() -> Vec<Case> {
             "post-video-without-poster",
             "A video with poster flag 0, and nothing between it and the alt text.",
             sized_video(&video(), [1920, 1080], 1, &[0], &[0]),
-            unsupported,
+            unused,
         ),
         of_media(
             "post-video-width-0",

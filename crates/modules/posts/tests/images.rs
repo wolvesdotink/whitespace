@@ -10,15 +10,13 @@
 
 mod common;
 
-use core::num::{NonZeroU16, NonZeroU32};
-
 use axum::http::StatusCode;
 use common::*;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_crypto::VerifyingKey;
 use ws_protocol::limits::MAX_CLOCK_SKEW_SECS;
-use ws_protocol::post::{AspectRatio, AudioBlock, Block, VideoBlock};
+use ws_protocol::post::{AspectRatio, Block};
 use ws_protocol::{AccountId, ContentId, MediaType, ObjectRole};
 
 /// The verifying key of the hub media key the sites sign with.
@@ -254,31 +252,6 @@ async fn every_refusal_of_a_post_with_media(pool: PgPool) {
     )
     .await
     .assert_refused_block(StatusCode::UNPROCESSABLE_ENTITY, "unsupported_block", 1);
-
-    // unsupported_block: a video and a recording, which the hub cannot
-    // check against their files yet.
-    let media = [
-        photo(9).media_type(MediaType::Mp4),
-        photo(10).media_type(MediaType::AudioMp4),
-        photo(11),
-    ];
-    let of_media = quill.manifest_with(&media, START + 8, None);
-    site.accept_manifest(&quill, &of_media, &media).await;
-    let ms = NonZeroU32::MIN;
-    let size = [NonZeroU16::MIN; 2];
-    let video = VideoBlock::new(media[0].id, size, ms, Some(media[2].id), "").map(Block::Video);
-    let audio = AudioBlock::new(media[1].id, ms, "Rain")
-        .and_then(|block| block.with_cover(media[2].id, ""))
-        .map(Block::Audio);
-    for block in [video, audio] {
-        let block = block.unwrap_or_else(|err| panic!("{err}"));
-        let post = quill.image_post(&of_media, vec![text("New."), block]);
-        site.publish(&quill, &post).await.assert_refused_block(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "unsupported_block",
-            1,
-        );
-    }
 
     // unused_media: an original no block names.
     let two = [photo(6), photo(7)];

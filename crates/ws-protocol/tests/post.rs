@@ -12,8 +12,8 @@ use support::*;
 use ws_protocol::{
     AccountId, ContentId, Error, Extension, MediaType, SignedManifest, StructureType, UnixTime,
     limits::{
-        MAX_ALT_TEXT_CLUSTERS, MAX_CLOCK_SKEW_SECS, MAX_POST_BLOCKS, MAX_POST_TEXT_CLUSTERS,
-        MAX_TEXT_LEN,
+        MAX_ALT_TEXT_CLUSTERS, MAX_AUDIO_TITLE_CLUSTERS, MAX_CLOCK_SKEW_SECS, MAX_POST_BLOCKS,
+        MAX_POST_TEXT_CLUSTERS, MAX_TEXT_LEN,
     },
     post::{
         AspectRatio, AudioBlock, Block, DirectoryAnswers, IMAGE_BLOCK, ImageBlock, KeyStatus,
@@ -539,6 +539,35 @@ fn publish_rules() {
         Err((InvalidFormat, Some(0)))
     );
 
+    // The title of a recording, and the alt text of a video.
+    let (ms, size) = (NonZeroU32::MIN, [NonZeroU16::MIN; 2]);
+    let id = |bytes: &[u8]| ContentId::of(bytes);
+    let of_media = |title: &str, alt: &str| {
+        let recording = AudioBlock::new(id(&audio()), ms, title)
+            .and_then(|block| block.with_cover(id(&second_photo()), ""));
+        let film = VideoBlock::new(id(&video()), size, ms, Some(id(&photo())), alt);
+        let blocks = vec![
+            Block::Audio(recording.unwrap()),
+            Block::Video(film.unwrap()),
+        ];
+        let manifest = signed_manifest("video-and-audio").content_id();
+        let post = Post::new(account(), now(), Some(manifest), blocks).unwrap();
+        publish(&post, Some("video-and-audio"))
+    };
+    let title = "a".repeat(MAX_AUDIO_TITLE_CLUSTERS);
+    assert_eq!(of_media(&title, "A roof."), Ok(()));
+    let long = format!("{title}a");
+    let long_alt = "a".repeat(MAX_ALT_TEXT_CLUSTERS + 1);
+    for (title, alt, refusal) in [
+        (long.as_str(), "", (TooLong, Some(0))),
+        ("Rain\non the roof", "", (InvalidFormat, Some(0))),
+        ("Rain ", "", (InvalidFormat, Some(0))),
+        ("Rain", &long_alt, (TooLong, Some(1))),
+        ("Rain", " roof", (InvalidFormat, Some(1))),
+    ] {
+        assert_eq!(of_media(title, alt), Err(refusal), "{title:?} {alt:?}");
+    }
+
     // A manifest original that no block shows.
     let one_of_two = Post::new(
         account(),
@@ -568,6 +597,27 @@ fn publish_rules() {
         publish(&future, Some("future-image")),
         Err((UnsupportedBlock, Some(0)))
     );
+}
+
+#[test]
+fn the_shapes_of_a_video_and_its_poster() {
+    let of = |width, height| {
+        let size = [width, height].map(|side| NonZeroU16::new(side).unwrap());
+        let id = ContentId::of(&video());
+        VideoBlock::new(id, size, NonZeroU32::MIN, None, "").unwrap()
+    };
+    // Also with one side rounded, as many files have it.
+    for (width, height) in [(1080, 1920), (1000, 1000), (480, 854), (854, 480)] {
+        let video = of(width, height);
+        assert!(video.has_publishable_ratio(), "{video:?}");
+    }
+    for (width, height) in [(478, 854), (856, 480)] {
+        let video = of(width, height);
+        assert!(!video.has_publishable_ratio(), "{video:?}");
+    }
+    let video = of(1920, 1080);
+    assert!(video.fits_poster(640, 360) && video.fits_poster(1000, 563));
+    assert!(!video.fits_poster(1000, 564) && !video.fits_poster(1080, 1920));
 }
 
 #[test]

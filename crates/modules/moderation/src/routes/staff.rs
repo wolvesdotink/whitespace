@@ -303,6 +303,7 @@ pub(super) async fn get_case_post(
         record: None,
         manifest: None,
         delisted: Vec::new(),
+        derivations: Vec::new(),
         directory: CaseDirectory::default(),
     };
     if let Some(held) = held {
@@ -314,13 +315,16 @@ pub(super) async fn get_case_post(
         };
         post.post = Some(base64(&held.envelope));
         post.record = Some(base64(&held.record));
+        if let Some(manifest) = &held.manifest {
+            post.derivations = manifests.derivations(&state, manifest.id).await?;
+        }
         (post.manifest, post.delisted, post.directory) = beside(&state, &held).await?;
     }
     Ok(Json(post))
 }
 
-/// The bytes of an image of the post or the story a case is about. Requires
-/// `moderate`.
+/// The bytes of an image of the post or the story a case is about, or of an
+/// object the hub derived from its video or sound. Requires `moderate`.
 ///
 /// Also of one that a removal withholds, that its author deleted or that
 /// ended, whose images storage serves to nobody else. The caller checks the bytes against
@@ -340,7 +344,7 @@ pub(super) async fn get_case_post(
         (status = 400, description = "`malformed`: the case id or the content id does not parse.", body = Problem, content_type = PROBLEM),
         (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
-        (status = 404, description = "`case_not_found`: no case has this id. `image_not_found`: the hub holds no such image of the post or the story the case is about, or delisted it.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id. `image_not_found`: the hub holds no such image and no such derived object of the post or the story the case is about, or delisted it.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn get_case_image(

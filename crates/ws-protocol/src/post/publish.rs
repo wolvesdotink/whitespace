@@ -5,7 +5,7 @@ use core::fmt;
 
 use crate::{
     Manifest, ObjectRole,
-    limits::{MAX_ALT_TEXT_CLUSTERS, MAX_POST_TEXT_CLUSTERS},
+    limits::{MAX_ALT_TEXT_CLUSTERS, MAX_AUDIO_TITLE_CLUSTERS, MAX_POST_TEXT_CLUSTERS},
     post::{Block, Post, text::check_publishable},
 };
 
@@ -17,30 +17,31 @@ use crate::{
 #[non_exhaustive]
 pub enum PublishCode {
     /// A block the hub does not publish: a type, a value or a critical
-    /// extension it does not know, an image whose original has a media type
-    /// it does not know, or a video or audio block, which the hub cannot
-    /// check against its file yet.
+    /// extension it does not know, or one that names an original of a media
+    /// type it does not know.
     UnsupportedBlock,
     /// The manifest lists an original that no block shows.
     UnusedMedia,
-    /// A text or alt text holds a character the publish rule refuses.
+    /// A text, title or alt text holds a character the publish rule refuses.
     InvalidCharacters,
-    /// A text or alt text is not in NFC.
+    /// A text, title or alt text is not in NFC.
     NotNormalized,
-    /// A text or alt text starts or ends with a space or a line break, or
-    /// has more line breaks in a row than allowed.
+    /// A text, title or alt text starts or ends with a space or a line
+    /// break, or has more line breaks in a row than allowed, which is none
+    /// in a title.
     InvalidFormat,
     /// A grapheme cluster has more code points than allowed.
     ClusterTooLong,
-    /// The text blocks together, or one alt text, have more grapheme
+    /// The text blocks together, a title or an alt text have more grapheme
     /// clusters than allowed.
     TooLong,
     /// A collaboration deliverable without the paid-partnership label.
     MissingPartnershipLabel,
-    /// An image whose pixel size does not have the block's aspect ratio.
-    /// The hub decodes the image to find out, see
-    /// [`AspectRatio::matches`](crate::post::AspectRatio::matches). This
-    /// crate never returns it.
+    /// A picture that is not of the shape its block states, which the hub
+    /// finds out from the file, see
+    /// [`AspectRatio::matches`](crate::post::AspectRatio::matches) and
+    /// [`VideoBlock::fits_poster`](crate::post::VideoBlock::fits_poster).
+    /// This crate never returns it.
     AspectMismatch,
 }
 
@@ -103,12 +104,12 @@ impl Post {
     /// verification, in this order:
     ///
     /// 1. For each block in order: [`PublishCode::UnsupportedBlock`] for a
-    ///    block this version cannot show, a video or audio block, or an
-    ///    image whose original has an unknown media type; then, for a text
-    ///    block or the alt text of an image block, the publish rule of the
-    ///    text, and
-    ///    [`PublishCode::TooLong`] for an alt text of more than
-    ///    [`MAX_ALT_TEXT_CLUSTERS`] grapheme clusters.
+    ///    block this version cannot show, or one that names an original of
+    ///    an unknown media type; then the publish rule of its text, title
+    ///    and alt text, [`PublishCode::TooLong`] for a title of more than
+    ///    [`MAX_AUDIO_TITLE_CLUSTERS`] grapheme clusters or an alt text of
+    ///    more than [`MAX_ALT_TEXT_CLUSTERS`], and
+    ///    [`PublishCode::InvalidFormat`] for a line break in a title.
     /// 2. [`PublishCode::TooLong`] if the text blocks together have more
     ///    than [`MAX_POST_TEXT_CLUSTERS`] grapheme clusters.
     /// 3. [`PublishCode::UnusedMedia`] if `manifest` lists an original that
@@ -126,29 +127,34 @@ impl Post {
         let at = |i: usize| move |code: PublishCode| PublishError::new(code, Some(i));
         let mut text_clusters = 0usize;
         for (i, block) in self.blocks().iter().enumerate() {
-            match block {
-                Block::Unsupported(_) | Block::Video(_) | Block::Audio(_) => {
+            let shown = block.originals().all(|(id, shown_as)| {
+                manifest
+                    .and_then(|m| m.object(&id))
+                    .is_some_and(|entry| shown_as.takes(entry.media_type()))
+            });
+            if !shown {
+                return Err(PublishError::new(PublishCode::UnsupportedBlock, Some(i)));
+            }
+            let alt_text = match block {
+                Block::Unsupported(_) => {
                     return Err(PublishError::new(PublishCode::UnsupportedBlock, Some(i)));
                 }
                 Block::Text(text) => {
                     text_clusters = text_clusters
                         .saturating_add(check_publishable(text.text()).map_err(at(i))?);
+                    None
                 }
-                Block::Image(image) => {
-                    let known_image = manifest
-                        .and_then(|m| m.object(&image.original()))
-                        .is_some_and(|entry| entry.media_type().is_image());
-                    if !known_image {
-                        return Err(PublishError::new(PublishCode::UnsupportedBlock, Some(i)));
+                Block::Image(image) => image.alt_text(),
+                Block::Video(video) => video.alt_text(),
+                Block::Audio(audio) => {
+                    check_up_to(audio.title(), MAX_AUDIO_TITLE_CLUSTERS).map_err(at(i))?;
+                    if audio.title().contains('\n') {
+                        return Err(PublishError::new(PublishCode::InvalidFormat, Some(i)));
                     }
-                    if let Some(alt) = image.alt_text() {
-                        let clusters = check_publishable(alt).map_err(at(i))?;
-                        if clusters > MAX_ALT_TEXT_CLUSTERS {
-                            return Err(PublishError::new(PublishCode::TooLong, Some(i)));
-                        }
-                    }
+                    audio.alt_text()
                 }
-            }
+            };
+            check_up_to(alt_text.unwrap_or_default(), MAX_ALT_TEXT_CLUSTERS).map_err(at(i))?;
         }
         if text_clusters > MAX_POST_TEXT_CLUSTERS {
             return Err(PublishError::new(PublishCode::TooLong, None));
@@ -181,6 +187,14 @@ impl Post {
             ))
         }
     }
+}
+
+/// The publish rule for a text of at most `max` grapheme clusters.
+fn check_up_to(text: &str, max: usize) -> Result<(), PublishCode> {
+    if check_publishable(text)? > max {
+        return Err(PublishCode::TooLong);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

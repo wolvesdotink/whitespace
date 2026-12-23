@@ -52,7 +52,7 @@ A post with images is made in these steps.
 4. The app sends both to the hub, and asks it to publish the post in a signed request. The hub verifies both, runs the publish gate of storage section 8 for the manifest, checks the rules of section 12, publishes the post, and signs a publication record for it with the hub media key (section 12.4).
 5. A viewer gets the publication record, the post, the manifest and the derivations from the hub. It verifies the record, then the post, then the manifest against both, by section 11, and shows each image only through its block.
 
-A post with a video or a recording is made the same way. The composer uploads a clean copy of the file and, for a video, a poster image; both are originals of the manifest, and the block names both. A recording may have a cover image in the same way. A viewer plays the HLS objects of a derivation that the hub signed for the original (storage section 9). The hub does not publish these posts yet (section 12.1).
+A post with a video or a recording is made the same way. The composer uploads a clean copy of the file and, for a video, a poster image; both are originals of the manifest, and the block names both. A recording may have a cover image in the same way. A viewer plays the HLS objects of a derivation that the hub signed for the original (storage section 9). The hub publishes these posts by the checks of section 12.1; the app has no composer for them yet.
 
 A post with text only has no manifest. The composer signs it, the hub checks and publishes it and signs its record, and a viewer verifies both by section 11.
 
@@ -734,15 +734,22 @@ Before it publishes a post, the hub MUST, in this order:
 
 1. Verify the post by steps 4 to 11 of section 11, with the account of the publication request in place of the record's account, the receipt times it records for the post and its manifest (section 12.2) in place of the record's, each signer key's standing as the hub recorded it, and its own clock as the current time.
 2. For a post with media, have published the manifest through the publish gate of storage section 8, or publish it in the same step as the post.
-3. Check, for each block in order: a block this version cannot show, a video or audio block, or an image whose original has a media type the hub does not know, `unsupported_block`; for a text block and the alt text of an image block, the publish rule of section 9.1; an alt text of more than 1500 grapheme clusters, `too_long`.
+3. Check, for each block in order: a block this version cannot show, or one that names an original of a media type the hub does not know, `unsupported_block`; for a text block, the title of an audio block and every alt text, the publish rule of section 9; an alt text of more than 1500 grapheme clusters or a title of more than 200, `too_long`; a title with a line break, `invalid_format`.
 4. All text blocks together of more than 5000 grapheme clusters: `too_long`.
 5. A manifest that lists an original no block names: `unused_media`. A poster and a cover count as named.
-6. For each image block, decode the original and check that its pixel size matches the block's aspect ratio (section 10.5): `aspect_mismatch`.
+6. Check the files each block shows, for each block in order, by what the hub's scan found in them:
+   - an image block: its pixel size matches the block's aspect ratio (section 10.5), `aspect_mismatch`;
+   - a video block: it has a poster, `poster_missing`; a viewer can play the video, as below; the block states its duration, `duration_mismatch`, and the size it is shown at (section 8.6.2), `aspect_mismatch`; its ratio is from 9:16 to 16:9 within the rounding of section 10.5, `unsupported_ratio`; the poster has the shape of the video within the tolerance of section 10.5, `aspect_mismatch`;
+   - an audio block: a viewer can play the recording, and the block states its duration, `duration_mismatch`. A cover can have any shape.
+
+   A viewer can play a video or a recording when the hub's scan accepted it and the hub signed a derivation of it for this manifest. If the hub refused the file or delisted it, the code is `media_refused`: no post with it is ever published. In every other case, and for an image the hub holds no pixel size of, it is `media_not_scanned`: the author's device registers the manifest again, whose answer says what is missing or waits for the scan, and then sends the same post. A delisted image gets this code too, and there registering again does not help: a client whose registration succeeded and whose post gets the same answer stops.
 7. For a post that a collaboration names as its deliverable, the paid-partnership label: `missing_partnership_label` (section 13).
 
 The hub refuses unsupported blocks because it cannot check what it does not know: it scans media and text before publication, and it would publish content it never looked at. Once a hub can check a block type, it accepts it.
 
-A video or audio block gets the answer of an unknown type because no hub checks one against its file yet. A hub that starts to publish them MUST, before it does, check what a viewer cannot: that its scan accepted the file, that the video's size as shown is the one in the block and its ratio lies between 9:16 and 16:9, that the duration agrees with the file, that the block has a poster unless the hub makes one, that the poster has the ratio of the video within the tolerance of section 10.5, that a derivation it signed lets a viewer play the file, and the publish rule and lengths of section 9 on the title and the alt text. The revision that adds these checks gives their order and codes. Rejected alternative: publish such a post now, since it verifies. Nobody could play it, and the hub would have published a file it never looked at.
+A file seldom ends on a whole millisecond. The hub takes the whole millisecond before its end and the one after it, so a client that rounds down or up publishes too. Rejected: the nearest one alone (section 8.6.1), since a client that counts in floating point would then lose a post over a half.
+
+Decision: a hub that cannot make a poster requires one. Without it a post with a video would show a plain box to everybody who has not started it, and a moderator would see nothing at a glance. Rejected: publish it all the same, since the format allows it (section 8.6.3).
 
 The hub MAY keep optional extensions it does not know, at the post or block level, and publish the post with them. They are signed, and viewers ignore them.
 
@@ -764,7 +771,7 @@ For each post it publishes, the hub records, outside the creator's signature:
 - the derivations and display hints of section 10.4;
 - for a collaboration deliverable, the record that names the post id (section 13).
 
-The hub serves the publication record with every post, and MAY serve the rest with it. A viewer MUST NOT read any of them as part of what the creator signed. It takes the times only from the publication record, and relies on the hub for the order of feeds and for delisting, because nothing else can provide them. It MUST NOT rely on hub data for what the post says or shows.
+The hub serves the publication record with every post, and MAY serve the rest with it. The answer to a read of one post holds the derivations of its videos and recordings, for whoever may read the post; a list of posts leaves them out, and a viewer reads the post before it plays one. A viewer MUST NOT read any of them as part of what the creator signed. It takes the times only from the publication record, and relies on the hub for the order of feeds and for delisting, because nothing else can provide them. It MUST NOT rely on hub data for what the post says or shows.
 
 ### 12.3 Decision: feeds order by the hub's publication time
 
@@ -986,14 +993,19 @@ The hub refuses a post that verified with these codes, in the `code` member of a
 
 | Code | Given by |
 |---|---|
-| `unsupported_block` | a block the hub cannot show, a video or audio block (section 12.1), or an image of an unknown media type |
-| `invalid_characters` | a text or alt text with a character the publish rule refuses (section 9.2) |
-| `not_normalized` | a text or alt text not in NFC |
-| `invalid_format` | a text or alt text with U+0020, U+00A0, U+202F or LF at an end, or more than 2 line breaks in a row |
+| `unsupported_block` | a block the hub cannot show, or one that names an original of an unknown media type |
+| `invalid_characters` | a text, title or alt text with a character the publish rule refuses (section 9.2) |
+| `not_normalized` | a text, title or alt text not in NFC |
+| `invalid_format` | a text, title or alt text with U+0020, U+00A0, U+202F or LF at an end, or more than 2 line breaks in a row, or a title with a line break |
 | `cluster_too_long` | a grapheme cluster of more than 16 code points |
-| `too_long` | the text blocks together above 5000 grapheme clusters, or an alt text above 1500 |
+| `too_long` | the text blocks together above 5000 grapheme clusters, an alt text above 1500 or a title above 200 |
 | `unused_media` | an original of the manifest that no block names |
-| `aspect_mismatch` | an image whose pixel size does not match its block's aspect ratio |
+| `aspect_mismatch` | an image whose pixel size does not match its block's aspect ratio, a video that is shown at another size than its block states, or a poster without the shape of its video |
+| `media_not_scanned` | a video, a recording or an image the hub has not finished with: registering the manifest again helps, unless the image is delisted (section 12.1, step 6) |
+| `media_refused` | a video or a recording the hub refused or delisted: nothing helps |
+| `duration_mismatch` | a video or a recording that plays for another time than its block states |
+| `unsupported_ratio` | a video narrower than 9:16 or wider than 16:9 |
+| `poster_missing` | a video block without a poster |
 | `missing_partnership_label` | a collaboration deliverable without the label |
 
 The hub also refuses a post with the verification codes of section 18.1. The hub also refuses a post with `wrong_signer` when its receipt time is at or after the key's recorded revocation time.
