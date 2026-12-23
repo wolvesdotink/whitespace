@@ -21,10 +21,10 @@ export default defineConfig({
   testMatch: "**/*.e2e.ts",
   outputDir: resultsDir,
   globalSetup: "./global-setup.ts",
-  // Shorter than the CI step's 14 minutes, so Playwright stops the run and
-  // writes its report before the step is killed. The suite takes 6 to 8
-  // minutes on CI's runners, by how fast the runner is.
-  globalTimeout: ci ? 12 * 60_000 : 0,
+  // Shorter than the CI step's 20 minutes, so Playwright stops the run and
+  // writes its report before the step is killed. The slower half of the
+  // suite takes 9 to 12 minutes on CI's runners, by how fast the runner is.
+  globalTimeout: ci ? 18 * 60_000 : 0,
   fullyParallel: true,
   forbidOnly: ci,
   // A spec that passes only on a second try is a failure.

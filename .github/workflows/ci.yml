@@ -288,7 +288,7 @@ jobs:
     runs-on: ubuntu-latest
     # A cold Rust cache takes most of it. The browser suite has a limit of
     # its own below.
-    timeout-minutes: 30
+    timeout-minutes: 40
     # Two machines, because this job is the longest of a run. Each runs half
     # of the browser suite, and the other steps are shared out so that both
     # take about as long. Both build the same, and the first saves the cache.
@@ -372,15 +372,16 @@ jobs:
             pnpm exec playwright install --with-deps chromium-headless-shell
           fi
       - name: Run half of the browser suite
-        timeout-minutes: 14
+        timeout-minutes: 20
         run: pnpm --filter @whitespace/mobile test:e2e --shard=${{ matrix.part }}/2
         env:
           # Expo CLI sends anonymous usage data unless this is set.
           EXPO_NO_TELEMETRY: "1"
       # The admin app's tests, through the same harness. Their screenshots
       # land with the suite's, under apps/mobile/e2e/output/screens/setup.
+      # On the first machine, whose half of the suite is the faster one.
       - name: Run the admin app's browser test
-        if: ${{ matrix.part == 2 }}
+        if: ${{ matrix.part == 1 }}
         timeout-minutes: 10
         run: pnpm --filter @whitespace/admin test:e2e
         env:
