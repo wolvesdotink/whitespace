@@ -24,7 +24,7 @@
 //! |---|---|
 //! | `POST /organisations` | The caller creates an organisation and becomes its owner |
 //! | `GET /organisations/{id}` | One organisation the caller is a member of, or the page of a verified one that no moderator removed |
-//! | `PUT /organisations/{id}` | An owner changes the name and the description |
+//! | `PUT /organisations/{id}` | An owner changes the name, the description and the links |
 //! | `DELETE /organisations/{id}` | An owner closes the organisation |
 //! | `GET /organisations/search` | The public pages whose name matches, for anyone with a reading pass |
 //! | `GET /organisations` | The organisations the caller is a member of, in pages |
@@ -46,9 +46,9 @@
 //! # Who sees what
 //!
 //! A member sees the organisations it belongs to, and everyone the page of
-//! a verified one that no moderator removed: its name, description, website and legal notice. For
-//! anyone else before that, and for an id that does not exist, the same
-//! 404, so the route tells nobody whether an unverified organisation
+//! a verified one that no moderator removed: its name, description, links,
+//! website and legal notice. For anyone else before that, and for an id that
+//! does not exist, the same 404, so the route tells nobody whether an unverified organisation
 //! exists. No count of members anywhere.
 //!
 //! # Answers
@@ -199,6 +199,11 @@ impl Module for Organisations {
                 8,
                 "websites of removed pages",
                 include_str!("../migrations/0008_held_websites.sql"),
+            ),
+            Migration::new(
+                9,
+                "the links of a page",
+                include_str!("../migrations/0009_links.sql"),
             ),
         ]
     }

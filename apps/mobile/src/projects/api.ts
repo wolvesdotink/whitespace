@@ -21,6 +21,7 @@ export type Role = (typeof ROLES)[number];
 export type ProjectEntry = Entry<Role> & { readonly archived: boolean };
 export type Project = ProjectEntry & {
   readonly description: string;
+  readonly links: readonly string[];
   /** Whether only its members read it now. */
   readonly isPrivate: boolean;
   /** When it goes or went public, in seconds since the Unix epoch, if its owner announced it. */
@@ -51,6 +52,7 @@ const entryOf = ({ id, name, archived_at }: SentEntry, role: Role): ProjectEntry
 const pageOf = (sent: SentPage & SentEntry, role: Role): Project => ({
   ...entryOf(sent, role),
   description: sent.description,
+  links: sent.links ?? [],
   isPrivate: sent.is_private !== false,
   publicAt: sent.public_at ?? null,
   pageRemoved: isRemoved(sent),
@@ -84,11 +86,11 @@ export function projectsApi(hub: ApiClient): ProjectsApi {
       if (!isPageId(id)) return gone;
       const answer = await hub.get("/projects/{id}", { path: { id } });
       if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "project") };
-      const { name, description, archived_at, is_private } = answer.data;
+      const { name, description, links = [], archived_at, is_private } = answer.data;
       if (is_private) return gone;
       const archived = typeof archived_at === "number";
       const manages = managesPage(answer.data);
-      return { ok: true, value: { name, description, archived, manages } };
+      return { ok: true, value: { name, description, links, archived, manages } };
     },
   };
 }

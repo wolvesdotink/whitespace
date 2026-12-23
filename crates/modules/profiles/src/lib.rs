@@ -1,7 +1,7 @@
 //! The profiles module: the public face of an account.
 //!
-//! An account has at most one profile: a handle, a display name and an
-//! optional bio. The module knows an account only by the [`AccountId`]
+//! An account has at most one profile: a handle, a display name, an optional
+//! bio and optional links. The module knows an account only by the [`AccountId`]
 //! that a [`ws_core::SignedRequest`] hands it. It reads no other module's
 //! tables and depends on no other module crate.
 //!
@@ -25,7 +25,7 @@
 //!
 //! Every refusal is an RFC 9457 problem with a `code` member, see
 //! [`Code`]. A refusal of one field also has a `pointer` member, the JSON
-//! Pointer to it: `/handle`, `/display_name` or `/bio`.
+//! Pointer to it: `/handle`, `/display_name`, `/bio` or `/links`.
 //!
 //! | Code | Status |
 //! |---|---|
@@ -70,8 +70,8 @@
 //! The moderation module withholds fields of a profile through
 //! [`ProfileRecords`]. The record of a removal is a row with the field, the
 //! value and the case id. While the profile has a removed handle, no public read shows
-//! it, search included. While it has a removed display name or bio, they
-//! show the handle or nothing in its place. The owner reads each with its
+//! it, search included. While it has a removed display name, bio or links,
+//! they show the handle or nothing in its place. The owner reads each with its
 //! case in `removed_fields` and cannot save the value again. A reversal
 //! shows each value again that the profile still has, and holds a handle it
 //! no longer has for its owner for 30 days.
@@ -259,6 +259,11 @@ impl Module for Profiles {
                 6,
                 "the words of a goal",
                 include_str!("../migrations/0006_goal.sql"),
+            ),
+            Migration::new(
+                7,
+                "the links of a profile",
+                include_str!("../migrations/0007_links.sql"),
             ),
         ]
     }

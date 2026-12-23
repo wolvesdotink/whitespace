@@ -9,6 +9,8 @@
 //! trimmed of spaces and LF, 0 to 300 grapheme clusters, at most 5
 //! line breaks, the same character scan. See
 //! `crates/modules/profiles/src/fields.rs` for the full specification.
+//!
+//! The links of a page follow [`parse_links`], for a person's profile too.
 
 use std::ops::RangeInclusive;
 
@@ -20,6 +22,7 @@ use icu_properties::props::{
 use icu_properties::{CodePointMapData, CodePointSetData};
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
+use url::{Host, Url};
 
 /// The most grapheme clusters of a name.
 const NAME_MAX: usize = 60;
@@ -29,6 +32,16 @@ const DESCRIPTION_MAX: usize = 300;
 
 /// The most line breaks of a description.
 const DESCRIPTION_MAX_LINE_BREAKS: usize = 5;
+
+/// The most links of a page.
+const LINKS_MAX: usize = 5;
+
+/// The most characters of a link.
+const LINK_MAX: usize = 200;
+
+/// The rule of [`parse_links`], suitable as the detail of a problem response.
+pub const LINKS_RULE: &str = "A page has at most 5 links, each an https:// address of at most 200 \
+                              characters with a host name and no user name or password.";
 
 /// The most code points in one grapheme cluster.
 const CLUSTER_MAX: usize = 16;
@@ -388,6 +401,42 @@ pub fn parse_text(
     Ok(description)
 }
 
+/// Whether `host` can be the name of a website: labels of letters, digits, `-`
+/// and `_` with a full stop between them. A URL parser takes more, which no
+/// website has and the app does not draw.
+fn names_a_site(host: &str) -> bool {
+    let host = host.strip_suffix('.').unwrap_or(host);
+    let label = |label: &str| {
+        let taken = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+        !label.is_empty() && label.chars().all(taken)
+    };
+    host.contains('.') && host.split('.').all(label)
+}
+
+/// The links of a page, or `None` when they break [`LINKS_RULE`]. Each becomes
+/// the ASCII form a browser asks for, with an international host name in
+/// punycode, so that what a reader sees is where it leads. One that repeats
+/// counts once.
+pub fn parse_links(input: &[String]) -> Option<Vec<String>> {
+    if input.len() > LINKS_MAX || input.iter().any(|link| link.len() > LINK_MAX) {
+        return None;
+    }
+    let mut links = Vec::new();
+    for link in input {
+        let link = Url::parse(link).ok()?;
+        let named = matches!(link.host(), Some(Host::Domain(name)) if names_a_site(name));
+        let bare = link.username().is_empty() && link.password().is_none();
+        let link = String::from(link);
+        if !named || !bare || !link.starts_with("https://") || link.len() > LINK_MAX {
+            return None;
+        }
+        if !links.contains(&link) {
+            links.push(link);
+        }
+    }
+    Some(links)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,5 +526,62 @@ mod tests {
         );
         let at_limit = "a".repeat(300);
         assert!(parse_description(&at_limit).is_ok());
+    }
+
+    #[test]
+    fn a_link_is_an_https_address_of_a_named_host_in_ascii() {
+        let parsed = |links: &[&str]| {
+            let links: Vec<String> = links.iter().map(|link| (*link).to_owned()).collect();
+            parse_links(&links)
+        };
+        let at_limit = format!("https://example.org/{}", "a".repeat(180));
+        for (typed, stored) in [
+            ("https://example.org", "https://example.org/"),
+            (
+                " HTTPS://Example.ORG:443/@Moss?a=1#b",
+                "https://example.org/@Moss?a=1#b",
+            ),
+            // A browser reads both of these as other addresses than they look.
+            ("https:\\\\example.org\\a", "https://example.org/a"),
+            (
+                "https://b\u{fc}cher.example/\u{fc}",
+                "https://xn--bcher-kva.example/%C3%BC",
+            ),
+            ("https://example.org/a\nb", "https://example.org/ab"),
+            ("https://a_b.example.", "https://a_b.example./"),
+            (&at_limit, &at_limit),
+        ] {
+            assert_eq!(parsed(&[typed]), Some(vec![stored.to_owned()]), "{typed}");
+        }
+        for refused in [
+            "",
+            "example.org",
+            "http://example.org",
+            "javascript:alert(1)",
+            "mailto:moss@example.org",
+            "https://bank.example@example.org",
+            &format!("https://{}@example.org", ":word"),
+            "https://192.0.2.1",
+            "https://[2001:db8::1]",
+            "https://localhost",
+            "https://localhost./",
+            "https://.a/",
+            "https://a..example/",
+            "https://a!b.example/",
+            &format!("{at_limit}a"),
+            // Short as sent, too long as stored.
+            &format!("https://example.org/{}", "\u{fc}".repeat(60)),
+        ] {
+            assert_eq!(parsed(&[refused]), None, "{refused}");
+        }
+        let five = [
+            "https://a.example/",
+            "https://b.example/",
+            "https://c.example/",
+            "https://d.example/",
+            "https://a.example",
+        ];
+        assert_eq!(parsed(&five).map(|links| links.len()), Some(4));
+        assert_eq!(parsed(&[&five[..], &five[..1]].concat()), None);
     }
 }

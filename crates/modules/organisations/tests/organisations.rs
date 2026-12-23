@@ -6,7 +6,7 @@ mod common;
 use axum::body::Body;
 use axum::http::StatusCode;
 use common::{Site, account, hex};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 
 #[sqlx::test]
@@ -284,6 +284,23 @@ async fn an_owner_replaces_only_the_words_they_read(pool: PgPool) {
     // The same again, as after a lost answer.
     let again = site.set_words(1, &org, "Acme", "Boats").await;
     assert_eq!(again.assert_status(StatusCode::OK), &first.body);
+
+    // The links are words too, and stay when a body has none.
+    let page = format!("/{org}");
+    let put = |links: Value, old: Value| {
+        let mut body = json!({"name": "Acme", "description": "Boats", "links": links});
+        body["replaces"] = json!({"name": "Acme", "description": "Boats", "links": old});
+        site.tell("PUT", account(1), &page, body)
+    };
+    let shop = json!(["https://example.org/shop"]);
+    let linked = put(json!(["https://Example.org/shop"]), json!([])).await;
+    assert_eq!(linked.assert_status(StatusCode::OK)["links"], shop);
+    let unnamed = site.set_words(1, &org, "Acme", "Boats").await;
+    assert_eq!(unnamed.assert_status(StatusCode::OK)["links"], shop);
+    let late = put(json!([]), json!([])).await;
+    late.assert_refused(StatusCode::CONFLICT, "words_changed");
+    let refused = put(json!(["http://example.org"]), shop).await;
+    refused.assert_refused(StatusCode::BAD_REQUEST, "invalid_links");
 }
 
 /// The rules are those of `ws_core::text`: here each gets its code.

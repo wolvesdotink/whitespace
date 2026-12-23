@@ -734,6 +734,11 @@ impl Module for Moderation {
                 "the answer to an order",
                 include_str!("../migrations/0033_order_answers.sql"),
             ),
+            Migration::new(
+                35,
+                "the links of a profile",
+                include_str!("../migrations/0035_links.sql"),
+            ),
         ]
     }
 

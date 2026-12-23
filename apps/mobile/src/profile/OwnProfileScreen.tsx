@@ -244,6 +244,7 @@ export function OwnProfileScreen({
         name={profile.display_name}
         identifier={intl.formatMessage({ id: "ownProfile.handle" }, { handle: profile.handle })}
         {...(profile.bio !== null && profile.bio !== undefined && { description: profile.bio })}
+        links={profile.links}
         ownerOnly={
           <View style={{ gap: theme.space.xs }} testID="profile-own-numbers">
             {profile.removed_fields.map(({ field }) => (

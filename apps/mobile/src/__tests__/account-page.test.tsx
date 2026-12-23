@@ -4,7 +4,8 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { palettes } from "@whitespace/ui";
 import { router, Stack } from "expo-router";
-import { act, fireEvent, screen } from "expo-router/testing-library";
+import { act, fireEvent, screen, within } from "expo-router/testing-library";
+import { Linking } from "react-native";
 import { inSentence, LONG_HANDLE, LONG_NAME, RTL_NAME, RTL_TEXT } from "../testing/fixtures";
 import {
   deferred,
@@ -79,6 +80,24 @@ describe("a found page", () => {
     expect(
       await screen.findByText(`${inSentence(RTL_NAME)} has not posted anything yet.`),
     ).toBeOnTheScreen();
+  });
+
+  it("shows each link as the address it opens, and only opens it when it is pressed", async () => {
+    const opened = jest.spyOn(Linking, "openURL").mockResolvedValue();
+    const links = [
+      "https://example.org/",
+      "https://example.org/moss?a=1",
+      // The hub sends none of these.
+      "javascript:alert(1)",
+      "https://bank.example@example.org/",
+      "https://nоrth.example/",
+    ];
+    const profile = { ...profileOf(C, "noa", "Noa"), links };
+    await openPage(memoryApi({ profiles: new Map([[C, profile]]) }), "/u/noa");
+    await fireEvent.press(await screen.findByRole("link", { name: "example.org/moss?a=1" }));
+    expect(within(screen.getByTestId("page-links")).getAllByRole("link")).toHaveLength(2);
+    expect(screen.getByRole("link", { name: "example.org" })).toBeOnTheScreen();
+    expect(opened.mock.calls).toEqual([["https://example.org/moss?a=1"]]);
   });
 
   it("takes the handle with an @ and in capitals", async () => {

@@ -85,11 +85,12 @@ struct Sent {
     opened_at: i64,
 }
 
-const FIELDS: [ProfileField; 4] = [
+const FIELDS: [ProfileField; 5] = [
     ProfileField::Handle,
     ProfileField::DisplayName,
     ProfileField::Bio,
     ProfileField::Goal,
+    ProfileField::Links,
 ];
 
 impl Sent {

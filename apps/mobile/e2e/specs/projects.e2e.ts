@@ -53,8 +53,13 @@ test("a person creates a project, invites another, hands it over and leaves, and
   await expect(page.getByTestId("words-warning")).toBeFocused();
   await inspect(page, "name and description form");
   await page.getByTestId("project-name").fill(NAME);
+  await page.getByTestId("project-links").fill("Example.org\nhttps://example.org/dusk");
   await press(page, text("organisation.saveWords"));
   await expect(page.getByRole("heading", { name: NAME, exact: true })).toBeVisible();
+  await expect(page.getByTestId("page-links").getByRole("link")).toHaveText([
+    "example.org",
+    "example.org/dusk",
+  ]);
   const address = new URL(page.url()).pathname;
 
   await press(page, text("organisation.invite"));

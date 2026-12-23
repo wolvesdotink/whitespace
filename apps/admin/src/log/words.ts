@@ -34,6 +34,7 @@ const SENTENCES: Record<StaffAction, AdminMessageId> = {
   display_name_remove: "log.action.display_name_remove",
   bio_remove: "log.action.bio_remove",
   goal_remove: "log.action.goal_remove",
+  links_remove: "log.action.links_remove",
   complaint_decide: "log.action.complaint_decide",
   server_reboot: "log.action.server_reboot",
   costs_enter: "log.action.costs_enter",

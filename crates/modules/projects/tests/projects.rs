@@ -6,7 +6,7 @@ mod common;
 use axum::body::Body;
 use axum::http::StatusCode;
 use common::{Site, TestStanding, account, hex};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{ProjectFounder, ProjectFounding};
 use ws_projects::PlaceRecords;
@@ -96,6 +96,23 @@ async fn the_owner_or_an_admin_replaces_the_words_they_read(pool: PgPool) {
     let stored = site.ask("GET", account(3), &format!("/{project}")).await;
     assert_eq!(stored.body["name"], "Beta");
     assert_eq!(stored.body["description"], "Boats");
+
+    // The links are words too, and stay when a body has none.
+    let page = format!("/{project}");
+    let put = |links: Value, old: Value| {
+        let mut body = json!({"name": "Beta", "description": "Boats", "links": links});
+        body["replaces"] = json!({"name": "Beta", "description": "Boats", "links": old});
+        site.tell("PUT", account(1), &page, body)
+    };
+    let shop = json!(["https://example.org/shop"]);
+    let linked = put(json!(["https://Example.org/shop"]), json!([])).await;
+    assert_eq!(linked.assert_status(StatusCode::OK)["links"], shop);
+    let unnamed = site.set_words(1, &project, "Beta", "Boats").await;
+    assert_eq!(unnamed.assert_status(StatusCode::OK)["links"], shop);
+    let late = put(json!([]), json!([])).await;
+    late.assert_refused(StatusCode::CONFLICT, "words_changed");
+    let refused = put(json!(["http://example.org"]), shop).await;
+    refused.assert_refused(StatusCode::BAD_REQUEST, "invalid_links");
 }
 
 #[sqlx::test]

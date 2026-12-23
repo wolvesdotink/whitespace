@@ -423,7 +423,7 @@ The plan makes a paid collaboration public at the latest when its first delivera
 
 Moderators can take the page of a project down, as step 16 needs. Built after step 6:
 
-- A project is a kind of its own in reports and cases. A case keeps the reported name and description, and the staff read shows them beside what the page says now.
+- A project is a kind of its own in reports and cases. A case keeps the reported name, description and links, and the staff read shows them beside what the page says now.
 - A removal withholds the page, the list of members and following from everyone but the members, and ends when it is reversed. The projects module keeps the cases that removed the page, and `Pages`, the page and the list ask that one column.
 - The owner is notified, and whoever owns the project at the time reads the statement and complains, also an admin who took it over since. No decision suspends anybody for a page.
 - `PublishedPages` in `ws-core` serves organisations and projects. Rejected: a second trait with the same six questions.

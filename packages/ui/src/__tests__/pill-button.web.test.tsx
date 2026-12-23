@@ -69,6 +69,19 @@ describe("PillButton on the web", () => {
     expect(pill.getAttribute("aria-label")).toBe("Who follows you");
   });
 
+  it("tells a site outside the app nothing, and search engines not to follow", async () => {
+    const pill = await show(
+      <PillButton
+        testID="pill"
+        role="link"
+        href="https://example.org/"
+        label="example.org"
+        onPress={() => {}}
+      />,
+    );
+    expect(pill.getAttribute("rel")).toBe("nofollow noopener noreferrer");
+  });
+
   it("goes there with the app's router instead of a page load", async () => {
     const onPress = jest.fn();
     const pill = await show(

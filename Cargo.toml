@@ -106,6 +106,7 @@ tracing-subscriber = { version = "0.3.23", default-features = false }
 # Display names and bios: NFC normalisation and grapheme clusters.
 unicode-normalization = { version = "0.1.25", default-features = false, features = ["std"] }
 unicode-segmentation = "1.14.0"
+url = "2.5.9"
 # The native binding of ws-ffi. The minor version must be the one of
 # uniffi-bindgen-react-native in packages/crypto.
 uniffi = { version = "=0.31.0", default-features = false }

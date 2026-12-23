@@ -52,6 +52,7 @@ async fn write(
                 "bio": profile.bio,
                 "goal": profile.goal,
                 "goal_public": profile.goal_public,
+                "links": profile.links(),
                 "created_at": profile.created_at,
                 "updated_at": profile.updated_at,
             }),

@@ -127,10 +127,11 @@ impl Pages for ProjectPages {
     }
 }
 
-fn words((name, description): (String, String)) -> PageWords {
+fn words((name, description, links): (String, String, Vec<String>)) -> PageWords {
     PageWords {
         name,
         description,
+        links,
         website: None,
         legal_notice: None,
     }
@@ -143,8 +144,8 @@ impl PublishedPages for PlaceRecords {
         project: &'a [u8; 16],
     ) -> LookupFuture<'a, Option<PageWords>> {
         Box::pin(async move {
-            let found: Option<(String, String)> = sqlx::query_as(
-                "SELECT name, description FROM projects.projects
+            let found: Option<(String, String, Vec<String>)> = sqlx::query_as(
+                "SELECT name, description, links FROM projects.projects
                  WHERE id = $1 AND public_at <= now() AND removed_by = '{}' FOR SHARE",
             )
             .bind(&project[..])
@@ -160,16 +161,17 @@ impl PublishedPages for PlaceRecords {
         project: &'a [u8; 16],
     ) -> LookupFuture<'a, Option<HeldPage>> {
         Box::pin(async move {
-            let found: Option<(String, String, bool, bool)> = sqlx::query_as(
-                "SELECT name, description, removed_by <> '{}', coalesce(public_at <= now(), FALSE)
+            let found: Option<(String, String, Vec<String>, bool, bool)> = sqlx::query_as(
+                "SELECT name, description, links, removed_by <> '{}',
+                        coalesce(public_at <= now(), FALSE)
                  FROM projects.projects WHERE id = $1",
             )
             .bind(&project[..])
             .fetch_optional(conn)
             .await?;
             Ok(
-                found.map(|(name, description, removed, is_public)| HeldPage {
-                    words: words((name, description)),
+                found.map(|(name, description, links, removed, is_public)| HeldPage {
+                    words: words((name, description, links)),
                     standing: match (removed, is_public) {
                         (true, _) => PageStanding::Withheld,
                         (false, true) => PageStanding::Shown,

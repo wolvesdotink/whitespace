@@ -165,6 +165,7 @@ pub(crate) struct Organisation {
     pub(crate) id: [u8; 16],
     pub(crate) name: String,
     pub(crate) description: String,
+    pub(crate) links: Vec<String>,
     pub(crate) created_at: OffsetDateTime,
     pub(crate) website: Option<String>,
     pub(crate) legal_notice: Option<LegalNotice>,
@@ -274,12 +275,13 @@ pub(crate) async fn create(
     Ok((created, true))
 }
 
-/// The columns of [`load`]: name, description, creation time, website,
+/// The columns of [`load`]: name, description, links, creation time, website,
 /// legal notice, time of verification, the cases that withhold the page and
 /// the caller's role.
 type OrganisationRow = (
     String,
     String,
+    Vec<String>,
     OffsetDateTime,
     Option<String>,
     Option<String>,
@@ -308,7 +310,7 @@ pub(crate) async fn load(
     org: &[u8; 16],
 ) -> Result<Option<Organisation>, Failure> {
     let row: Option<OrganisationRow> = sqlx::query_as(
-        "SELECT o.name, o.description, o.created_at, o.website,
+        "SELECT o.name, o.description, o.links, o.created_at, o.website,
                 o.legal_entity, o.legal_address, o.legal_contact, v.verified_at,
                 o.removed_by, m.role
          FROM organisations.organisations o
@@ -323,7 +325,7 @@ pub(crate) async fn load(
     let Some(row) = row else {
         return Ok(None);
     };
-    let (name, description, created_at, website, entity, address, contact, at, removed_by, role) =
+    let (name, description, links, created_at, website, entity, address, contact, at, by, role) =
         row;
     let legal_notice = match (entity, address, contact) {
         (Some(entity), Some(address), Some(contact)) => Some(LegalNotice {
@@ -338,11 +340,12 @@ pub(crate) async fn load(
         id: *org,
         name,
         description,
+        links,
         created_at,
         website,
         legal_notice,
         verified_at: at,
-        removed_by,
+        removed_by: by,
         role,
     }))
 }
@@ -386,37 +389,50 @@ pub(crate) async fn get(
     Ok(found)
 }
 
-/// Sets the name and the description, in this order in `new` and `replaced`,
-/// unless others than `replaced` stand. A verified organisation stays
+/// The name, the description and, unless they stay as they are, the links.
+pub(crate) type Words<'a> = (&'a str, &'a str, Option<&'a [String]>);
+
+/// Sets the words of the page to `new`, unless others than `replaced` stand. A
+/// verified organisation stays
 /// verified, and a page that a moderator removed stays removed.
 pub(crate) async fn set_words(
     pool: &PgPool,
     standing: &dyn AccountStanding,
     caller: &AccountId,
     org: &[u8; 16],
-    new: (&str, &str),
-    replaced: (&str, &str),
+    new: Words<'_>,
+    replaced: Words<'_>,
 ) -> Result<Organisation, Failure> {
     let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
     lock_for_owner(&mut tx, org, caller).await?;
     let old = read(&mut tx, caller, org).await?.ok_or_else(not_a_member)?;
     // The new words may stand already, after an answer that was lost.
-    if ![replaced, new].contains(&(&old.name, &old.description)) {
+    let stands = |(name, description, links): Words<'_>| {
+        (name, description) == (&*old.name, &*old.description)
+            && links.is_none_or(|links| links == old.links)
+    };
+    if !stands(replaced) && !stands(new) {
         return Err(Failure::refuse(
             Code::WordsChanged,
-            "The name or the description changed since the caller read them.",
+            "The name, the description or the links changed since the caller read them.",
         ));
     }
-    sqlx::query("UPDATE organisations.organisations SET name = $2, description = $3 WHERE id = $1")
-        .bind(&org[..])
-        .bind(new.0)
-        .bind(new.1)
-        .execute(&mut *tx)
-        .await?;
+    let links = new.2.unwrap_or(&old.links).to_vec();
+    sqlx::query(
+        "UPDATE organisations.organisations
+         SET name = $2, description = $3, links = $4 WHERE id = $1",
+    )
+    .bind(&org[..])
+    .bind(new.0)
+    .bind(new.1)
+    .bind(&links)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(Organisation {
         name: new.0.to_owned(),
         description: new.1.to_owned(),
+        links,
         ..old
     })
 }

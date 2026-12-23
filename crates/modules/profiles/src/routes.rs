@@ -11,6 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
+use ws_core::text::{LINKS_RULE, parse_links};
 use ws_core::{
     AccountStanding, AppState, LimitClass, Problem, ProfileField, READING_PASS_HEADER, Reader,
     SignedRequest, limited, open_to_closed,
@@ -18,7 +19,7 @@ use ws_core::{
 
 use crate::env::Env;
 use crate::error::{Code, Failure, Refused};
-use crate::fields::{Bio, DisplayName, FieldError, Handle};
+use crate::fields::{Bio, DisplayName, Field, FieldError, Handle};
 use crate::store::{self, NewProfile, OwnProfile, Profile, Saved};
 use crate::text;
 
@@ -27,7 +28,7 @@ mod search;
 pub use search::SearchPage;
 
 /// The largest body the module reads: 96 KiB. The largest valid profile
-/// is about 70 KiB as JSON when every character is written as a `\u`
+/// is below 80 KiB as JSON when every character is written as a `\u`
 /// escape, so every valid profile fits in any encoding without padding.
 /// The server-wide limit of `ws-api` is larger, and this one applies first.
 pub const BODY_LIMIT_BYTES: usize = 96 * 1024;
@@ -129,8 +130,8 @@ fn cache_control(response: &Response) -> &'static str {
 /// A profile, as the caller wants it to be.
 ///
 /// `PUT /profiles/me` changes the members it holds and keeps the others as
-/// they are. A first profile needs a handle and a display name. Members
-/// other than these three are refused.
+/// they are. A first profile needs a handle and a display name. Other
+/// members are refused.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileInput {
@@ -159,6 +160,13 @@ pub struct ProfileInput {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
     pub bio: Option<Option<String>>,
+    /// The links: at most 5, each an https address of at most 200 characters
+    /// with a host name and no user name or password. The hub stores the ASCII
+    /// form of each and never asks for what it names. An empty list means no
+    /// links.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(example = json!(["https://example.org/"]), nullable = false)]
+    pub links: Option<Vec<String>>,
 }
 
 /// Reads a member that is there, so that only a missing one is `None`.
@@ -191,6 +199,10 @@ pub struct ProfileView {
     /// wrap each LF-delimited line of a bio separately with U+2068 before
     /// the line and U+2069 after it.
     pub bio: Option<String>,
+    /// The links, in the order of their owner. Absent when there are none.
+    /// Show each address itself, so that a reader knows where it leads.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<String>,
     /// When the profile was created, in seconds since the Unix epoch.
     pub created_at: u64,
 }
@@ -229,6 +241,9 @@ pub struct OwnProfileView {
     /// display name. In plain text, wrap each LF-delimited line of a bio
     /// separately with U+2068 before the line and U+2069 after it.
     pub bio: Option<String>,
+    /// The links, in the order of their owner. Absent when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<String>,
     /// When the profile was created, in seconds since the Unix epoch.
     pub created_at: u64,
     /// When the profile last changed, in seconds since the Unix epoch.
@@ -240,16 +255,17 @@ pub struct OwnProfileView {
     /// end of their hold.
     pub held_handles: Vec<HeldHandleView>,
     /// The fields whose value a moderation decision removed, in the order
-    /// `handle`, `display_name`, `bio`, `goal`. Only this account reads such
-    /// a value, and with a removed handle the whole profile. Another value
-    /// saved in its place is shown at once. The words of a goal are no member
-    /// here: `/payments/goal` answers and replaces them.
+    /// `handle`, `display_name`, `bio`, `goal`, `links`. Only this account
+    /// reads such a value, and with a removed handle the whole profile. Another
+    /// value saved in its place is shown at once. The words of a goal are no
+    /// member here: `/payments/goal` answers and replaces them.
     pub removed_fields: Vec<RemovedFieldView>,
 }
 
 fn profile_view(profile: Profile) -> ProfileView {
     ProfileView {
         account: text::hex(profile.account.as_bytes()),
+        links: profile.links(),
         handle: profile.handle,
         display_name: profile.display_name,
         bio: profile.bio,
@@ -266,6 +282,7 @@ fn own_view(own: OwnProfile) -> OwnProfileView {
     } = own;
     OwnProfileView {
         account: text::hex(profile.account.as_bytes()),
+        links: profile.links(),
         handle: profile.handle,
         display_name: profile.display_name,
         bio: profile.bio,
@@ -294,7 +311,7 @@ fn field_refusal(error: FieldError) -> Failure {
 }
 
 /// Parses and checks a profile body. The first field that breaks a rule,
-/// in the order handle, display name, bio, decides the refusal.
+/// in the order handle, display name, bio, links, decides the refusal.
 fn new_profile(body: &[u8]) -> Result<NewProfile, Failure> {
     let input: ProfileInput =
         serde_json::from_slice(body).map_err(|_| Failure::malformed_body())?;
@@ -303,10 +320,15 @@ fn new_profile(body: &[u8]) -> Result<NewProfile, Failure> {
     let bio = input
         .bio
         .map(|bio| bio.as_deref().map_or(Ok(None), Bio::parse));
+    let links = input.links.map(|links| {
+        let refused = Failure::refuse(Code::InvalidFormat, LINKS_RULE);
+        parse_links(&links).ok_or_else(|| refused.at(Field::Links.pointer()))
+    });
     Ok(NewProfile {
         handle: handle.transpose().map_err(field_refusal)?,
         display_name: display_name.transpose().map_err(field_refusal)?,
         bio: bio.transpose().map_err(field_refusal)?,
+        links: links.transpose()?,
     })
 }
 
@@ -373,9 +395,9 @@ type PathParam = Result<Path<String>, PathRejection>;
                            ago, and `Retry-After` says when it can change again. \
                            `handle_removed`: a moderation decision removed the caller's \
                            profile with this handle. `value_removed`: a moderation \
-                           decision removed this display name or bio from the caller's \
-                           profile. The `pointer` member names the field: `/handle`, \
-                           `/display_name` or `/bio`.",
+                           decision removed this display name or bio, or these links, \
+                           from the caller's profile. The `pointer` member names the \
+                           field: `/handle`, `/display_name`, `/bio` or `/links`.",
             body = Problem,
             content_type = "application/problem+json",
             headers(("Retry-After" = String, description = "With `handle_change_too_soon` \
@@ -398,7 +420,8 @@ type PathParam = Result<Path<String>, PathRejection>;
             description = "A field breaks a rule. `code` says which rule: `too_short`, \
                            `too_long`, `invalid_characters`, `invalid_format`, \
                            `too_many_line_breaks`, `cluster_too_long` or `handle_reserved`. \
-                           `pointer` names the field: `/handle`, `/display_name` or `/bio`.",
+                           `pointer` names the field: `/handle`, `/display_name`, `/bio` \
+                           or `/links`.",
             body = Problem,
             content_type = "application/problem+json",
         ),

@@ -43,6 +43,7 @@ export const DESCRIPTION_REFUSALS: readonly OrganisationRefusal[] = [
   "description_bad_characters",
   "too_many_line_breaks",
 ];
+export const LINKS_REFUSALS: readonly OrganisationRefusal[] = ["invalid_links"];
 export const HANDLE_REFUSALS: readonly OrganisationRefusal[] = [
   "unknown_handle",
   "cannot_invite_account",
@@ -51,6 +52,7 @@ export const HANDLE_REFUSALS: readonly OrganisationRefusal[] = [
 const FIELD_REFUSALS: readonly OrganisationRefusal[] = [
   ...NAME_REFUSALS,
   ...DESCRIPTION_REFUSALS,
+  ...LINKS_REFUSALS,
   ...HANDLE_REFUSALS,
   "invalid_legal_entity",
   "invalid_legal_address",

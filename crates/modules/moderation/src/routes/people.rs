@@ -127,17 +127,25 @@ fn statement_view(statement: store::Statement) -> Statement {
     let (organisation, project) = match &statement.content.named {
         Named::Page { of, words, .. } => {
             let (name, description) = (words.name.clone(), words.description.clone());
-            let website = words.website.clone();
+            let (links, website) = (words.links.clone(), words.website.clone());
             match of {
                 PageOf::Organisation => {
                     let words = StatementOrganisation {
                         name,
                         description,
+                        links,
                         website,
                     };
                     (Some(words), None)
                 }
-                PageOf::Project => (None, Some(StatementProject { name, description })),
+                PageOf::Project => {
+                    let words = StatementProject {
+                        name,
+                        description,
+                        links,
+                    };
+                    (None, Some(words))
+                }
             }
         }
         Named::Post(_) | Named::Comment { .. } | Named::Story(_) | Named::Profile(_) => {

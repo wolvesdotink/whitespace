@@ -225,7 +225,12 @@ async fn a_removed_page_is_its_members_alone_until_every_removal_is_reversed(poo
     site.verify(&org).await;
     let (second, admin) = (site.member(&org, 3).await, site.member(&org, 2).await);
     let first_case = site.case(&org).await;
-    site.set_contact(&org, "moss@example.org").await;
+    // Other links make another page, too.
+    let old = json!({"name": "Moss Works", "description": "Sells moss."});
+    let mut linked = old.clone();
+    linked["links"] = json!(["https://example.org/shop"]);
+    linked["replaces"] = old;
+    site.set(&org, "", linked).await;
     let second_case = site.case(&org).await;
 
     // A page suspends nobody, closes no account and has no media.
@@ -308,10 +313,13 @@ async fn a_removed_page_is_its_members_alone_until_every_removal_is_reversed(poo
     }
     assert_eq!(site.told(&admin).await, Vec::<Value>::new());
     let statements = site.own(&later, "/moderation/statements").await;
+    // Both can be of one second, and then either comes first.
+    let statements = statements["organisation_statements"].as_array().unwrap();
+    let of_second = statements.iter().find(|s| s["case_id"] == second_case);
     assert_eq!(
-        statements["organisation_statements"][0]["organisation"],
+        of_second.unwrap()["organisation"],
         json!({"name": "Moss Works", "description": "Sells moss.",
-               "website": "https://example.org"})
+               "links": ["https://example.org/shop"], "website": "https://example.org"})
     );
 
     // Any owner contests a removal, and the page waits for both.

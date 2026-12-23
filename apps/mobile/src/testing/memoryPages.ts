@@ -24,6 +24,7 @@ import type { Page } from "../state/pagedList";
 type StoredPage<R extends string> = {
   name: string;
   description: string;
+  links?: readonly string[];
   /** Only a project can be, and has a day to go public. */
   archived?: boolean;
   publicAt?: number;
@@ -89,6 +90,7 @@ export function memoryOrganisations(
     name: stored.name,
     role,
     description: stored.description,
+    links: stored.links ?? [],
     legalNotice: stored.legalNotice ?? null,
     website: stored.website ?? null,
     verifiedAt: stored.verifiedAt ?? null,
@@ -117,13 +119,14 @@ export function memoryOrganisations(
       hub.requests.push(`GET /organisations/${id}`);
       const stored = pages.get(id);
       if (stored === undefined || stored.pageRemoved) return gone;
-      const { name, description, legalNotice, website, verifiedAt } = stored;
+      const { name, description, links = [], legalNotice, website, verifiedAt } = stored;
       return legalNotice && website && verifiedAt
         ? {
             ok: true,
             value: {
               name,
               description,
+              links,
               legalNotice,
               website,
               verifiedAt,
@@ -178,6 +181,7 @@ export function memoryProjects(
     return {
       ...entry,
       description: stored?.description ?? "",
+      links: stored?.links ?? [],
       archived: stored?.archived === true,
       isPrivate: stored?.isPublic !== true,
       publicAt: stored?.publicAt ?? null,
@@ -207,9 +211,9 @@ export function memoryProjects(
       const stored = pages.get(id);
       const answer = await queued<PublicProject>("readPublicPage");
       if (answer !== undefined || stored?.isPublic !== true) return answer ?? gone;
-      const { name, description, archived = false } = stored;
+      const { name, description, links = [], archived = false } = stored;
       const manages = managedBy(hub.own, stored);
-      return { ok: true, value: { name, description, archived, manages } };
+      return { ok: true, value: { name, description, links, archived, manages } };
     },
   };
 }
@@ -273,12 +277,12 @@ function memoryPages<R extends string, V>(
       return queued("create") ?? viewOf(id);
     },
     read: (id) => read("read", `/${id}`, () => viewOf(id)),
-    setWords: async (id, { name, description }, replaced) => {
+    setWords: async (id, { name, description, links }, replaced) => {
       const { name: old = replaced.name } = pages.get(id) ?? {};
       if (old !== replaced.name && old !== name)
         return { ok: false, problem: { kind, code: "words_changed" } };
       const answer = await change("setWords", "PUT", id, "", (stored) => {
-        Object.assign(stored, { name, description });
+        Object.assign(stored, { name, description, links });
       });
       return answer.ok ? viewOf(id) : answer;
     },

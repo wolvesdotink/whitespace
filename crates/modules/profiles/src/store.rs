@@ -146,6 +146,8 @@ pub(crate) struct Profile {
     pub(crate) goal: Option<String>,
     /// Whether the owner lets others see the goal.
     pub(crate) goal_public: bool,
+    /// The links, one to a line.
+    pub(crate) links: Option<String>,
     pub(crate) created_at: u64,
     pub(crate) updated_at: u64,
 }
@@ -157,7 +159,13 @@ impl Profile {
             display_name: self.display_name.clone(),
             bio: self.bio.clone(),
             goal: self.goal.clone(),
+            links: self.links.clone(),
         }
+    }
+
+    pub(crate) fn links(&self) -> Vec<String> {
+        let links = self.links.iter().flat_map(|links| links.lines());
+        links.map(str::to_owned).collect()
     }
 }
 
@@ -182,12 +190,13 @@ pub(crate) struct OwnProfile {
 }
 
 /// What to save, valid in every field. A field that is `None` stays as it
-/// is; a bio of `Some(None)` is no bio.
+/// is; a bio of `Some(None)` is no bio, and no links are an empty list.
 #[derive(Debug, Clone)]
 pub(crate) struct NewProfile {
     pub(crate) handle: Option<Handle>,
     pub(crate) display_name: Option<DisplayName>,
     pub(crate) bio: Option<Option<Bio>>,
+    pub(crate) links: Option<Vec<String>>,
 }
 
 impl NewProfile {
@@ -208,6 +217,10 @@ impl NewProfile {
                 None => current.and_then(|now| now.bio.clone()),
             },
             goal: current.and_then(|now| now.goal.clone()),
+            links: match &self.links {
+                Some(links) => (!links.is_empty()).then(|| links.join("\n")),
+                None => current.and_then(|now| now.links.clone()),
+            },
         })
     }
 
@@ -218,6 +231,7 @@ impl NewProfile {
             ProfileField::DisplayName => self.display_name.is_some(),
             ProfileField::Bio => self.bio.is_some(),
             ProfileField::Goal => false,
+            ProfileField::Links => self.links.is_some(),
         }
     }
 }
@@ -370,6 +384,7 @@ type ProfileRow = (
     Option<String>,
     Option<String>,
     bool,
+    Option<String>,
     i64,
     i64,
 );
@@ -393,7 +408,7 @@ pub(crate) use removed;
 
 /// The columns of every read that shows a profile to others, from a table
 /// named `profiles`: the handle in place of a removed display name, and no
-/// bio or goal in place of a removed or hidden one.
+/// bio, goal or links in place of removed or hidden ones.
 macro_rules! shown_columns {
     () => {
         concat!(
@@ -403,7 +418,9 @@ macro_rules! shown_columns {
             removed!("bio"),
             " THEN NULL ELSE profiles.bio END, CASE WHEN profiles.goal_public AND NOT ",
             removed!("goal"),
-            " THEN profiles.goal END, profiles.goal_public, profiles.created_at, profiles.updated_at"
+            " THEN profiles.goal END, profiles.goal_public, CASE WHEN NOT ",
+            removed!("links"),
+            " THEN profiles.links END, profiles.created_at, profiles.updated_at"
         )
     };
 }
@@ -433,7 +450,8 @@ macro_rules! select_shown {
 }
 
 fn profile_from_row(row: ProfileRow) -> Result<Profile, Failure> {
-    let (account, handle, display_name, bio, goal, goal_public, created_at, updated_at) = row;
+    let (account, handle, display_name, bio, goal, goal_public, links, created_at, updated_at) =
+        row;
     Ok(Profile {
         account: text::account_from_db(&account)?,
         handle,
@@ -441,6 +459,7 @@ fn profile_from_row(row: ProfileRow) -> Result<Profile, Failure> {
         bio,
         goal,
         goal_public,
+        links,
         created_at: from_db(created_at)?,
         updated_at: from_db(updated_at)?,
     })
@@ -452,7 +471,8 @@ async fn load_profile(
     account: &AccountId,
 ) -> Result<Option<Profile>, Failure> {
     let row: Option<ProfileRow> = sqlx::query_as(
-        "SELECT account, handle, display_name, bio, goal, goal_public, created_at, updated_at
+        "SELECT account, handle, display_name, bio, goal, goal_public, links, created_at,
+                updated_at
          FROM profiles.profiles WHERE account = $1",
     )
     .bind(&account.as_bytes()[..])
@@ -473,7 +493,7 @@ async fn removed_fields(
         "SELECT DISTINCT ON (field) field, removed_by FROM profiles.removed_values
          WHERE account = $1
            AND value = CASE field WHEN 'handle' THEN $2 WHEN 'display_name' THEN $3
-                                  WHEN 'bio' THEN $4 ELSE $5 END
+                                  WHEN 'bio' THEN $4 WHEN 'goal' THEN $5 ELSE $6 END
          ORDER BY field, removed_by",
     )
     .bind(&account.as_bytes()[..])
@@ -481,6 +501,7 @@ async fn removed_fields(
     .bind(&words.display_name)
     .bind(&words.bio)
     .bind(&words.goal)
+    .bind(&words.links)
     .fetch_all(&mut *conn)
     .await?;
     let mut removed = rows
@@ -923,6 +944,11 @@ fn removed_refusal(field: ProfileField) -> Failure {
             "A moderation decision removed this bio. Write another one, or none.",
             Field::Bio,
         ),
+        ProfileField::Links => (
+            Code::ValueRemoved,
+            "A moderation decision removed these links. Save others, or none.",
+            Field::Links,
+        ),
     };
     Failure::refuse(code, detail).at(field.pointer())
 }
@@ -1075,19 +1101,23 @@ pub(crate) async fn put(
         None => {
             sqlx::query(
                 "INSERT INTO profiles.profiles
-                     (account, handle, display_name, bio, created_at, updated_at)
-                 VALUES ($1, $2, $3, $4, $5, $5)",
+                     (account, handle, display_name, bio, links, created_at, updated_at)
+                 VALUES ($1, $2, $3, $4, $6, $5, $5)",
             )
             .bind(id)
             .bind(target)
             .bind(&words.display_name)
             .bind(bio)
             .bind(at)
+            .bind(&words.links)
             .execute(&mut *tx)
             .await?;
             let mut changed = vec![ProfileField::Handle, ProfileField::DisplayName];
             if bio.is_some() {
                 changed.push(ProfileField::Bio);
+            }
+            if words.links.is_some() {
+                changed.push(ProfileField::Links);
             }
             publish(
                 &mut tx,
@@ -1112,12 +1142,15 @@ pub(crate) async fn put(
             if old.bio.as_deref() != bio {
                 changed.push(ProfileField::Bio);
             }
+            if old.links != words.links {
+                changed.push(ProfileField::Links);
+            }
             if changed.is_empty() {
                 Saved::Unchanged
             } else {
                 sqlx::query(
                     "UPDATE profiles.profiles
-                     SET handle = $2, display_name = $3, bio = $4, updated_at = $5
+                     SET handle = $2, display_name = $3, bio = $4, updated_at = $5, links = $6
                      WHERE account = $1",
                 )
                 .bind(id)
@@ -1125,6 +1158,7 @@ pub(crate) async fn put(
                 .bind(&words.display_name)
                 .bind(bio)
                 .bind(at)
+                .bind(&words.links)
                 .execute(&mut *tx)
                 .await?;
                 if is_change {

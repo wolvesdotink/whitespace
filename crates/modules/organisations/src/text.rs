@@ -1,7 +1,9 @@
 //! The texts a client sends, by the rules of [`ws_core::text`], with the
 //! codes of this module.
 
-use ws_core::text::{DescriptionError, NameError, parse_description, parse_name};
+use ws_core::text::{
+    DescriptionError, LINKS_RULE, NameError, parse_description, parse_links, parse_name,
+};
 use ws_core::{LegalNotice, SearchTextError};
 
 use crate::error::{Code, Failure};
@@ -28,6 +30,11 @@ pub(crate) fn description(input: &str) -> Result<String, Failure> {
         };
         Failure::refuse(code, e.detail())
     })
+}
+
+/// The normalised links, or why they are refused.
+pub(crate) fn links(input: &[String]) -> Result<Vec<String>, Failure> {
+    parse_links(input).ok_or(Failure::refuse(Code::InvalidLinks, LINKS_RULE))
 }
 
 /// The normalised legal notice, or why it is refused. Each text follows the

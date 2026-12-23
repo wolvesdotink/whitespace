@@ -260,16 +260,20 @@ it("marks an archived project in the list", async () => {
   expect(await screen.findByText("Archived. Your role: Admin")).toBeOnTheScreen();
 });
 
-it("lets an admin change the name and the description, and says who sees them", async () => {
+it("lets an admin change the name, the description and the links, and says who sees them", async () => {
   const hub = hubWith("admin");
   await openProject(hub);
   await press(en["organisation.changeWords"]);
   expect(screen.getByTestId("words-warning")).toHaveTextContent(en["project.wordsShow"]);
   await fireEvent.changeText(screen.getByTestId("project-name"), "Day Shift");
   await fireEvent.changeText(screen.getByTestId("project-description"), "From dawn.");
+  const lines = " example.org/dawn\n\nhttps://example.org/dusk";
+  await fireEvent.changeText(screen.getByTestId("project-links"), lines);
   await press(en["organisation.saveWords"]);
   expect(await screen.findByRole("heading", { name: "Day Shift" })).toBeOnTheScreen();
   expect(screen.getByText("From dawn.")).toBeOnTheScreen();
+  expect(screen.getByRole("link", { name: "example.org/dawn" })).toBeOnTheScreen();
+  expect(screen.getByRole("link", { name: "example.org/dusk" })).toBeOnTheScreen();
   expect(screen.queryByTestId("project-words")).toBeNull();
 });
 

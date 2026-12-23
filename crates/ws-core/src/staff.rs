@@ -245,6 +245,9 @@ pub enum StaffAction {
     /// A moderator's decision of a moderation case withheld the reported
     /// words of a goal.
     GoalRemove,
+    /// A moderator's decision of a moderation case withheld the reported
+    /// links of a profile.
+    LinksRemove,
     /// A moderator decided a complaint against the decision of a
     /// moderation case: it stands, or it is reversed.
     ComplaintDecide,
@@ -315,6 +318,7 @@ impl StaffAction {
         StaffAction::DisplayNameRemove,
         StaffAction::BioRemove,
         StaffAction::GoalRemove,
+        StaffAction::LinksRemove,
         StaffAction::ComplaintDecide,
         StaffAction::ServerReboot,
         StaffAction::CostsEnter,
@@ -355,6 +359,7 @@ impl StaffAction {
             StaffAction::DisplayNameRemove => "display_name_remove",
             StaffAction::BioRemove => "bio_remove",
             StaffAction::GoalRemove => "goal_remove",
+            StaffAction::LinksRemove => "links_remove",
             StaffAction::ComplaintDecide => "complaint_decide",
             StaffAction::ServerReboot => "server_reboot",
             StaffAction::CostsEnter => "costs_enter",
@@ -449,6 +454,7 @@ impl StaffAction {
             | StaffAction::DisplayNameRemove
             | StaffAction::BioRemove
             | StaffAction::GoalRemove
+            | StaffAction::LinksRemove
             | StaffAction::ComplaintDecide => Permission::Moderate,
             StaffAction::ServerReboot => Permission::OperateInfrastructure,
             StaffAction::CostsEnter

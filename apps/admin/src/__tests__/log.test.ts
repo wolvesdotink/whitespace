@@ -126,6 +126,12 @@ test.each([
     `Eine Entscheidung von Mitglied ${A} hat im Fall ${R} entfernt, wofür die Person Geld sammelt.`,
   ],
   [
+    "links_remove",
+    A,
+    `A decision of member ${A} removed the links in case ${R}.`,
+    `Eine Entscheidung von Mitglied ${A} hat im Fall ${R} die Links entfernt.`,
+  ],
+  [
     "complaint_decide",
     A,
     `Member ${A} decided a complaint about case ${R}.`,

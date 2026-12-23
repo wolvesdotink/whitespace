@@ -30,6 +30,8 @@ pub enum Code {
     DescriptionBadCharacters,
     /// `too_many_line_breaks`: the description has more than 5 line breaks.
     TooManyLineBreaks,
+    /// `invalid_links`: there are more than 5 links, or one breaks a rule.
+    InvalidLinks,
     /// `project_limit_reached`: the account owns as many projects as it may.
     ProjectLimitReached,
     /// `not_found`: the project does not exist for this caller.
@@ -83,6 +85,7 @@ impl RefusalCode for Code {
             Self::DescriptionTooLong => "description_too_long",
             Self::DescriptionBadCharacters => "description_bad_characters",
             Self::TooManyLineBreaks => "too_many_line_breaks",
+            Self::InvalidLinks => "invalid_links",
             Self::ProjectLimitReached => "project_limit_reached",
             Self::NotFound => "not_found",
             Self::AccountDeleted => "account_deleted",
@@ -111,7 +114,8 @@ impl RefusalCode for Code {
             | Self::NameBadCharacters
             | Self::DescriptionTooLong
             | Self::DescriptionBadCharacters
-            | Self::TooManyLineBreaks => StatusCode::BAD_REQUEST,
+            | Self::TooManyLineBreaks
+            | Self::InvalidLinks => StatusCode::BAD_REQUEST,
             Self::ProjectLimitReached
             | Self::AlreadyAMember
             | Self::InvitationLimitReached

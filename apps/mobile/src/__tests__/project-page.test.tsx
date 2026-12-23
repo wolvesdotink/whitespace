@@ -39,6 +39,7 @@ function hub() {
         {
           name: "Night Shift",
           description: "A film shot between dusk and dawn.",
+          links: ["https://example.org/"],
           members: [
             { account: NOA, role: "contributor" as const },
             { account: MIRA, role: "owner" as const },
@@ -63,6 +64,7 @@ it("shows a stranger the words, the owner, the posts with their authors, and the
   await open(memory);
   expect(await screen.findByRole("heading", { name: "Night Shift" })).toBeOnTheScreen();
   expect(screen.getByText("A film shot between dusk and dawn.")).toBeOnTheScreen();
+  expect(screen.getByRole("link", { name: "example.org" })).toBeOnTheScreen();
   expect(await screen.findByText(`Owner: ${inSentence("Mira")}`)).toBeOnTheScreen();
   expect(await screen.findByText("The last night")).toBeOnTheScreen();
   expect(screen.getAllByText("Noa")).toHaveLength(1);
@@ -172,11 +174,19 @@ it("says that there is no public page, also to a member of a private project", a
 });
 
 it("takes the hub's word for who may read it, not the caller's role", async () => {
-  const sent = { id: ID, name: "Night Shift", description: "", created_at: 1, archived_at: 2 };
+  const links = ["https://example.org/"];
+  const sent = {
+    id: ID,
+    name: "Night Shift",
+    description: "",
+    created_at: 1,
+    archived_at: 2,
+    links,
+  };
   const read = (more: object) => projectsApi(answering({ ...sent, ...more })).readPublicPage(ID);
   expect(await read({ is_private: true, role: "owner" })).toMatchObject({ ok: false });
   expect(await read({ is_private: false, role: "owner" })).toEqual({
     ok: true,
-    value: { name: "Night Shift", description: "", archived: true, manages: true },
+    value: { name: "Night Shift", description: "", links, archived: true, manages: true },
   });
 });
