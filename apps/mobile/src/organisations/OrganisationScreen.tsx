@@ -2,6 +2,7 @@ import { MemberScreen } from "../members/MemberScreen";
 import { VOICES_OFFERED } from "../members/offered";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
+import { ifDecides } from "../voice/decides";
 import { VoicePart } from "../voice/VoicePart";
 import { isPublic, type Organisation, type OrganisationEntry, type Role } from "./api";
 import { PublicPart } from "./PublicPart";
@@ -44,8 +45,16 @@ export function OrganisationScreen({ api, id }: { api: AccountApi; id: string })
           )}
         </>
       )}
+      givesUp={(role) =>
+        ifDecides(api, role === "member" ? "voice.leaveDecides" : "voice.stepDownDecides", id)
+      }
       actions={({ role }, { leave, end }) => [
-        { label: "organisation.leave", question: "organisation.leaveConfirm", act: leave },
+        {
+          label: "organisation.leave",
+          question: "organisation.leaveConfirm",
+          further: () => ifDecides(api, "voice.leaveDecides", id),
+          act: leave,
+        },
         ...(role === "owner"
           ? [
               {

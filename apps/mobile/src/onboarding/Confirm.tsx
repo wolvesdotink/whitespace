@@ -1,3 +1,4 @@
+import type { MessageId } from "@whitespace/i18n";
 import { PillButton, Text, useTheme, webElement } from "@whitespace/ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Keyboard, Platform, ScrollView, useWindowDimensions, View } from "react-native";
@@ -98,6 +99,10 @@ export function Confirm({
  * cannot confirm the new one. Focus that was in the question goes back to
  * the button that asked, which is in its place again, as on cancel. `close`
  * moves no focus, for an answer that leads to another screen.
+ *
+ * `askAfter` first reads whether the question needs one more sentence, which
+ * `further` then holds: something only the device knows, and which can change
+ * while the button stands there.
  */
 export function useConfirmation(subject?: unknown) {
   const [asked, setAsked] = useState<{ readonly subject: unknown } | null>(null);
@@ -121,10 +126,18 @@ export function useConfirmation(subject?: unknown) {
     }
   }, [asked, confirming]);
   const ask = useCallback(() => setAsked({ subject: current.current }), []);
+  const [further, setFurther] = useState<MessageId | null>(null);
+  const askAfter = useCallback(
+    async (read?: () => Promise<MessageId | null>) => {
+      setFurther(read === undefined ? null : await read());
+      ask();
+    },
+    [ask],
+  );
   const cancel = useCallback(() => {
     cancelled.current = true;
     setAsked(null);
   }, []);
   const close = useCallback(() => setAsked(null), []);
-  return { confirming, ask, cancel, close, trigger };
+  return { confirming, ask, askAfter, further, cancel, close, trigger };
 }

@@ -229,7 +229,7 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 |---|---|
 | `ownCode()` | The code of the own account that others compare (identity protocol section 20.5). `compareCode(crypto, rootKey)` gives that of any root key. |
 | `read(organisation)` | What the device holds, what came and did not open, and whether a set-up is unfinished. It asks nobody. |
-| `holdsRootKey()` | Whether the device holds the root key of any organisation, which a sign-out takes from it. It asks nobody. |
+| `holdsRootKey(organisation?)` | Whether the device holds the root key of the organisation, or without one that of any. A sign-out takes it from the device. It asks nobody. |
 | `setUp(organisation)` | Makes the keys as an owner. The device stores them before it asks the hub, so a repeated call goes on with the same identity. `other_owner` says that another owner was first: the keys made here are gone, and what the device got from others stays. |
 | `receive(organisation)` | Names the device's receiving key while the hub has nothing for it, and takes what was shared. A share that does not open goes from the hub, so that somebody sees the device needs it again. A voice key for which the hub keeps no share any more goes from the device; the root key stays. |
 | `members(organisation)` | For an owner or admin: the members with their code, for which key the person confirmed them, and their devices. Whom the hub lists no more, the device forgets. |

@@ -167,6 +167,8 @@ test("a member's device gets the key once an owner compared the code, and others
   expect((await editor.keys().receive(org)).held).toEqual([]);
   expect((await keys.receive(org)).held).toEqual(["root"]);
   expect([await keys.holdsRootKey(), await editor.keys().holdsRootKey()]).toEqual([true, false]);
+  expect(await keys.holdsRootKey(org)).toBe(true);
+  expect(await keys.holdsRootKey("0".repeat(32))).toBe(false);
 }, 60_000);
 
 test("somebody who left and came back is confirmed anew", async () => {

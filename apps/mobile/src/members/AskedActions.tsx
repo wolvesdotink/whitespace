@@ -12,6 +12,8 @@ export type AskedAction = {
   readonly label: MessageId;
   /** Takes the name of what the action is about. */
   readonly question: MessageId;
+  /** One more sentence for the question, which takes the name as `from`, or null. */
+  readonly further?: () => Promise<MessageId | null>;
   /** Where the question only says what comes first: the button that goes there, and closes it. */
   readonly goTo?: MessageId;
   /** For what nobody can undo: the action waits until the person typed the name. */
@@ -31,13 +33,16 @@ export function AskedActions({
 }) {
   const intl = useIntl();
   const [asked, setAsked] = useState<MessageId | null>(null);
-  const { confirming, ask, cancel, trigger } = useConfirmation(failed);
-  return actions.map(({ label, question, goTo, typeName, act }) =>
+  const { confirming, askAfter, further, cancel, trigger } = useConfirmation(failed);
+  const values = { name: isolate(name), from: isolate(name) };
+  return actions.map(({ label, question, further: read, goTo, typeName, act }) =>
     confirming && asked === question ? (
       <Question
         key={question}
         nameToType={typeName ? name : null}
-        question={intl.formatMessage({ id: question }, { name: isolate(name) })}
+        question={(further === null ? [question] : [question, further])
+          .map((id) => intl.formatMessage({ id }, values))
+          .join(" ")}
         confirmLabel={intl.formatMessage({ id: goTo ?? label })}
         cancelLabel={intl.formatMessage({ id: "common.cancel" })}
         onConfirm={() => {
@@ -54,7 +59,7 @@ export function AskedActions({
         label={intl.formatMessage({ id: label })}
         onPress={() => {
           setAsked(question);
-          ask();
+          void askAfter(read);
         }}
         disabled={busy}
       />

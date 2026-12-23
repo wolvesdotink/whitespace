@@ -88,6 +88,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   note,
   editable,
   part,
+  givesUp,
   actions,
 }: {
   api: AccountApi;
@@ -113,6 +114,8 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   editable: (page: P) => MessageId | null;
   /** What only this kind of page has, between the note and the members. `edit` shows what a change made of the page. */
   part?: (page: P, change: Change, edit: (edit: (current: P) => P) => void) => ReactNode;
+  /** One more sentence, which takes the name as `from`, for the question before the person lowers their own role to `role`, or null. */
+  givesUp?: (role: R) => Promise<MessageId | null>;
   actions: (page: P, tools: Tools<E, P>) => readonly AskedAction[];
 }) {
   const intl = useIntl();
@@ -321,6 +324,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
                 change={change}
                 setRole={(role) => setRole(member, role)}
                 remove={() => remove(member)}
+                givesUp={givesUp}
               />
             );
           }}

@@ -39,6 +39,7 @@ export function MemberPanel<R extends string>({
   change: { busy, failed },
   setRole,
   remove,
+  givesUp,
 }: {
   byline: TimelineByline;
   role: R;
@@ -55,12 +56,14 @@ export function MemberPanel<R extends string>({
   /** Both answer whether it went through. */
   setRole: (role: R) => Promise<boolean>;
   remove: () => Promise<boolean>;
+  /** See `MemberScreen`. */
+  givesUp?: ((role: R) => Promise<MessageId | null>) | undefined;
 }) {
   const intl = useIntl();
   const theme = useTheme();
   const [open, setOpen] = useState(false);
   const [asked, setAsked] = useState<R | null>(null);
-  const { confirming, ask, cancel, trigger } = useConfirmation(
+  const { confirming, askAfter, further, cancel, trigger } = useConfirmation(
     useMemo(() => ({ failed, own, role }), [failed, own, role]),
   );
   const manageable = offered.remove || offered.roles.length > 0;
@@ -74,17 +77,17 @@ export function MemberPanel<R extends string>({
         : self
           ? "organisation.ownRoleConfirm"
           : "organisation.roleConfirm";
-  const question = intl.formatMessage(
-    { id: asks },
-    {
-      name,
-      from: isolate(from),
-      ...(asked !== null && { role: words.name(asked, intl), means: words.means(asked, intl) }),
-    },
-  );
+  const values = {
+    name,
+    from: isolate(from),
+    ...(asked !== null && { role: words.name(asked, intl), means: words.means(asked, intl) }),
+  };
+  const question = (further === null ? [asks] : [asks, further])
+    .map((id) => intl.formatMessage({ id }, values))
+    .join(" ");
   const press = (what: R | null) => {
     setAsked(what);
-    ask();
+    void askAfter(self && what !== null && givesUp ? () => givesUp(what) : undefined);
   };
   const confirm = async () => {
     if (!(await (asked === null ? remove() : setRole(asked)))) return;
