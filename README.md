@@ -729,7 +729,7 @@ No route tells anyone but a moderator that a post or a comment was reported, by 
 
 ## Notifications
 
-The notifications module in `crates/modules/notifications` keeps, for each account, a list of things that happened which the account should know of, in the Postgres schema `notifications`. One kind says that a moderator's decision removed one of the account's posts and points to the case, whose statement of reasons the author reads at `GET /moderation/statements`; the other says that a moderator decided the case of one of the account's reports and points to the report, whose decision the reporter reads at `GET /moderation/reports`. Three kinds say what other accounts did: others commented under a post, one notification for a post however many comments it gets, somebody follows the account, and an organisation invited it. The list leaves them out once that no longer stands.
+The notifications module in `crates/modules/notifications` keeps, for each account, a list of things that happened which the account should know of, in the Postgres schema `notifications`. One kind says that a moderator's decision removed one of the account's posts and points to the case, whose statement of reasons the author reads at `GET /moderation/statements`; the other says that a moderator decided the case of one of the account's reports and points to the report, whose decision the reporter reads at `GET /moderation/reports`. Three kinds say what other accounts did: others commented under a post, one notification for a post however many comments it gets, somebody follows the account, and an organisation invited it. Two say what became of a comment of the account: the review did not publish it, or a moderator decided the appeal. The list leaves these out once that no longer stands.
 
 | Route | Signed | Does |
 |---|---|---|
@@ -738,7 +738,7 @@ The notifications module in `crates/modules/notifications` keeps, for each accou
 | `PUT /notifications/push` | yes | Register where the hub wakes the device that signed |
 | `DELETE /notifications/push` | yes | Turn that off |
 
-A notification holds no content of its own, only what it points to. The hub keeps the newest 500 decisions about an account and the newest 15 of each kind that other accounts cause, and keeps no record of what a person has read. When a device is added to an account or paused, the hub wakes the account's other devices by a push that carries nothing, so its owner can notice a sign-in that was not theirs, and it wakes a revoked device a last time. `crates/modules/notifications/README.md` lists each decision and why.
+A notification holds no content of its own, only what it points to. The hub keeps the newest 500 decisions about an account and the newest 12 of each kind that other accounts or the account's own comments cause, and keeps no record of what a person has read. When a device is added to an account or paused, the hub wakes the account's other devices by a push that carries nothing, so its owner can notice a sign-in that was not theirs, and it wakes a revoked device a last time. `crates/modules/notifications/README.md` lists each decision and why.
 
 ## Organisations
 

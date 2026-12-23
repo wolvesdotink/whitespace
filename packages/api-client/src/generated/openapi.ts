@@ -1931,9 +1931,10 @@ export interface paths {
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
          *     `organisation_removed`, `account_suspended`, `account_closed`,
-         *     `post_commented`, `followed` and `organisation_invited`. The last three
-         *     are left out while the comments, the follow or the invitation do not
-         *     stand, a follow and an invitation also while a block stands between the
+         *     `comment_not_published`, `appeal_decided`, `post_commented`, `followed`
+         *     and `organisation_invited`. The last five are left out while the
+         *     comments, the follow or the invitation do not stand, a follow and an
+         *     invitation also while a block stands between the
          *     caller and the other account. Pass `cursor` from the last page for the
          *     next. Pass `newer_than`, the highest `id` the device has shown, to get
          *     only the newer ones. The hub keeps no record of what the caller read,
@@ -3612,6 +3613,21 @@ export interface components {
             kind: "post_commented";
             /** @description The post id, 66 lowercase hex digits. */
             post_id: string;
+        } | {
+            /** @enum {string} */
+            kind: "comment_not_published";
+            /** @description The post id, 66 lowercase hex digits. */
+            post_id: string;
+        } | {
+            /** @enum {string} */
+            kind: "appeal_decided";
+            /** @description The post id, 66 lowercase hex digits. */
+            post_id: string;
+        } | {
+            /** @description The comment id, 66 lowercase hex digits. */
+            comment_id: string;
+            /** @enum {string} */
+            kind: "comment_decided";
         } | {
             /** @description The follower, 32 lowercase hex digits. */
             account: string;
