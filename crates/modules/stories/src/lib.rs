@@ -1,4 +1,4 @@
-//! The stories module: publishing text and image stories, serving an
+//! The stories module: publishing text, image and video stories, serving an
 //! account's live stories until each ends, and deleting them, in the
 //! Postgres schema `stories`.
 //!
@@ -7,11 +7,11 @@
 //! with its own clock as now and as the publication time P, signs the
 //! publication record of the posts protocol with P through the
 //! [`ws_core::HubRecordSigner`], and serves both exactly as stored until
-//! the story ends at P plus 86400 seconds, an image story no longer than
-//! until its manifest expires. For an image story the
+//! the story ends at P plus 86400 seconds, one with media no longer than
+//! until its manifest expires. For an image or a video story the
 //! manifest must already be published through the media module, and the
-//! hub serves it with the manifest, display hints and delisted objects,
-//! as the posts module does for a post with images. From then on no route
+//! hub serves it with the manifest, display hints, delisted objects and
+//! derivations, as the posts module does for a post with media. From then on no route
 //! but the owner's own export serves the story or its record, whatever
 //! the worker's task has done; the task removes ended rows.
 //!
@@ -22,7 +22,7 @@
 //! through [`ws_core::HubDirectory`], and the media manifests through
 //! [`ws_core::ManifestRecords`]. It depends on no other module crate,
 //! reads no other module's tables, publishes
-//! `media.manifest_released` when an image story is deleted, and keeps
+//! `media.manifest_released` when a story with media is deleted, and keeps
 //! nothing about who read a story. The moderation module withholds a story and
 //! reads one a case names through [`ws_core::PublishedStories`], and the
 //! task asks it through [`ws_core::ContentCases`] which ended stories a case
@@ -81,6 +81,18 @@ pub use store::{MAX_FOLLOWED_WITH_STORIES, MAX_LIVE_STORIES};
 /// ended story's row stays about this long after its end while the worker
 /// runs, served only in its owner's export.
 pub const REMOVAL_INTERVAL: Duration = Duration::from_secs(300);
+
+/// Whether this hub takes a video as a story, as an extension of its
+/// [`AppState`]. A hub without the extension takes none. It concerns new
+/// stories alone: one that is published stays readable until it ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VideoStories {
+    /// A new one gets `unsupported_block`.
+    #[default]
+    Off,
+    /// The hub publishes them.
+    On,
+}
 
 /// The questions of the media module, answered for two modules: whether a
 /// post names a manifest, by `posts`, or a story that has not ended by the

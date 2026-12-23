@@ -8,6 +8,7 @@ use ws_core::{
     AccountStanding, DeviceKeyRecord, FollowGraph, HubDirectory, KeyDirectory, ManifestReceipt,
     ManifestRecords, ObjectHints, Reader,
 };
+use ws_protocol::story::{SignedStory, StoryContent};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use super::{
@@ -30,7 +31,7 @@ pub(crate) struct Live {
     pub(crate) published_at: UnixTime,
     pub(crate) signer_key_id: KeyId,
     manifest_id: Option<ContentId>,
-    /// Set by [`servable`] for an image story.
+    /// Set by [`servable`] for a story with media.
     pub(crate) manifest: Option<ServedManifest>,
 }
 
@@ -53,6 +54,16 @@ pub(crate) struct Served {
     pub(crate) hints: Vec<ObjectHints>,
     /// The objects of the manifest the hub delisted. Empty for a text story.
     pub(crate) delisted: Vec<ContentId>,
+}
+
+impl Served {
+    /// The manifest of a video story, whose derivations a viewer needs.
+    pub(crate) fn video_manifest(&self) -> Option<ContentId> {
+        match SignedStory::from_bytes(&self.envelope).and_then(|s| s.unverified_content()) {
+            Ok(StoryContent::Video { manifest, .. }) => Some(manifest),
+            _ => None,
+        }
+    }
 }
 
 /// Opens a read of one snapshot that writes nothing.
@@ -122,7 +133,7 @@ fn manifest_ids(stories: &[Live]) -> Vec<ContentId> {
 /// The stories of `stories` the hub may serve by [`may_serve`]: their
 /// signing key acts for their account, has no revocation recorded at or
 /// before P, and no hub key certificate names it. The same holds for the
-/// signing key of an image story's manifest, at the manifest's receipt
+/// signing key of the story's manifest, at the manifest's receipt
 /// time, and the manifest is live at `now`: the hub serves none from the
 /// expiry time its creator signed (section 17.2 of
 /// `docs/protocol/storage.md`), which can come before the story's end.

@@ -291,7 +291,7 @@ function story(made: native.VerifiedStory): wasm.VerifiedStory {
     expiresAt: Number(made.expiresAt),
     language: made.language,
     paidPartnership: made.paidPartnership,
-    kind: image === null ? "text" : "image",
+    kind: { Text: "text", Image: "image", Video: "video" }[content.tag],
     text: content.tag === native.VerifiedStoryContent_Tags.Text ? content.inner.text : "",
     manifestIdText: image?.manifestIdText,
     imageOriginal: image?.imageOriginal,
@@ -300,6 +300,8 @@ function story(made: native.VerifiedStory): wasm.VerifiedStory {
     imageSize: image === null ? undefined : Number(image.imageSize),
     imageMediaType: image?.imageMediaType,
     imageLocations: image?.imageLocations ?? [],
+    video:
+      content.tag === native.VerifiedStoryContent_Tags.Video ? block(content.inner[0]) : undefined,
   });
 }
 
@@ -432,6 +434,10 @@ class ViewerState extends Owned implements wasm.ViewerState {
   }
 
   verifyStoryForCase(): never {
+    return missing();
+  }
+
+  verifyStoryDerivation(): never {
     return missing();
   }
 

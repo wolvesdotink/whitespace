@@ -53,6 +53,7 @@
 
 use std::any::Any;
 use std::future::Future;
+use std::num::NonZeroU32;
 use std::pin::Pin;
 
 use serde::{Deserialize, Serialize};
@@ -534,6 +535,14 @@ pub enum Recording {
     Pending,
     /// Never: the scan refused these bytes, or the hub delisted them.
     Refused,
+}
+
+/// Whether a file that plays for `duration_ms`, as [`Recording::Playable`]
+/// says it, plays for as long as its block signs: the whole milliseconds on
+/// either side of the file's time, so it does not matter how the client rounds.
+pub fn plays_as_signed(duration_ms: u64, signed: NonZeroU32) -> bool {
+    let signed = u64::from(signed.get());
+    signed == duration_ms || signed.checked_add(1) == Some(duration_ms)
 }
 
 /// A provider that serves an object.

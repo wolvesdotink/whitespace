@@ -1,12 +1,12 @@
 //! The signed story format of Whitespace.
 //!
 //! This module is the reference implementation of
-//! `docs/protocol/stories.md`. A story is one image in the 9:16 frame or
-//! one text card, signed by one device key of the creator, that a viewer
-//! shows for 24 hours from the time the hub published it. It reuses the
-//! pieces of posts: the block layout, the text rules, the media manifest
-//! an image names, and the hub's [`Publication`] record, whose post id
-//! field names the story id.
+//! `docs/protocol/stories.md`. A story is one image or one video in the
+//! 9:16 frame, or one text card, signed by one device key of the creator,
+//! that a viewer shows for 24 hours from the time the hub published it. It
+//! reuses the pieces of posts: the block layout, the text rules, the media
+//! manifest an image or a video names, and the hub's [`Publication`] record,
+//! whose post id field names the story id.
 //!
 //! The lifetime is [`STORY_LIFETIME_SECS`], counted from the publication
 //! time the hub signed in the record, not from anything the creator's
@@ -77,7 +77,7 @@
 //!   story they kept.
 //! - Withhold a story when they hold two verified records for its id that
 //!   conflict ([`VerifiedPublication::conflicts_with`]).
-//! - Show only the original the image names, under the display and
+//! - Show only the originals the image or the video names, under the display and
 //!   delisting rules of the storage protocol.
 //! - On the hub, check the publish rules of section 10 of the
 //!   specification ([`Story::check_publishable`] among them), and sign a
@@ -99,8 +99,7 @@ use crate::{
     object::{Extension, read_extensions, write_extensions},
     post::{
         AspectRatio, Block, DirectoryAnswers, ImageBlock, LanguageTag, Publication, PublishCode,
-        Receipts, SignedPublication, TextBlock, VerifiedPublication,
-        block::MediaUse,
+        Receipts, SignedPublication, TextBlock, VerifiedPublication, VideoBlock,
         payload::{check_media, read_language, write_language},
         text::check_publishable,
     },
@@ -109,8 +108,8 @@ use crate::{
 /// The story payload version this crate reads and writes.
 pub const STORY_VERSION: u8 = 1;
 
-/// What a story shows: one text card, or one image in the 9:16 frame
-/// together with the manifest that lists it.
+/// What a story shows: one text card, or one image or one video in the 9:16
+/// frame together with the manifest that lists it.
 ///
 /// Every other block refuses the story with [`Error::UnsupportedBlock`]
 /// when it is read, so a story never shows in part.
@@ -125,6 +124,45 @@ pub enum StoryContent {
         /// The image, in [`AspectRatio::Portrait9x16`].
         image: ImageBlock,
     },
+    /// One video, which this manifest lists as an original, its poster too.
+    Video {
+        /// The manifest id of the story's media manifest.
+        manifest: ContentId,
+        /// The video, whose size matches [`AspectRatio::Portrait9x16`].
+        video: VideoBlock,
+    },
+}
+
+impl StoryContent {
+    /// The manifest id of the story's media manifest, if it shows an image
+    /// or a video.
+    pub fn manifest(&self) -> Option<ContentId> {
+        match self {
+            Self::Text(_) => None,
+            Self::Image { manifest, .. } | Self::Video { manifest, .. } => Some(*manifest),
+        }
+    }
+
+    /// Whether what it shows fills the frame of a story.
+    fn fits_frame(&self) -> bool {
+        match self {
+            Self::Text(_) => true,
+            Self::Image { image, .. } => image.aspect_ratio() == AspectRatio::Portrait9x16,
+            Self::Video { video, .. } => {
+                let [width, height] = video.size().map(|side| u32::from(side.get()));
+                AspectRatio::Portrait9x16.matches(width, height)
+            }
+        }
+    }
+
+    /// The block it is in the payload.
+    fn block(&self) -> Block {
+        match self {
+            Self::Text(text) => Block::Text(text.clone()),
+            Self::Image { image, .. } => Block::Image(image.clone()),
+            Self::Video { video, .. } => Block::Video(video.clone()),
+        }
+    }
 }
 
 /// A story, signed by one device key of the creator. Section 7 of the
@@ -153,7 +191,7 @@ pub type SignedStory = Signed<Story>;
 
 /// A story a viewer may show until [`PublishedStory::expires_at`] less
 /// the clock skew: its verified publication record, the verified story,
-/// and its verified manifest, if it shows an image.
+/// and its verified manifest, if it shows an image or a video.
 #[derive(Debug, Clone)]
 pub struct PublishedStory {
     publication: VerifiedPublication,
@@ -167,16 +205,14 @@ impl Story {
     ///
     /// # Errors
     ///
-    /// [`Error::Malformed`] if `content` is an image in another aspect
-    /// ratio than 9:16.
+    /// [`Error::Malformed`] if `content` is an image or a video in another
+    /// aspect ratio than 9:16.
     pub fn new(
         account: AccountId,
         created_at: UnixTime,
         content: StoryContent,
     ) -> Result<Self, Error> {
-        if let StoryContent::Image { image, .. } = &content
-            && image.aspect_ratio() != AspectRatio::Portrait9x16
-        {
+        if !content.fits_frame() {
             return Err(Error::Malformed);
         }
         Ok(Self {
@@ -230,20 +266,10 @@ impl Story {
         &self.content
     }
 
-    /// The manifest id of the story's media manifest, if it shows an
-    /// image.
+    /// The manifest id of the story's media manifest, as
+    /// [`StoryContent::manifest`] gives it.
     pub fn manifest(&self) -> Option<ContentId> {
-        match &self.content {
-            StoryContent::Text(_) => None,
-            StoryContent::Image { manifest, .. } => Some(*manifest),
-        }
-    }
-
-    fn image(&self) -> Option<&ImageBlock> {
-        match &self.content {
-            StoryContent::Text(_) => None,
-            StoryContent::Image { image, .. } => Some(image),
-        }
+        self.content.manifest()
     }
 
     /// The extensions, sorted by type. Every one is optional: a reader
@@ -279,6 +305,7 @@ impl Story {
         let (text, limit) = match &self.content {
             StoryContent::Text(text) => (Some(text.text()), MAX_POST_TEXT_CLUSTERS),
             StoryContent::Image { image, .. } => (image.alt_text(), MAX_ALT_TEXT_CLUSTERS),
+            StoryContent::Video { video, .. } => (video.alt_text(), MAX_ALT_TEXT_CLUSTERS),
         };
         match text.map(check_publishable).transpose()? {
             Some(clusters) if clusters > limit => Err(PublishCode::TooLong),
@@ -305,18 +332,14 @@ impl Codec for Story {
         w.u64(self.created_at.as_secs());
         write_language(self.language.as_ref(), w)?;
         w.u8(u8::from(self.paid_partnership));
-        let block = match &self.content {
-            StoryContent::Text(text) => {
-                w.u8(0);
-                Block::Text(text.clone())
-            }
-            StoryContent::Image { manifest, image } => {
+        match self.manifest() {
+            None => w.u8(0),
+            Some(manifest) => {
                 w.u8(1);
                 manifest.write(w);
-                Block::Image(image.clone())
             }
-        };
-        block.write(w)?;
+        }
+        self.content.block().write(w)?;
         write_extensions(&self.extensions, w)
     }
 
@@ -339,17 +362,17 @@ impl Codec for Story {
             _ => return Err(Error::Malformed),
         };
         let content = match (Block::read(&mut r)?, manifest) {
-            (Block::Unsupported(_) | Block::Video(_) | Block::Audio(_), _) => {
-                return Err(Error::UnsupportedBlock);
-            }
+            (Block::Unsupported(_) | Block::Audio(_), _) => return Err(Error::UnsupportedBlock),
             (Block::Text(text), None) => StoryContent::Text(text),
-            (Block::Image(image), Some(manifest))
-                if image.aspect_ratio() == AspectRatio::Portrait9x16 =>
-            {
-                StoryContent::Image { manifest, image }
+            (Block::Image(image), Some(manifest)) => StoryContent::Image { manifest, image },
+            (Block::Video(video), Some(manifest)) => StoryContent::Video { manifest, video },
+            (Block::Text(_), Some(_)) | (Block::Image(_) | Block::Video(_), None) => {
+                return Err(Error::Malformed);
             }
-            (Block::Text(_) | Block::Image(_), _) => return Err(Error::Malformed),
         };
+        if !content.fits_frame() {
+            return Err(Error::Malformed);
+        }
         let extensions = read_extensions(&mut r)?;
         r.finish()?;
         Ok(Self {
@@ -384,13 +407,13 @@ impl PublishedStory {
     }
 
     /// The story's manifest, verified at the time given, if it shows an
-    /// image.
+    /// image or a video.
     pub fn manifest(&self) -> Option<&VerifiedManifest> {
         self.manifest.as_ref()
     }
 
     /// When the story ends: the publication time of its record plus
-    /// [`STORY_LIFETIME_SECS`]. For an image whose manifest expires so
+    /// [`STORY_LIFETIME_SECS`]. For a story whose manifest expires so
     /// early that it stops verifying while the story would still show, it
     /// is the clock skew after the moment the manifest stops verifying, so
     /// that the rule of [`check_live`](Self::check_live) stops at that
@@ -417,7 +440,7 @@ impl PublishedStory {
     }
 
     /// Verifies a story for a viewer from the bytes it received: the
-    /// publication record, the story envelope and, for an image, the
+    /// publication record, the story envelope and, for an image or a video, the
     /// manifest envelope. All of section 9 of the specification, in its
     /// order, and the only way to verify a story that is to be shown as
     /// live.
@@ -460,7 +483,7 @@ impl PublishedStory {
     ///    the record.
     /// 8. [`Error::PublicationMismatch`] if the record names another
     ///    manifest than the story, or names one for a text story, or none
-    ///    for an image.
+    ///    for an image or a video.
     /// 9. [`Error::NotYetValid`] if created at is more than the clock skew
     ///    after `now`.
     /// 10. [`Error::Expired`] if the record's publication time is
@@ -550,19 +573,19 @@ impl PublishedStory {
 }
 
 impl Signed<Story> {
-    /// The manifest id the story's payload names, read without checking
-    /// the signature or the signer: `None` for a text story.
+    /// What the story's payload shows, read without checking the signature
+    /// or the signer.
     ///
-    /// For a hub that publishes only some kinds of story and tells the
-    /// creator so before it verifies. Nothing else may rest on this
-    /// answer.
+    /// For a hub that looks up the manifest the story names before it
+    /// verifies, or reads a story it verified and stored. Nothing else may
+    /// rest on this answer.
     ///
     /// # Errors
     ///
     /// [`Error::WrongStructureType`], [`Error::UnsupportedAlgorithm`] and
     /// the payload errors of section 7.
-    pub fn unverified_manifest(&self) -> Result<Option<ContentId>, Error> {
-        Ok(envelope::read_unverified(self)?.manifest())
+    pub fn unverified_content(&self) -> Result<StoryContent, Error> {
+        Ok(envelope::read_unverified(self)?.content)
     }
 
     /// Step 1 of section 10 of the specification, for the hub before it
@@ -632,9 +655,7 @@ fn verify_story(
     let manifest = check_media(
         contents.manifest(),
         contents.account,
-        contents
-            .image()
-            .map(|image| (image.original(), MediaUse::Image)),
+        contents.content.block().originals(),
         true,
         directory,
         manifest,

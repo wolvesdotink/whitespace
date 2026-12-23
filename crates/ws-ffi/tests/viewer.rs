@@ -842,6 +842,20 @@ fn stories_verify_as_the_vectors_say_and_stop_before_their_end() {
                     "{name}: image_locations must not be empty"
                 );
             }
+            ws_ffi::VerifiedStoryContent::Video(block) => {
+                let content = &fields["content"];
+                assert_eq!(block.kind, BlockKind::Video, "{name}");
+                assert_eq!(
+                    block.recording_original.as_deref(),
+                    content["original"].as_str(),
+                    "{name}"
+                );
+                assert_eq!(
+                    block.image_original.as_deref(),
+                    content["poster"].as_str(),
+                    "{name}"
+                );
+            }
         }
         assert!(!shown.paid_partnership, "{name}");
     }

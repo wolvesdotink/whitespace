@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use ws_core::DerivationView;
 
 /// A story to publish.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -26,9 +27,9 @@ pub struct StoryPublished {
 }
 
 /// One live story as a viewer verifies it, exactly as the hub stores it.
-/// For an image story the answer includes the manifest envelope, the
-/// display hints of the original and the delisted objects, as the reads
-/// of posts do for a post with images.
+/// For an image or a video story the answer includes the manifest envelope,
+/// the display hints of the image or the poster and the delisted objects, as
+/// the reads of posts do for a post with images.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct StoryView {
     /// The story id, 66 lowercase hex digits.
@@ -40,12 +41,16 @@ pub struct StoryView {
     /// The media manifest envelope the story names, in base64url without
     /// padding, or null for a text story.
     pub manifest: Option<String>,
-    /// The display hints of the original, as for posts (section 10.4 of
+    /// The display hints of the image or the poster, as for posts (section 10.4 of
     /// docs/protocol/posts.md). Empty for a text story.
     pub display_hints: Vec<DisplayHints>,
     /// The content ids, 66 lowercase hex digits each, of the manifest's
     /// objects the hub delisted. Empty for a text story.
     pub delisted: Vec<String>,
+    /// What the hub derived from the video, which a viewer plays it from, as
+    /// `GET /posts/{post_id}` answers it. Absent for another story.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub derivations: Vec<DerivationView>,
 }
 
 /// The hub's display hints for one image (section 10.4 of

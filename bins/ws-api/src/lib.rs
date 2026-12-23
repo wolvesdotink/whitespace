@@ -255,7 +255,7 @@ const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
         ),
         (
             name = "stories",
-            description = "Text and image stories: publishing, an account's live stories, \
+            description = "Text, image and video stories: publishing, an account's live stories, \
                            followed accounts with a live story and deleting. \
                            See docs/protocol/stories.md. A story is served until 86400 seconds \
                            after the publication time in its record, and never after. How this \
@@ -1089,7 +1089,11 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         state = with_hosted_media(state, hosted.media.clone());
     }
     state = with_nodes(state, &config.root_key, config.egress);
-    state = config.push.install(state).with_extension(config.sign_up);
+    state = config
+        .push
+        .install(state)
+        .with_extension(config.sign_up)
+        .with_extension(config.video_stories);
     match config.legal_texts {
         Some(texts) => state = texts.publish(state),
         None => warn!(

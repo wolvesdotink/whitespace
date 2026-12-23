@@ -3,15 +3,18 @@
 use sqlx::{PgConnection, PgPool};
 use ws_core::{
     HubDirectory, HubRecordSigner, KeyDirectory, ManifestReceipt, ManifestRecords, ManifestUse,
-    ObjectHints,
+    ObjectHints, Recording, plays_as_signed,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::limits::STORY_LIFETIME_SECS;
-use ws_protocol::post::{AspectRatio, DirectoryAnswers, KeyStatus, Publication, Receipts};
+use ws_protocol::post::{
+    AspectRatio, DirectoryAnswers, KeyStatus, Publication, Receipts, VideoBlock,
+};
 use ws_protocol::story::{SignedStory, StoryContent};
 use ws_protocol::{AccountId, ContentId, KeyId, Manifest, ObjectRole, UnixTime};
 
 use super::{begin, lock_story, manifest_use, media_key_of, time_from_db, time_to_db};
+use crate::VideoStories;
 use crate::error::{Code, Failure};
 
 /// What [`publish`] did.
@@ -29,6 +32,16 @@ pub(crate) enum Outcome {
 /// one that was not.
 type Earlier = (bool, i64, Option<Vec<u8>>);
 
+/// What a publication asks the rest of the hub.
+#[derive(Clone, Copy)]
+pub(crate) struct Hub<'a> {
+    pub(crate) keys: &'a dyn KeyDirectory,
+    pub(crate) directory: &'a dyn HubDirectory,
+    pub(crate) media_key: &'a dyn HubRecordSigner,
+    pub(crate) manifests: &'a dyn ManifestRecords,
+    pub(crate) videos: VideoStories,
+}
+
 /// Publishes a story for `account`, the account of the signed request,
 /// or returns the record of an earlier publication of the same story id
 /// while the story is live. Section 10 of the stories protocol: the
@@ -36,8 +49,8 @@ type Earlier = (bool, i64, Option<Vec<u8>>);
 /// time, the same reading; then the record, signed with the hub media
 /// key, stored with the story in the same transaction.
 ///
-/// For an image story the manifest must already be published through the
-/// media module's publish gate.
+/// For an image or a video story the manifest must already be published
+/// through the media module's publish gate.
 ///
 /// A retry does not recheck the manifest: it checks the signer's
 /// standing at the stored P, the account and the signature, and answers
@@ -46,26 +59,14 @@ type Earlier = (bool, i64, Option<Vec<u8>>);
 /// refusal commits the transaction so the hub clock reading is stored.
 pub(crate) async fn publish(
     pool: &PgPool,
-    directory: &dyn KeyDirectory,
-    hub: &dyn HubDirectory,
-    media_key: &dyn HubRecordSigner,
-    manifest_records: &dyn ManifestRecords,
+    hub: Hub<'_>,
     account: AccountId,
     signed: &SignedStory,
 ) -> Result<Outcome, Failure> {
     let mut tx = begin(pool).await?;
     lock_story(&mut tx, &signed.content_id()).await?;
-    hub.check_configuration(&mut tx).await?;
-    let outcome = decide(
-        &mut tx,
-        directory,
-        hub,
-        media_key,
-        manifest_records,
-        account,
-        signed,
-    )
-    .await;
+    hub.directory.check_configuration(&mut tx).await?;
+    let outcome = decide(&mut tx, hub, account, signed).await;
     // The new row is the last write, so a refusal has written the clock
     // reading and nothing else.
     if !matches!(outcome, Err(Failure::Database(_))) {
@@ -78,17 +79,15 @@ pub(crate) async fn publish(
 /// lock.
 async fn decide(
     conn: &mut PgConnection,
-    directory: &dyn KeyDirectory,
-    hub: &dyn HubDirectory,
-    media_key: &dyn HubRecordSigner,
-    manifest_records: &dyn ManifestRecords,
+    hub: Hub<'_>,
     account: AccountId,
     signed: &SignedStory,
 ) -> Result<Outcome, Failure> {
     let story_id = signed.content_id();
     // A payload that does not parse names none, and verification below
     // refuses it with its code.
-    let manifest_id = signed.unverified_manifest().ok().flatten();
+    let claimed = signed.unverified_content().ok();
+    let manifest_id = claimed.as_ref().and_then(StoryContent::manifest);
     // An ended story that only a case keeps is refused as one whose row is
     // gone, or a retry would tell its author of a report. It ended, so the
     // verification refuses it at any P after now.
@@ -100,9 +99,18 @@ async fn decide(
     .bind(&story_id.to_bytes()[..])
     .fetch_optional(&mut *conn)
     .await?;
+    if earlier.is_none()
+        && hub.videos == VideoStories::Off
+        && matches!(claimed, Some(StoryContent::Video { .. }))
+    {
+        return Err(Failure::refuse(
+            Code::UnsupportedBlock,
+            "This hub takes no video stories.",
+        ));
+    }
 
     let receipt = match (&earlier, manifest_id) {
-        (None, Some(id)) => manifest_records.lock_manifest(conn, &id).await?,
+        (None, Some(id)) => hub.manifests.lock_manifest(conn, &id).await?,
         _ => None,
     }
     .filter(|receipt| !receipt.is_deleted());
@@ -111,7 +119,7 @@ async fn decide(
     // its own, which scans it.
     let receipt = match (receipt, manifest_id) {
         (Some(receipt), Some(id)) => {
-            let now = directory.peek_hub_clock(conn).await?;
+            let now = hub.keys.peek_hub_clock(conn).await?;
             let needed = manifest_use(conn, &id, now).await?;
             let hidden = [ManifestUse::Withheld, ManifestUse::Kept].contains(&needed);
             (!hidden).then_some(receipt)
@@ -119,8 +127,8 @@ async fn decide(
         _ => None,
     };
     let signer = signed.signer_key_id();
-    let keys = lock_signers(conn, directory, hub, &account, signer, receipt.as_ref()).await?;
-    let now = directory.hub_clock(conn).await?;
+    let keys = lock_signers(conn, hub, &account, signer, receipt.as_ref()).await?;
+    let now = hub.keys.hub_clock(conn).await?;
     let published_at = match &earlier {
         Some((_, stored_at, _)) => time_from_db(*stored_at)?,
         None => now,
@@ -141,7 +149,7 @@ async fn decide(
         now,
     );
     if let Some((deleted, _, record)) = earlier {
-        // Verification without the manifest of an image story ends with
+        // Verification without the manifest of a story with media ends with
         // this error, after every check of the story itself.
         if let Err(error) = verified
             && error != ws_protocol::Error::ManifestMismatch
@@ -154,7 +162,7 @@ async fn decide(
                 "This story was deleted, and its id is never published again.",
             ));
         }
-        return existing(hub, record, published_at, now).map(Outcome::Existing);
+        return existing(hub.directory, record, published_at, now).map(Outcome::Existing);
     }
     let (story, manifest) = verified.map_err(Failure::protocol)?;
     // Step 2: the manifest's freshness at P.
@@ -171,16 +179,23 @@ async fn decide(
         .contents()
         .check_publishable()
         .map_err(Failure::publish)?;
-    // Step 4: the frame.
-    if let (StoryContent::Image { image, .. }, Some(manifest)) =
-        (story.contents().content(), &manifest)
-    {
-        let hints = manifest_records.image_hints(conn, &[manifest.id()]).await?;
-        check_image(image.original(), manifest.contents(), &hints)?;
+    // Step 4: the files.
+    if let Some(manifest) = &manifest {
+        let id = manifest.id();
+        let hints = hub.manifests.image_hints(conn, &[id]).await?;
+        let shown = match story.contents().content() {
+            StoryContent::Text(_) => Vec::new(),
+            StoryContent::Image { image, .. } => check_image(image.original(), &hints)?,
+            StoryContent::Video { video, .. } => {
+                let scans = hub.manifests.recordings(conn, &id).await?;
+                check_video(video, &scans, &hints)?
+            }
+        };
+        check_unused(manifest.contents(), &shown)?;
     }
 
     let named = manifest_id.map(|id| (id, received));
-    let record = sign(media_key, story_id, account, named, now)?;
+    let record = sign(hub.media_key, story_id, account, named, now)?;
     sqlx::query(
         "INSERT INTO stories.stories
              (story_id, account, published_at, envelope, signer_key_id, record, manifest_id)
@@ -205,8 +220,7 @@ async fn decide(
 /// certificate names, is left out.
 async fn lock_signers(
     conn: &mut PgConnection,
-    directory: &dyn KeyDirectory,
-    hub: &dyn HubDirectory,
+    hub: Hub<'_>,
     caller: &AccountId,
     signer: KeyId,
     receipt: Option<&ManifestReceipt>,
@@ -215,10 +229,10 @@ async fn lock_signers(
     ids.extend(receipt.map(|r| r.signer));
     ids.sort_unstable();
     ids.dedup();
-    let hub_keys = hub.certified_hub_keys(&ids);
+    let hub_keys = hub.directory.certified_hub_keys(&ids);
     let mut keys = Vec::with_capacity(ids.len());
     for id in &ids {
-        let Some(record) = directory.lock_publishing_key(conn, caller, id).await? else {
+        let Some(record) = hub.keys.lock_publishing_key(conn, caller, id).await? else {
             continue;
         };
         if hub_keys.contains(id) {
@@ -234,33 +248,93 @@ async fn lock_signers(
     Ok(keys)
 }
 
-/// Section 10, step 4: the pixel size of `original` matches 9:16, and the
-/// manifest lists no other original. A delisted original has no hints
-/// and is refused with `media_not_scanned`.
-fn check_image(
-    original: ContentId,
-    manifest: &Manifest,
-    hints: &[ObjectHints],
-) -> Result<(), Failure> {
-    let size = hints
-        .iter()
-        .find(|found| found.content_id == original)
-        .map(|found| &found.hints)
+/// The pixel size of the image `original`. A delisted one has no hints and is
+/// refused with `media_not_scanned`.
+fn size_of(original: ContentId, hints: &[ObjectHints]) -> Result<(u32, u32), Failure> {
+    let found = hints.iter().find(|found| found.content_id == original);
+    found
+        .map(|found| (found.hints.width, found.hints.height))
         .ok_or(Failure::refuse(
             Code::MediaNotScanned,
             "The hub holds no pixel size for this image. Register its manifest again; \
              if the hub still holds none, upload the image again in a new manifest.",
-        ))?;
-    if !AspectRatio::Portrait9x16.matches(size.width, size.height) {
+        ))
+}
+
+/// Section 10, step 4, for an image: its pixel size matches 9:16. Answers the
+/// originals the story shows.
+fn check_image(original: ContentId, hints: &[ObjectHints]) -> Result<Vec<ContentId>, Failure> {
+    let (width, height) = size_of(original, hints)?;
+    if !AspectRatio::Portrait9x16.matches(width, height) {
         return Err(Failure::refuse(
             Code::AspectMismatch,
             "The image's pixel size does not match 9:16.",
         ));
     }
+    Ok(vec![original])
+}
+
+/// Section 10, step 4, for a video: it has a poster of its shape, and it is
+/// what the scan found. That its size is 9:16 the format says, and that it is
+/// short enough the media module, before it takes the manifest. Answers the originals the story shows.
+fn check_video(
+    video: &VideoBlock,
+    scans: &[(ContentId, Recording)],
+    hints: &[ObjectHints],
+) -> Result<Vec<ContentId>, Failure> {
+    let refuse = |code, detail| Err(Failure::refuse(code, detail));
+    let Some(poster) = video.poster() else {
+        return refuse(
+            Code::PosterMissing,
+            "A video needs a poster: the hub cannot make one.",
+        );
+    };
+    let found = scans.iter().find(|(file, _)| *file == video.original());
+    let (duration_ms, size) = match found.map(|(_, recording)| *recording) {
+        Some(Recording::Playable { duration_ms, size }) => (duration_ms, size),
+        Some(Recording::Refused) => {
+            return refuse(
+                Code::MediaRefused,
+                "The hub does not take this file, whatever shows it.",
+            );
+        }
+        Some(Recording::Pending) | None => {
+            return refuse(
+                Code::MediaNotScanned,
+                "The hub has not finished with this file. Register its manifest again until \
+                 the hub accepts it, then send the story again.",
+            );
+        }
+    };
+    if !plays_as_signed(duration_ms, video.duration_ms()) {
+        return refuse(
+            Code::DurationMismatch,
+            "The file does not play for as long as the block states.",
+        );
+    }
+    let [width, height] = video.size().map(|side| u32::from(side.get()));
+    if size != Some((width, height)) {
+        return refuse(
+            Code::AspectMismatch,
+            "The video is not shown at the size the block states.",
+        );
+    }
+    let (width, height) = size_of(poster, hints)?;
+    if !video.fits_poster(width, height) {
+        return refuse(
+            Code::AspectMismatch,
+            "The poster does not have the shape of the video.",
+        );
+    }
+    Ok(vec![video.original(), poster])
+}
+
+/// Section 10, step 4: the manifest lists no original but those of `shown`.
+fn check_unused(manifest: &Manifest, shown: &[ContentId]) -> Result<(), Failure> {
     if manifest
         .objects()
         .iter()
-        .any(|entry| entry.role() == ObjectRole::Original && entry.id() != original)
+        .any(|entry| entry.role() == ObjectRole::Original && !shown.contains(&entry.id()))
     {
         return Err(Failure::refuse(
             Code::UnusedMedia,
@@ -290,7 +364,7 @@ fn existing(
 
 /// The publication record of the story `story_id` of `account`, received
 /// and published at `now`, signed with `media_key`, which must be able to
-/// sign at `now`. For an image story, the record names the manifest and
+/// sign at `now`. For a story with media, the record names the manifest and
 /// its receipt time.
 fn sign(
     media_key: &dyn HubRecordSigner,

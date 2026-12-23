@@ -80,6 +80,15 @@ pub fn manifest_named(name: &str) -> Manifest {
             ],
         ),
         "story" => Ok(super::story_manifest(at)),
+        "video-story" => Manifest::new(
+            account(),
+            at,
+            vec![
+                original(&video(), MediaType::Mp4),
+                original(&photo(), MediaType::Jpeg),
+            ],
+        )
+        .and_then(|manifest| manifest.with_expiry(at.saturating_add(super::DAY))),
         "other-account" => one(other_account(), original(&photo(), MediaType::Jpeg)),
         "video" => one(account(), original(&video(), MediaType::Mp4)),
         "video-and-audio" => Manifest::new(

@@ -212,7 +212,7 @@ pub struct VerifiedStory {
     /// When the hub published the story, from the signed record.
     pub published_at: u64,
     /// When the story ends: `published_at` plus 86400 seconds. Sooner for
-    /// an image whose manifest stops verifying while the story would still
+    /// one with media whose manifest stops verifying while the story would still
     /// show: then 300 seconds after that moment, so that a viewer who
     /// stops 300 seconds before the end stops with the manifest.
     pub expires_at: u64,
@@ -224,7 +224,7 @@ pub struct VerifiedStory {
     pub content: VerifiedStoryContent,
 }
 
-/// What a verified story shows: a text card, or one image.
+/// What a verified story shows: a text card, one image or one video.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum VerifiedStoryContent {
@@ -235,6 +235,9 @@ pub enum VerifiedStoryContent {
     },
     /// One image in the 9:16 frame.
     Image(StoryImage),
+    /// One video in the 9:16 frame, with the fields of a video block of a
+    /// post. [`ViewerState::verify_story_derivation`] says what to play.
+    Video(PostBlock),
 }
 
 /// The image of a verified story.
