@@ -81,6 +81,7 @@ curl -s "$HUB/legal/terms/de" | sha256sum
 - **The comment review.** The text and the language of every comment go to a model, without the writer's name. The statement says who runs the model's server. This platform's promise is that the operator does, on their own servers: check that `WS_REVIEWER_URL` points there.
 - **Who else gets data:** the hosting company, the payment provider where payments are on, and the storage nodes people connect.
 - **What the app keeps on the device:** the account's keys and the app's own state, and no cookie or tracker.
+- What a person does when a device is lost or somebody else knows their 24 words: the app lists the devices of the account, blocks one, and replaces the words, on the device that made the account or on one signed in for 14 days. New words do not take back what somebody already read.
 - How a person gets a copy of their data and deletes the account: both are in the app, on the account screen (the deletion needs the 24 words, on the device that made the account or on one signed in for 14 days), and somebody without their keys asks at the contact point, where the operator has to be sure who they are.
 
 ## Terms

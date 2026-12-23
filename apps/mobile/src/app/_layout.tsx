@@ -437,6 +437,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "editProfile.title" }) }}
         />
         <Stack.Screen
+          name="new-recovery-words"
+          options={{ title: intl.formatMessage({ id: "replace.title" }) }}
+        />
+        <Stack.Screen
           name="report/[post]"
           options={{ title: intl.formatMessage({ id: "report.title" }) }}
         />

@@ -1,6 +1,7 @@
 // The device keys of the account, as the hub lists them, and what the app
 // tells the person about them (identity protocol section 6.5, "Notices").
 
+import type { ListedDevice } from "@whitespace/crypto";
 import type { AccountApi } from "../session/controller";
 import { type DeviceValue, storedValue } from "../session/deviceValue";
 import { PagedList } from "../state/pagedList";
@@ -25,6 +26,18 @@ export type Device = {
   readonly endedAt: number | null;
 };
 
+/** The hub's entry of a device, on the device whose key id is `own`. */
+export const deviceOf =
+  (own: string) =>
+  (listed: ListedDevice): Device => ({
+    id: listed.key_id,
+    own: listed.key_id === own,
+    signedInAt: listed.recorded_at,
+    newUntil: listed.new_until ?? null,
+    pausedUntil: listed.revocation_due_at ?? null,
+    endedAt: listed.revoked_at ?? null,
+  });
+
 /** What the replacements of the recovery words say of this device (`AccountApi.readReplacements`). */
 export type Replacements = { readonly kept: readonly number[]; readonly endedAt: number | null };
 
@@ -41,7 +54,7 @@ export function blockableFrom(device: Device, own: Device | undefined): number |
 }
 
 /** How many devices the page shows before it offers more. */
-const SHOWN = 50;
+export const SHOWN = 50;
 
 /**
  * The devices of the account, a part at a time. A refresh reads every page of
@@ -84,6 +97,9 @@ export type AccountNotice = {
   readonly at: number;
 };
 
+/** The id that dismisses the notice of the replacement signed at `at`. */
+export const replacedId = (at: number) => `replaced:${at}`;
+
 /** The id that dismisses the notice of the block that signs `device` out at `until`. */
 export const blockedId = (device: string, until: number) => `blocked:${device}:${until}`;
 
@@ -109,7 +125,7 @@ export function noticesOf(
   if (since === undefined) return [];
   const others = devices.filter(({ own }) => !own);
   const found = {
-    replaced: (replacements?.kept ?? []).map((at) => ({ id: `replaced:${at}`, at })),
+    replaced: (replacements?.kept ?? []).map((at) => ({ id: replacedId(at), at })),
     blocked: others.flatMap(({ id, pausedUntil, endedAt }) =>
       pausedUntil !== null && endedAt === null
         ? [{ id: blockedId(id, pausedUntil), at: pausedUntil }]

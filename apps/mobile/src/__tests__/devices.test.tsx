@@ -4,7 +4,7 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { useLocalSearchParams } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
-import { AppState, Linking } from "react-native";
+import { AppState, Linking, Text } from "react-native";
 import { AccountNotices } from "../devices/AccountNotices";
 import { DevicesScreen } from "../devices/DevicesScreen";
 import { blockableFrom, type Device, noticesOf } from "../devices/devices";
@@ -104,7 +104,8 @@ it("tells of a sign-in found when the app comes to the front, until it is dismis
 
 it("someone else's device is blocked with the words, and the app says so until new words", async () => {
   const storage = memoryStorage();
-  const memory = memoryApi({ devices: [own, device("a", AT + 1)] }, { storage });
+  const recent = { ...own, newUntil: AT + 14 * DAY };
+  const memory = memoryApi({ devices: [recent, device("a", AT + 1)] }, { storage });
   const notices = () => (
     <AccountNotices api={memory.api} onShown={() => {}} onStopped={onStopped} />
   );
@@ -117,7 +118,11 @@ it("someone else's device is blocked with the words, and the app says so until n
       </>
     );
   };
-  const routes = { index: notices, "signed-in-devices": page };
+  const routes = {
+    index: notices,
+    "signed-in-devices": page,
+    "new-recovery-words": () => <Text>replacing</Text>,
+  };
   const { unmount } = await renderScreens(memory.api, routes);
   await fireEvent.press(await screen.findByRole("button", { name: en["devices.someoneElse"] }));
   expect(await screen.findByText(en["devices.blockConfirm"])).toBeOnTheScreen();
@@ -130,23 +135,38 @@ it("someone else's device is blocked with the words, and the app says so until n
   await confirm();
   expect(await screen.findByText(/^Blocked, and signed out for good from/)).toBeOnTheScreen();
   expect(memory.requests).toContain("block a with the words");
-  // This device is not new, so it can also end the pause for good.
-  expect(screen.getByRole("button", { name: en["devices.block"] })).toBeOnTheScreen();
   // Neither the sign-in nor the own block shows as a notice.
   expect(screen.queryByTestId("account-notice")).toBeNull();
   await unmount();
 
   const next = await renderScreens(memory.api, routes);
-  expect(await screen.findByText(en["devices.reminder"])).toBeOnTheScreen();
+  expect(await screen.findByText(/^Somebody else .* from January 29, 2027/)).toBeOnTheScreen();
+  // Once this device is not new any more, it leads to new words.
+  memory.world.devices = memory.world.devices.map((d) => ({ ...d, newUntil: null }));
+  await toFront();
+  await fireEvent.press(screen.getByRole("link", { name: en["replace.title"] }));
+  expect(await screen.findByText("replacing")).toBeOnTheScreen();
   await next.unmount();
   memory.world.replacements = { kept: [AT + DAY], endedAt: null };
   await renderScreens(memory.api, routes);
-  expect(await screen.findByText(en["devices.wordsReplaced"])).toBeOnTheScreen();
-  expect(screen.queryByText(en["devices.reminder"])).toBeNull();
+  expect(await screen.findByText(/^Your recovery words were replaced on/)).toBeOnTheScreen();
+  expect(screen.queryByTestId("someone-else")).toBeNull();
+});
+
+it.each([
+  ["a device that is not new ends the pause of another one", null, 1],
+  ["a new device cannot end a pause", AT + 14 * DAY, 0],
+])("%s", async (_, newUntil, buttons) => {
+  const paused = device("a", AT + 1, { pausedUntil: AT + DAY });
+  const { api } = memoryApi({ devices: [{ ...own, newUntil }, paused] });
+  await renderScreens(api, { index: () => <DevicesScreen api={api} /> });
+  await screen.findByText(/^Blocked, and signed out for good from/);
+  expect(screen.queryAllByRole("button", { name: en["devices.block"] })).toHaveLength(buttons);
 });
 
 it("keeps a notice that the person answers before the replacements are read", async () => {
-  const memory = memoryApi({ devices: [own, device("a", AT + 1)] });
+  const recent = { ...own, newUntil: AT + 14 * DAY };
+  const memory = memoryApi({ devices: [recent, device("a", AT + 1)] });
   memory.world.replacements = { kept: [AT - DAY], endedAt: null };
   memory.queue("readReplacements", refused({ kind: "unreachable" }));
   const page = () => <AccountNotices api={memory.api} onShown={() => {}} onStopped={onStopped} />;

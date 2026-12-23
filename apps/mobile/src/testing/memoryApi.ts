@@ -1126,6 +1126,14 @@ export function memoryApi(
       state.devices = state.devices.map(blocked);
       return { ok: true, value: until };
     },
+    // It replaces the words at once. The tests of the steps bring their own answers.
+    replacement: {
+      prepare: async () => ({ kind: "ready", devices: state.devices, held: false }),
+      check: async () => null,
+      fresh: () => "new ".repeat(24).trim(),
+      replace: async () => ({ kind: "replaced" }),
+      resume: async () => null,
+    },
     dismissedStorage: () => dismissed.of(OWN),
     // A hub that sends no push. The push tests bring their own.
     readPush: async () => ({ ok: true, value: { kinds: [] } }),
