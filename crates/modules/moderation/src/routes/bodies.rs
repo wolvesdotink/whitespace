@@ -77,6 +77,18 @@ pub struct ReportCode {
     pub code: String,
 }
 
+/// A complaint about the decision on a report without an account.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewOpenComplaint {
+    /// The code of the report, 32 lowercase hex digits, as the confirmation
+    /// gave it.
+    pub code: String,
+    /// Why, in plain text: 1 to 2000 characters, not only white space, no
+    /// control characters but line feed and tab.
+    pub explanation: String,
+}
+
 /// The reporter's confirmation: the report's id and when the hub received
 /// it.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -495,6 +507,8 @@ pub struct ComplaintView {
     pub received_at: i64,
     /// The complainant's reasons, plain text as they wrote it.
     pub explanation: String,
+    /// Whether it came with the code of a report without an account.
+    pub without_account: bool,
     /// The moderator's decision of the complaint, or null while it is open.
     pub decision: Option<ComplaintDecisionView>,
 }

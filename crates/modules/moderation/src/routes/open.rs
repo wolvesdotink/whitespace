@@ -8,18 +8,21 @@ use axum::extract::State;
 use axum::response::Response;
 use ws_core::{AppState, Problem};
 
-use super::bodies::{NewReport, OwnReportList, ReportCode, ReportReceived};
-use super::parse::{
-    EMAIL_MAX_CHARS, EXPLANATION_MAX_CHARS, NAME_MAX_CHARS, code_of, parse_code, parse_report,
-    person_of, unsigned_json,
+use super::bodies::{
+    ComplaintReceived, NewOpenComplaint, NewReport, OwnReportList, ReportCode, ReportReceived,
 };
-use super::people::report_list;
+use super::parse::{
+    EMAIL_MAX_CHARS, EXPLANATION_MAX_CHARS, NAME_MAX_CHARS, code_of, complaint_text, parse_code,
+    parse_report, person_of, unsigned_json,
+};
+use super::people::{complaint_received, report_list};
 use super::{PROBLEM, answer, reporting};
 use crate::error::{Code, Failure};
 use crate::{hex, store};
 
 /// The largest body of a report: its texts with every character as the two
-/// `\u` escapes of 6 bytes JSON may write, and room for the other members.
+/// `\u` escapes of 6 bytes JSON may write, and room for the other members. A
+/// complaint with a code, whose one text is no longer, has the same limit.
 pub(super) const REPORT_BODY_LIMIT: usize =
     (EXPLANATION_MAX_CHARS + NAME_MAX_CHARS + EMAIL_MAX_CHARS) * 12 + 1024;
 
@@ -67,8 +70,7 @@ pub(super) async fn post_open_report(
 /// Read what became of a report without an account.
 ///
 /// The one report the code stands for, as `GET /moderation/reports` gives an
-/// account its own, with `complaint` `by_contact` once decided. A `POST`, so
-/// that the code stands in no address.
+/// account its own. A `POST`, so that the code stands in no address.
 #[utoipa::path(
     post,
     path = "/open-reports/state",
@@ -94,4 +96,36 @@ pub(super) async fn read_open_report(
         ));
     }
     Ok(Json(report_list(page)))
+}
+
+/// Complain about the decision on a report without an account.
+///
+/// Whoever holds the code of a decided report contests its decision, by the
+/// rules of a reporter's complaint at `POST /moderation/complaints`, and
+/// reads what became of it with the code. A code has one complaint:
+/// complaining again answers the first and changes nothing. The hub learns
+/// nothing of who sent it but that they have the code.
+#[utoipa::path(
+    post,
+    path = "/open-reports/complaint",
+    tag = "moderation",
+    request_body = NewOpenComplaint,
+    responses(
+        (status = 201, description = "The hub took the complaint now.", body = ComplaintReceived),
+        (status = 200, description = "The hub took a complaint with this code before: the first complaint, unchanged.", body = ComplaintReceived),
+        (status = 400, description = "`malformed`: the body is not JSON of this shape, or the code does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`decision_not_found`: no report has this code, or its report is not decided. The answer does not say which.", body = Problem, content_type = PROBLEM),
+        (status = 413, description = "The body is larger than any valid report.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_complaint`, as for `POST /moderation/complaints`.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn post_open_complaint(
+    State(state): State<AppState>,
+    body: Bytes,
+) -> Result<Response, Failure> {
+    let body: NewOpenComplaint = unsigned_json(&body)?;
+    let reporter = parse_code(&body.code)?;
+    let explanation = complaint_text(body.explanation)?;
+    let written = store::complain_with_code(state.pool(), &reporter, &explanation).await?;
+    Ok(answer(written, complaint_received))
 }

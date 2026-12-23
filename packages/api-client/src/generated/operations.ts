@@ -545,6 +545,15 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/open-reports/complaint": {
+    "post": {
+      "signed": false,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
   "/moderation/open-reports/state": {
     "post": {
       "signed": false,

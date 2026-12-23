@@ -54,6 +54,7 @@
 //! | `POST /moderation/reports` | The signed-in caller reports a post, a comment, a story, a profile or an organisation |
 //! | `POST /moderation/open-reports` | The same without an account: the answer gives a code |
 //! | `POST /moderation/open-reports/state` | The report a code stands for, with its case's decision |
+//! | `POST /moderation/open-reports/complaint` | Whoever holds a code contests that decision |
 //! | `GET /moderation/cases` | The open cases, the urgent ones first, then `illegal`, then the others |
 //! | `GET /moderation/cases/{case_id}` | One case with its reports and its decision |
 //! | `GET /moderation/cases/{case_id}/comment` | The comment a case names, in any state, or that it is gone |
@@ -114,10 +115,10 @@ pub use routes::{
     CaseProfileState, CaseProfileWords, CaseStory, CaseStoryState, CaseSummary, CaseView,
     ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView,
     Contact, ContentRef, CountedRemoval, DecisionView, EXPLANATION_MAX_CHARS, NewAppeal,
-    NewComplaint, NewComplaintDecision, NewDecision, NewRemoval, NewReport, OtherRead,
-    OwnOrganisationReport, OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList,
-    OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement,
-    StatementList, StatementOrganisation,
+    NewComplaint, NewComplaintDecision, NewDecision, NewOpenComplaint, NewRemoval, NewReport,
+    OtherRead, OwnOrganisationReport, OwnProfileReport, OwnReport, OwnReportDecision,
+    OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView,
+    Statement, StatementList, StatementOrganisation,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -289,13 +290,11 @@ closed_set! {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Complaint {
-    /// The reader can lodge a complaint at `POST /moderation/complaints`.
-    /// The hub takes it at any time.
+    /// The reader can lodge a complaint at `POST /moderation/complaints`, or
+    /// with the code of a report without an account at
+    /// `POST /moderation/open-reports/complaint`. The hub takes it at any
+    /// time.
     Possible,
-    /// The reader reported without an account and complains to the
-    /// operator's contact point, naming the report's id: no route takes a
-    /// complaint with a code.
-    ByContact,
     /// The platform does not take a complaint about this decision: an
     /// appeal's decision, which the appeal itself was the complaint
     /// against the reviewer's verdict.
@@ -567,6 +566,11 @@ impl Module for Moderation {
                 22,
                 "suspensions for repeated breaches",
                 include_str!("../migrations/0022_repeated_breaches.sql"),
+            ),
+            Migration::new(
+                23,
+                "complaints without an account",
+                include_str!("../migrations/0023_open_complaints.sql"),
             ),
         ]
     }

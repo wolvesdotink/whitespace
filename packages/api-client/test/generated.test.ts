@@ -99,6 +99,7 @@ describe("generated files", () => {
       "post /identity/accounts/{account}/sign-outs",
       "post /identity/reservations",
       "post /moderation/open-reports",
+      "post /moderation/open-reports/complaint",
       "post /moderation/open-reports/state",
       "post /payments/webhook",
     ]);

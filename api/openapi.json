@@ -6751,13 +6751,106 @@
         "x-whitespace-limit-class": "open_report"
       }
     },
+    "/moderation/open-reports/complaint": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Complain about the decision on a report without an account.",
+        "description": "Whoever holds the code of a decided report contests its decision, by the\nrules of a reporter's complaint at `POST /moderation/complaints`, and\nreads what became of it with the code. A code has one complaint:\ncomplaining again answers the first and changes nothing. The hub learns\nnothing of who sent it but that they have the code.",
+        "operationId": "post_open_complaint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewOpenComplaint"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The hub took a complaint with this code before: the first complaint, unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplaintReceived"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The hub took the complaint now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplaintReceived"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body is not JSON of this shape, or the code does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`decision_not_found`: no report has this code, or its report is not decided. The answer does not say which.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any valid report.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_complaint`, as for `POST /moderation/complaints`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `open_report`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "open_report"
+      }
+    },
     "/moderation/open-reports/state": {
       "post": {
         "tags": [
           "moderation"
         ],
         "summary": "Read what became of a report without an account.",
-        "description": "The one report the code stands for, as `GET /moderation/reports` gives an\naccount its own, with `complaint` `by_contact` once decided. A `POST`, so\nthat the code stands in no address.",
+        "description": "The one report the code stands for, as `GET /moderation/reports` gives an\naccount its own. A `POST`, so that the code stands in no address.",
         "operationId": "read_open_report",
         "requestBody": {
           "content": {
@@ -16890,7 +16983,7 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "The reader can lodge a complaint at `POST /moderation/complaints`.\nThe hub takes it at any time.",
+            "description": "The reader can lodge a complaint at `POST /moderation/complaints`, or\nwith the code of a report without an account at\n`POST /moderation/open-reports/complaint`. The hub takes it at any\ntime.",
             "required": [
               "state"
             ],
@@ -16899,21 +16992,6 @@
                 "type": "string",
                 "enum": [
                   "possible"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "The reader reported without an account and complains to the\noperator's contact point, naming the report's id: no route takes a\ncomplaint with a code.",
-            "required": [
-              "state"
-            ],
-            "properties": {
-              "state": {
-                "type": "string",
-                "enum": [
-                  "by_contact"
                 ]
               }
             }
@@ -17136,7 +17214,8 @@
           "complaint_id",
           "party",
           "received_at",
-          "explanation"
+          "explanation",
+          "without_account"
         ],
         "properties": {
           "complaint_id": {
@@ -17166,6 +17245,10 @@
             "type": "integer",
             "format": "int64",
             "description": "When the hub received it, in seconds since the Unix epoch."
+          },
+          "without_account": {
+            "type": "boolean",
+            "description": "Whether it came with the code of a report without an account."
           }
         }
       },
@@ -19465,6 +19548,25 @@
               "$ref": "#/components/schemas/Role"
             },
             "description": "The roles they get."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewOpenComplaint": {
+        "type": "object",
+        "description": "A complaint about the decision on a report without an account.",
+        "required": [
+          "code",
+          "explanation"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The code of the report, 32 lowercase hex digits, as the confirmation\ngave it."
+          },
+          "explanation": {
+            "type": "string",
+            "description": "Why, in plain text: 1 to 2000 characters, not only white space, no\ncontrol characters but line feed and tab."
           }
         },
         "additionalProperties": false
