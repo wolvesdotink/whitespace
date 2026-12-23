@@ -17,6 +17,19 @@ Rate limit classes of `ws-api`: reservations and account creation are `account_c
 
 The routes for an account's keys, certificates, revocations and sign-outs answer 410 `account_deleted` for a deleted account. A request signed by a key of a deleted account gets 401 `wrong_signer`, like a key the hub never knew.
 
+## Who can create an account
+
+The operator's setting `WS_API_SIGN_UP` reaches the module as the extension `SignUp`: `everybody`, `invited` or `nobody`. `GET /identity/sign-up` tells the app. `POST /identity/reservations` applies it: with `invited` it takes `invitation`, the code as the person typed it, and refuses with 403 `invitation_unknown`, `invitation_over` or, with `nobody`, `sign_up_closed`. `ws-api --invite USES DAYS` makes a code for that many accounts and prints it.
+
+- **Codes from a command, each with a number of uses and an end.** One code serves a group of friends, and 200 codes of one use serve a list. Rejected: one shared code in the settings, which stands there in clear, spreads without a limit and changes only with a restart; codes made in the admin app, see [deploy.md](../../../docs/deploy.md#decisions).
+- **An invitation ends by its uses or its date, not by hand.** If a code gets around, it lets in at most the accounts it was made for, and `nobody` stops every code. Rejected for now: a command that ends one code, which the operator could name only by keeping the code.
+- **`invited` is the default.** An operator who forgets the setting gets no crowd, and can let people in without a restart. Rejected: `everybody`, which opens a hub by an oversight; `nobody`, where the first person let in costs a restart; no default, which stops every start for a choice that has a safe answer.
+- **The code comes with the reservation, not with the creation.** A person learns that a code is wrong before the app writes a key down, and the hub keeps the body of the creation as its proof of the accepted terms, where the code would stand in clear beside the account for good.
+- **The account spends the use, in the transaction that creates it.** A retry finds the account and spends nothing. If others took the last use since the reservation, the creation gets 403 `invitation_over` and the reservation closes, as after a refusal of the terms. The app creates the account right after the reservation and shows the recovery phrase only after that, so nobody writes down 24 words for nothing. Rejected: holding a use for each open reservation, where a lost answer would block a code of one use for ten minutes.
+- **Setting and end count at the reservation alone.** Who reserved before a change has ten minutes to finish.
+- **The hub stores the SHA-256 of a code, and not which account came with it.** The reservation holds the hash and goes when the account comes, or, if none does, with a later reservation once it expired. Nobody needs the link, and it would tell who knows whom. A code has 60 random bits, so a plain hash is enough: guessing goes through the rate limit, and who steals the database gains nothing worth 2^60 hashes.
+- **The hub reads a code generously:** in any case, without hyphens, with O for 0 and I or L for 1, or inside its link. The codes hold none of these letters.
+
 ## The accepted terms
 
 When the operator publishes terms, the hub binary installs their texts as `CurrentTerms`. `POST /identity/accounts` then takes `terms`, `{"version": "<64 hex digits>", "minimum_age": 16}`, and refuses a new account without it, with a version it does not serve now or with another age: 409 `terms_not_current`. [What the operator must write](../../../docs/legal-texts.md#which-terms-a-person-accepted) defines the version. Without `CurrentTerms` the hub records nothing, and an acceptance is refused with the same code.

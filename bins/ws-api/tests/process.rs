@@ -234,8 +234,8 @@ impl Drop for Server {
     }
 }
 
-/// Sends a bodiless GET and returns the status code.
-fn http_get(addr: SocketAddr, path: &str) -> std::io::Result<u16> {
+/// Sends a bodiless GET and returns the whole response.
+fn http_response(addr: SocketAddr, path: &str) -> std::io::Result<String> {
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))?;
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     write!(
@@ -244,6 +244,12 @@ fn http_get(addr: SocketAddr, path: &str) -> std::io::Result<u16> {
     )?;
     let mut response = String::new();
     stream.read_to_string(&mut response)?;
+    Ok(response)
+}
+
+/// Sends a bodiless GET and returns the status code.
+fn http_get(addr: SocketAddr, path: &str) -> std::io::Result<u16> {
+    let response = http_response(addr, path)?;
     response
         .split(' ')
         .nth(1)
@@ -268,6 +274,8 @@ async fn serves_until_sigterm_then_exits_cleanly(pool: PgPool) {
     }
     assert_eq!(http_get(addr, "/healthz").ok(), Some(200));
     assert_eq!(http_get(addr, "/legal/terms/en").ok(), Some(200));
+    let sign_up = http_response(addr, "/identity/sign-up").unwrap_or_default();
+    assert!(sign_up.ends_with(r#"{"sign_up":"invited"}"#), "{sign_up}");
 
     // The process migrated the database before it started serving.
     let migrated: bool = sqlx::query_scalar("SELECT to_regclass('ws_core.events') IS NOT NULL")
@@ -492,6 +500,24 @@ fn rejects_unknown_arguments() {
         .output()
         .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"));
     assert_eq!(output.status.code(), Some(2), "{output:?}");
+}
+
+#[sqlx::test(migrations = false)]
+async fn invite_prints_a_code_for_at_least_one_account(pool: PgPool) {
+    migrate(&pool).await;
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_ws-api"))
+            .args(args)
+            .env_clear()
+            .env("DATABASE_URL", database_url(&pool))
+            .output()
+            .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"));
+        let answer = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        (output.status.code(), answer)
+    };
+    let (status, code) = run(&["--invite", "3", "14"]);
+    assert_eq!((status, code.len()), (Some(0), 14), "{code}");
+    assert_eq!(run(&["--invite", "0", "14"]).0, Some(2));
 }
 
 /// Runs `ws-api --enter-costs` on the file `text`, with only the database

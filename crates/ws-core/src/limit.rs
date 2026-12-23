@@ -141,7 +141,7 @@ classes! {
     MediaManifest = "media_manifest",
     /// The platform's public cost numbers.
     CostRead = "cost_read",
-    /// The operator's legal texts.
+    /// The operator's legal texts, and who can create an account.
     LegalRead = "legal_read",
     /// Sending and deleting comments. Each comment sent costs a review.
     CommentWrite = "comment_write",
