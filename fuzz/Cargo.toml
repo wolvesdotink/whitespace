@@ -1,0 +1,50 @@
+# The cargo-fuzz targets. A workspace of their own, since they link only with
+# the flags of cargo-fuzz; run.sh makes the lock file.
+[package]
+name = "ws-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+autobins = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+# As the root Cargo.toml has them, for the helpers of the ws-mls tests.
+openmls = { version = "=0.10.0-rc.2", default-features = false, features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_traits = { version = "=0.7.0-rc.2", default-features = false, features = ["draft-ietf-mls-pq-ciphersuites"] }
+serde_json = "1"
+ws-crypto = { path = "../crates/ws-crypto" }
+ws-imaging = { path = "../crates/ws-imaging" }
+ws-mls = { path = "../crates/ws-mls" }
+ws-protocol = { path = "../crates/ws-protocol" }
+ws-video = { path = "../crates/ws-video" }
+
+[[bin]]
+name = "seeds"
+path = "src/seeds.rs"
+
+[[bin]]
+name = "image"
+path = "targets/image.rs"
+
+[[bin]]
+name = "mls"
+path = "targets/mls.rs"
+
+[[bin]]
+name = "post"
+path = "targets/post.rs"
+
+[[bin]]
+name = "storage"
+path = "targets/storage.rs"
+
+[[bin]]
+name = "video"
+path = "targets/video.rs"
+
+[workspace]

@@ -342,4 +342,3 @@ These rules come from memory of ISO/IEC 14496-12, 14496-15, 14496-3 and the H.26
 - Changing between the versions while a video plays, in AVPlayer, ExoPlayer and hls.js: step 1 of decision record 0008. ffmpeg read each version, in step with the original, for sources of 10, 25, 29.97 and 60 pictures a second and one of varying rate
 - Real phone recordings: the fixtures are synthetic. Short, impersonal clips from current iOS and Android stock cameras must be tested before this is used in production. For audio nobody has tried yet: a voice memo of an iPhone and of a Samsung and a Pixel phone, a song bought or encoded with Apple Music, exports of GarageBand and Audacity, a file of an encoder based on fdk-aac, and an audiobook with chapters
 - Playing the segments of sound in AVPlayer and ExoPlayer: ffmpeg and Media Source Extensions in Chrome were tried
-- A fuzz target
