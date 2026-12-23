@@ -113,6 +113,15 @@ function caching(): FetchFunction {
 
 const lost = () => Promise.reject(new TypeError("cut"));
 
+/** `rest` until the change is sent, and no answer from then on. */
+const cutAtChange = (rest: FetchFunction): FetchFunction => {
+  let cut = false;
+  return (url, init) => {
+    cut ||= url.endsWith("/root-key-changes");
+    return cut ? lost() : rest(url, init);
+  };
+};
+
 /** A store whose write number `failing` rejects, counted from `arm`. */
 class FailingStore extends MemorySecretStore {
   #left = 0;
@@ -121,6 +130,18 @@ class FailingStore extends MemorySecretStore {
   }
   override replace(...args: Parameters<SecretStore["replace"]>): Promise<boolean> {
     return --this.#left === 0 ? Promise.reject(new Error("full")) : super.replace(...args);
+  }
+}
+
+/** A store that several tabs share: `overtake` runs once, after the next write of the viewer state. */
+class SharedStore extends MemorySecretStore {
+  overtake: (() => Promise<unknown>) | null = null;
+  override async set(...args: Parameters<SecretStore["set"]>): Promise<void> {
+    await super.set(...args);
+    const { overtake } = this;
+    if (args[0] !== "viewer-state-2" || overtake === null) return;
+    this.overtake = null;
+    await overtake();
   }
 }
 
@@ -308,8 +329,9 @@ test("two tabs that replace the phrase at once leave no change that cannot count
 
   // This tab signs anew and finishes while the other one gives a change up.
   const three = await threeDevices();
+  const shared = await copyOf(three.first, new SharedStore());
   const last = {
-    ...settings(three.first),
+    ...settings(shared),
     oldPhrase: three.phrase,
     newPhrase: three.next,
     keep: [],
@@ -321,13 +343,11 @@ test("two tabs that replace the phrase at once leave no change that cannot count
   const stored = {
     ...last,
     clock: () => unixSeconds(systemClock() - late),
-    fetch: onChange(lost, turn),
+    fetch: cutAtChange(turn),
   };
-  await replacePhrase(crypto, stored).catch(() => {});
-  const overtake = after("/root-key", async () => {
-    expect(await replacePhrase(crypto, last)).toEqual({ ok: true });
-  });
-  const resumed = resumeReplacement(crypto, settings(three.first, onChange(lost, overtake)));
+  expect(await replacePhrase(crypto, stored)).toMatchObject({ step: "waiting" });
+  shared.overtake = async () => expect(await replacePhrase(crypto, last)).toEqual({ ok: true });
+  const resumed = resumeReplacement(crypto, settings(shared, onChange(lost)));
   expect(await resumed).toEqual({ ok: true });
 });
 
@@ -344,8 +364,8 @@ test("a stored change ends when another one was first, or when it is too old", a
     return fetch(url, init);
   };
   const clock = () => unixSeconds(systemClock() - behind);
-  const old = { ...settings(first, onChange(lost, transport)), clock, ...options };
-  await replacePhrase(crypto, old).catch(() => {});
+  const old = () => ({ ...settings(first, cutAtChange(transport)), clock, ...options });
+  expect(await replacePhrase(crypto, old())).toMatchObject({ step: "waiting" });
   expect(await readAccountRecord(first)).toMatchObject({ replacing: true });
   expect(await resumeReplacement(crypto, settings(first))).toEqual({ ok: false, step: "expired" });
   expect(await readAccountRecord(first)).toMatchObject({ replacing: false });
@@ -354,7 +374,7 @@ test("a stored change ends when another one was first, or when it is too old", a
   expect(cut).toMatchObject({ step: "waiting" });
   // Signed again by a clock that went back, it still waits for the first one.
   behind = 0;
-  await replacePhrase(crypto, old).catch(() => {});
+  expect(await replacePhrase(crypto, old())).toMatchObject({ step: "waiting" });
   const offline = settings(first, onChange(lost));
   expect(await resumeReplacement(crypto, offline)).toMatchObject({ step: "waiting" });
   const newPhrase = crypto.generateRootKey().phrase();
