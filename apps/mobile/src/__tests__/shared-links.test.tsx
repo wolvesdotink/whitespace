@@ -144,6 +144,11 @@ it("shows a visitor an account's page and a post, keeps nothing of it, and leads
 it.each([
   ["a tab", "/explore", en["explore.empty"]],
   ["a page over the tabs", "/following", en["people.emptyTitle"]],
+  [
+    "an organisation's public page",
+    `/organisation-page/${"0f".repeat(16)}`,
+    en["organisationPage.missing"],
+  ],
 ])("says that %s needs an account, and leads there", async (_, url, shown) => {
   await open(url);
   expect(await screen.findByText(en["welcome.pageNeedsAccount"])).toBeOnTheScreen();

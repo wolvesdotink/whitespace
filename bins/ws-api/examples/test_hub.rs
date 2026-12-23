@@ -30,6 +30,9 @@
 //! `WS_TEST_HUB_COST_PAYMENTS` holds what a hub that takes payments would
 //! have stored beside those costs: a JSON object with the rows of
 //! `costs.month_payments` in `months` and those of `costs.rates` in `rates`.
+//! `WS_TEST_HUB_PROVES_WEBSITES=yes` counts each website an owner names as
+//! proven at once, since the hub fetches the code only from public
+//! addresses, where a test has no website. Without it no website is proven.
 //! `WS_TEST_HUB_REVIEWER` hands the hub's state a stand-in
 //! `CommentReviewer` and runs the comments module's review task in this
 //! process, as `ws-worker` runs it beside `ws-api`, so a test can see what
@@ -361,6 +364,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     let registry = ws_app::registry()?;
     registry.migrate(&pool).await?;
     take_in_costs(&pool).await?;
+    prove_websites(&pool).await?;
     let first_owner = enrol_first_owner(&pool).await?;
 
     // Bound first, so the provider's base URL can name the port.
@@ -585,6 +589,28 @@ async fn take_in_costs(pool: &sqlx::PgPool) -> Result<(), Error> {
     ] {
         sqlx::query(insert).bind(&rows).execute(pool).await?;
     }
+    Ok(())
+}
+
+/// Makes the database prove each website an owner names, if
+/// `WS_TEST_HUB_PROVES_WEBSITES` is `yes`: at the commit, since the hub ends
+/// the proof of the former website after it stores the new one.
+async fn prove_websites(pool: &sqlx::PgPool) -> Result<(), Error> {
+    if std::env::var("WS_TEST_HUB_PROVES_WEBSITES").as_deref() != Ok("yes") {
+        return Ok(());
+    }
+    sqlx::raw_sql(
+        "CREATE FUNCTION organisations.test_prove() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+             INSERT INTO organisations.verified_websites (website, organisation)
+             VALUES (NEW.website, NEW.id);
+             RETURN NULL;
+         END $$;
+         CREATE CONSTRAINT TRIGGER test_prove AFTER UPDATE OF website
+         ON organisations.organisations DEFERRABLE INITIALLY DEFERRED
+         FOR EACH ROW EXECUTE FUNCTION organisations.test_prove();",
+    )
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

@@ -354,6 +354,10 @@ describe("making the page public", () => {
     await nameWebsite("https://new.example", en["organisation.changeWebsite"]);
     expect(await screen.findByTestId("organisation-missing")).toBeOnTheScreen();
     expect(screen.queryByText(en["organisation.isPublic"])).toBeNull();
+    // What naming a website reads also says that a moderator removed the page since.
+    Object.assign(stored(memory), { pageRemoved: true });
+    await nameWebsite("https://third.example", en["organisation.changeWebsite"]);
+    expect(await screen.findByText(en["organisation.pageRemoved"])).toBeOnTheScreen();
   });
 
   it("takes down no page that another owner made public since it was read", async () => {
@@ -376,12 +380,28 @@ describe("making the page public", () => {
     for (const owners of ["organisation.changeWords", "organisation.delete"] as const)
       expect(screen.queryByRole("button", { name: en[owners] })).toBeNull();
   });
+
+  it.each<Role>(["owner", "member"])(
+    "tells a member with the role %s that a moderator removed the page, and never that it is public",
+    async (role) => {
+      const page = { legalNotice: NOTICE, website: SITE, verifiedAt: 1, pageRemoved: true };
+      await openOrganisation(hubWith(role, "owner", page));
+      expect(screen.getByText(en["organisation.pageRemoved"])).toBeOnTheScreen();
+      expect(screen.getByText(en["organisation.private"])).toBeOnTheScreen();
+      expect(screen.queryByText(en["organisation.isPublic"])).toBeNull();
+      expect(screen.queryByRole("link", { name: en["organisation.seePublicPage"] })).toBeNull();
+      if (role !== "owner") return;
+      await press(en["organisation.changeWebsite"]);
+      expect(screen.queryByTestId("website-warning")).toBeNull();
+    },
+  );
 });
 
 describe("the public page", () => {
   const open = (memory: ReturnType<typeof memoryApi>) =>
     renderScreens(memory.api, {
       index: () => <PublicPageScreen api={memory.api} id={ID} />,
+      "report/organisation/[organisation]": () => null,
     });
 
   it("shows a member what others see, and opens the website only when it is pressed", async () => {
@@ -396,6 +416,10 @@ describe("the public page", () => {
       screen.getByRole("link", { name: `Open ${inSentence(SITE)} in the browser` }),
     );
     expect(opened).toHaveBeenCalledWith(SITE);
+    await fireEvent.press(
+      screen.getByRole("link", { name: `Report the page of ${inSentence("Studio North")}` }),
+    );
+    expect(screen).toHavePathname(`/report/organisation/${ID}`);
   });
 
   const verified = {
@@ -410,6 +434,11 @@ describe("the public page", () => {
   const gone = { kind: "organisation", code: "not_found" };
   it.each([
     ["not verified, also for a member", { ...verified, verified_at: null, role: "owner" }, gone],
+    [
+      "a removal, also for a member",
+      { ...verified, role: "member", removed_by_cases: ["c".repeat(32)] },
+      gone,
+    ],
     [
       "a website in letters that can pass for others",
       { ...verified, website: "https://nоrth.example" },
