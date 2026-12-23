@@ -48,6 +48,18 @@ impl From<crate::Error> for Failure {
     }
 }
 
+impl From<Failure> for crate::Error {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Database(error) => Self::Database(error),
+            Failure::Internal(what) => Self::Internal(what),
+            Failure::Refused { .. } | Failure::Suspended(_) | Failure::Answered(_) => {
+                Self::Internal("a read was refused")
+            }
+        }
+    }
+}
+
 impl RefusalCode for Code {
     const MODULE: &'static str = "payments";
     const MALFORMED: Self = Self::Malformed;

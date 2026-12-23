@@ -110,7 +110,7 @@ enum NoTerms {
 /// `can_receive` is one answer for an unknown, deleted or closed account, the
 /// caller's own, one that cannot receive money, an organisation whose page is not
 /// public or that the caller owns, and one with a block in either direction.
-/// Nobody can support an organisation each month yet. A recipient who reached the limit of a day still counts as able.
+/// A recipient who reached the limit of a day still counts as able.
 #[utoipa::path(
     get, path = "/recipients/{account}", tag = "payments",
     params(("account" = String, Path, description = "The account, 32 lowercase hex digits.")),
@@ -137,7 +137,7 @@ async fn read_recipient(
 /// `can_receive` is one answer for a project that is unknown, not public,
 /// removed by a moderator or archived, whose owner cannot receive money or has
 /// a closed account, that the caller belongs to, and with one of whose members
-/// there is a block in either direction. Nobody can support one each month yet.
+/// there is a block in either direction.
 #[utoipa::path(
     get, path = "/projects/{id}/terms", tag = "payments",
     params(("id" = String, Path, description = "The project, 32 lowercase hex digits.")),

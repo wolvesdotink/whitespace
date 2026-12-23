@@ -25,17 +25,18 @@ use ws_api::hosted::Hosted;
 use ws_api::metering::OutboxSink;
 use ws_core::payment_double::InMemoryProvider;
 use ws_core::{
-    AccountStatus, BalanceOwner, BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId,
-    CheckoutState, ConnectedAccountId, Currency, FixedRate, LimitClass, Money,
-    OrganisationAccounts, PaymentProvider, PayoutStatus, ProjectsOpen, UsageKind, VoicesOpen,
-    WebhookEvent, begin_write, parse_hex,
+    AccountStatus, AppState, BalanceOwner, BalanceTransactionKind, BasisPoints, ChargeId,
+    CheckoutId, CheckoutState, ConnectedAccountId, Currency, FixedRate, LimitClass, Money,
+    OrganisationAccounts, PaymentProvider, PayoutStatus, ProjectsOpen, SubscriptionId,
+    SubscriptionState, UsageKind, VoicesOpen, WebhookEvent, begin_write, parse_hex,
 };
 use ws_crypto::{DecapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey};
 use ws_fetch::{CheckedAddress, NodeObject, Trial};
 use ws_identity::{IdentityDirectory, ManualClock};
 use ws_media::{NodeAccess, NodeFuture, Nodes};
 use ws_payments::{
-    PaymentService, SupportTerms, closing_step, payout_step, refund_step, transfer_step,
+    PaymentService, SupportTerms, closing_step, monthly_step, payout_step, refund_step,
+    transfer_step,
 };
 use ws_protocol::http::LeaseResult;
 use ws_protocol::identity::{DeviceRevocation, KeyShare, ReceivingKey};
@@ -3563,6 +3564,8 @@ const ONBOARDING: &str = "/payments/onboarding";
 const RECEIVED: &str = "/payments/received";
 const PAYOUTS: &str = "/payments/payouts";
 const ONE_DAY: i64 = 24 * 60 * 60;
+/// How long the double's month is.
+const MONTH: i64 = 30 * ONE_DAY;
 
 /// The operator's text for supporters, and its SHA-256.
 const TERMS: &str = "Your support is a gift.";
@@ -3573,6 +3576,7 @@ struct Till {
     site: Site,
     provider: Arc<InMemoryProvider>,
     service: PaymentService,
+    state: AppState,
     org: Device,
     /// Who gets what somebody gives, and which member of the request says so.
     to: (&'static str, String),
@@ -3606,13 +3610,15 @@ impl Till {
         let state = site.setup.state.clone().with_extension(VoicesOpen);
         let state = state.with_extension(SupportTerms::new([TERMS.to_owned()]));
         let state = state.with_extension(service.clone());
-        site.setup.app = ws_api::app(&ws_app::registry().unwrap(), state, limits).unwrap();
+        let registry = ws_app::registry().unwrap();
+        site.setup.app = ws_api::app(&registry, state.clone(), limits).unwrap();
         let org = with_account(&site).await;
         let to = ("recipient", id(&org));
         Self {
             site,
             provider,
             service,
+            state,
             org,
             to,
             now,
@@ -3744,10 +3750,53 @@ impl Till {
 
     /// The session in which the reporter can pay what they give.
     async fn session(&self, payment: &str) -> CheckoutId {
-        let reply = self.give(&self.site.reporter, payment, false).await;
+        self.page(payment, false).await
+    }
+
+    async fn page(&self, payment: &str, monthly: bool) -> CheckoutId {
+        let reply = self.give(&self.site.reporter, payment, monthly).await;
         assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
         let url = reply.json()["url"].as_str().unwrap().to_owned();
         CheckoutId::new(url.rsplit('/').next().unwrap().to_owned())
+    }
+
+    /// They pay the first month of what they give each month.
+    async fn begin(&self, payment: &str) -> SubscriptionId {
+        self.provider.set_time(self.now);
+        let session = self.page(payment, true).await;
+        self.pay(&session).await;
+        self.renew(0).await;
+        let read = self.provider.read_checkout(&session).await.unwrap();
+        let CheckoutState::Paid { subscription, .. } = read.state else {
+            panic!("{read:?}");
+        };
+        subscription.unwrap()
+    }
+
+    /// What the worker does for monthly support `after` seconds after the start.
+    async fn renew(&self, after: i64) {
+        self.provider.set_time(self.now + after);
+        let now = UnixTime::from_secs((self.now + after).unsigned_abs());
+        while monthly_step(&self.state, &self.service, now).await.unwrap() {}
+    }
+
+    /// The support they began last ends before its next charge, for `cause`.
+    async fn is_over(&self, id: &SubscriptionId, after: i64, cause: &str) {
+        self.renew(after).await;
+        let read = self.monthly().await;
+        assert_eq!(
+            (&read["state"], &read["end_reason"]),
+            (&json!("ended"), &json!("cannot_receive")),
+            "{cause}"
+        );
+        let subscription = self.provider.read_subscription(id).await.unwrap();
+        assert_eq!(subscription.state, SubscriptionState::Ended, "{cause}");
+    }
+
+    /// The support they began last, as they read it.
+    async fn monthly(&self) -> Value {
+        let list = self.site.own(&self.site.reporter, "/payments/monthly");
+        list.await["supports"][0].clone()
     }
 
     /// They pay in it, and the hub hears of it.
@@ -3871,8 +3920,8 @@ async fn whoever_owns_an_organisation_now_reads_its_money_and_hears_of_its_bank(
     let (till, account) = Till::open(pool).await;
     let (site, setup, owner) = (&till.site, &till.site.setup, &till.site.owner);
     let reads = till.of_org(RECEIVED);
-    for (by, monthly) in [(owner, false), (&site.reporter, true)] {
-        let refused = till.give(by, "0a", monthly).await;
+    for monthly in [false, true] {
+        let refused = till.give(owner, "0a", monthly).await;
         let problem = refused.assert_problem(StatusCode::CONFLICT);
         assert_eq!(problem["code"], "cannot_receive", "monthly: {monthly}");
     }
@@ -4031,7 +4080,7 @@ async fn each_member_of_a_project_reads_what_came_in_and_their_own_part(pool: Pg
             (&json!(false), &Value::Null)
         );
     }
-    for (by, monthly) in [(owner, false), (late, false), (reporter, true)] {
+    for (by, monthly) in [(owner, false), (late, false), (member, true)] {
         let refused = till.give(by, "0a", monthly).await;
         let problem = refused.assert_problem(StatusCode::CONFLICT);
         assert_eq!(problem["code"], "cannot_receive", "monthly: {monthly}");
@@ -4291,4 +4340,142 @@ async fn staff_hold_back_a_project_and_its_members_read_that_until_it_ends(pool:
     for action in ["transfers_suspend", "transfers_resume"] {
         assert_eq!(log.matches(action).count(), 1, "{log}");
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn each_month_for_a_project_is_divided_by_the_split_of_that_month(pool: PgPool) {
+    let (till, [member, _], project) = Till::film(pool).await;
+    let (site, owner) = (&till.site, &till.site.owner);
+    let id = till.begin("01").await;
+    let split = format!("/payments/projects/{project}/split");
+    let all_to_fund = json!({"fund": 1, "shares": [], "hidden": true});
+    let declared = tell(&site.setup, owner, "PUT", &split, &all_to_fund).await;
+    assert_eq!(declared.status, StatusCode::OK, "{:?}", declared.body);
+    till.renew(MONTH - ONE_DAY).await;
+    till.provider.set_time(till.now + MONTH);
+    let charge = till.provider.charge_month(&id, true).unwrap().unwrap();
+    let fee = Money::new(50, Currency::Eur);
+    till.provider.settle_charge(&charge, fee).unwrap();
+    till.renew(MONTH).await;
+    let read = till.monthly().await;
+    assert_eq!(
+        (&read["project"], &read["recipient"], &read["state"]),
+        (&json!(project), &Value::Null, &json!("active"))
+    );
+    assert_eq!(read["next_charge_at"], json!(till.now + 2 * MONTH));
+
+    till.work(MONTH + 8 * ONE_DAY).await;
+    let list = format!("/payments/projects/{project}/received");
+    for (by, part, parts) in [(owner, "fund", [2950, 2065]), (&member, "share", [0, 885])] {
+        let read = site.own(by, &list).await["payments"].clone();
+        assert_eq!(
+            [&read[0][part], &read[1][part]],
+            parts.map(|p| json!(p)).each_ref()
+        );
+        assert_eq!(read[1]["state"], "transferred");
+        // Nothing says that these repeat.
+        assert!(!read.to_string().contains("month"), "{read}");
+    }
+}
+
+/// Each cause comes after the first month, and is gone before the next one.
+#[sqlx::test(migrations = false)]
+async fn a_project_that_takes_no_new_money_is_charged_for_no_further_month(pool: PgPool) {
+    let (till, _, project) = Till::film(pool.clone()).await;
+    let (site, setup, owner) = (&till.site, &till.site.setup, &till.site.owner);
+    let causes = [
+        (
+            "UPDATE projects.projects SET archived_at = now()",
+            "UPDATE projects.projects SET archived_at = NULL",
+        ),
+        (
+            "UPDATE projects.projects SET removed_by = ARRAY['\\x00'::bytea]",
+            "UPDATE projects.projects SET removed_by = '{}'",
+        ),
+        (
+            "UPDATE projects.members SET role = 1 WHERE role = 2",
+            "UPDATE projects.members SET role = 2 WHERE role = 1",
+        ),
+        (
+            "INSERT INTO identity.suspensions SELECT member, member, NULL FROM projects.members WHERE role = 2",
+            "DELETE FROM identity.suspensions",
+        ),
+        (
+            "UPDATE payments.payees SET state = 'disabled'",
+            "UPDATE payments.payees SET state = 'enabled'",
+        ),
+        (
+            "INSERT INTO payments.held_projects SELECT project FROM payments.payments LIMIT 1",
+            "DELETE FROM payments.held_projects",
+        ),
+    ];
+    for (n, (cause, back)) in (1..).zip(causes) {
+        let id = till.begin(&format!("{n:02x}")).await;
+        run(&pool, cause).await;
+        till.is_over(&id, MONTH - ONE_DAY, cause).await;
+        run(&pool, back).await;
+    }
+
+    // Who joins later reads who gives, also if they blocked the giver before.
+    let page = format!("/projects/{project}");
+    let id = till.begin("0a").await;
+    let blocks = setup.device().await;
+    let block = format!("/social/blocks/{}", self::id(&site.reporter));
+    assert!(setup.call(&blocks, "PUT", &block).await.status.is_success());
+    till.renew(MONTH - 2 * ONE_DAY).await;
+    assert_eq!(till.monthly().await["state"], "active");
+    let joined = join(setup, owner, &blocks, &page, "contributor").await;
+    till.is_over(&id, MONTH - ONE_DAY, "a block of a later member")
+        .await;
+    let removed = setup.call(owner, "DELETE", &joined).await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT);
+
+    let id = till.begin("0b").await;
+    join(setup, owner, &site.reporter, &page, "contributor").await;
+    till.is_over(&id, MONTH - ONE_DAY, "the giver joined").await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_organisation_that_takes_no_new_money_is_charged_for_no_further_month(pool: PgPool) {
+    let (till, _) = Till::open(pool.clone()).await;
+    let (site, setup, owner) = (&till.site, &till.site.setup, &till.site.owner);
+    let causes = [
+        (
+            "DELETE FROM organisations.verified_websites",
+            "INSERT INTO organisations.verified_websites \
+                 SELECT 'https://x.example.org', id FROM organisations.organisations",
+        ),
+        (
+            "UPDATE organisations.organisations SET removed_by = ARRAY['\\x00'::bytea]",
+            "UPDATE organisations.organisations SET removed_by = '{}'",
+        ),
+        (
+            "INSERT INTO identity.suspensions SELECT account, account, NULL FROM organisations.members",
+            "DELETE FROM identity.suspensions",
+        ),
+        (
+            "UPDATE payments.payees SET suspended = true",
+            "UPDATE payments.payees SET suspended = false",
+        ),
+    ];
+    for (n, (cause, back)) in (1..).zip(causes) {
+        let id = till.begin(&format!("{n:02x}")).await;
+        run(&pool, cause).await;
+        till.is_over(&id, MONTH - ONE_DAY, cause).await;
+        run(&pool, back).await;
+    }
+    let id = till.begin("0a").await;
+    let membership = join(setup, owner, &site.reporter, &path(&till.org), "owner").await;
+    till.is_over(&id, MONTH - ONE_DAY, "the giver owns it")
+        .await;
+    let left = setup.call(owner, "DELETE", &membership).await;
+    assert_eq!(left.status, StatusCode::NO_CONTENT);
+
+    // Its end is a deletion, which ends the support at once.
+    let id = till.begin("0b").await;
+    let closed = setup.call(owner, "DELETE", &path(&till.org)).await;
+    assert_eq!(closed.status, StatusCode::NO_CONTENT, "{:?}", closed.body);
+    site.run_outbox().await;
+    till.is_over(&id, 60, "the organisation closed").await;
+    assert_eq!(till.monthly().await["recipient"], Value::Null);
 }

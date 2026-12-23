@@ -3176,7 +3176,7 @@ export interface paths {
          * @description `can_receive` is one answer for a project that is unknown, not public,
          *     removed by a moderator or archived, whose owner cannot receive money or has
          *     a closed account, that the caller belongs to, and with one of whose members
-         *     there is a block in either direction. Nobody can support one each month yet.
+         *     there is a block in either direction.
          */
         get: operations["read_project_terms"];
         put?: never;
@@ -3220,7 +3220,7 @@ export interface paths {
          * @description `can_receive` is one answer for an unknown, deleted or closed account, the
          *     caller's own, one that cannot receive money, an organisation whose page is not
          *     public or that the caller owns, and one with a block in either direction.
-         *     Nobody can support an organisation each month yet. A recipient who reached the limit of a day still counts as able.
+         *     A recipient who reached the limit of a day still counts as able.
          */
         get: operations["read_recipient"];
         put?: never;
@@ -6924,9 +6924,11 @@ export interface components {
              * @description When the giver asked for it, in Unix seconds.
              */
             opened_at: number;
+            /** @description The project it is for, 32 lowercase hex digits, also one that is gone. */
+            project?: string | null;
             /**
              * @description The account it is for, 32 lowercase hex digits, or `null` if it is
-             *     deleted.
+             *     deleted or if the support is for a project.
              */
             recipient?: string | null;
             state: components["schemas"]["MonthlyState"];
@@ -9544,8 +9546,7 @@ export interface components {
             id: string;
             /**
              * @description Whether to give the same again each month until the giver stops, see
-             *     `DELETE /payments/monthly/{id}`. `false` without it, and for an
-             *     organisation or a project, which cannot be supported each month yet.
+             *     `DELETE /payments/monthly/{id}`. `false` without it.
              */
             monthly?: boolean;
             /**

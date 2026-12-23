@@ -29,7 +29,7 @@ use crate::refunds::refund_step;
 use crate::share::share_step;
 use crate::store::{Error, Seen, apply, begin, book, change, claim, clock, postpone};
 use crate::words::State;
-use crate::{PaymentService, SupportTerms, log_word};
+use crate::{PaymentService, log_word};
 
 /// How long one call to the provider may take.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -259,14 +259,7 @@ async fn run(state: AppState, shutdown: CancellationToken) -> TaskExit {
             let left = payout_step(pool, service, clock(pool).await?).await?;
             let compared = reconcile_step(pool, service, clock(pool).await?).await?;
             // The last, since a worker without the terms fails here each time.
-            // A hub without a block check takes no support.
-            let renewed = match (state.account_standing(), state.block_check()) {
-                (Some(standing), Some(blocks)) => {
-                    let checks = (standing, blocks, state.extension::<SupportTerms>());
-                    monthly_step(pool, service, checks, clock(pool).await?).await?
-                }
-                _ => false,
-            };
+            let renewed = monthly_step(&state, service, clock(pool).await?).await?;
             Ok::<_, Error>(sent || refunded || closed || paid || left || compared || renewed)
         };
         let step = tokio::select! {

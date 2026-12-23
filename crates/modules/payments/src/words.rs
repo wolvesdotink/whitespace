@@ -145,7 +145,8 @@ pub(crate) enum MonthlyState {
 pub(crate) enum EndReason {
     /// The giver stopped it.
     Giver,
-    /// The recipient cannot be given this any more. The hub does not say why.
+    /// The recipient cannot be given this any more, or not by this giver. The
+    /// hub does not say why.
     CannotReceive,
     /// The payment of a month went back, or the giver's bank asks for it.
     MoneyBack,
