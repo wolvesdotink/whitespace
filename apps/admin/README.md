@@ -4,7 +4,7 @@ The web app the people who run the platform (staff) work in, for desks, on an or
 
 1. **A key on this device.** On a device without a staff key, the app offers to make one (`generateStaffKey` of `@whitespace/crypto`), keeps it, and shows its public text to copy and give to an owner, who enrols it and gives back a staff id.
 2. **The staff id.** The member types it in. The app refuses anything but 32 lowercase hex digits before it sends a request, then reads `GET /staff/me` signed with the key. If the hub accepts, the app keeps the staff id and shows the member's roles. If the hub refuses, it says why in plain words, as far as the hub's code tells, and stays on this step.
-3. **What the roles allow.** The navigation holds the overview and each section the member's permissions allow, computed from the answer of `GET /staff/me` and nothing else. Five sections exist: **Staff**, for `manage_staff`, the list of members with their roles, their keys and whether each is revoked (`GET /staff/members`), a change of a member's roles and their revocation, a key added to a member and a key revoked, and the enrolment of a new member, below; **Moderation**, for `moderate`, below; **Staff log**, for `read_staff_log`, below; **Infrastructure**, for `operate_infrastructure`, which operators and owners hold, below; and **Costs**, for `enter_costs`, which the finance role holds, below. A member without that permission sees no link to it, and its address opened by hand says that their roles do not include it, with no request sent. The navigation is a convenience, not a guard: the hub, and for Infrastructure the operations service, checks the permission of every request.
+3. **What the roles allow.** The navigation holds the overview and each section the member's permissions allow, computed from the answer of `GET /staff/me` and nothing else. Six sections exist: **Staff**, for `manage_staff`, the list of members with their roles, their keys and whether each is revoked (`GET /staff/members`), a change of a member's roles and their revocation, a key added to a member and a key revoked, and the enrolment of a new member, below; **Moderation**, for `moderate`, below; **Staff log**, for `read_staff_log`, below; **Infrastructure**, for `operate_infrastructure`, which operators and owners hold, below; and **Costs** and **Payments**, both for `enter_costs`, which the finance role holds, below. A member without that permission sees no link to it, and its address opened by hand says that their roles do not include it, with no request sent. The navigation is a convenience, not a guard: the hub, and for Infrastructure the operations service, checks the permission of every request.
 4. **Forget this device.** After a question, the app removes the key and the staff id from the browser's storage and says that an owner should also revoke the key.
 
 ## Enrolling a member
@@ -203,8 +203,25 @@ The entry and the list live in the section's state and go with the screen; nothi
 - **The app checks what is missing and how the amount is written.** A comma is what many people type, and the hub refuses it only after the question. One followed by exactly two digits cannot group thousands, so the app takes it. Rejected: checking the month, the id and the size of the amount here too, a second copy of the hub's rules that drifts.
 - **The amount as text.** Rejected: a number, which rounds and drops trailing zeros, so `0.10` would go out as `0.1` and be refused.
 - **A question before sending.** An entry cannot be taken back. Rejected: sending at once, which the app does for nothing that cannot be undone.
-
 - **The list opens on the running month.** Mistakes are found soon after they are made. Rejected: the month of the latest entry, which needs a second question to the hub.
+
+## Payments
+
+The section, for a member with `enter_costs`, lists the payments the hub cannot decide alone, and opens any payment by its id. The page of a payment says why it needs somebody, where its money is and what staff did, in plain words, and offers what the hub's `possible` allows now. The payments [README](../../crates/modules/payments/README.md), "What staff do", says what each reason and action means. Until payments open, the list is empty and says so.
+
+| What | When | What it tells the hub |
+| --- | --- | --- |
+| The list, `GET /payments/cases`, signed | the section opens, "Read the list again", and after an action | that this member looks at the list |
+| One payment, `GET /payments/cases/{id}`, signed | its page opens, "Read the payment again", and after `action_not_possible` | which payment this member looks at |
+| An action, `POST /payments/cases/{id}/actions`, signed | each confirmed question | what this member did, with their reason |
+
+An action sends as the form of a case's decision does. Its question names the amount: what the platform owes for `settle_refund`, otherwise the whole payment. "Try again" after a lost answer sends the same body, whose `id` lets the hub do it only once. After `action_not_possible` the page reads the payment again and says that nothing was done. Neither person is named, since the hub does not name them.
+
+### Decisions
+
+- **The payment's id in the address,** as a moderation case has it, so a member can reload the page. It names nobody. Rejected: keeping it in the state alone, which loses the place.
+- **An unknown reason shows its code, and an unknown action no button.** Rejected: a button with the code as its label, since a member would confirm something this version cannot explain.
+- **What happened holds the start of the payment and what staff did.** The routes tell no more: refunds and disputes show in the reasons. Rejected: guessing an order of events from them.
 
 ## Run it
 

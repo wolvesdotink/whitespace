@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::payment_double::Fault;
 use ws_core::{
-    BalanceOwner, DisputeId, DisputeStatus, PaymentProvider, PayoutStatus, Refund, RefundStatus,
-    hex,
+    BalanceOwner, BalanceTransactionKind, Currency, DisputeId, DisputeStatus, PaymentProvider,
+    PayoutStatus, Refund, RefundStatus, hex,
 };
 use ws_payments::{Seen, needs_staff};
 
@@ -121,10 +121,55 @@ async fn a_failed_refund_is_made_good_in_one_way(pool: PgPool) {
         site.work(2 * DAY).await;
         assert_eq!(refunds(&site, &payment).await.len(), calls, "{way}");
         assert_eq!(act(&site.pool, payment.id, other).await.0, 409, "{way}");
-        let case = act(&site.pool, payment.id, "close_case").await.1;
+        // Whoever looks now finds nothing that asks them to pay again.
+        let case = read(&site, &payment).await;
         assert_eq!(case["reasons"], json!([]), "{way}");
         assert_eq!(case["refund_owed"], 0, "{way}");
     }
+}
+
+/// The provider's balance did not cover the first refund.
+#[sqlx::test(migrations = false)]
+async fn a_refund_that_took_no_money_asks_for_staff_until_the_next_one_did(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let payment = site.charged().await;
+    let top_up = BalanceTransactionKind::TopUp;
+    site.provider
+        .move_balance(top_up.clone(), -200_000, Currency::Eur);
+    act(&site.pool, payment.id, "refund").await;
+    site.work(DAY).await;
+    let refund = refunds(&site, &payment).await.remove(0).id;
+    let failed = RefundStatus::Failed;
+    site.provider.move_refund(&refund, failed).unwrap();
+    let refund = site.provider.read_refund(&refund).await.unwrap();
+    site.see(Seen::Refund(refund), DAY).await;
+    site.provider.move_balance(top_up, 200_000, Currency::Eur);
+    let asked = act(&site.pool, payment.id, "refund").await.1;
+    assert_eq!(asked["reasons"], json!(["refund_failed"]));
+    site.work(2 * DAY).await;
+    assert_eq!(read(&site, &payment).await["reasons"], json!([]));
+}
+
+/// `apps/admin/e2e/setup.e2e.ts` answers these for a hub with a provider.
+#[sqlx::test(migrations = false)]
+async fn a_refused_refund_asks_for_nobody_once_staff_refund_again(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let payment = site.charged().await;
+    act(&site.pool, payment.id, "refund").await;
+    site.provider.fail_next(Fault::Refused);
+    site.work(DAY).await;
+    let waits = read(&site, &payment).await;
+    let again = act(&site.pool, payment.id, "refund").await.1;
+    let can = json!(["refund", "send_transfer", "suspend_transfers"]);
+    for (case, reasons, possible) in [
+        (waits, json!(["refund_refused"]), can),
+        (again, json!([]), json!(["suspend_transfers"])),
+    ] {
+        assert_eq!((&case["reasons"], &case["possible"]), (&reasons, &possible));
+        assert_eq!(case["transfer"], "held");
+    }
+    site.work(3 * DAY).await;
+    assert_eq!(refunds(&site, &payment).await.len(), 1);
 }
 
 #[sqlx::test(migrations = false)]
@@ -271,14 +316,9 @@ async fn staff_can_pay_the_payee_when_the_provider_refuses_the_refund(pool: PgPo
         assert_eq!(case["recipient_deleted"], true);
         assert_eq!(case["transfer"], "held", "day {day}");
     }
-    for (action, status) in [
-        ("close_case", 409),
-        ("send_transfer", 200),
-        ("close_case", 200),
-    ] {
-        let done = act(&site.pool, payment.id, action).await;
-        assert_eq!(done.0, status, "{action}");
-    }
+    assert_eq!(act(&site.pool, payment.id, "close_case").await.0, 409);
+    let sent = act(&site.pool, payment.id, "send_transfer").await.1;
+    assert_eq!(sent["reasons"], json!([]));
     site.work(10 * DAY).await;
     assert_eq!(has(&site, &payment).await, 100);
     assert_eq!(read(&site, &payment).await["reasons"], json!([]));
