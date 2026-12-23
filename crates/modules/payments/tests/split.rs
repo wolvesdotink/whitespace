@@ -378,6 +378,37 @@ async fn what_nobody_can_receive_for_60_days_is_not_left_without_an_owner(pool: 
     assert!(hub.money.provider.list_refunds(0).await.unwrap().is_empty());
 }
 
+/// The owner hands the project over between two payments. The fund of the first
+/// was paid to them, and that of the second waits for the new owner.
+#[sqlx::test(migrations = false)]
+async fn who_had_a_part_or_was_to_get_one_is_told_that_it_went_back(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    hub.agree().await;
+    let (paid, seen) = hub.pay().await;
+    hub.money.see(seen.clone(), 0).await;
+    hub.money.work(7 * DAY).await;
+    let (waits, later) = hub.pay().await;
+    hub.money.see(later.clone(), 7 * DAY).await;
+    let mut owner = member(4, 0);
+    owner.owner = true;
+    hub.belong(vec![owner]);
+    for seen in [seen, later] {
+        let Seen::Charge(charge) = seen else {
+            panic!("a charge");
+        };
+        hub.lose(&charge.id, 1000, 7 * DAY).await;
+    }
+    let told = async |payment: Uuid| -> Vec<String> {
+        let accounts = "SELECT payload ->> 'account' FROM ws_core.events \
+             WHERE topic = 'payments.support_went_back' AND payload ->> 'payment' = $1 \
+             ORDER BY 1";
+        let accounts = sqlx::query_scalar(accounts).bind(hex(payment.as_bytes()));
+        accounts.fetch_all(&hub.site.pool).await.unwrap()
+    };
+    assert_eq!(told(paid).await, [1, 2, 3].map(|n: u8| hex(&[n; 16])));
+    assert_eq!(told(waits).await, [2, 3, 4].map(|n: u8| hex(&[n; 16])));
+}
+
 /// The rounding gives the fund a cent it did not have before the loss. The
 /// charge holds it only once the members gave back their parts.
 #[sqlx::test(migrations = false)]

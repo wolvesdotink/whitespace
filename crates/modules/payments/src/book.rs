@@ -1052,8 +1052,7 @@ impl Book {
 
     /// Why money of the charge goes or went back to the supporter, if any does.
     pub(crate) fn gone_back(&self) -> Option<BackReason> {
-        let lost = |e: &Entry| self.claims.get(&e.object_id) == Some(&Stage::Lost);
-        if self.disputes_out().any(lost) {
+        if self.is_lost() {
             return Some(BackReason::Bank);
         }
         let is_refunded = self.any(|e| e.kind == Kind::Refund);
@@ -1067,6 +1066,27 @@ impl Book {
         let members = self.split.iter().flat_map(|split| split.accepted.keys());
         let members = members.filter(|member| self.part(Payable(**member)) > 0);
         members.copied().chain(self.payee).collect()
+    }
+
+    /// Whether a refund or a lost dispute took money of the charge for the
+    /// supporter.
+    pub(crate) fn has_gone_back(&self) -> bool {
+        self.is_lost() || self.any(|e| e.kind == Kind::Refund)
+    }
+
+    fn is_lost(&self) -> bool {
+        let lost = |e: &Entry| self.claims.get(&e.object_id) == Some(&Stage::Lost);
+        self.disputes_out().any(lost)
+    }
+
+    /// Who has the payment in their list, also once nothing of it is left for
+    /// them: the payees, and the project whose fund waits for its owner, if one
+    /// does.
+    pub(crate) fn recipients(&self) -> (Vec<Uuid>, Option<Uuid>) {
+        let intents = self.intents.iter();
+        let payees = intents.filter_map(|i| i.payee).chain(self.payee).collect();
+        let waits = self.intents.iter().any(|i| i.fund && i.payee.is_none());
+        (payees, self.project.filter(|_| waits))
     }
 
     /// Whether the fund of a project gets a part of it.
