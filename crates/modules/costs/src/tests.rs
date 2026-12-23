@@ -302,3 +302,39 @@ async fn the_database_keeps_the_bounds_of_the_code(pool: PgPool) {
         );
     }
 }
+
+/// The staff read lists one month, costs and corrections, the latest day
+/// of a take-in first, and starts again after the entry it is given.
+#[sqlx::test(migrations = false)]
+async fn the_entries_of_a_month_come_newest_day_first(pool: PgPool) {
+    use crate::ledger::{Month, store::entries};
+
+    let site = Site::start(pool).await;
+    let cost = |id: &str, month: &str| {
+        format!(
+            r#"{{"id": "{id}", "month": "{month}", "category": "other", "amount": "9.00", "currency": "EUR"}}"#
+        )
+    };
+    let first = [
+        cost("b", "2029-12"),
+        cost("d", "2029-12"),
+        cost("x", "2029-11"),
+    ];
+    let later = [
+        r#"{"id": "c", "corrects": "d", "amount": "-1.00", "currency": "EUR"}"#.to_owned(),
+        cost("a", "2029-12"),
+    ];
+    for (day, lines) in [("2029-12-03", &first[..]), ("2029-12-04", &later[..])] {
+        site.take_in_on(common::day(day), &lines.join("\n"))
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+    let month = Month::parse("2029-12").unwrap_or_else(|| panic!("a month"));
+    for (after, expected) in [("", &["c", "a", "d", "b"][..]), ("a", &["d", "b"])] {
+        let (_, page) = entries(&site.pool, month, after)
+            .await
+            .unwrap_or_else(|err| panic!("{err:?}"));
+        let ids: Vec<&str> = page.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, expected, "after {after:?}");
+    }
+}

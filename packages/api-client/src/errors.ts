@@ -662,8 +662,9 @@ export const costProblemCodes = [
 ] as const;
 
 /**
- * A `code` of the costs module, for `/costs/...`. The staff route
- * `POST /costs/entries` also answers the first five of `staffProblemCodes`.
+ * A `code` of the costs module, for `/costs/...`. The staff routes
+ * `POST /costs/entries` and `GET /costs/entries` also answer the first five of
+ * `staffProblemCodes`.
  */
 export type CostProblemCode = (typeof costProblemCodes)[number];
 

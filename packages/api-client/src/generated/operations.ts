@@ -90,6 +90,12 @@ export const operationTable = {
     }
   },
   "/costs/entries": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
     "post": {
       "signed": true,
       "success": {

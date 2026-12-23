@@ -673,6 +673,45 @@ async fn finance_enters_costs_and_the_public_read_shows_them(pool: PgPool) {
         .any(|m| m["month"] == json!("2024-12"));
     assert!(!has_december, "no December month was added");
 
+    // Finance lists the month's entries, notes included; the day is the
+    // database's.
+    let path = "/costs/entries?month=2024-11";
+    let (status, mut page) = staff_call(&setup, by_finance, "GET", path, None).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for entry in page["entries"].as_array_mut().into_iter().flatten() {
+        let day = entry["entered_on"].take();
+        assert!(day.as_str().and_then(ws_core::parse_day).is_some(), "{day}");
+    }
+    assert_eq!(
+        page,
+        json!({"next_after": null, "entries": [
+            {"id": "2024-11-servers-credit", "category": "infrastructure", "kind": "correction",
+             "amount": "-20.00", "currency": "EUR", "corrects": "2024-11-servers",
+             "note": "credit note G-12", "entered_on": null},
+            {"id": "2024-11-servers", "category": "infrastructure", "kind": "cost",
+             "amount": "182.40", "currency": "EUR", "corrects": null,
+             "note": "invoice R-4711", "entered_on": null},
+        ]})
+    );
+    for (query, code) in [
+        ("", "invalid_month"),
+        ("?month=2024-13", "invalid_month"),
+        ("?month=2024-11&month=2024-10", "invalid_month"),
+        ("?month=2024-11&after=a%20b", "malformed"),
+        ("?month=2024-11&after=a&after=b", "malformed"),
+    ] {
+        let path = format!("/costs/entries{query}");
+        let (status, body) = staff_call(&setup, by_finance, "GET", &path, None).await;
+        assert_eq!(
+            (status, body["code"].as_str()),
+            (StatusCode::BAD_REQUEST, Some(code)),
+            "{query}: {body}"
+        );
+    }
+    // Without a signature nobody reads them.
+    let unsigned = setup.send(common::get(path)).await;
+    assert_eq!(unsigned.status, StatusCode::UNAUTHORIZED);
+
     // A moderator, an operator and a member without roles get 403.
     let empty = json!({"entries": [
         {"id": "test", "month": "2024-12", "category": "other",
@@ -691,6 +730,12 @@ async fn finance_enters_costs_and_the_public_read_shows_them(pool: PgPool) {
             Some(empty.clone()),
         )
         .await;
+        assert_eq!(
+            (status, body["code"].as_str()),
+            (StatusCode::FORBIDDEN, Some("missing_permission")),
+            "{label}: {body}"
+        );
+        let (status, body) = staff_call(&setup, caller, "GET", path, None).await;
         assert_eq!(
             (status, body["code"].as_str()),
             (StatusCode::FORBIDDEN, Some("missing_permission")),
@@ -728,4 +773,27 @@ async fn finance_enters_costs_and_the_public_read_shows_them(pool: PgPool) {
         ["action", "actor", "at", "hash", "resource", "seq"],
         "{log_entry}"
     );
+
+    // A page holds 100 entries and names where the next one starts.
+    let many: Vec<Value> = (0..101)
+        .map(|n| {
+            json!({"id": format!("many-{n:03}"), "month": "2024-10", "category": "other",
+                   "amount": "1.00", "currency": "EUR"})
+        })
+        .collect();
+    let many = json!({ "entries": many });
+    staff_call(&setup, by_finance, "POST", "/costs/entries", Some(many)).await;
+    for (after, held, next) in [
+        ("", 100, json!("many-001")),
+        ("&after=many-001", 1, json!(null)),
+    ] {
+        let path = format!("/costs/entries?month=2024-10{after}");
+        let (_, page) = staff_call(&setup, by_finance, "GET", &path, None).await;
+        let entries = page["entries"].as_array().map(Vec::len);
+        assert_eq!(
+            (entries, &page["next_after"]),
+            (Some(held), &next),
+            "{after}"
+        );
+    }
 }

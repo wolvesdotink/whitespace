@@ -3,7 +3,8 @@
 //! A signed route, the caller's own usage per finished UTC day, which takes
 //! no account from the path or the query, so no caller can name another
 //! account; an unsigned one, the platform's costs per finished month, the
-//! same for everyone; and a staff route that enters cost entries.
+//! same for everyone; and two staff routes that enter cost entries and list
+//! those of a month.
 
 mod entries;
 mod months;
@@ -53,7 +54,10 @@ pub(crate) fn router(clock: Arc<dyn Clock>) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::CostRead, routes!(months::get_months)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(Extension(RouteClock(clock)))
-        .routes(limited(LimitClass::Staff, routes!(entries::post_entries)))
+        .routes(limited(
+            LimitClass::Staff,
+            routes!(entries::get_entries, entries::post_entries),
+        ))
 }
 
 async fn no_store(mut response: Response) -> Response {

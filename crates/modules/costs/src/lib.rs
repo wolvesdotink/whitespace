@@ -36,6 +36,7 @@
 //! | `GET /costs/usage` | The caller's own usage per day, newest first |
 //! | `GET /costs/months` | The platform's costs per finished month, for everyone |
 //! | `POST /costs/entries` | A staff member with `enter_costs` takes in cost entries |
+//! | `GET /costs/entries` | A staff member with `enter_costs` lists the entries of a month |
 //!
 //! The usage route is signed and answers about the caller only: it takes no
 //! account id, so no account can read another's usage. Every answer

@@ -9,14 +9,15 @@ use ws_core::Problem;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Code {
     /// `malformed`: the query has a parameter the route does not take, or
-    /// one twice.
+    /// one twice, or `after` is no entry id.
     Malformed,
     /// `invalid_day`: `before` is not a day written as `YYYY-MM-DD`.
     InvalidDay,
     /// `invalid_limit`: `limit` is not a whole number in the route's
     /// range: 1 to 366 days, or 1 to 120 months.
     InvalidLimit,
-    /// `invalid_month`: `before` is not a month written as `YYYY-MM`.
+    /// `invalid_month`: `before` or `month` is not a month written as
+    /// `YYYY-MM`.
     InvalidMonth,
     /// `account_deleted`: the hub deleted the caller's account.
     AccountDeleted,

@@ -58,9 +58,10 @@ const ONCE =
   "A cost entry cannot be changed or deleted. To correct a mistake, enter a second entry.";
 
 test("the question names the id, month, category, amount, currency and note", () => {
-  expect(questionOf(t, bodyOf(COST))).toBe(
-    `Enter 2026-11-servers: a cost of 182.40 EUR for 2026-11, category Infrastructure? Note: invoice R-4711. ${ONCE}`,
-  );
+  const question = `Enter 2026-11-servers: a cost of 182.40 EUR for 2026-11, category Infrastructure? Note: invoice R-4711. ${ONCE}`;
+  expect(questionOf(t, bodyOf(COST))).toBe(question);
+  // A note's own full stop ends the sentence.
+  expect(questionOf(t, bodyOf({ ...COST, note: "invoice R-4711." }))).toBe(question);
 });
 
 test("the question of a correction names the id and corrected entry", () => {

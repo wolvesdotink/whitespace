@@ -1,6 +1,7 @@
 // The Costs section: a form that enters one cost entry at a time through
-// POST /costs/entries. The entry lives in the form's state alone and goes
-// with the screen; nothing reaches storage, the address or a cache.
+// POST /costs/entries, above the ledger's entries of a month. The entry
+// lives in the form's state alone and goes with the screen; nothing
+// reaches storage, the address or a cache.
 
 import type { StaffClient } from "@whitespace/crypto";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
@@ -19,6 +20,7 @@ import {
   questionOf,
   sentOf,
 } from "../costs/entry";
+import { MonthEntries } from "../costs/MonthEntries";
 import { useDevice } from "../device/DeviceProvider";
 import { useText } from "../i18n";
 import { Choice, SendControls, useSending } from "../moderation/form";
@@ -47,11 +49,10 @@ function CostsForm({ client }: { client: StaffClient }) {
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   /** The sentence under each field that has one. */
   const [errors, setErrors] = useState<Partial<Record<Field, AdminMessageId>>>({});
-  /** What became of the entry sent last, and the id of its cost, which a correction names. */
-  const [success, setSuccess] = useState<{
-    key: "costs.added" | "costs.already";
-    cost: string;
-  } | null>(null);
+  /** What became of the entry sent last. */
+  const [success, setSuccess] = useState<"costs.added" | "costs.already" | null>(null);
+  /** The month listed: first the running one, by UTC as the ledger's days. */
+  const [shown, setShown] = useState(() => ({ month: new Date().toISOString().slice(0, 7) }));
   const idField = useRef<Input>(null);
   const monthField = useRef<Input>(null);
   const correctsField = useRef<Input>(null);
@@ -65,7 +66,9 @@ function CostsForm({ client }: { client: StaffClient }) {
       done: ({ added }) => {
         const key = added === 0 ? "costs.already" : "costs.added";
         announce(key);
-        setSuccess({ key, cost: draft.kind === "cost" ? draft.id : draft.corrects });
+        setSuccess(key);
+        // A correction names no month. Another one may be shown since it was sent.
+        setShown((now) => ({ month: draft.kind === "cost" ? draft.month : now.month }));
         setDraft(EMPTY_DRAFT);
         sending.reset();
       },
@@ -94,6 +97,11 @@ function CostsForm({ client }: { client: StaffClient }) {
     setSuccess(null);
     setErrors({});
     sending.clear();
+  };
+
+  const correct = (id: string) => {
+    change({ kind: "correction", corrects: id });
+    webElement(idField.current)?.focus();
   };
 
   const ask = () => {
@@ -193,7 +201,9 @@ function CostsForm({ client }: { client: StaffClient }) {
             ref={amountField}
             testID="costs-amount"
             label={t("costs.field.amount")}
-            hint={t("costs.field.amount_hint")}
+            hint={t(
+              draft.kind === "cost" ? "costs.field.amount_hint" : "costs.field.difference_hint",
+            )}
             value={draft.amount}
             onChangeText={(amount) => change({ amount })}
             autoCapitalize="none"
@@ -221,12 +231,7 @@ function CostsForm({ client }: { client: StaffClient }) {
             disabled={locked}
             {...fieldProps("note")}
           />
-          {success !== null && (
-            <View>
-              <Text testID="costs-success">{t(success.key)}</Text>
-              <Text>{t("costs.keep_id", { id: success.cost })}</Text>
-            </View>
-          )}
+          {success !== null && <Text testID="costs-success">{t(success)}</Text>}
           <SendControls
             sending={sending}
             question={(body) => questionOf(t, body)}
@@ -241,6 +246,13 @@ function CostsForm({ client }: { client: StaffClient }) {
           />
         </View>
       </Panel>
+      <MonthEntries
+        client={client}
+        shown={shown}
+        onShow={(month) => setShown({ month })}
+        onCorrect={correct}
+        locked={locked}
+      />
     </>
   );
 }

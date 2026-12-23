@@ -95,8 +95,13 @@ export function questionOf(t: Format, body: NewEntry): string {
           currency,
         })
       : t("costs.question_correction", { id, corrects: corrects ?? "", amount, currency });
-  const noted = note == null ? [] : [t("costs.question_note", { note })];
+  const noted = note == null ? [] : [noteLine(t, note)];
   return [entry, ...noted, t("costs.question_once")].join(" ");
+}
+
+/** The sentence that shows a note. It ends in one full stop, whether or not the note has its own. */
+export function noteLine(t: Format, note: string): string {
+  return t("costs.question_note", { note: note.replace(/\.$/, "") });
 }
 
 type Required = "id" | "month" | "corrects" | "amount";

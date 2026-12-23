@@ -17,6 +17,7 @@ The crate docs (`cargo doc -p ws-costs --open`) hold the full rules. This file i
 | `GET /costs/usage` | The caller's own usage per finished UTC day, newest day first | 200, 400, 401, 410, 413 |
 | `GET /costs/months` | The platform's costs per finished month, the same for everyone, newest month first | 200, 400 |
 | `POST /costs/entries` | A staff member with `enter_costs` takes in cost entries, all or none | 200, 201, 400, 401, 403, 409, 422 |
+| `GET /costs/entries` | A staff member with `enter_costs` lists the entries of a month, newest day first | 200, 400, 401, 403 |
 
 The usage route takes no body: a body of one byte or more gets 413. The cost months route reads no body and ignores one, as the hub's other unsigned reads do. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers of each class and the reasons.
 
@@ -148,6 +149,20 @@ Refusals:
 
 One wrong entry refuses the whole request, and the answer names the first.
 
+### Listing a month's entries
+
+`GET /costs/entries?month=YYYY-MM` is a staff request requiring `enter_costs`. It answers every entry of that month, the running month too, however it was entered, so that a person finds the id a correction must name. It does not say who entered one: the ledger holds no staff id, and an owner finds who entered through the route on a day in the staff log. Rate limit class of `ws-api`: `staff`.
+
+```json
+{"entries": [
+  {"id": "2026-11-servers-credit", "category": "infrastructure", "kind": "correction", "amount": "-20.00", "currency": "EUR",
+   "corrects": "2026-11-servers", "note": "credit note G-12", "entered_on": "2026-12-03"}
+ ],
+ "next_after": null}
+```
+
+`amount` is written as it was entered, `corrects` is null for a cost, and `note` is empty without one. The latest `entered_on` comes first, then the ids downwards, up to 100 on a page; pass `next_after` as `after` for the next one. A `month` that is missing, given twice or not written so gets 400 `invalid_month`, an `after` that is not one entry id 400 `malformed`. An `after` the ledger does not hold gets an empty page.
+
 ## Entering costs from a file
 
 The operator hands the hub its costs in a file of JSON lines, one entry per line, and takes it in with a command of `ws-api`:
@@ -183,7 +198,7 @@ Members:
 | `amount` | A decimal with exactly the currency's digits after the point, such as `182.40`. A cost is more than zero; a correction is not zero and may be negative. At most 10,000,000,000.00 either way |
 | `currency` | `EUR`, `USD`, `GBP` or `CHF`, and the ledger's currency once it has one |
 | `corrects` | The id of the cost this entry corrects. A correction only: it takes that cost's month and category, so it names neither |
-| `note` | Optional, at most 500 characters on one line. Private: no route serves it |
+| `note` | Optional, at most 500 characters on one line. Private: only staff with `enter_costs` read it |
 
 Any other member is refused. Blank lines are skipped. The file is UTF-8 without a byte order mark: a file that starts with one is refused with a message that names it. A file holds at most 10,000 entries and 4 MiB.
 
@@ -334,7 +349,7 @@ These are the rules and defaults of the first version. The project owner may cha
 | Which months a cost may name (owner decision) | The month of the take-in's day and earlier, back to 0001-01. A mistyped month, such as 2006 for 2026, stays in the public list for good: a correction to zero still serves it, with a total of 0 | Later months: no invoice comes from the future, and an early salary entry for next month is a typo more often than a plan. Open for the owner: an earliest month, such as the month the ledger's migration ran, which would refuse such a typo |
 | Which clock decides the day of an entry | The database's, through `costs.ledger_today()`, read after the take-in holds the ledger's lock, with the latest `entered_on` of the ledger as a floor. The rows up to a day stay the month at the end of that day, whatever clock a machine has. A database clock that runs ahead puts entries on a day that has not come yet, and later take-ins on that day until the clock reaches it. Tests replace the function, as the database owner, to set the day. The database owner can replace the function as well. A day that is ever ahead, from a replaced function or a clock that ran ahead, also lets costs of months up to that day's month in | The clock of the machine that runs the command: a second machine whose clock is behind, or a take-in that waits for the lock across midnight, lands on a day before one already served. A day parameter of `take_in` for tests: a way to set the day in the hub's own code, which a caller could pass from any clock |
 | Categories | A closed set: the plan's lines (salaries, the comment review server, payment and app store fees, infrastructure) and `other` | Free text: two spellings of one category would split a line of the public page |
-| What the public sees (owner decision) | Months and categories: the totals, the sums per category, and every entry summed per category, kind and day it was taken in. Single entries, their ids and their notes stay in the database. A row of `entered` with `entries` 1 shows that one entry's amount, though not its id or note: on a day the operator took in a single entry of a category, the public sees that entry's amount. In a small team an entry can be one person's salary, so the operator enters a month's salaries as one entry ("Entering costs from a file" says so), and a row of the category `salaries` then shows the team's salaries, not a person's. The ledger does not enforce this | Serving each entry with its note: a note can name a supplier, and every salary entered on its own would show, on any day. Dropping `entries`: a row of one entry still shows that entry's amount, so it would not keep a single salary private, and a later take-in on a listed day whose corrections cancel would change no sum, with only `entries` to show it. The category `salaries` of a team of one is that person's salary anyway; the plan asks for that line, so the owner should know it |
+| What the public sees (owner decision) | Months and categories: the totals, the sums per category, and every entry summed per category, kind and day it was taken in. Single entries, their ids and their notes reach only staff with `enter_costs`. A row of `entered` with `entries` 1 shows that one entry's amount, though not its id or note: on a day the operator took in a single entry of a category, the public sees that entry's amount. In a small team an entry can be one person's salary, so the operator enters a month's salaries as one entry ("Entering costs from a file" says so), and a row of the category `salaries` then shows the team's salaries, not a person's. The ledger does not enforce this | Serving each entry with its note: a note can name a supplier, and every salary entered on its own would show, on any day. Dropping `entries`: a row of one entry still shows that entry's amount, so it would not keep a single salary private, and a later take-in on a listed day whose corrections cancel would change no sum, with only `entries` to show it. The category `salaries` of a team of one is that person's salary anyway; the plan asks for that line, so the owner should know it |
 | How a change after the fact shows (owner decision) | Per month, every entry, costs and corrections, summed per category, kind and the UTC day of the take-in (`entered`), with the number of entries of each row. The trace is per day: a reader can rebuild the month as it stood at the end of each day, and a second take-in on a day already listed shows as a changed sum and number of entries of that day's rows, or as a new row of that day | Only the corrections per day: a cost entered late for a finished month, the normal case for a late invoice, changed the total with no trace. A time to the second or a revision number per take-in: a reader could rebuild states within a day, at the price of a second piece of state or of publishing when the operator works. Only the corrected total: a reader could not tell that a number changed. Every single entry: see the line above |
 | The number of accounts | The accounts the hub held, created and not deleted, when it closed the month, called `accounts_at_close`. Stored once and never changed | "Active" accounts by sign-ins or requests: a record of who was active when, which principle 3 and the plan's "Counts" forbid. Counting later from the identity module's tables: a deleted account keeps no creation time, on purpose, so a past month's number would change with each deletion |
 | What the number of accounts reveals on a small hub (owner decision) | `accounts_at_close` for every closed month, whatever the number. The difference between two months shows how many accounts came and went, and with one account the cost per account is that person's share | Serving no count, and no cost per account, below a threshold of accounts: it hides the comings and goings on a small hub, and the page then has no cost per account for it |
@@ -360,6 +375,8 @@ These are the rules and defaults of the first version. The project owner may cha
 | One staff log entry per request that adds to the ledger (owner decision) | Who entered and when, once per request | One per ledger entry: each would hold the same actor and resource. One also when nothing was added: a repeat that changed nothing would show as a second act |
 | The staff log's resource is one zero byte | The log wants at least one byte, and an entry's id is text of 1 to 64 bytes that a person chose | A hash of the ids: it needs the ids to check. The first entry's id: a request of several entries names one |
 | No amount and no note in the log | The log records who acted. An owner reads the entries by their `entered_on` day | The total amount: for a request of one salary entry it is that person's salary. The number of entries: it says nothing the day does not |
+| Listing a month's entries writes nothing to the staff log (owner decision) | The log records acts, and reads of what a person wrote or a reporter's name, as a case holds them. The ledger holds nothing about an account, and the readers are the people who enter it. The lists of members, cases and complaints write nothing either | An action `costs_read`: the page lists the month after every entry, so the log would hold two entries for each act, and each read would wait for the log's lock |
+| The list comes in pages | 100, as the staff log's: a file can bring 10,000 entries into one month, each with a note | The whole month in one answer: its size would have no bound |
 
 ## Events
 
