@@ -3,11 +3,15 @@ import { Linking, View } from "react-native";
 import { useTheme } from "../theme/ThemeProvider";
 import { Notice } from "./Notice";
 import { PillButton } from "./PillButton";
+import { phoneNotices } from "./phoneNotices";
 import { Text } from "./Text";
 
 // scripts/notices.mjs writes the file. On the web it is a chunk of its own,
 // which only this page loads.
-const read = async () => (await import("../../licenses/generated/notices.json")).default;
+const read = async () => {
+  const file = (await import("../../licenses/generated/notices.json")).default;
+  return { ...file, notices: [...file.notices, ...(await phoneNotices())] };
+};
 type Notices = Awaited<ReturnType<typeof read>>;
 
 type Word = "own" | "version" | "source" | "others" | "text" | "loading" | "failed" | "retry";
@@ -51,7 +55,7 @@ export function FreeSoftware(props: {
       <Text>{say("others")}</Text>
       {file.notices.map(({ packages, text }, index) => (
         <Licence
-          key={text}
+          key={`${packages[0]} ${text}`}
           packages={packages.join(", ")}
           text={text}
           label={say("text")}
