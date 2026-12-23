@@ -1,6 +1,6 @@
 // Lists the archives from outside this repository that a release build of the
 // Android app holds, one line each: the module, a tab and the file. A
-// development build holds more. scripts/notices.mjs reads the list.
+// development build holds more. scripts/phone-notices.mjs reads the list.
 //
 //   ./gradlew --init-script ../scripts/libraries.gradle :app:releaseLibraries
 //
@@ -9,15 +9,17 @@ import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 
 allprojects {
   if (path != ":app") return
-  tasks.register("releaseLibraries") {
-    def archives = project.configurations.releaseRuntimeClasspath.incoming.artifactView {
+  // Read as the task runs: this file comes before the plugin that makes the class path.
+  def archives = provider {
+    configurations.releaseRuntimeClasspath.incoming.artifactView {
       componentFilter { it instanceof ModuleComponentIdentifier }
     }.artifacts
-    def list = project.layout.buildDirectory.file("release-libraries.txt")
-    inputs.files(archives.artifactFiles)
-    outputs.file(list)
+  }
+  def list = layout.buildDirectory.file("release-libraries.txt")
+  tasks.register("releaseLibraries") {
     doLast {
-      list.get().asFile.text = archives.collect { "${it.id.componentIdentifier}\t${it.file}\n" }.join()
+      def lines = archives.get().collect { "${it.id.componentIdentifier}\t${it.file}\n" }
+      list.get().asFile.with { parentFile.mkdirs(); text = lines.join() }
     }
   }
 }
