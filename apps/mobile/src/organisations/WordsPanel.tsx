@@ -1,6 +1,7 @@
 import { Panel, PillButton } from "@whitespace/ui";
 import { useState } from "react";
 import { useIntl } from "react-intl";
+import { useUnloadGuard } from "../compose/UnloadGuard";
 import type { Words } from "../members/api";
 import { WordsFields } from "../members/WordsFields";
 import { useConfirmation } from "../onboarding/Confirm";
@@ -17,6 +18,9 @@ export function WordsPanel({ api, page, change, edit }: PartProps) {
   const { confirming: editing, ask, cancel, trigger } = useConfirmation();
   const [words, setWords] = useState<Words>(page);
   const [replaced, setReplaced] = useState<Words>(page);
+  useUnloadGuard(
+    editing && (words.name !== replaced.name || words.description !== replaced.description),
+  );
   if (!editing) {
     const open = () => {
       setWords(page);

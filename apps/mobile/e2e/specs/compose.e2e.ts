@@ -99,8 +99,14 @@ test("the composer says the room left only below 500 characters left, and refuse
   const field = page.getByTestId("compose-text");
   const room = (left: number) => page.getByText(text("compose.left", { left }), { exact: true });
 
-  // The app README: shown only below 500 characters left.
+  // The app README: shown only below 500 characters left. The field grows
+  // with its text, and past its limit the text scrolls inside it.
+  const height = () => field.evaluate((element) => element.clientHeight);
+  const empty = await height();
+  await field.fill("line\n".repeat(6));
+  expect(await height()).toBeGreaterThan(empty);
   await field.fill("x".repeat(4500));
+  expect(await height()).toBeLessThan(300);
   await expect(page.getByTestId("compose").getByText(/^Room for/)).toHaveCount(0);
   await expect(postButton(page)).toBeEnabled();
 

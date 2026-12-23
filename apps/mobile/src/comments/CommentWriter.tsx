@@ -7,6 +7,7 @@ import { View } from "react-native";
 import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { commentRoomOf, deviceLanguages } from "../compose/rules";
+import { useUnloadGuard } from "../compose/UnloadGuard";
 import type { AccountApi, OwnComment } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
@@ -69,6 +70,9 @@ export function useCommentMode(
   const locales = useLocales();
   const { announcer } = storesFor(api);
   const [text, setText] = useState("");
+  // The words `replace` put in the field, which a reload does not lose.
+  const [given, setGiven] = useState("");
+  useUnloadGuard(text.trim() !== "" && text !== given);
   const [sending, setSending] = useState<Sending>(OPEN);
   const [replacing, setReplacing] = useState<string | null>(null);
   const [faults, setFaults] = useState(0);
@@ -142,6 +146,7 @@ export function useCommentMode(
   const replace = useCallback(
     (comment: OwnComment) => {
       setText((current) => (commentRoomOf(current).kind === "empty" ? comment.text : current));
+      setGiven(comment.text);
       setReplacing(comment.id);
       reset();
       focus(field.current);

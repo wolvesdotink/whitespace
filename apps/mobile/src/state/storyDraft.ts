@@ -91,6 +91,14 @@ export function holdsSigned(draft: StoryDraft): boolean {
   return (draft.kind === "text" ? draft.kept : (draft.resumable?.story ?? null)) !== null;
 }
 
+/**
+ * Whether the draft holds a photo or text. The writer shows the preview
+ * while it does, and the tab's unload guard asks before a reload drops it.
+ */
+export function unfinishedStory(draft: StoryDraft): boolean {
+  return draft.kind === "photo" || draft.text.trim() !== "";
+}
+
 /** The draft with its photo gone: the text as the person left it. */
 function withoutPhoto({ text, language, paidPartnership, unanswered }: PhotoStory): TextStory {
   return { ...EMPTY, text, language, paidPartnership, unanswered };

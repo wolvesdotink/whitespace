@@ -67,11 +67,18 @@ export function autoCompleteFor(platform: string, hint: AutoComplete): AutoCompl
 }
 
 /**
+ * How many lines a field shows before its text scrolls inside it: about 270
+ * pt, which a 667 pt phone still shows between its keyboard and its top.
+ */
+const MOST_LINES = 10;
+
+/**
  * A labelled text input. It draws an outline and no fill, so on a panel it
  * stays one surface. The outline uses the surface's muted colour, which
  * meets 3:1 against the surface, and the foreground while the field has
  * focus or an error. The input grows with the system font size and, when
- * `multiline` is set, with its text: nothing caps its height.
+ * `multiline` is set, with its text up to `MOST_LINES`. The native inputs
+ * grow by themselves; a browser's does with `field-sizing`.
  */
 export function TextField({
   label,
@@ -138,6 +145,10 @@ export function TextField({
           fontFamily: theme.fontFamily,
           color: disabled ? surface.muted : surface.foreground,
           minHeight: multiline ? theme.touch.min * 2 : theme.touch.min,
+          ...(multiline && {
+            maxHeight: theme.typeScale.body.lineHeight * MOST_LINES + theme.space.md * 2,
+          }),
+          ...(multiline && Platform.OS === "web" && { fieldSizing: "content" }),
           paddingHorizontal: theme.space.lg,
           paddingVertical: theme.space.md,
           borderRadius: theme.radius.thumbnail,

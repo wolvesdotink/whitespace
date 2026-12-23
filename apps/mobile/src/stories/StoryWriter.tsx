@@ -19,7 +19,7 @@ import { type AccountApi, constructText } from "../session/controller";
 import { messageOf } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { ImageStore } from "../state/images";
-import { holdsSigned } from "../state/storyDraft";
+import { holdsSigned, unfinishedStory } from "../state/storyDraft";
 import { type DeviceFlag, storyPublishedHere } from "./publishedHere";
 import { StoryFrame } from "./StoryFrame";
 
@@ -28,7 +28,8 @@ import { StoryFrame } from "./StoryFrame";
  * "Try again" needs live in the account's story draft
  * (`storesFor(api).storyDraft`), so leaving the writer keeps them and
  * coming back shows them; a reload drops them. The preview is the frame
- * the viewer shows, on the frame below the panel, as the viewer shows it.
+ * the viewer shows, on the frame below the panel, as the viewer shows it,
+ * once there is a text or a photo to show.
  * "Add a photo" shows where the platform can pick one: the photo then takes
  * the text's place, with a field for its description, until "Remove photo"
  * brings the text back.
@@ -270,23 +271,31 @@ export function StoryWriter({
           </View>
         )}
       </Panel>
-      <View style={{ height: PREVIEW_HEIGHT }}>
-        <StoryFrame
-          store={preview?.store ?? images}
-          content={
-            preview === null || draft.kind === "text"
-              ? { kind: "text", text: constructText(draft.text) }
-              : {
-                  kind: "image",
-                  image: { ...preview.image, altText: constructText(draft.altText) },
-                }
-          }
-          paidPartnership={draft.paidPartnership}
-          caption={intl.formatMessage({ id: "storyWriter.previewCaption" })}
-          label={intl.formatMessage({ id: "storyWriter.preview" })}
-          testID="story-preview"
-        />
-      </View>
+      {unfinishedStory(draft) && (
+        <View style={{ gap: theme.space.sm }}>
+          {/* Only the frame's empty top may be in view. A photo's caption stands above it anyway. */}
+          {draft.kind === "text" && (
+            <Text variant="label">{intl.formatMessage({ id: "storyWriter.preview" })}</Text>
+          )}
+          <View style={{ height: PREVIEW_HEIGHT }}>
+            <StoryFrame
+              store={preview?.store ?? images}
+              content={
+                preview === null || draft.kind === "text"
+                  ? { kind: "text", text: constructText(draft.text) }
+                  : {
+                      kind: "image",
+                      image: { ...preview.image, altText: constructText(draft.altText) },
+                    }
+              }
+              paidPartnership={draft.paidPartnership}
+              caption={intl.formatMessage({ id: "storyWriter.previewCaption" })}
+              label={intl.formatMessage({ id: "storyWriter.preview" })}
+              testID="story-preview"
+            />
+          </View>
+        </View>
+      )}
     </ActionScreen>
   );
 }

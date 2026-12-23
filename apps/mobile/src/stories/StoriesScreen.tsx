@@ -17,6 +17,7 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
+import { useLatest } from "../page/LikeControl";
 import { reportStoryHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { type AccountApi, isAccountId, type Story } from "../session/controller";
@@ -56,9 +57,10 @@ const web = Platform.OS === "web";
  * (`OpenedStories`).
  *
  * On the account's own stories, "Delete story" deletes the one on screen
- * after a question. The next story shows then, or the one before it, or
- * the sentence for no story; focus goes to the heading and the
- * announcements say that the story is deleted.
+ * after a question. The next story shows then, or the one before it, with
+ * focus on the heading; after the last one the screen closes to the own
+ * profile. The announcements say that the story is deleted, and the
+ * profile shows it.
  *
  * On another account's stories, "Report" asks about the one on screen and
  * then opens the form over the viewer. While a screen covers it, the viewer
@@ -69,8 +71,9 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   const intl = useIntl();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const leave = useLeave();
+  const leave = useLeave(account === api.account ? "/profile" : "/");
   const focused = useIsFocused();
+  const inView = useLatest(focused);
   const { announcer, opened, images } = storesFor(api);
   const [read, setRead] = useState<Read>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
@@ -182,7 +185,13 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
   const deleteStory = async (id: string) => {
     const answer = await api.deleteStory(id);
     if (!answer.ok) return answer;
+    announcer.say("stories.deleted");
     const after = shown[index + 1] ?? shown[index - 1];
+    // Closed or covered by another page meanwhile, the viewer leaves nothing.
+    if (after === undefined && inView.current && start.current !== null) {
+      leave();
+      return { ok: true } as const;
+    }
     setRead((current) =>
       current.kind === "ready"
         ? { ...current, stories: current.stories.filter((candidate) => candidate.id !== id) }
@@ -191,7 +200,6 @@ export function StoriesScreen({ api, account }: { api: AccountApi; account: stri
     setChosen(after?.id ?? null);
     // The control left with its story.
     focus(start.current);
-    announcer.say("stories.deleted");
     return { ok: true } as const;
   };
 
