@@ -56,8 +56,9 @@
 //! | [`appealable`], in a writer's appeal | 6, after the appeal took 2 |
 //! | [`publish_appealed`], in the decision of an appeal | 3 shared; 6; 8; 9, after the decision took 1, 2 and 2b |
 //! | [`withhold`], [`lift`] and [`set_appeal`], in a moderation decision | 6 |
+//! | [`published`], in a report | 6 shared, after the report took 1 and 2 |
 //! | [`held`], in a moderator's read of a case | nothing |
-//! | [`erase`], [`remove_post`], one batch | the rows they delete, nothing else |
+//! | [`erase`], [`remove_post`], one batch, and [`release`] | the rows they delete or keep, nothing else |
 //!
 //! The posts module takes the post id first and then the account's
 //! standing; the identity module takes an account's standing, then its
@@ -96,10 +97,11 @@
 //! skips a comment that was published while it walked.
 
 /// The columns of a comment as its writer sees it, in the order [`own`]
-/// reads them, as a literal that `concat!` can join into a query.
+/// reads them, as a literal that `concat!` can join into a query. One that
+/// only a case keeps is a deleted one.
 macro_rules! own_columns {
     () => {
-        "comment_id, post_id, state, reason, received_at, published_at, replaces, envelope, signer_key_id, record, appeal"
+        "comment_id, post_id, CASE WHEN kept_as IS NULL THEN state ELSE 'deleted' END, reason, received_at, published_at, replaces, envelope, signer_key_id, record, appeal"
     };
 }
 
@@ -120,8 +122,8 @@ use crate::text;
 
 pub(crate) use accounts::{Exported, erase, export_page, remove_post};
 pub(crate) use moderation::{
-    appealable, decided, held, lift, publish_appealed, published, recent_writers, set_appeal,
-    withhold,
+    appealable, decided, held, lift, publish_appealed, published, recent_writers, release,
+    set_appeal, withhold,
 };
 pub(crate) use queue::{
     Applied, Due, Failed, MAX_REVIEW_DELAY, apply, claim, clock, defer, fail, may_publish,
@@ -270,6 +272,9 @@ fn own(row: OwnRow) -> Result<Option<Own>, Failure> {
     let (Some(envelope), Some(signer)) = (envelope, signer) else {
         return Ok(None);
     };
+    if state == State::Deleted {
+        return Ok(None);
+    }
     let reason = reason
         .map(|code| {
             ReviewReason::from_code(&code)

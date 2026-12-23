@@ -176,10 +176,9 @@ const served = (over: object = {}) => ({
   ...over,
 });
 test.each([
-  { label: "a story, after its end", shown: true, withoutManifest: false },
+  { label: "a story, after its end", shown: true },
   { label: "another story than the case's", storyId: "01".repeat(33) },
-  { label: "a story whose manifest is gone", answer: { manifest: null }, withoutManifest: true },
-  { label: "a story with other bytes and no manifest", answer: { story: "AQID", manifest: null } },
+  { label: "a story without its manifest", answer: { manifest: null } },
   { label: "a story of a deleted account", author: null },
 ])("a moderator's read of $label", async (row) => {
   const viewer = crypto.createViewerState(f.hubRootKey, () => unixSeconds(f.now + ended));
@@ -197,10 +196,6 @@ test.each([
     directory,
   });
   if (!read.ok) throw new Error(read.error.message);
-  expect([read.state, read.delisted, read.withoutManifest]).toEqual([
-    "ended",
-    [f.imageStory.imageOriginal],
-    row.withoutManifest ?? false,
-  ]);
+  expect([read.state, read.delisted]).toEqual(["ended", [f.imageStory.imageOriginal]]);
   expect(read.story?.storyIdText).toBe(row.shown ? f.imageStory.storyIdText : undefined);
 });

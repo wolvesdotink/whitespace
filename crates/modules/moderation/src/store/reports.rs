@@ -127,7 +127,7 @@ pub(crate) async fn report(
             // locks; whether others still see it, again under them.
             let comment = with
                 .comments
-                .published_comment(&mut tx, &comment_id)
+                .published_comment(&mut tx, &comment_id, false)
                 .await?
                 .filter(|comment| comment.post_id == post_id)
                 .ok_or_else(comment_not_visible)?;
@@ -138,6 +138,15 @@ pub(crate) async fn report(
                 .ok_or_else(comment_not_visible)?;
             let others = [comment.writer, post_author];
             if lock_active(&mut tx, with.standing, reporter.account(), &others).await? {
+                return Err(comment_not_visible());
+            }
+            // Under its row's lock, for which a removal and a deletion wait.
+            if with
+                .comments
+                .published_comment(&mut tx, &comment_id, true)
+                .await?
+                .is_none()
+            {
                 return Err(comment_not_visible());
             }
             Content {
@@ -160,19 +169,6 @@ pub(crate) async fn report(
         (Named::Profile(_), None) | (Named::Organisation { .. }, _) => None,
     };
     let case_id = open_case(&mut tx, random_id()?, &content, None, sent_at).await?;
-    // A removal closes the open case under its row, so a report that waited
-    // for one would open a second case for a withheld comment. The others
-    // need no second look: the post's id or the row of the story, the profile
-    // or the organisation is locked.
-    if let Reported::Comment { comment_id, .. } = report.named
-        && with
-            .comments
-            .published_comment(&mut tx, &comment_id)
-            .await?
-            .is_none()
-    {
-        return Err(comment_not_visible());
-    }
     let (name, email) = report.contact.clone().unzip();
     let inserted: Option<(Vec<u8>, i64)> = sqlx::query_as(
         "INSERT INTO moderation.reports

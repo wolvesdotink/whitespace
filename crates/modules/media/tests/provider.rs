@@ -539,6 +539,45 @@ async fn a_photo_that_moderators_alone_need_is_served_to_nobody_and_stays(pool: 
     assert_eq!(seen().await, while_kept);
 }
 
+/// A reversal serves a story's photo again until the story's expiry and no
+/// longer. Its bytes then wait until the stories module says whether a case
+/// needs them, and at most two days.
+#[sqlx::test(migrations = false)]
+async fn a_story_s_photo_outlasts_its_expiry_only_for_a_case(pool: PgPool) {
+    const ENDS: u64 = START + 30_000;
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let mut manifests = Vec::new();
+    for photo in [object(1, 2500), object(2, 2600)] {
+        world.upload(&quill, &photo).await;
+        let envelope = quill.manifest_with(&[Item::of(&photo)], START, Some(ENDS));
+        let registered = world.site.register(&quill, &envelope).await;
+        registered.assert_status(StatusCode::CREATED);
+        manifests.push(ContentId::of(&envelope));
+    }
+    let need = async |need| {
+        world.site.need_manifest(&manifests[0], need).await;
+        world.site.release(quill.account, &manifests[0]).await;
+    };
+    let photo = ContentId::of(&object(1, 2500));
+    need(ManifestUse::Withheld).await;
+    need(ManifestUse::Served).await;
+    for (at, served, stored) in [
+        (ENDS - 1, true, 2),
+        (ENDS + MAX_CLOCK_SKEW_SECS, false, 2),
+        (ENDS + 2 * 86_400, false, 1),
+    ] {
+        world.set_clock(at).await;
+        world.site.renew().await;
+        world.sweep().await;
+        let seen = (world.served(photo).await, world.stored_files());
+        assert_eq!(seen, (served, stored), "{at}");
+        if !served {
+            need(ManifestUse::Kept).await;
+        }
+    }
+}
+
 /// The holds of a deleted manifest end while a new manifest that names the
 /// same photo registers: the ending waits, and the new one keeps the photo.
 #[sqlx::test(migrations = false)]
@@ -802,7 +841,8 @@ async fn photos_wait_while_renewals_fail_unless_their_owner_deletes_them(pool: P
     // A lease at another provider keeps no copy here.
     let elsewhere = ws_protocol::ProviderId::from_bytes([1; 32]);
     let mut conn = world.pool.acquire().await.unwrap_or_else(|e| panic!("{e}"));
-    let kept = ws_media::renewed_objects(&mut conn, elsewhere, &[photos[0].0]).await;
+    let clock = UnixTime::from_secs(START);
+    let kept = ws_media::renewed_objects(&mut conn, elsewhere, clock, &[photos[0].0]).await;
     assert_eq!(kept.unwrap_or_else(|e| panic!("{e}")), []);
 
     world

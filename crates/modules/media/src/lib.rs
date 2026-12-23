@@ -56,7 +56,7 @@
 //! every lock and why it has no cycle, why a revocation never falls before
 //! the receipt time of a manifest the hub accepted, what a retry gets, and
 //! how leases keep and then release objects. In short: a story's lease
-//! ends at its expiry time and is never renewed; a manifest without an
+//! ends at its expiry time and is never extended past it; a manifest without an
 //! expiry time gets a lease of the configured term that [`renew_leases`]
 //! renews while the manifest is live. Renewal transactions for a manifest
 //! run one at a time. If a transaction ends before recording its outcome,

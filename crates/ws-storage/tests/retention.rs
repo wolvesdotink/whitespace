@@ -237,6 +237,7 @@ async fn generations_that_cannot_be_deleted_do_not_hold_up_the_others(pool: PgPo
 fn about_half<'c>(
     _: &'c mut PgConnection,
     _: ProviderId,
+    _: UnixTime,
     ids: &'c [ContentId],
 ) -> RenewedFuture<'c> {
     ASKED.fetch_add(ids.len(), Ordering::Relaxed);
@@ -287,6 +288,7 @@ async fn a_sweep_passes_objects_that_wait_for_a_renewal_once(pool: PgPool) {
 fn all_but_the_deleted<'c>(
     _: &'c mut PgConnection,
     _: ProviderId,
+    _: UnixTime,
     ids: &'c [ContentId],
 ) -> RenewedFuture<'c> {
     let deleted = ContentId::of(DELETED);

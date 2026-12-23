@@ -1,19 +1,29 @@
 //! The calls of the moderation module, behind [`ws_core::PublishedComments`].
 
-use sqlx::{PgConnection, Postgres, Transaction};
-use ws_core::{CommentOf, CommentStanding, DecidedComment, HeldComment, KeyDirectory};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use ws_core::{
+    CommentOf, CommentStanding, ContentCases, DecidedComment, HeldComment, KeyDirectory,
+};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
-use super::{State, is_closed, lock_switch_shared, publish_comment, publish_decided};
+use super::write::tombstone;
+use super::{State, begin, is_closed, lock_switch_shared, publish_comment, publish_decided};
 use crate::error::Failure;
 use crate::text;
 
-/// The writer and the post of `id` if it is published, read without a
-/// lock, for [`ws_core::PublishedComments`].
+/// The writer and the post of `id` if it is published, with `lock` under a
+/// shared lock of its row, for [`ws_core::PublishedComments`].
 pub(crate) async fn published(
     conn: &mut PgConnection,
     id: &ContentId,
+    lock: bool,
 ) -> Result<Option<(AccountId, ContentId)>, Failure> {
+    if lock {
+        sqlx::query("SELECT FROM comments.comments WHERE comment_id = $1 FOR SHARE")
+            .bind(&id.to_bytes()[..])
+            .execute(&mut *conn)
+            .await?;
+    }
     let row: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
         "SELECT account, post_id FROM comments.comments
          WHERE comment_id = $1 AND state = 'published'",
@@ -94,9 +104,11 @@ pub(crate) async fn held(
     conn: &mut PgConnection,
     id: &ContentId,
 ) -> Result<Option<HeldComment>, Failure> {
-    // State, envelope, record, signer, media key, publication time, reason.
+    // State, whether only a case keeps it, envelope, record, signer, media
+    // key, publication time, reason.
     type HeldRow = (
         String,
+        bool,
         Vec<u8>,
         Vec<u8>,
         Vec<u8>,
@@ -105,16 +117,18 @@ pub(crate) async fn held(
         Option<String>,
     );
     let row: Option<HeldRow> = sqlx::query_as(
-        "SELECT state, envelope, record, signer_key_id, media_key_id, published_at, reason
+        "SELECT state, kept_as IS NOT NULL, envelope, record, signer_key_id, media_key_id,
+                published_at, reason
          FROM comments.comments WHERE comment_id = $1 AND state <> 'deleted'",
     )
     .bind(&id.to_bytes()[..])
     .fetch_optional(conn)
     .await?;
-    let Some((state, envelope, record, signer, media, published_at, reason)) = row else {
+    let Some((state, kept, envelope, record, signer, media, published_at, reason)) = row else {
         return Ok(None);
     };
     let standing = match State::from_db(&state)? {
+        _ if kept => CommentStanding::Deleted,
         State::Published => CommentStanding::Published,
         State::Hidden => CommentStanding::Hidden,
         State::Withheld => CommentStanding::Withheld,
@@ -138,8 +152,8 @@ pub(crate) async fn held(
 /// Withholds the comment `id` for the decision of the case `case_id`, on
 /// the caller's transaction, see [`ws_core::PublishedComments::withhold`].
 /// A published or hidden comment becomes withheld and keeps whether it was
-/// hidden, and one withheld before keeps its first case. Returns whether
-/// the comment is withheld now. Takes the comment's row.
+/// hidden, and one withheld before, or kept for a case, stays as it is.
+/// Returns whether the comment is withheld now. Takes the comment's row.
 pub(crate) async fn withhold(
     conn: &mut PgConnection,
     id: &ContentId,
@@ -162,7 +176,8 @@ pub(crate) async fn withhold(
 /// Lifts the withholding of the comment `id` by the case `case_id`, on
 /// the caller's transaction, see [`ws_core::PublishedComments::lift`]: a
 /// comment that case withholds returns to the state `withheld_hidden`
-/// kept, with its position and times. Any other comment stays as it is.
+/// kept, with its position and times. Any other comment stays as it is, and
+/// so does one its writer deleted since.
 /// Takes the comment's row.
 pub(crate) async fn lift(
     conn: &mut PgConnection,
@@ -173,12 +188,76 @@ pub(crate) async fn lift(
         "UPDATE comments.comments
          SET state = CASE WHEN withheld_hidden THEN 'hidden' ELSE 'published' END,
              withheld_by = NULL, withheld_hidden = NULL
-         WHERE comment_id = $1 AND withheld_by = $2",
+         WHERE comment_id = $1 AND withheld_by = $2 AND kept_as IS NULL",
     )
     .bind(&id.to_bytes()[..])
     .bind(&case_id[..])
     .execute(conn)
     .await?;
+    Ok(())
+}
+
+/// Keeps those of the comments `ids` that a case of `cases` needs and that
+/// were published, as gone for everybody but moderators, on the caller's
+/// transaction, which holds their rows and deletes the others: `kept_as` is
+/// `deleted` for one its writer deletes, `gone` for one that goes with its
+/// post. Returns how many it kept.
+pub(super) async fn keep(
+    conn: &mut PgConnection,
+    cases: &dyn ContentCases,
+    ids: &[Vec<u8>],
+    kept_as: &str,
+) -> Result<u64, Failure> {
+    let asked = ids
+        .iter()
+        .map(|id| text::id_from_db(id))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut kept = 0u64;
+    for (id, case_id) in cases.needed(conn, &asked, true).await? {
+        let rows = sqlx::query(
+            "UPDATE comments.comments
+             SET state = 'withheld', withheld_by = coalesce(withheld_by, $2),
+                 withheld_hidden = coalesce(withheld_hidden, state = 'hidden'), kept_as = $3
+             WHERE comment_id = $1 AND state IN ('published', 'hidden', 'withheld')",
+        )
+        .bind(&id.to_bytes()[..])
+        .bind(&case_id[..])
+        .bind(kept_as)
+        .execute(&mut *conn)
+        .await?
+        .rows_affected();
+        kept = kept.saturating_add(rows);
+    }
+    Ok(kept)
+}
+
+/// One round of the module's task: finishes the deletion of each comment
+/// that [`keep`] kept and that no case of `cases` needs any more.
+pub(crate) async fn release(pool: &PgPool, cases: &dyn ContentCases) -> Result<(), Failure> {
+    let mut tx = begin(pool).await?;
+    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT comment_id FROM comments.comments WHERE kept_as IS NOT NULL
+         ORDER BY comment_id FOR UPDATE",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let ids = rows
+        .iter()
+        .map(|id| text::id_from_db(id))
+        .collect::<Result<Vec<_>, _>>()?;
+    let needed = cases.needed(&mut tx, &ids, true).await?;
+    for id in ids.iter().filter(|id| needed.iter().all(|(n, _)| n != *id)) {
+        let gone =
+            sqlx::query("DELETE FROM comments.comments WHERE comment_id = $1 AND kept_as = 'gone'")
+                .bind(&id.to_bytes()[..])
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+        if gone == 0 {
+            tombstone(&mut tx, id).await?;
+        }
+    }
+    tx.commit().await?;
     Ok(())
 }
 

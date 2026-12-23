@@ -5,10 +5,10 @@
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
-    AccountStanding, CommentStanding, HeldComment, HeldOrganisation, HeldPost, HeldProfile,
-    HeldStory, LookupError, ManifestRecords, OrganisationWords, ProfileWords, PublishedComments,
-    PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories, StaffAction,
-    StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource,
+    AccountStanding, CommentStanding, HeldComment, HeldManifest, HeldOrganisation, HeldPost,
+    HeldProfile, HeldStory, LookupError, ManifestRecords, OrganisationWords, ProfileWords,
+    PublishedComments, PublishedOrganisations, PublishedPosts, PublishedProfiles, PublishedStories,
+    StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -337,7 +337,8 @@ pub(crate) async fn read_case_comment(
             .filter(|held| match held.standing {
                 CommentStanding::Published
                 | CommentStanding::Hidden
-                | CommentStanding::Withheld => true,
+                | CommentStanding::Withheld
+                | CommentStanding::Deleted => true,
                 CommentStanding::Held | CommentStanding::Rephrase => of_appeal,
             }),
         Some(_) | None => None,
@@ -378,6 +379,41 @@ pub(crate) async fn read_case_story(
     };
     commit_read(tx, log, caller, case_id).await?;
     Ok((content.author, held))
+}
+
+/// The manifest of the post or the story the case `case_id` is about, `None`
+/// for one without, when it is gone and for a case of other content. Writes
+/// the entry `case_read` as [`read_case_comment`] does.
+pub(crate) async fn read_case_manifest(
+    pool: &PgPool,
+    log: &dyn StaffLog,
+    (posts, stories, manifests): (
+        &dyn PublishedPosts,
+        &dyn PublishedStories,
+        &dyn ManifestRecords,
+    ),
+    standing: &dyn AccountStanding,
+    caller: StaffCaller,
+    case_id: [u8; 16],
+) -> Result<Option<HeldManifest>, Failure> {
+    let mut tx = begin(pool).await?;
+    let (content, _) = case_content(&mut tx, case_id).await?;
+    let author: Vec<AccountId> = content.author.into_iter().collect();
+    let gone = author.is_empty() || !standing.deleted(&mut tx, &author).await?.is_empty();
+    let manifest = match content.named {
+        _ if gone => None,
+        Named::Post(id) => {
+            let held = posts.held_post(&mut tx, &id, manifests).await?;
+            held.and_then(|held| held.manifest)
+        }
+        Named::Story(id) => {
+            let held = stories.held_story(&mut tx, &id).await?;
+            held.and_then(|held| held.manifest)
+        }
+        Named::Comment { .. } | Named::Profile(_) | Named::Organisation { .. } => None,
+    };
+    commit_read(tx, log, caller, case_id).await?;
+    Ok(manifest)
 }
 
 /// What a moderator reads of the profile a case names.
@@ -477,7 +513,7 @@ pub(crate) async fn needed(
     let needed: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
         "SELECT DISTINCT ON (c.content_id) c.content_id, c.case_id
          FROM moderation.cases c LEFT JOIN moderation.decisions d USING (case_id)
-         WHERE c.kind IN ('post', 'story') AND c.content_id = ANY($1)
+         WHERE c.kind IN ('post', 'comment', 'story') AND c.content_id = ANY($1)
            AND (d.case_id IS NULL
                 OR d.decided_at > floor(extract(epoch FROM now()))::bigint - $2
                    AND (NOT $3 OR d.outcome = 'removed'

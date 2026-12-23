@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use common::devices::{Device, Setup, manual_registry, now};
 use common::hub::settings_with_grant;
 use common::images::png;
-use common::staff::{enrolled_owner, staff_call};
+use common::staff::{enrolled_owner, staff_call, staff_reply};
 use common::storage::{self, TempDir};
 use common::stories::{DAY, follow, id, ids, live, put, signed, verified};
 use serde_json::json;
@@ -87,6 +87,29 @@ impl Hub {
     async fn delete_manifest(&self, device: &Device, content: &StoryContent) -> common::Reply {
         let path = format!("/media/manifests/{}", manifest_of(content).to_text());
         self.setup.call(device, "DELETE", &path).await
+    }
+
+    /// Whether the provider serves `photo` to anyone.
+    async fn public(&self, photo: &[u8]) -> bool {
+        let id = ContentId::of(photo).to_text();
+        let object = common::get(&format!("/hosted-storage/v1/objects/{id}"));
+        self.setup.send(object).await.status == StatusCode::OK
+    }
+
+    /// Reports `story` as `reporter`. Returns the path of the case that opens.
+    async fn case_of(&self, staff: (&SigningKey, &str), reporter: &Device, story: &[u8]) -> String {
+        let report = json!({"story_id": id(story), "category": "spam", "ground": "guideline",
+                            "explanation": "An advert."});
+        let report = report.to_string();
+        let report = self
+            .setup
+            .signed(reporter, "POST", "/moderation/reports", &report);
+        let reported = self.setup.send(report).await;
+        assert_eq!(reported.status, StatusCode::CREATED, "{:?}", reported.body);
+        let (_, queue) = staff_call(&self.setup, staff, "GET", "/moderation/cases", None).await;
+        let last = queue["cases"].as_array().and_then(|cases| cases.last());
+        let case = last.and_then(|case| case["case_id"].as_str());
+        format!("/moderation/cases/{}", case.unwrap_or_default())
     }
 
     async fn run_outbox(&self) {
@@ -302,16 +325,7 @@ async fn a_removal_of_an_image_story_can_delist_its_picture(pool: PgPool) {
         put(setup, &author, &story).await.status,
         StatusCode::CREATED
     );
-    let report = json!({"story_id": id(&story), "category": "spam", "ground": "guideline",
-                        "explanation": "An advert."})
-    .to_string();
-    let reported = setup
-        .send(setup.signed(&reporter, "POST", "/moderation/reports", &report))
-        .await;
-    assert_eq!(reported.status, StatusCode::CREATED, "{:?}", reported.body);
-    let (_, queue) = staff_call(setup, by_owner, "GET", "/moderation/cases", None).await;
-    let case_id = queue["cases"][0]["case_id"].as_str().unwrap_or_default();
-    let path = format!("/moderation/cases/{case_id}");
+    let path = hub.case_of(by_owner, &reporter, &story).await;
     let decision = json!({"outcome": "removed", "ground": "illegal", "delist_media": true,
                           "law": "Section 130 of the Criminal Code",
                           "explanation": "The photo calls for violence."});
@@ -325,16 +339,69 @@ async fn a_removal_of_an_image_story_can_delist_its_picture(pool: PgPool) {
     assert!(story["manifest"].is_string(), "{story}");
     assert_eq!(story["delisted"], json!([picture]));
     // The outbox takes the bytes off the provider.
-    let object = format!("/hosted-storage/v1/objects/{picture}");
-    assert_eq!(
-        setup.send(common::get(&object)).await.status,
-        StatusCode::OK
-    );
+    assert!(hub.public(&photo).await);
     hub.run_outbox().await;
-    assert_eq!(
-        setup.send(common::get(&object)).await.status,
-        StatusCode::NOT_FOUND
-    );
+    assert!(!hub.public(&photo).await);
+}
+
+/// A removal, a deletion and the end of a story leave its photo to moderators
+/// alone, and to its author the manifest of a story that ended is a deleted
+/// one, reported or not.
+#[sqlx::test(migrations = false)]
+async fn the_photo_of_a_story_nobody_else_sees_is_shown_to_moderators_alone(pool: PgPool) {
+    // check-allow(test-clock): staff sign at the real time, and the hub starts
+    // from it.
+    let at = now().as_secs();
+    let hub = Hub::start(pool, at).await;
+    let setup = &hub.setup;
+    let owner = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
+    let owner_id = enrolled_owner(setup, &owner).await;
+    let by_owner = (&owner, owner_id.as_str());
+    let (author, reporter) = (setup.device().await, setup.device().await);
+    let photos = [1, 2, 3].map(|seed| png(PORTRAIT, seed));
+    let (mut stories, mut contents) = (Vec::new(), Vec::new());
+    for photo in &photos {
+        contents.push(hub.photo_story(&author, &[photo], Some(at + DAY)).await);
+        let story = signed(&author, at, contents[contents.len() - 1].clone());
+        let published = put(setup, &author, &story).await;
+        assert_eq!(published.status, StatusCode::CREATED);
+        stories.push(story);
+    }
+    let removed = hub.case_of(by_owner, &reporter, &stories[0]).await;
+    let kept = hub.case_of(by_owner, &reporter, &stories[1]).await;
+    let shown = async || {
+        for (case, photo) in [&removed, &kept].into_iter().zip(&photos) {
+            let path = format!("{case}/images/{}", ContentId::of(photo).to_text());
+            let reply = staff_reply(setup, by_owner, "GET", &path, None).await;
+            assert!(reply.body == *photo && !hub.public(photo).await);
+        }
+    };
+
+    let decision = json!({"outcome": "removed", "ground": "guideline", "rule": "spam",
+                          "explanation": "It is an advert."});
+    let decide = format!("{removed}/decision");
+    let (status, _) = staff_call(setup, by_owner, "POST", &decide, Some(decision)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let path = format!("/stories/{}", id(&stories[1]));
+    let deleted = setup.call(&author, "DELETE", &path).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    // Its record gives the photo of a removed story to no other story.
+    let again = signed(&author, at + 1, contents[0].clone());
+    let refused = put(setup, &author, &again).await;
+    let refused = refused.assert_problem(StatusCode::CONFLICT);
+    assert_eq!(refused["code"], "manifest_mismatch");
+    hub.run_outbox().await;
+    shown().await;
+    assert!(hub.public(&photos[2]).await);
+
+    hub.set(at + DAY);
+    let ended = ws_stories::remove_ended_now(&setup.state).await;
+    assert_eq!(ended, Ok(1));
+    hub.run_outbox().await;
+    shown().await;
+    let (_, bundle) = setup.export(&author).await;
+    let bundle = String::from_utf8_lossy(&bundle.unwrap_or_default()).into_owned();
+    assert_eq!(bundle.matches("\"deleted_manifest\"").count(), 3);
 }
 
 /// The handlers of the worker know the posts and the stories: a photo that
@@ -349,10 +416,6 @@ async fn a_deleted_storys_picture_leaves_with_the_last_story_that_shows_it(pool:
     let author = setup.device().await;
     let photo = png(PORTRAIT, 1);
     let content = hub.photo_story(&author, &[&photo], Some(at + DAY)).await;
-    let object = format!(
-        "/hosted-storage/v1/objects/{}",
-        ContentId::of(&photo).to_text()
-    );
     let mut stories = Vec::new();
     for made in [at, at + 1] {
         let story = signed(&author, made, content.clone());
@@ -362,10 +425,10 @@ async fn a_deleted_storys_picture_leaves_with_the_last_story_that_shows_it(pool:
         );
         stories.push(format!("/stories/{}", id(&story)));
     }
-    for (path, then) in stories.iter().zip([StatusCode::OK, StatusCode::NOT_FOUND]) {
+    for (path, then) in stories.iter().zip([true, false]) {
         let deleted = setup.call(&author, "DELETE", path).await;
         assert_eq!(deleted.status, StatusCode::NO_CONTENT);
         hub.run_outbox().await;
-        assert_eq!(setup.send(common::get(&object)).await.status, then);
+        assert_eq!(hub.public(&photo).await, then);
     }
 }

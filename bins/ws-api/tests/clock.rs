@@ -606,26 +606,6 @@ async fn a_deployment_with_a_revoked_key_does_not_start_after_the_one_that_revok
     assert_serves(&b_again, &quill, "B serves after its restart.").await;
 }
 
-/// Waits until a backend in this test's database waits for a lock.
-async fn wait_for_a_lock_waiter(pool: &PgPool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    loop {
-        let waiting: i64 = sqlx::query_scalar(
-            "SELECT count(DISTINCT l.pid) FROM pg_locks l
-             JOIN pg_stat_activity a ON a.pid = l.pid
-             WHERE a.datname = current_database() AND NOT l.granted",
-        )
-        .fetch_one(pool)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-        if waiting > 0 {
-            return;
-        }
-        assert!(std::time::Instant::now() < deadline, "no start waited");
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
-}
-
 /// A start waits for another start in progress and reads the certificates
 /// that start committed: here a revocation of its own media key, which it
 /// refuses. The other start is a transaction of the test that holds the
@@ -662,7 +642,7 @@ async fn a_start_reads_the_certificates_a_start_before_it_committed(pool: PgPool
             .map(|err| err.to_string())
         })
     };
-    wait_for_a_lock_waiter(&pool).await;
+    common::lock_waiters(&pool, 1).await;
     let revocation = media_revocation(start - 60, start + 86_400, start);
     sqlx::query(
         "INSERT INTO directory.hub_key_certificates

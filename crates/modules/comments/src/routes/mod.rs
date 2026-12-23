@@ -24,8 +24,8 @@ use axum::response::Response;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AppState, HubDirectory, HubRecordSigner, KeyDirectory, LimitClass,
-    PublishedPosts, limited, open_to_closed,
+    AccountStanding, AppState, ContentCases, HubDirectory, HubRecordSigner, KeyDirectory,
+    LimitClass, PublishedPosts, limited, open_to_closed,
 };
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 
@@ -94,6 +94,12 @@ fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
     state
         .account_standing()
         .ok_or(Failure::Internal("the app has no account standing"))
+}
+
+fn cases(state: &AppState) -> Result<&dyn ContentCases, Failure> {
+    state.content_cases().ok_or(Failure::Internal(
+        "the app cannot tell which comments a case needs",
+    ))
 }
 
 fn hub(state: &AppState) -> Result<&dyn HubDirectory, Failure> {

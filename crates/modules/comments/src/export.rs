@@ -28,7 +28,7 @@ fn export_error(failure: Failure) -> ExportError {
 /// `comment` record with the envelope, the state, the reason, the times
 /// and the state of an appeal, and a `deleted_comment` record with what the row of one the
 /// writer deleted or replaced keeps about it: its id, its post and its
-/// receipt time. The row also keeps the post's account, which describes
+/// receipt time, also while a case needs the rest. The row also keeps the post's account, which describes
 /// the post, not the comment, and which an export names only as the other
 /// end of a follow or a like. The format is in the crate README.
 pub(crate) struct CommentsExport;
@@ -106,7 +106,7 @@ impl AccountExport for CommentsExport {
 /// and for a database error only its SQLSTATE. A database error's message
 /// and detail can quote a key, such as an account id, which no log may
 /// hold.
-fn handler_error(failure: Failure) -> HandlerError {
+pub(crate) fn handler_error(failure: Failure) -> HandlerError {
     match failure {
         Failure::Database(err) => ws_core::loggable_database_error(&err).into(),
         Failure::Internal(what) => what.into(),
@@ -165,7 +165,9 @@ pub(crate) fn remove_on_post_deletion() -> Subscription {
                 .event
                 .post()
                 .ok_or("the post deletion event names no post")?;
-            store::remove_post(state.pool(), &post)
+            let cases = state.content_cases();
+            let cases = cases.ok_or("the app cannot tell which comments a case needs")?;
+            store::remove_post(state.pool(), cases, &post)
                 .await
                 .map_err(handler_error)
         },

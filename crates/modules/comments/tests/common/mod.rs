@@ -953,6 +953,7 @@ impl Site {
             .with_block_check(TestBlockCheck)
             .with_reading_access(ws_core::ReadableByAll)
             .with_published_posts(TestPosts)
+            .with_content_cases(NoCases)
             .with_hub_directory(hub.clone())
             .with_account_exports(registry.account_exports())
             .with_record_signer(TestMediaKey::from_seed(&MEDIA_SEED));
@@ -1395,4 +1396,18 @@ pub fn request(method: &str, path: &str, caller: Option<AccountId>, body: Body) 
         .header(header::CONTENT_TYPE, "application/json")
         .body(body)
         .unwrap_or_else(|err| panic!("{err}"))
+}
+
+/// No moderation case needs any content.
+struct NoCases;
+
+impl ws_core::ContentCases for NoCases {
+    fn needed<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _content_ids: &'a [ContentId],
+        _deleted: bool,
+    ) -> LookupFuture<'a, Vec<(ContentId, [u8; 16])>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }

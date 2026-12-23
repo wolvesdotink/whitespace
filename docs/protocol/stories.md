@@ -65,7 +65,7 @@ The plan says it plainly, and so does this protocol: expiry means viewers that f
 
 ## 5. Identity of a story
 
-The story id is the content id (storage section 5) of the whole story envelope, signature included, as for posts (posts section 5.1). A story never changes: a new story is a new envelope with a new id. The creator deletes a story through a signed request to the hub, as for posts (posts section 5.3), and no signed statement of deletion exists.
+The story id is the content id (storage section 5) of the whole story envelope, signature included, as for posts (posts section 5.1). A story never changes: a new story is a new envelope with a new id. The creator deletes a story through a signed request to the hub, as for posts (posts section 5.3), and no signed statement of deletion exists. While a moderation case needs a deleted story, the hub MAY keep it with its media for its moderators alone, as it may keep a post.
 
 ## 6. Encoding, signatures and the record
 
@@ -225,7 +225,7 @@ The hub MUST require a signed request of identity section 10 from the story's ac
 4. For an image, check that the original's pixel size matches 9:16 (posts section 10.5): `aspect_mismatch`; and that the manifest lists no other original: `unused_media`.
 5. For a story that a collaboration names as its deliverable, the paid-partnership label: `missing_partnership_label`.
 
-Then it signs the publication record of posts section 12.4 with P, by a clock that never goes back, and serves it with the story. A retry of a publication it performed gets the same record, and it never publishes a deleted story id again. A story the hub refused with `expired` is not sent again: the app signs a new story, and for an image a new manifest, by its clock at that moment. The hub lists a story until E by its clock, an image story only while its manifest has not expired by the same clock (storage section 17.2), and from E on refuses to serve the story, its record and its media, except for the archive and collaboration records of storage section 17.3, for the creator's own account export, which holds what the hub still keeps, and for the moderator of a case about the story ([moderation requests](moderation.md), section 3.2), without the media.
+Then it signs the publication record of posts section 12.4 with P, by a clock that never goes back, and serves it with the story. A retry of a publication it performed gets the same record, and it never publishes a deleted story id again. A story the hub refused with `expired` is not sent again: the app signs a new story, and for an image a new manifest, by its clock at that moment. The hub lists a story until E by its clock, an image story only while its manifest has not expired by the same clock (storage section 17.2), and from E on refuses to serve the story, its record and its media, except for the archive and collaboration records of storage section 17.3, for the creator's own account export, which holds what the hub still keeps, and for the moderator of a case about the story, with its media ([moderation requests](moderation.md), section 3.2).
 
 The hub's stories module, `crates/modules/stories`, implements this section for text and image stories. For an image story the manifest must already be published through `PUT /media/manifests/{id}` before the story is sent; publishing both in one request is a later change. A refusal is a problem details object with the code in its `code` member, as for posts.
 

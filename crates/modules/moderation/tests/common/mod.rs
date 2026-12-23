@@ -34,7 +34,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tower::ServiceExt;
 use ws_core::{
     AccountStanding, AppState, Caller, CommentOf, HeldComment, HeldOrganisation, HeldPost,
@@ -282,8 +282,15 @@ impl PublishedComments for Comments {
         &'a self,
         conn: &'a mut PgConnection,
         comment_id: &'a ContentId,
+        lock: bool,
     ) -> LookupFuture<'a, Option<CommentOf>> {
         Box::pin(async move {
+            if lock {
+                sqlx::query("SELECT FROM test_comments.comments WHERE comment_id = $1 FOR SHARE")
+                    .bind(&comment_id.to_bytes()[..])
+                    .execute(&mut *conn)
+                    .await?;
+            }
             let row: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
                 "SELECT account, post_id FROM test_comments.comments
                  WHERE comment_id = $1 AND withheld_by IS NULL",
@@ -420,7 +427,7 @@ impl PublishedStories for NoStories {
 
     fn withhold<'a>(
         &'a self,
-        _: &'a mut PgConnection,
+        _: &'a mut Transaction<'static, Postgres>,
         _: &'a ContentId,
         _: [u8; 16],
     ) -> LookupFuture<'a, bool> {
@@ -429,7 +436,7 @@ impl PublishedStories for NoStories {
 
     fn lift<'a>(
         &'a self,
-        _: &'a mut PgConnection,
+        _: &'a mut Transaction<'static, Postgres>,
         _: &'a ContentId,
         _: [u8; 16],
     ) -> LookupFuture<'a, ()> {

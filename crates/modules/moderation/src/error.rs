@@ -33,6 +33,7 @@ pub(crate) enum Code {
     ProfileNotFound,
     OrganisationNotFound,
     ReportNotFound,
+    ImageNotFound,
 }
 
 impl Code {
@@ -59,6 +60,7 @@ impl Code {
             Self::NoPriorSuspension => "no_prior_suspension",
             Self::SuspensionNotRunning => "suspension_not_running",
             Self::StoryNotFound => "story_not_found",
+            Self::ImageNotFound => "image_not_found",
             Self::ProfileNotFound => "profile_not_found",
             Self::OrganisationNotFound => "organisation_not_found",
             Self::ReportNotFound => "report_not_found",
@@ -80,6 +82,7 @@ impl Code {
             Self::PostNotFound
             | Self::CommentNotFound
             | Self::StoryNotFound
+            | Self::ImageNotFound
             | Self::ProfileNotFound
             | Self::OrganisationNotFound
             | Self::ReportNotFound

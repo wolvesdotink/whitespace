@@ -1523,10 +1523,11 @@ export interface paths {
         /**
          * The comment a case names. Requires `moderate`.
          * @description The comment as the hub holds it now, published, hidden by the post's
-         *     author or withheld by a removal, with its signed bytes and the
+         *     author, withheld by a removal or deleted, with its signed bytes and the
          *     directory answers to verify them as for the post's list, or `gone`
-         *     with no text. Every read writes an entry `case_read` to the staff log
-         *     before it answers.
+         *     with no text. The hub keeps a comment that its writer deleted or that went
+         *     with its post as it keeps a deleted post. Every read writes an entry
+         *     `case_read` to the staff log before it answers.
          */
         get: operations["get_case_comment"];
         put?: never;
@@ -1594,6 +1595,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moderation/cases/{case_id}/images/{content_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The bytes of an image of the post or the story a case is about. Requires
+         *     `moderate`.
+         * @description Also of one that a removal withholds, that its author deleted or that
+         *     ended, whose images storage serves to nobody else. The caller checks the bytes against
+         *     the content id and the size in the manifest. Every read writes an entry
+         *     `case_read` to the staff log before it answers.
+         */
+        get: operations["get_case_image"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/moderation/cases/{case_id}/organisation": {
         parameters: {
             query?: never;
@@ -1642,29 +1667,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/moderation/cases/{case_id}/post/images/{content_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * The bytes of an image of the post a case is about. Requires `moderate`.
-         * @description Also of a post that a removal withholds or that its author deleted, whose
-         *     images storage serves to nobody else. The caller checks the bytes against
-         *     the content id and the size in the manifest. Every read writes an entry
-         *     `case_read` to the staff log before it answers.
-         */
-        get: operations["get_case_post_image"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/moderation/cases/{case_id}/profile": {
         parameters: {
             query?: never;
@@ -1697,12 +1699,13 @@ export interface paths {
         };
         /**
          * The story a case names. Requires `moderate`.
-         * @description The story as the hub holds it now, live, withheld by a removal or ended,
-         *     with its signed bytes and the directory answers to verify them, or `gone`
-         *     with nothing. The hub keeps an ended story for its case alone, while the
-         *     case is open, for 184 days after its decision and while a complaint is
-         *     open, and serves it nowhere else. Every read writes an entry `case_read` to the staff log
-         *     before it answers.
+         * @description The story as the hub holds it now, live, withheld by a removal, ended or
+         *     deleted by its author, with its signed bytes and the directory answers to
+         *     verify them, or `gone` with nothing. The hub keeps an ended story for its
+         *     case alone, while the case is open, for 184 days after its decision and
+         *     while a complaint is open, and a deleted one as it keeps a deleted post.
+         *     It serves both nowhere else. Every read writes an entry `case_read` to the
+         *     staff log before it answers.
          */
         get: operations["get_case_story"];
         put?: never;
@@ -3882,7 +3885,7 @@ export interface components {
          * @description Who the comment a case names is served to now.
          * @enum {string}
          */
-        CaseCommentState: "published" | "hidden" | "withheld" | "held" | "rephrase" | "gone";
+        CaseCommentState: "published" | "hidden" | "withheld" | "held" | "rephrase" | "deleted" | "gone";
         /**
          * @description The key directory's answers a moderator needs to verify the post, the
          *     comment or the story a case names, as the public reads serve them
@@ -4042,8 +4045,7 @@ export interface components {
             directory: components["schemas"]["CaseDirectory"];
             /**
              * @description The manifest envelope of an image story in base64url without
-             *     padding, null for a text story, when gone, and once the author
-             *     deleted the manifest after the story's end.
+             *     padding, null for a text story and when gone.
              */
             manifest?: string | null;
             /** @description The publication record in base64url without padding, null when gone. */
@@ -4057,7 +4059,7 @@ export interface components {
          * @description Whether the hub serves the story a case names now.
          * @enum {string}
          */
-        CaseStoryState: "live" | "withheld" | "ended" | "gone";
+        CaseStoryState: "live" | "withheld" | "ended" | "deleted" | "gone";
         /** @description An open case as the queue lists it. */
         CaseSummary: {
             /** @description The case id, 32 lowercase hex digits. */
@@ -11150,6 +11152,58 @@ export interface operations {
             };
         };
     };
+    get_case_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The case id, 32 lowercase hex digits. */
+                case_id: string;
+                /** @description The content id of the image, 66 lowercase hex digits. */
+                content_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image. */
+            200: {
+                content: {
+                    "application/octet-stream": number[];
+                };
+            };
+            /** @description `malformed`: the case id or the content id does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `case_not_found`: no case has this id. `image_not_found`: the hub holds no such image of the post or the story the case is about, or delisted it. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_case_organisation: {
         parameters: {
             query?: never;
@@ -11250,58 +11304,6 @@ export interface operations {
             };
             /** @description `hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again. */
             503: {
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    get_case_post_image: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The case id, 32 lowercase hex digits. */
-                case_id: string;
-                /** @description The content id of the image, 66 lowercase hex digits. */
-                content_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The image. */
-            200: {
-                content: {
-                    "application/octet-stream": number[];
-                };
-            };
-            /** @description `malformed`: the case id or the content id does not parse. */
-            400: {
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry. */
-            401: {
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `missing_permission`: the signer does not hold `moderate`. */
-            403: {
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `case_not_found`: no case has this id. `post_not_found`: the case is about no post, or the hub holds no such image of it, or delisted it. */
-            404: {
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
-            429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

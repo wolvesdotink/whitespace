@@ -289,3 +289,23 @@ pub fn database_url(pool: &sqlx::PgPool) -> String {
         .unwrap_or_else(|| panic!("DATABASE_URL has no database name"));
     format!("{server}/{database}{query}")
 }
+
+/// Waits until `count` backends in this test's database wait for a lock.
+pub async fn lock_waiters(pool: &PgPool, count: i64) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(DISTINCT l.pid) FROM pg_locks l
+             JOIN pg_stat_activity a ON a.pid = l.pid
+             WHERE a.datname = current_database() AND NOT l.granted",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+        if waiting >= count {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "{waiting} waited");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}

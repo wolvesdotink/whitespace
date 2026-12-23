@@ -247,7 +247,7 @@
 //! # Leases
 //!
 //! A story's lease keeps its objects until the story's expiry time and is
-//! never renewed, so a story keeps its objects no longer than section 17
+//! never extended past it, so a story keeps its objects no longer than section 17
 //! allows. A manifest without an expiry time gets a lease of the
 //! configured term, and [`renew_due`] renews it while the manifest is
 //! live: not deleted, and its signing key not revoked at or before its
@@ -2447,26 +2447,37 @@ pub(crate) async fn renew_due(
     }
 }
 
+/// How long after the expiry time of a story's manifest `clock` finds its
+/// objects still waiting for the end of the story, which comes at most a day
+/// later, and for the worker to handle it.
+const STORY_RELEASE_SECS: u64 = 2 * 86_400;
+
 /// Those of `ids` that a manifest names whose lease at `provider` the hub
 /// renews or keeps for moderators, for the hosted provider, which deletes no
 /// such object, however late the renewal comes ([`ws_storage::PgStateStore::renewed_by`]). The
 /// deletion of a manifest, the erasure of its account and a renewal that
-/// finds it no longer live end that, and a story never has it. A plain read
-/// on `conn`, the provider's own connection.
+/// finds it no longer live end that. The objects of a story it names until
+/// the stories module released the manifest after the story's end, and at
+/// most [`STORY_RELEASE_SECS`], so that the bytes a case needs outlast the
+/// time between the two. A plain read on `conn`, the
+/// provider's own connection.
 pub fn renewed_objects<'c>(
     conn: &'c mut PgConnection,
     provider: ProviderId,
+    clock: UnixTime,
     ids: &'c [ContentId],
 ) -> ws_storage::RenewedFuture<'c> {
     Box::pin(async move {
         let keys: Vec<Vec<u8>> = ids.iter().map(|id| id.to_bytes().to_vec()).collect();
         let renewed: Vec<Vec<u8>> = sqlx::query_scalar(
             "SELECT DISTINCT o.content_id FROM media.manifest_objects o
-             JOIN media.leases l USING (manifest_id)
-             WHERE (l.renew OR l.kept) AND l.provider_id = $2 AND o.content_id = ANY($1)",
+             JOIN media.leases l USING (manifest_id) JOIN media.manifests m USING (manifest_id)
+             WHERE (l.renew OR l.kept OR m.envelope IS NOT NULL AND m.expires_at > $3)
+               AND l.provider_id = $2 AND o.content_id = ANY($1)",
         )
         .bind(&keys)
         .bind(&provider.as_bytes()[..])
+        .bind(i64::try_from(clock.as_secs().saturating_sub(STORY_RELEASE_SECS)).unwrap_or(i64::MAX))
         .fetch_all(conn)
         .await?;
         Ok(ids
@@ -2592,6 +2603,8 @@ async fn renew_one(
     }
     let term = hosted.limits.lease_term_secs;
     let new_until = now.saturating_add(term);
+    // The lease of a story, due only once a reversal ended its withholding.
+    let new_until = found.expires_at.map_or(new_until, |at| at.min(new_until));
     let lost: Option<i32> = sqlx::query_scalar(
         "SELECT 1 FROM media.manifest_objects WHERE manifest_id = $1 AND lost_at IS NOT NULL
          LIMIT 1",
@@ -2696,7 +2709,7 @@ async fn renew_one(
          SET issued_at = CASE WHEN retain_until <= $3 THEN $2 ELSE issued_at END,
              envelope = CASE WHEN retain_until <= $3 THEN $4 ELSE envelope END,
              retain_until = GREATEST(retain_until, $3),
-             next_attempt_at = $5, failures = $6, attempt = attempt + 1
+             next_attempt_at = $5, failures = $6, attempt = attempt + 1, renew = $7
          WHERE manifest_id = $1",
     )
     .bind(id)
@@ -2705,6 +2718,7 @@ async fn renew_one(
     .bind(lease.as_bytes())
     .bind(db_time(next)?)
     .bind(i32::try_from(failures).unwrap_or(i32::MAX))
+    .bind(found.expires_at.is_none() || !absent.is_empty())
     .execute(&mut *tx)
     .await?;
     let lost: Vec<Vec<u8>> = absent.iter().map(|id| id.to_bytes().to_vec()).collect();

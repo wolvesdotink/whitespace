@@ -70,6 +70,8 @@ Rejected alternative: a signed field that names the comment it replaces. It woul
 
 As for posts (posts section 5.3): the writer asks the hub to delete a comment in an identity section 10 signed request. No signed statement of deletion exists, and a viewer that kept a comment and its record can still verify them.
 
+While a moderation case needs a comment, the hub MAY keep it after its writer or the post's author deleted it, for its moderators alone ([moderation](moderation.md) section 3.1). It answers for it as for any deleted comment, to its writer too.
+
 ## 6. Comment
 
 ### 6.1 Decision: a comment is its own envelope structure, signed by a device key

@@ -166,7 +166,7 @@ test("an owner, who may moderate, reads the queue, the case a report opened and 
     ["A post to report."],
   ]);
   // The hub's refusal of an image is an answer with its status.
-  expect((await owners.casePostImage(caseId, post.postIdText)).status).toBe(404);
+  expect((await owners.caseImage(caseId, post.postIdText)).status).toBe(404);
   // The same answer, read for a case that names another author, shows no post.
   expect(await readAs(reporter.session.accountText)).toEqual({
     state: "published",
@@ -271,11 +271,9 @@ test("a moderator reads the comment a case names, verified as the case's writer'
   expect(log.ok && log.data.entries[0]).toMatchObject({ action: "case_read", resource: caseId });
 
   await deleteComment({ client: writer.client, commentId: comment.commentIdText });
-  expect(await read(writer.session.accountText)).toEqual({
-    ok: true,
-    state: "gone",
-    comment: null,
-    reason: null,
+  expect(await read(writer.session.accountText)).toMatchObject({
+    state: "deleted",
+    comment: { comment: { text: "A rude reply." } },
   });
 });
 

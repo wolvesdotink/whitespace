@@ -489,6 +489,14 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/cases/{case_id}/images/{content_id}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "bytes"
+      }
+    }
+  },
   "/moderation/cases/{case_id}/organisation": {
     "get": {
       "signed": true,
@@ -502,14 +510,6 @@ export const operationTable = {
       "signed": true,
       "success": {
         "200": "json"
-      }
-    }
-  },
-  "/moderation/cases/{case_id}/post/images/{content_id}": {
-    "get": {
-      "signed": true,
-      "success": {
-        "200": "bytes"
       }
     }
   },

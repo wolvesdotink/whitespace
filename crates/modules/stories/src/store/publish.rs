@@ -2,7 +2,8 @@
 
 use sqlx::{PgConnection, PgPool};
 use ws_core::{
-    HubDirectory, HubRecordSigner, KeyDirectory, ManifestReceipt, ManifestRecords, ObjectHints,
+    HubDirectory, HubRecordSigner, KeyDirectory, ManifestReceipt, ManifestRecords, ManifestUse,
+    ObjectHints,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::limits::STORY_LIFETIME_SECS;
@@ -10,7 +11,7 @@ use ws_protocol::post::{AspectRatio, DirectoryAnswers, KeyStatus, Publication, R
 use ws_protocol::story::{SignedStory, StoryContent};
 use ws_protocol::{AccountId, ContentId, KeyId, Manifest, ObjectRole, UnixTime};
 
-use super::{begin, lock_story, media_key_of, time_from_db, time_to_db};
+use super::{begin, lock_story, manifest_use, media_key_of, time_from_db, time_to_db};
 use crate::error::{Code, Failure};
 
 /// What [`publish`] did.
@@ -105,6 +106,18 @@ async fn decide(
         _ => None,
     }
     .filter(|receipt| !receipt.is_deleted());
+    // The manifest of a story that moderators alone see is a deleted one to a
+    // new story, so that its photo comes back only through a registration of
+    // its own, which scans it.
+    let receipt = match (receipt, manifest_id) {
+        (Some(receipt), Some(id)) => {
+            let now = directory.peek_hub_clock(conn).await?;
+            let needed = manifest_use(conn, &id, now).await?;
+            let hidden = [ManifestUse::Withheld, ManifestUse::Kept].contains(&needed);
+            (!hidden).then_some(receipt)
+        }
+        _ => None,
+    };
     let signer = signed.signer_key_id();
     let keys = lock_signers(conn, directory, hub, &account, signer, receipt.as_ref()).await?;
     let now = directory.hub_clock(conn).await?;

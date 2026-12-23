@@ -528,7 +528,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
   const objectHeld = new Promise<void>((resolve) => {
     releaseObject = resolve;
   });
-  await page.route("**/post/images/*", async (route) => {
+  await page.route("**/moderation/cases/*/images/*", async (route) => {
     await objectHeld;
     await route.continue();
   });
@@ -671,6 +671,8 @@ test("a member decides a reported post and the complaints about it, reads the lo
   await expect(page.getByText(of("post", "case.withheld"))).toBeVisible();
   await expect(page.getByText(postState("withheld"))).toBeVisible();
   await page.getByRole("link", { name: en["case.back"] }).click();
+  // A reload before the address changed would open the case again.
+  await expect(page).toHaveURL(/\/moderation$/);
 
   // The author complains. The member finds the complaint below the queue,
   // reads it in the case and reverses the decision they made.
@@ -852,7 +854,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
   expect(sent.filter(({ line }) => line === postRead)).toEqual(
     Array(5).fill({ line: postRead, signed: true }),
   );
-  expect(sent.filter(({ line }) => line.startsWith(`${postRead}/images/`))).toEqual([
+  expect(sent.filter(({ line }) => line.includes(`/cases/${caseId}/images/`))).toEqual([
     { line: expect.stringMatching(/\/images\/[0-9a-f]{66}$/), signed: true },
   ]);
   expect(unsigned()).toEqual([
@@ -970,17 +972,17 @@ test("a moderator removes a reported comment and a reported story, and gives eac
   const storyState = (state: string) => intl.formatMessage({ id: "case.story_state" }, { state });
   await expect(page.getByText(storyState("live"))).toBeVisible();
   await expect(page.getByText(advertising("story", true))).toBeVisible();
-  await expect(page.getByText(/^Published .+\. Ends .+\.$/)).toBeVisible();
+  await expect(page.getByText(/^Published .+\. End: .+\.$/)).toBeVisible();
   await expect(page.getByText(storyAlt, { exact: true })).toBeVisible();
   await expect(page.getByTestId("unseen")).toBeVisible();
   await checkStep(page, "story case", shoot);
-  const objectReads = () =>
-    sent.slice(beforeStory).filter(({ line }) => line.includes("/v1/objects/")).length;
-  expect(objectReads()).toBe(0);
+  const pictureReads = () =>
+    sent.slice(beforeStory).filter(({ line, signed }) => signed && line.includes("/images/"));
+  expect(pictureReads()).toEqual([]);
   const words = imageWords(storyAlt);
   await page.getByRole("button", { name: words("case.image_show") }).click();
   await expect(page.getByRole("img", { name: words("case.image_label_alt") })).toBeVisible();
-  expect(objectReads()).toBe(1);
+  expect(pictureReads()).toHaveLength(1);
   await expect(page.getByTestId("unseen")).toHaveCount(0);
   await page.getByRole("button", { name: of("story", "decide.outcome_removed") }).click();
   await page.getByRole("button", { name: en["decide.ground_guideline"] }).click();
@@ -1023,8 +1025,8 @@ test("a moderator removes a reported comment and a reported story, and gives eac
   // varies: when its case opens and when it opens again with the comment
   // withheld, and the writer's key again after the reversal that serves the
   // comment; then of the key of the story's author, each time the page reads
-  // the story, and of the picture opened once. Each read of a case's comment
-  // and story is signed.
+  // the story. Each read of a case's comment and story and of the picture
+  // opened once is signed.
   const reads = unsigned();
   const writerRootKey = `GET /directory/accounts/${commented.writer}/root-key`;
   const postUnder = [
@@ -1034,13 +1036,7 @@ test("a moderator removes a reported comment and a reported story, and gives eac
   ];
   const commentReads = [...postUnder, ...postUnder, writerRootKey];
   const storyRootKey = `GET /directory/accounts/${storied.author}/root-key`;
-  const storyReads = [
-    storyRootKey,
-    expect.stringMatching(/^GET \/directory\/providers\/[0-9a-f]{64}$/),
-    expect.stringMatching(/^GET \/hosted-storage\/v1\/objects\/[0-9a-f]{66}$/),
-    storyRootKey,
-    storyRootKey,
-  ];
+  const storyReads = [storyRootKey, storyRootKey, storyRootKey];
   const storyRead = `GET /moderation/cases/${storied.caseId}/story`;
   const commentRead = `GET /moderation/cases/${commented.caseId}/comment`;
   expect(sent.filter(({ line }) => line === commentRead)).toEqual(

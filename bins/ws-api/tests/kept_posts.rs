@@ -1,10 +1,10 @@
-//! A reported post that its author deletes before the decision, with the
-//! real posts, moderation, staff and identity modules.
+//! Reported posts and comments that go before the decision, with the real
+//! posts, comments, moderation, staff and identity modules.
 
 mod common;
 
 use axum::http::StatusCode;
-use common::comments::publish;
+use common::comments::{comment, comment_id, publish, review, send};
 use common::reports::{Site, removed, text};
 use common::staff::{enrolled_owner, staff_reply};
 use common::storage::{photo_post, start_hosted};
@@ -163,7 +163,7 @@ async fn the_photo_of_a_withheld_or_kept_post_is_shown_to_moderators_alone(pool:
     };
     let shown = async |case: &str, photo: &[u8]| {
         let id = ContentId::of(photo).to_text();
-        let path = format!("/moderation/cases/{case}/post/images/{id}");
+        let path = format!("/moderation/cases/{case}/images/{id}");
         let by = (&site.moderator, site.moderator_id.as_str());
         let reply = staff_reply(&site.setup, by, "GET", &path, None).await;
         (reply.status == StatusCode::OK).then(|| {
@@ -215,4 +215,83 @@ async fn the_photo_of_a_withheld_or_kept_post_is_shown_to_moderators_alone(pool:
     let released = ws_posts::release_kept(&site.setup.state).await;
     assert_eq!(released, Ok(()));
     assert_eq!(shown(&cases[1], &photos[1]).await, None);
+}
+
+/// To everybody but moderators, its writer too, a reported comment that goes
+/// is the same as one that nobody reported. A deletion waits for a report that
+/// found the comment.
+#[sqlx::test(migrations = false)]
+async fn a_reported_comment_that_goes_stays_for_its_case_alone_and_not_for_good(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let writer = site.setup.device().await;
+    let post = publish(&site.setup, &site.owner, "My brother.").await;
+    let mut comments = Vec::new();
+    for text in ["Good night.", "Him again.", "A poem."] {
+        comments.push(comment(&writer, &post, text));
+        send(&site.setup, &writer, &comments[comments.len() - 1]).await;
+    }
+    assert_eq!(review(&site.setup).await.decided, 3);
+    let ids = [0, 1, 2].map(|at| comment_id(&comments[at]));
+    let report = |id: &String| {
+        let named = json!({"post_id": post, "comment_id": id});
+        let content = json!({"kind": "comment", "post_id": post, "comment_id": id,
+                             "author": common::reports::id(&writer)});
+        site.case_of(named, content)
+    };
+    let delete = async |id: &String| {
+        let path = format!("/comments/{id}");
+        let deletion = site.setup.call(&writer, "DELETE", &path).await;
+        assert_eq!(deletion.status, StatusCode::NO_CONTENT);
+    };
+    let mut held = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    let lock = sqlx::query("LOCK TABLE moderation.reports").execute(&mut *held);
+    lock.await.unwrap_or_else(|err| panic!("{err}"));
+    let deletion = async {
+        common::lock_waiters(&pool, 1).await;
+        delete(&ids[1]).await;
+    };
+    let release = async {
+        common::lock_waiters(&pool, 2).await;
+        held.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    };
+    let (case, ..) = tokio::join!(report(&ids[1]), deletion, release);
+    let cases = [case, report(&ids[2]).await];
+    delete(&ids[0]).await;
+    let states = async || {
+        let released = ws_comments::release_kept(&site.setup.state).await;
+        assert_eq!(released, Ok(()));
+        let [first, second] = [0, 1].map(|at| format!("/moderation/cases/{}/comment", cases[at]));
+        [
+            text(&site.staff("GET", &first, None).await["state"]),
+            text(&site.staff("GET", &second, None).await["state"]),
+        ]
+    };
+
+    let export = site.export(&writer).await;
+    let mut seen = Vec::new();
+    for (id, comment) in ids[..2].iter().zip(&comments) {
+        let line = export.lines().find(|line| line.contains(id));
+        seen.push((
+            line.map(|line| line.replace(id, "")),
+            send(&site.setup, &writer, comment).await.json(),
+            site.own(&writer, &format!("/comments/{id}")).await,
+            site.own(&writer, &format!("/comments/withheld/{id}")).await,
+        ));
+    }
+    assert_eq!(seen[0], seen[1]);
+    assert_eq!(states().await, ["deleted", "published"]);
+    let path = format!("/posts/{post}");
+    let deletion = site.setup.call(&site.owner, "DELETE", &path).await;
+    assert_eq!(deletion.status, StatusCode::NO_CONTENT);
+    site.run_outbox().await;
+    assert!(!site.export(&writer).await.contains("comment_id"));
+    assert_eq!(states().await, ["deleted", "deleted"]);
+
+    site.decide(&cases[0], removed()).await;
+    let cleared = json!({"outcome": "no_action", "explanation": "It names nobody."});
+    site.decide(&cases[1], cleared).await;
+    assert_eq!(states().await, ["deleted", "gone"]);
+    site.reverse(&writer, json!({"case_id": cases[0]}), None)
+        .await;
+    assert_eq!(states().await, ["gone", "gone"]);
 }
