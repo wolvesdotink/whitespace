@@ -37,6 +37,8 @@ import {
   lostOriginals,
   OriginalUpload,
   type PublishOptions,
+  type PublishProgress,
+  progressOf,
   refused,
   registerManifest,
   type UploadRefusalCode,
@@ -304,7 +306,8 @@ const MAX_SKEW = 300;
  * What a retry of one story with media needs. The app's story composer owns it:
  * it holds the latest one in memory and passes it back with the same files
  * and options, one call at a time. While `story` is null, a draft the
- * person changed starts without one. Once `story` is set, the next call
+ * person changed starts without one, or, with the same files, with its
+ * `uploads` and `provider` alone. Once `story` is set, the next call
  * sends that story as it was signed, whatever the options say by then, and
  * a call without this value can publish a second story.
  */
@@ -348,7 +351,10 @@ export type MediaStoryResult =
   | (Halt<MediaStoryRefusalCode> & { readonly resumable: MediaStoryResumable });
 
 interface MediaStoryOptions
-  extends Pick<PublishOptions, "crypto" | "session" | "client" | "fetch" | "clock" | "signal"> {
+  extends Pick<
+    PublishOptions,
+    "crypto" | "session" | "client" | "fetch" | "clock" | "signal" | "onProgress"
+  > {
   readonly language?: string;
   readonly paidPartnership?: boolean;
   /** What the call before returned. Its signed story, if set, goes out as it is. */
@@ -435,7 +441,7 @@ async function publishMedia(
   options: MediaStoryOptions,
   media: StoryMedia,
 ): Promise<MediaStoryResult> {
-  const { crypto, session, client, clock, language, paidPartnership, signal } = options;
+  const { crypto, session, client, clock, language, paidPartnership, signal, onProgress } = options;
   const { originals, picture } = media;
   const contentId = originals.map((original) => original.contentId).join("");
   const signer = toHex(session.deviceKeyId);
@@ -455,12 +461,14 @@ async function publishMedia(
   const set = (next: Partial<MediaStoryResumable>) => {
     state = Object.freeze({ ...state, ...next });
   };
+  const report = (stage: PublishProgress["stage"]) =>
+    onProgress?.(progressOf(stage, originals, state.uploads));
   const end = (halt: Halt<MediaStoryRefusalCode>): MediaStoryResult => ({
     ...halt,
     resumable: state,
   });
 
-  // A run signs anew once and uploads again once, so it ends.
+  // A run uploads again once, and signs anew once before and once after that, so it ends.
   let renewed = false;
   let uploadedAgain = false;
   /** Gives up what was signed: null to sign anew in this run, or the end of the run. */
@@ -476,6 +484,8 @@ async function publishMedia(
     const lost = Object.entries(uploads).filter(([id]) => named.includes(id));
     if (lost.length > 0 && !uploadedAgain) {
       uploadedAgain = true;
+      // The manifest can grow too old while they upload.
+      renewed = false;
       // The provider holds the others.
       set({ uploads: Object.freeze({ ...state.uploads, ...Object.fromEntries(lost) }) });
       return null;
@@ -533,6 +543,7 @@ async function publishMedia(
         // A manifest names the provider of its grant.
         setProvider: async (provider) =>
           set({ provider, ...(provider.id !== state.provider?.id && { manifest: null }) }),
+        onProgress: () => report("uploading"),
       }),
   );
 
@@ -550,6 +561,7 @@ async function publishMedia(
       set({ manifest });
     }
     if (!manifest.registered) {
+      report("registering");
       const answer = await registerManifest(client, manifest, signal);
       if (!answer.ok) {
         const result = failed(answer.error);
@@ -577,6 +589,8 @@ async function publishMedia(
         continue;
       }
     }
+    // From here on the hub may hold the story.
+    report("publishing");
     const answer = await sendStory(client, story.signed, signal);
     if (answer.ok) {
       const publication = fromBase64(answer.data.publication);

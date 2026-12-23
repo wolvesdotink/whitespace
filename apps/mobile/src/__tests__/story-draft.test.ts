@@ -138,7 +138,7 @@ it("asks until the hub has checked a video, says so once, and counts no ask as a
   const first = heard();
   expect(first?.message).toBe("compose.wait.scan");
   for (let ask = 0; ask < 7; ask += 1) {
-    expect(store.getSnapshot().status).toEqual({ kind: "sending", checking: true });
+    expect(store.getSnapshot().status).toMatchObject({ kind: "sending", checking: true });
     expect(heard()).toBe(first);
     await time.advance(5_000);
   }
@@ -191,10 +191,91 @@ it.each<[string, (store: StoryDraftStore) => void, string]>([
     await publish();
     expect(store.getSnapshot().unanswered).toBe(true);
     expect(await publish()).toBe(true);
-    expect(given()).toEqual([null, null, "unsigned"]);
+    // What the provider holds of the same photo counts for the changed story.
+    expect(given()).toEqual([null, kind === "text" ? null : "unsigned", "unsigned"]);
     expect(memory.world.stories.get(OWN)?.map(({ id }) => id)).toEqual(["story-1", "story-2"]);
   },
 );
+
+const UNSIGNED = { kind: "retry", after: 5, signed: false } as const;
+
+it.each<[string, Promise<undefined> | ImageStoryStep]>([
+  ["the upload", deferred<undefined>().promise],
+  ["the hub's check", { ...UNSIGNED, reason: "scan_pending" }],
+  ["the wait for the next try", { ...UNSIGNED, reason: "unavailable" }],
+])("Stop during %s opens the story as it was, and nothing goes on by itself", async (_, step) => {
+  const { store, memory, time, given, publish, photos } = setup();
+  await store.addPhoto(hill);
+  store.setAltText("A hill.");
+  const before = store.getSnapshot();
+  const run = deferred<ImageStoryStep | undefined>();
+  memory.imageStorySteps(run.promise);
+  const took = publish();
+  await flush();
+  if (!(step instanceof Promise)) run.resolve(step);
+  await flush();
+  store.stop();
+  run.resolve(undefined);
+  expect(await took).toBe(false);
+  expect(store.getSnapshot()).toEqual({ ...before, resumable: expect.anything() });
+  expect(time.pending()).toEqual([]);
+  expect(memory.world.stories.get(OWN) ?? []).toEqual([]);
+  expect(photos.revoked).toEqual([]);
+  expect(await publish()).toBe(true);
+  expect(given()).toEqual([null, "unsigned"]);
+});
+
+it("says that a story may be published if it was signed as Stop came", async () => {
+  const { store, memory, given, publish } = setup();
+  await store.addPhoto(hill);
+  const run = deferred<ImageStoryStep | undefined>();
+  memory.imageStorySteps(run.promise);
+  const took = publish();
+  await flush();
+  store.stop();
+  run.resolve(LOST);
+  expect(await took).toBe(false);
+  expect(store.getSnapshot()).toMatchObject({ status: { kind: "open" }, unanswered: true });
+  expect(await publish()).toBe(true);
+  expect(given()).toEqual([null, "story-1"]);
+});
+
+it.each(["unavailable", "scan_pending"] as const)(
+  "starts no run after Stop when the answer %s comes all the same",
+  async (reason) => {
+    const { store, memory, time, publish } = setup();
+    await store.addPhoto(hill);
+    const run = memory.api.publishImageStory;
+    memory.api.publishImageStory = async (options) => {
+      store.stop();
+      const ended = await run(options);
+      if (ended.kind !== "aborted" || ended.resumable === null) return ended;
+      return { kind: "retry", reason, after: null, resumable: ended.resumable };
+    };
+    expect(await publish()).toBe(false);
+    expect(store.getSnapshot().status).toEqual({ kind: "open", problem: null });
+    expect(time.pending()).toEqual([]);
+  },
+);
+
+it("does not stop a story the hub may hold", async () => {
+  const { store, memory, publish } = setup();
+  await store.addPhoto(hill);
+  const run = deferred<ImageStoryStep | undefined>();
+  memory.imageStorySteps(run.promise, LOST);
+  const took = publish();
+  await flush();
+  const bytes = { held: 1, total: 1, heldBytes: 9, totalBytes: 9 };
+  memory.imageStoryRuns[0]?.onProgress({ stage: "publishing", ...bytes });
+  store.stop();
+  expect(memory.imageStoryRuns[0]?.signal.aborted).toBe(false);
+  run.resolve(LOST);
+  await flush();
+  store.stop();
+  expect(store.getSnapshot()).toMatchObject({ status: { kind: "waiting" }, unanswered: true });
+  store.end();
+  await took;
+});
 
 it.each([
   ["a run waits for its time", LOST],
@@ -206,7 +287,8 @@ it.each([
   void publish();
   await flush();
   store.end();
-  expect(memory.imageStoryRuns[0]?.signal.aborted).toBe(true);
+  // A run that ended has nothing left to stop.
+  expect(memory.imageStoryRuns[0]?.signal.aborted).toBe(step !== LOST);
   expect(time.pending()).toEqual([]);
   await time.advance(60_000);
   expect(memory.imageStoryRuns).toHaveLength(1);

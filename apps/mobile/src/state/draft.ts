@@ -681,6 +681,10 @@ export class DraftStore {
       if (this.#abort === controller) this.#abort = null;
     }
     if (this.#ended || this.#signingOut) return false;
+    // An answer that was read as the person stopped starts no other run.
+    if (controller.signal.aborted && result.kind === "retry") {
+      return this.#after({ kind: "aborted", pending: result.pending });
+    }
     return this.#after(result);
   }
 

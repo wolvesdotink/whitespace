@@ -62,7 +62,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const { kept, draft, storyDraft } = storesFor(last);
       kept.end();
       draft.stop();
-      storyDraft.stop();
+      storyDraft.rest();
     };
   }, [controller, environment]);
   return <ControllerContext value={controller}>{children}</ControllerContext>;

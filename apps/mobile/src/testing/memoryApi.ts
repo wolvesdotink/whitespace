@@ -479,7 +479,6 @@ export function memoryApi(
     content: Story["content"],
   ): Promise<MediaStoryOutcome> => {
     const step = await imageStorySteps.shift();
-    if (run.signal.aborted) return { kind: "aborted" };
     const { language, paidPartnership, resumable: before } = run;
     const held: MediaStoryResumable = {
       contentId,
@@ -489,12 +488,14 @@ export function memoryApi(
       manifest: null,
       story: null,
     };
+    if (run.signal.aborted && step?.signed !== true) return { kind: "aborted", resumable: held };
     if (step !== undefined && !step.signed) return { ...step, resumable: held };
     // As the core: a story signed before goes out as it was signed.
     const story = before?.story ?? {
       signed: signStory({ content, language, paidPartnership }),
       createdAt: unixSecondsFromMillis(state.time * 1000),
     };
+    if (run.signal.aborted) return { kind: "aborted", resumable: { ...held, story } };
     const id = story.signed.storyIdText;
     requests.push(`PUT /stories/${id}`);
     if (step === undefined || step.stored === true) storeStory(id);

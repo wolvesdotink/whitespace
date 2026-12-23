@@ -162,6 +162,23 @@ describe("publishing", () => {
     expect(draft.getSnapshot()).toMatchObject({ publishing: { kind: "open" }, text: "Text" });
     expect(await draft.publish(null)).toBe(true);
   });
+
+  it.each(["unavailable", "scan_pending"] as const)(
+    "starts no run after Stop when the answer %s comes all the same",
+    async (reason) => {
+      const { memory, time, draft } = setup();
+      const run = memory.api.publishPost;
+      memory.api.publishPost = async (options) => {
+        draft.stop();
+        const ended = await run(options);
+        return ended.kind === "aborted" ? { ...ended, kind: "retry", reason, after: null } : ended;
+      };
+      draft.setText("Text");
+      expect(await draft.publish(null)).toBe(false);
+      expect(draft.getSnapshot().publishing).toEqual({ kind: "open", problem: null });
+      expect(time.pending()).toEqual([]);
+    },
+  );
 });
 
 describe("the schedule after a retry", () => {

@@ -4,7 +4,7 @@
 // owner of the text, the copy of the photo or the video and its address, the description, the
 // language, the advertising label, what a retry needs, and the requests that publish the story.
 
-import type { MediaStoryResumable, SignedStory } from "@whitespace/crypto";
+import type { MediaStoryResumable, PublishProgress, SignedStory } from "@whitespace/crypto";
 import type { PhotoPrep, PickedPhoto, PreparedPhoto } from "../photos/prepare";
 import type { PickedRecording } from "../recordings/prepare";
 import type { AccountApi, MediaStoryOutcome } from "../session/controller";
@@ -24,9 +24,14 @@ import { type DraftRecording, RecordingFiles, recordingReady } from "./recording
 type Open = { readonly kind: "open"; readonly problem: Problem | null };
 /**
  * A request runs; nothing changes until it ends. `checking`: all is uploaded,
- * and the store asks until the hub has checked the video.
+ * and the store asks until the hub has checked the video. `progress` is the
+ * last a run of a story with media told.
  */
-type Sending = { readonly kind: "sending"; readonly checking: boolean };
+type Sending = {
+  readonly kind: "sending";
+  readonly checking: boolean;
+  readonly progress: PublishProgress | null;
+};
 /** A run stopped and can go on unchanged, as in the composer. */
 type Waiting = Extract<Publishing, { kind: "waiting" }>;
 
@@ -87,7 +92,7 @@ type MediaStory = PhotoStory | VideoStory;
 export type StoryDraft = TextStory | MediaStory;
 
 const OPEN: Open = { kind: "open", problem: null };
-const SENDING: Sending = { kind: "sending", checking: false };
+const SENDING: Sending = { kind: "sending", checking: false, progress: null };
 
 const EMPTY: TextStory = {
   kind: "text",
@@ -106,6 +111,17 @@ const STORY_ASPECT = 4;
 /** Whether the draft holds a signed story, which the next press sends again. */
 export function holdsSigned(draft: StoryDraft): boolean {
   return (draft.kind === "text" ? draft.kept : (draft.resumable?.story ?? null)) !== null;
+}
+
+/**
+ * Whether `stop` ends what is under way: a story with a photo or a video,
+ * while the hub cannot hold it yet.
+ */
+export function stoppable(draft: StoryDraft): boolean {
+  const { status } = draft;
+  if (draft.kind === "text" || holdsSigned(draft)) return false;
+  if (status.kind === "sending") return status.progress?.stage !== "publishing";
+  return status.kind === "waiting" && status.dueAt !== null;
 }
 
 /**
@@ -196,6 +212,8 @@ export class StoryDraftStore {
   readonly #stop = new AbortController();
   readonly #clock: DraftClock;
   readonly #kept: KeptWords;
+  /** Ends the run of a story with media that is under way. */
+  #abort: AbortController | null = null;
   /** Ends the wait for the next run of a story with media, which then does not start. */
   #endWait: () => void = () => {};
   readonly #recording: RecordingFiles;
@@ -255,15 +273,19 @@ export class StoryDraftStore {
 
   /**
    * A change of the person's makes another story: the signed one, the last
-   * problem and the wait for a next run go. The core takes a changed photo
-   * story only without the `resumable` of the one before.
+   * problem and the wait for a next run go. What the provider holds of its
+   * files stays, so that a new description does not send them all again.
    */
   #edit(next: StoryDraft): void {
     this.#endWait();
     this.#set(
       next.kind === "text"
         ? { ...next, status: OPEN, kept: null }
-        : { ...next, status: OPEN, resumable: null },
+        : {
+            ...next,
+            status: OPEN,
+            resumable: next.resumable && { ...next.resumable, manifest: null, story: null },
+          },
     );
   }
 
@@ -358,6 +380,21 @@ export class StoryDraftStore {
   }
 
   /**
+   * Stops the upload, the wait for the hub's check or the wait for the next
+   * run. The story opens again as it was, and what the provider holds counts
+   * for the next try. Once the hub may hold the story it does nothing.
+   */
+  stop(): void {
+    const draft = this.#draft;
+    if (draft.kind === "text" || !stoppable(draft)) return;
+    if (this.#abort !== null) this.#abort.abort();
+    else {
+      this.#endWait();
+      this.#set({ ...draft, status: OPEN });
+    }
+  }
+
+  /**
    * Publishes the story, or sends the signed one again. The requests go on
    * when the writer is left, so the store learns the answer. Resolves to
    * whether the hub took the story, for a photo or a video after the runs the
@@ -415,10 +452,24 @@ export class StoryDraftStore {
     for (;;) {
       const draft = this.#draft;
       if (draft.kind === "text") return false;
-      this.#set({ ...draft, status: { kind: "sending", checking } });
-      const answer = await this.#run(draft, language);
-      if (this.#stop.signal.aborted || answer.kind === "aborted") return false;
+      const show = (progress: PublishProgress | null) =>
+        this.#set({ ...draft, status: { kind: "sending", checking, progress } });
+      show(null);
+      const abort = new AbortController();
+      this.#abort = abort;
+      const ended = await this.#run(draft, language, abort.signal, (progress) => {
+        if (!abort.signal.aborted) show(progress);
+      });
+      // An answer that was read as the person stopped starts no other run.
+      const stopped = abort.signal.aborted && ended.kind === "retry";
+      const answer = stopped ? { ...ended, kind: "aborted" as const } : ended;
+      this.#abort = null;
+      if (this.#stop.signal.aborted) return false;
       switch (answer.kind) {
+        case "aborted":
+          // The hub may hold a story that was signed before the person's press arrived.
+          this.#set({ ...afterRun(draft, answer.resumable, true), status: OPEN });
+          return false;
         case "published":
           this.#release(draft);
           // The text was not published, so it stays. The label was the photo's or the video's.
@@ -436,7 +487,7 @@ export class StoryDraftStore {
             if (!checking) this.#announcer.say("compose.wait.scan");
             checking = true;
             const next = afterRun(draft, answer.resumable, false);
-            this.#set({ ...next, status: { kind: "sending", checking } });
+            this.#set({ ...next, status: { kind: "sending", checking, progress: null } });
             if (!(await this.#waited((answer.after ?? 5) * 1000))) return false;
             break;
           }
@@ -457,15 +508,20 @@ export class StoryDraftStore {
   }
 
   /** One run of the story, with what the one before returned. */
-  #run(draft: MediaStory, language: string | null): Promise<MediaStoryOutcome> {
+  #run(
+    draft: MediaStory,
+    language: string | null,
+    signal: AbortSignal,
+    onProgress: (progress: PublishProgress) => void,
+  ): Promise<MediaStoryOutcome> {
     const { paidPartnership, resumable } = draft;
-    const run = { language, paidPartnership, resumable, signal: this.#stop.signal };
+    const run = { language, paidPartnership, resumable, signal, onProgress };
     if (draft.kind === "photo") {
       const { photo, altText } = draft;
       return this.#api.publishImageStory({ ...run, photo, altText });
     }
     const recording = this.#recording.composed(draft.recording.words);
-    if (recording === null) return Promise.resolve({ kind: "aborted" });
+    if (recording === null) return Promise.resolve({ kind: "aborted", resumable });
     const bytes = async (contentId: string) => {
       const file = this.#recording.bytesOf(contentId);
       if (file === undefined) throw new Error("no copy holds these bytes");
@@ -493,8 +549,12 @@ export class StoryDraftStore {
     return false;
   }
 
-  /** Ends the wait for a photo story's next run, which the person can then start. */
-  stop(): void {
+  /**
+   * Sends nothing by itself any more, for a screen that is built anew. Unlike
+   * `stop`, it also ends the wait of a story the hub may hold.
+   */
+  rest(): void {
+    this.stop();
     this.#endWait();
   }
 
@@ -504,6 +564,7 @@ export class StoryDraftStore {
    */
   end(): void {
     this.#stop.abort();
+    this.#abort?.abort();
     this.#endWait();
     if (this.#draft.kind !== "text") this.#release(this.#draft);
     this.#set(EMPTY);
