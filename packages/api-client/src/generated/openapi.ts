@@ -912,6 +912,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/identity/receiving-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Name the key to which others encrypt for this device.
+         * @description It takes the place of the one before.
+         */
+        put: operations["put_receiving_key"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/receiving-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the devices that can receive a key of an organisation.
+         * @description For its owners and admins: the devices of everybody who may publish in its
+         *     voice now and named a receiving key. The hub says who the members are, so a
+         *     person confirms each by name before a device seals a key to theirs.
+         */
+        get: operations["receiving_keys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/identity/reservations": {
         parameters: {
             query?: never;
@@ -960,6 +1002,26 @@ export interface paths {
          *     that exists works whatever this says.
          */
         get: operations["sign_up"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/voice-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read which voice key is the current one of an organisation.
+         * @description For its owners, who name it when they approve the next one.
+         */
+        get: operations["voice_key"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5283,6 +5345,11 @@ export interface components {
              */
             name: string;
         };
+        /** @description The current voice key of an organisation. */
+        CurrentVoiceKey: {
+            /** @description Its key id, 64 lowercase hex digits. */
+            key_id: string;
+        };
         /**
          * @description A decision as the hub holds it: what the moderator gave, and what the
          *     hub adds.
@@ -6485,6 +6552,14 @@ export interface components {
             installation_id: string;
             /** @enum {string} */
             kind: "google";
+        };
+        /** @description The key to which others encrypt an organisation's keys for a device. */
+        NewReceivingKey: {
+            /**
+             * @description The receiving key envelope (section 20.3 of the identity protocol),
+             *     signed by the device that asks, in base64url without padding.
+             */
+            receiving_key: string;
         };
         /**
          * @description The removal a reversal of a reporter's complaint against no action
@@ -7878,6 +7953,30 @@ export interface components {
          * @enum {string}
          */
         ReceivedState: "arriving" | "transferred" | "cannot_receive" | "disputed" | "held" | "going_back" | "given_back";
+        /** @description A device to which a key of the organisation can be sealed. */
+        ReceivingDevice: {
+            /** @description The account of the member, 32 lowercase hex digits. */
+            account: string;
+            /** @description The key id of the device, 64 lowercase hex digits. */
+            key_id: string;
+            /**
+             * @description Its receiving key envelope in base64url without padding. Verify it, and
+             *     the device's certificate, against the root key of the member.
+             */
+            receiving_key: string;
+            /**
+             * Format: int64
+             * @description When the hub recorded the device key, in seconds since the Unix epoch.
+             */
+            recorded_at: number;
+        };
+        /** @description One page of the devices to which a key of the organisation can be sealed. */
+        ReceivingDevices: {
+            /** @description The devices, in the order of their key ids. */
+            devices: components["schemas"]["ReceivingDevice"][];
+            /** @description Name it as `cursor` for the next page. Null on the last one. */
+            next_cursor?: string | null;
+        };
         /** @description Whether the caller can support an account now, and on which terms. */
         RecipientView: {
             /** @description Whether the caller can support this account. `false` never says why. */
@@ -10886,6 +10985,116 @@ export interface operations {
             };
         };
     };
+    put_receiving_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewReceivingKey"];
+            };
+        };
+        responses: {
+            /** @description The hub stored the receiving key. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`, or a format error of the envelope. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `wrong_signer`, `bad_signature`: the envelope is not signed by the device that asks. `wrong_account`: it names another account. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: organisations have no voice on this hub yet. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_yet_valid`: the envelope is dated in the future. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    receiving_keys: {
+        parameters: {
+            query: {
+                /** @description The organisation, 32 hex digits. */
+                organisation: string;
+                /** @description The `next_cursor` of the page before. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of devices. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["ReceivingDevices"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_suspended`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `organisation_not_found`: the caller does not have the role, the organisation has no
+             *     account of its own or does not exist, or organisations have no voice on this hub yet.
+             */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     reserve: {
         parameters: {
             query?: never;
@@ -10941,6 +11150,59 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `legal_read`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    voice_key: {
+        parameters: {
+            query: {
+                /** @description The organisation, 32 hex digits. */
+                organisation: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current voice key. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CurrentVoiceKey"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_suspended`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `organisation_not_found`: the caller does not have the role, the organisation has no
+             *     account of its own or does not exist, or organisations have no voice on this hub yet.
+             */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

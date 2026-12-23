@@ -77,6 +77,7 @@
 //! | [`create_account`] | | inserts it | inserts one | last | |
 //! | [`add_device`] | | `FOR SHARE` first | inserts one, or one `FOR NO KEY UPDATE` | last | |
 //! | [`accept_request`], [`record_revocation`] of a sign-out, each key of [`write_due_revocations`] | | | one `FOR NO KEY UPDATE` | last | |
+//! | [`sharing::put_receiving_key`] | | | one `FOR NO KEY UPDATE` | | |
 //! | [`record_revocation`] of a device revocation | | `FOR SHARE` first | the revoked one and the one that asks `FOR NO KEY UPDATE`, in key id order | last | |
 //! | [`record_root_key_change`] | | `FOR NO KEY UPDATE` first | every one `FOR NO KEY UPDATE`, in key id order | last | |
 //! | [`lock_key_standing`], [`lock_recorded_device`], for another module | | | one `FOR SHARE` | the caller's, last | |
@@ -170,6 +171,7 @@ use crate::invitations;
 use crate::terms::Accepted;
 
 pub(crate) mod organisations;
+pub(crate) mod sharing;
 
 /// How long a reserved account id waits for its first device certificate, and
 /// an approved voice key for its enrolment.
@@ -237,6 +239,8 @@ pub(crate) struct Device {
     pub(crate) revocation: Option<Revocation>,
     /// The envelope of the revocation that waits, and when it is due.
     pub(crate) waiting: Option<(Vec<u8>, u64)>,
+    /// The envelope of the receiving key it named.
+    pub(crate) receiving_key: Option<Vec<u8>>,
 }
 
 /// A device key as the list of section 9.7 shows it.
@@ -309,7 +313,7 @@ fn key_id(bytes: &[u8]) -> Result<KeyId, Failure> {
 }
 
 /// Begins a transaction at `READ COMMITTED`, see the module docs.
-async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
+pub(crate) async fn begin(pool: &PgPool) -> Result<Transaction<'static, Postgres>, Failure> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         .execute(&mut *tx)
@@ -1526,8 +1530,9 @@ async fn write_due(
 
 /// What follows when the hub records the revocation of `keys` of `account`:
 /// they never act again, so their replay records have no use, no revocation of
-/// them waits any more, and the other modules hear of it. The caller holds the
-/// keys' locks, as section 11 requires for the replay records.
+/// them waits any more, nobody encrypts for them, and the other modules hear of
+/// it. The caller holds the keys' locks, as section 11 requires for the replay
+/// records.
 async fn end_keys(
     tx: &mut Transaction<'_, Postgres>,
     account: &AccountId,
@@ -1540,6 +1545,7 @@ async fn end_keys(
     for statement in [
         "DELETE FROM identity.replay_records WHERE key_id = ANY($1)",
         "DELETE FROM identity.waiting_revocations WHERE key_id = ANY($1)",
+        "DELETE FROM identity.receiving_keys WHERE key_id = ANY($1)",
     ] {
         sqlx::query(statement).bind(keys).execute(&mut **tx).await?;
     }
@@ -2046,25 +2052,39 @@ type DeviceRow = (
     Option<i64>,
     Option<Vec<u8>>,
     Option<i64>,
+    Option<Vec<u8>>,
 );
 
-/// A query for devices with their revocations, followed by `$where`.
+/// A query for devices with their revocations and receiving keys, followed by
+/// `$where`.
 macro_rules! select_devices {
     ($where:literal) => {
         concat!(
             "SELECT d.key_id, d.certificate, d.recorded_at,
-                    r.kind, r.envelope, r.change_number, r.recorded_at, w.envelope, w.due_at
+                    r.kind, r.envelope, r.change_number, r.recorded_at, w.envelope, w.due_at,
+                    k.envelope
              FROM identity.device_keys d
              LEFT JOIN identity.revocations r ON r.key_id = d.key_id
-             LEFT JOIN identity.waiting_revocations w ON w.key_id = d.key_id ",
+             LEFT JOIN identity.waiting_revocations w ON w.key_id = d.key_id
+             LEFT JOIN identity.receiving_keys k ON k.key_id = d.key_id ",
             $where
         )
     };
 }
 
 fn device_from_row(row: DeviceRow) -> Result<Device, Failure> {
-    let (id, certificate, recorded_at, kind, envelope, change_number, revoked_at, waits, due_at) =
-        row;
+    let (
+        id,
+        certificate,
+        recorded_at,
+        kind,
+        envelope,
+        change_number,
+        revoked_at,
+        waits,
+        due_at,
+        receiving_key,
+    ) = row;
     let revocation = match (kind, revoked_at) {
         (Some(kind), Some(recorded_at)) => Some(Revocation {
             kind: RevocationKind::parse(&kind)?,
@@ -2083,6 +2103,7 @@ fn device_from_row(row: DeviceRow) -> Result<Device, Failure> {
             .zip(due_at)
             .map(|(envelope, at)| Ok::<_, Failure>((envelope, from_db(at)?)))
             .transpose()?,
+        receiving_key,
     })
 }
 
@@ -2376,6 +2397,7 @@ async fn erase(
         "DELETE FROM identity.replay_records WHERE key_id = ANY($1)",
         "DELETE FROM identity.revocations WHERE key_id = ANY($1)",
         "DELETE FROM identity.waiting_revocations WHERE key_id = ANY($1)",
+        "DELETE FROM identity.receiving_keys WHERE key_id = ANY($1)",
     ] {
         sqlx::query(statement).bind(keys).execute(&mut **tx).await?;
     }

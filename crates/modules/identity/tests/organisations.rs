@@ -46,6 +46,16 @@ impl ActsFor for Owners {
             async move { Ok(owner && *organisation == ORGANISATION && role == ActingRole::Owner) },
         )
     }
+
+    fn holders<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _organisation: &'a AccountId,
+        _role: ActingRole,
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        let owners = self.0.lock().unwrap().iter().copied().collect();
+        Box::pin(async move { Ok(owners) })
+    }
 }
 
 /// A hub, an owner with an account, and an organisation without one yet,

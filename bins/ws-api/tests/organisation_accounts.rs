@@ -24,12 +24,12 @@ use ws_api::metering::OutboxSink;
 use ws_core::{
     LimitClass, OrganisationAccounts, ProjectsOpen, UsageKind, VoicesOpen, begin_write, parse_hex,
 };
-use ws_crypto::{SignatureAlgorithm, SigningKey};
+use ws_crypto::{DecapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey};
 use ws_fetch::{CheckedAddress, NodeObject, Trial};
 use ws_identity::{IdentityDirectory, ManualClock};
 use ws_media::{NodeAccess, NodeFuture, Nodes};
 use ws_protocol::http::LeaseResult;
-use ws_protocol::identity::DeviceRevocation;
+use ws_protocol::identity::{DeviceRevocation, ReceivingKey};
 use ws_protocol::limits::NEW_DEVICE_SECS;
 use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post, TextBlock};
 use ws_protocol::story::{Story, StoryContent};
@@ -297,6 +297,194 @@ async fn an_owner_gives_an_organisation_a_voice_key_and_replaces_it(pool: PgPool
     let closed = setup.call(&owner, "DELETE", &path(&org)).await;
     assert_eq!(closed.status, StatusCode::NO_CONTENT);
     assert!(ended(&setup, &org).await);
+}
+
+/// A new receiving key that names the account of `who`, signed by `signer`.
+fn receiving_key_for(setup: &Setup, who: &Device, signer: &SigningKey) -> String {
+    let key = DecapsulationKey::generate(KemAlgorithm::MlKem1024).unwrap();
+    let key = ReceivingKey::new(who.account, key.encapsulation_key(), setup.now()).unwrap();
+    b64(key.sign(signer).unwrap().as_bytes())
+}
+
+fn receiving_key(setup: &Setup, device: &Device) -> String {
+    receiving_key_for(setup, device, &device.key)
+}
+
+/// `by` names the receiving key `envelope`.
+async fn name_key(setup: &Setup, by: &Device, envelope: &str) -> Reply {
+    let body = json!({"receiving_key": envelope});
+    tell(setup, by, "PUT", "/identity/receiving-key", &body).await
+}
+
+/// `devices` each name a new receiving key. Returns the keys.
+async fn named(setup: &Setup, devices: &[&Device]) -> Vec<String> {
+    let mut keys = Vec::new();
+    for device in devices {
+        let key = receiving_key(setup, device);
+        let reply = name_key(setup, device, &key).await;
+        assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
+        keys.push(key);
+    }
+    keys
+}
+
+fn of_org(path: &str, org: &Device) -> String {
+    format!("{path}?organisation={}", id(org))
+}
+
+/// The receiving keys that `by` is shown for `org`, over all pages.
+async fn receivers(setup: &Setup, by: &Device, org: &Device) -> Vec<String> {
+    let path = of_org("/identity/receiving-keys", org);
+    let (mut page, mut keys) = (path.clone(), Vec::new());
+    loop {
+        let reply = setup.call(by, "GET", &page).await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+        let list = reply.json();
+        for device in list["devices"].as_array().unwrap() {
+            keys.push(device["receiving_key"].as_str().unwrap().to_owned());
+        }
+        match list["next_cursor"].as_str() {
+            Some(cursor) => page = format!("{path}&cursor={cursor}"),
+            None => break,
+        }
+    }
+    keys.sort();
+    keys
+}
+
+fn sorted(keys: &[&String]) -> Vec<String> {
+    let mut keys: Vec<String> = keys.iter().map(|key| (*key).clone()).collect();
+    keys.sort();
+    keys
+}
+
+/// An organisation of `owner` with an account, on a hub without a moderator.
+async fn voiced(setup: &Setup, owner: &Device) -> Device {
+    let (org, enrolment) = organisation(setup, owner).await;
+    let reserved = reserve(setup, owner, &org).await;
+    assert_eq!(reserved.status, StatusCode::OK, "{:?}", reserved.body);
+    let enrolled = setup.send(enrolment).await;
+    assert_eq!(enrolled.status, StatusCode::CREATED, "{:?}", enrolled.body);
+    org
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_closed_hub_passes_on_no_key_of_an_organisation_that_has_an_account(pool: PgPool) {
+    let mut setup = with_voices(pool).await;
+    let owner = setup.device().await;
+    let org = voiced(&setup, &owner).await;
+    let clock = setup.clock.clone().unwrap();
+    let limits = ws_api::config::Limits::default();
+    setup.app = ws_api::app(&manual_registry(&clock), setup.state.clone(), limits).unwrap();
+    for path in ["/identity/receiving-keys", "/identity/voice-key"] {
+        not_acting(&setup.call(&owner, "GET", &of_org(path, &org)).await);
+    }
+    not_acting(&name_key(&setup, &owner, &receiving_key(&setup, &owner)).await);
+}
+
+#[sqlx::test(migrations = false)]
+async fn whoever_shares_the_voice_key_sees_the_devices_that_may_publish_now(pool: PgPool) {
+    let setup = with_voices(pool).await;
+    let owner = setup.device().await;
+    let org = voiced(&setup, &owner).await;
+    let [admin, editor, member] = [
+        setup.device().await,
+        setup.device().await,
+        setup.device().await,
+    ];
+    for (who, role) in [(&admin, "admin"), (&editor, "editor"), (&member, "member")] {
+        join(&setup, &owner, who, &path(&org), role).await;
+    }
+    let phone = setup.second_device(&editor).await;
+    let keys = named(&setup, &[&owner, &admin, &editor, &phone, &member]).await;
+    let may_publish = sorted(&[&keys[0], &keys[1], &keys[2], &keys[3]]);
+    for by in [&owner, &admin] {
+        assert_eq!(receivers(&setup, by, &org).await, may_publish);
+    }
+    for by in [&editor, &member] {
+        let list = of_org("/identity/receiving-keys", &org);
+        not_acting(&setup.call(by, "GET", &list).await);
+    }
+    // The new phone asks to end the editor's first device, which pauses it.
+    let revocation = DeviceRevocation::new(editor.account, key_id(&editor), setup.now());
+    let revocation = revocation.sign(&editor.root).unwrap();
+    let body = json!({"revocation": b64(revocation.as_bytes())});
+    let revocations = format!("/identity/accounts/{}/revocations", id(&editor));
+    let paused = tell(&setup, &phone, "POST", &revocations, &body).await;
+    assert_eq!(paused.status, StatusCode::ACCEPTED, "{:?}", paused.body);
+    let shown = sorted(&[&keys[0], &keys[1], &keys[3]]);
+    assert_eq!(receivers(&setup, &owner, &org).await, shown);
+    setup.revoke(&phone).await;
+    let shown = sorted(&[&keys[0], &keys[1]]);
+    assert_eq!(receivers(&setup, &owner, &org).await, shown);
+    suspend(&setup, &admin).await;
+    assert_eq!(receivers(&setup, &owner, &org).await, [keys[0].clone()]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_long_list_of_receiving_devices_comes_in_pages(pool: PgPool) {
+    let setup = with_voices(pool).await;
+    let owner = setup.device().await;
+    let org = voiced(&setup, &owner).await;
+    let editors = [setup.device().await, setup.device().await];
+    let mut keys = named(&setup, &[&owner, &editors[0], &editors[1]]).await;
+    for editor in &editors {
+        join(&setup, &owner, editor, &path(&org), "editor").await;
+        for _ in 0..9 {
+            let device = setup.second_device(editor).await;
+            keys.extend(named(&setup, &[&device]).await);
+        }
+    }
+    keys.sort();
+    assert_eq!(receivers(&setup, &owner, &org).await, keys);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_receiving_key_is_the_one_its_device_signed_last(pool: PgPool) {
+    let setup = with_voices(pool).await;
+    let (owner, other) = (setup.device().await, setup.device().await);
+    let org = voiced(&setup, &owner).await;
+    let mut old = named(&setup, &[&owner]).await;
+    let clock = setup.clock.as_ref().unwrap();
+    clock.advance(1000);
+    let early = receiving_key(&setup, &owner);
+    clock.set(1_800_000_000);
+    let second = setup.second_device(&owner).await;
+    let of_other = receiving_key_for(&setup, &other, &second.key);
+    for (by, envelope, status, code) in [
+        (&second, receiving_key(&setup, &owner), 403, "wrong_signer"),
+        (&second, of_other, 403, "wrong_account"),
+        (&owner, early, 422, "not_yet_valid"),
+    ] {
+        refused(&name_key(&setup, by, &envelope).await, status, code);
+    }
+    assert_eq!(receivers(&setup, &owner, &org).await, old);
+    old = named(&setup, &[&owner]).await;
+    assert_eq!(receivers(&setup, &owner, &org).await, old);
+    let (_, bundle) = setup.export(&owner).await;
+    let bundle = String::from_utf8(bundle.unwrap()).unwrap();
+    let kept = bundle.lines().filter(|line| line.contains(&old[0]));
+    assert_eq!(kept.count(), 1);
+    clock.advance(1000);
+    let list = of_org("/identity/receiving-keys", &org);
+    let list = setup.call(&owner, "GET", &list).await.json();
+    assert_eq!(list["devices"][0]["recorded_at"], json!(1_800_000_000));
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_owner_alone_reads_which_voice_key_is_current(pool: PgPool) {
+    let setup = with_voices(pool).await;
+    let (owner, admin) = (setup.device().await, setup.device().await);
+    let org = voiced(&setup, &owner).await;
+    join(&setup, &owner, &admin, &path(&org), "admin").await;
+    let route = of_org("/identity/voice-key", &org);
+    let current = async || setup.call(&owner, "GET", &route).await.json()["key_id"].clone();
+    assert_eq!(current().await, hex(key_id(&org).as_bytes()));
+    let next = replaced(&setup, &owner, &org).await;
+    assert_eq!(current().await, hex(key_id(&next).as_bytes()));
+    not_acting(&setup.call(&admin, "GET", &route).await);
+    let unnamed = setup.call(&owner, "GET", "/identity/voice-key").await;
+    refused(&unnamed, 400, "malformed");
 }
 
 #[sqlx::test(migrations = false)]

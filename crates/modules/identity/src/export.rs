@@ -12,9 +12,9 @@ use crate::text;
 
 /// Writes what the hub records about the account's keys: the account with
 /// its root key, its suspensions, its root key changes, the terms the person
-/// accepted, each device key with its certificate, its revocation and the one
-/// that waits, and the replay records of its keys. The format is in the crate
-/// README.
+/// accepted, each device key with its certificate, its revocation, the one
+/// that waits and its receiving key, and the replay records of its keys. The
+/// format is in the crate README.
 pub(crate) struct IdentityExport;
 
 fn export_error(failure: Failure) -> ExportError {
@@ -117,6 +117,11 @@ async fn write(
             .map_err(export_error)?;
         for device in &page {
             sink.record("device", &device_record(device)).await?;
+            if let Some(envelope) = &device.receiving_key {
+                let (id, envelope) = (device.key_id.as_bytes(), text::base64(envelope));
+                let record = json!({"key_id": text::hex(id), "envelope": envelope});
+                sink.record("receiving_key", &record).await?;
+            }
         }
         match page.last() {
             Some(last) if page.len() == usize::try_from(store::EXPORT_PAGE).unwrap_or(0) => {

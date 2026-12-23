@@ -30,6 +30,9 @@ type Tx = Transaction<'static, Postgres>;
 /// The advisory lock class of the account of an organisation.
 const ORGANISATION_LOCK_CLASS: i32 = 0x6964_6f72;
 
+/// The hub has no module that knows the roles in organisations.
+pub(crate) const NO_ROLES: &str = "nobody says who acts for organisations";
+
 /// An organisation's root key and its current voice key.
 struct OrganisationKeys {
     root_key: Vec<u8>,
@@ -325,7 +328,7 @@ pub(crate) async fn enrol(
     let device_row = "SELECT 1 FROM identity.device_keys WHERE key_id = $1 FOR SHARE";
     let device_row = sqlx::query(device_row).bind(&approver.as_bytes()[..]);
     let known = device_row.fetch_optional(&mut *tx).await?.is_some();
-    let acts_for = acts_for.ok_or(Failure::Internal("nobody says who acts for organisations"))?;
+    let acts_for = acts_for.ok_or(Failure::Internal(NO_ROLES))?;
     if !known
         || standing != [Standing::Active]
         || !acts_for
@@ -402,7 +405,7 @@ async fn make_current(
     Ok(())
 }
 
-fn lookup_failure(error: LookupError) -> Failure {
+pub(crate) fn lookup_failure(error: LookupError) -> Failure {
     match error {
         LookupError::Database(err) => Failure::Database(err),
         LookupError::Internal(what) => Failure::Internal(what),
