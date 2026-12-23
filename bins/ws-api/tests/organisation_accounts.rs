@@ -4237,3 +4237,58 @@ async fn a_project_takes_new_money_only_while_it_is_public_and_goes_on(pool: PgP
     let gave = site.own(reporter, "/payments/support").await["payments"][0].clone();
     assert_eq!(gave["gone_back"], "no_owner");
 }
+
+#[sqlx::test(migrations = false)]
+async fn staff_hold_back_a_project_and_its_members_read_that_until_it_ends(pool: PgPool) {
+    let (till, members, project) = Till::film(pool.clone()).await;
+    let (site, setup, owner) = (&till.site, &till.site.setup, &till.site.owner);
+    let [member, late] = &members;
+    let paths = ["split", "received", "terms"].map(|p| format!("/payments/projects/{project}/{p}"));
+    let [split, received, terms] = &paths;
+    let case = |payment: &str| format!("/payments/cases/{}", payment.repeat(16));
+    let act = async |payment: &str, action: &str| {
+        let body =
+            json!({"id": id(&setup.device().await), "action": action, "reason": "A report."});
+        let path = format!("{}/actions", case(payment));
+        site.staff("POST", &path, Some(body)).await["suspended"].clone()
+    };
+    // What a member reads of the project: whether it is held, and where the
+    // money of each payment is for them.
+    let reads = async |by: &Device| {
+        let held = site.own(by, split).await["held"].clone();
+        let list = site.own(by, received).await["payments"].clone();
+        let list = list.as_array().unwrap().iter();
+        json!([held, list.map(|p| p["state"].clone()).collect::<Value>()])
+    };
+    for payment in ["01", "02"] {
+        till.pay(&till.session(payment).await).await;
+    }
+    assert_eq!(act("01", "suspend_transfers").await, true);
+    let other = site.staff("GET", &case("02"), None).await;
+    assert_eq!(
+        (&other["suspended"], &other["actions"][0]["reason"]),
+        (&json!(true), &json!("A report."))
+    );
+    let refused = till.give(&site.reporter, "03", false).await;
+    let problem = refused.assert_problem(StatusCode::CONFLICT);
+    assert_eq!(problem["code"], "cannot_receive");
+    let can = async || site.own(&site.reporter, terms).await["can_receive"].clone();
+    assert_eq!(can().await, false);
+    till.work(8 * ONE_DAY).await;
+    for (by, state) in [(owner, "held"), (member, "held"), (late, "no_part")] {
+        assert_eq!(reads(by).await, json!([true, [state, state]]));
+    }
+
+    // It ends by any payment to the project.
+    assert_eq!(act("02", "resume_transfers").await, false);
+    assert_eq!(can().await, true);
+    till.work(9 * ONE_DAY).await;
+    for by in [owner, member] {
+        let sent = json!([false, ["transferred", "transferred"]]);
+        assert_eq!(reads(by).await, sent);
+    }
+    let log = site.staff("GET", "/staff/log", None).await.to_string();
+    for action in ["transfers_suspend", "transfers_resume"] {
+        assert_eq!(log.matches(action).count(), 1, "{log}");
+    }
+}

@@ -223,7 +223,7 @@ async fn each_member_gets_their_accepted_share_and_the_owner_the_fund(pool: PgPo
     let agreed = hub.agree().await;
     let share = |n: u8, share| json!({"member": hex(&[n; 16]), "share": share, "accepted": true});
     let shares = [share(2, 30), share(3, 20)];
-    let split = json!({"fund": 50, "of": 100, "shares": shares, "hidden": false});
+    let split = json!({"fund": 50, "of": 100, "shares": shares, "hidden": false, "held": false});
     assert_eq!(*agreed.assert_status(StatusCode::OK), split);
     let (first, charge) = hub.pay().await;
     hub.declare(1, 40, &[(2, 30), (3, 30)]).await;
@@ -506,4 +506,64 @@ async fn each_recipient_of_a_project_is_paid_out_from_their_own_account(pool: Pg
     let losses = "SELECT count(*) FROM payments.entries WHERE 'losses' IN \
                   (debit_account, credit_account)";
     assert_eq!(hub.site.count(losses).await, 0);
+}
+
+/// Before the hold the account 2 could not receive its part of the first
+/// payment, and after the second the account 3 is deleted.
+#[sqlx::test(migrations = false)]
+async fn a_hold_takes_no_part_from_a_member_and_gives_back_what_nobody_got_in_time(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let pool = &hub.site.pool;
+    hub.agree().await;
+    let shared = hub.paid().await;
+    hub.disable(1);
+    hub.money.work(7 * DAY).await;
+    assert_eq!(hub.got(shared).await, [423, 0, 169, 0]);
+    let whole = hub.paid().await;
+    assert_eq!(common::act(pool, shared, "suspend_transfers").await.0, 200);
+    hub.site.erase(3).await;
+    // The money was not due then.
+    let left = "UPDATE payments.payees SET deleted_at = 0 WHERE deleted_at IS NOT NULL";
+    hub.site.run(&[left]).await;
+    let back = "SELECT count(*) FROM payments.payments WHERE back_reason = 'not_received'";
+    for (day, given_back) in [(59, 0), (61, 1)] {
+        hub.money.work(day * DAY).await;
+        assert_eq!(hub.got(shared).await, [423, 0, 169, 0], "day {day}");
+        assert_eq!(hub.got(whole).await, [0; 4], "day {day}");
+        assert_eq!(hub.site.count(back).await, given_back, "day {day}");
+    }
+    let refunds = hub.money.provider.list_refunds(0).await.unwrap();
+    assert_eq!(refunds.len(), 1);
+    let mut conn = pool.acquire().await.unwrap();
+    let told = needs_staff(&mut conn, None, hub.money.at(61 * DAY)).await;
+    assert_eq!(told.unwrap(), [(shared, "waits_for_payee".to_owned())]);
+
+    // It ends when the account 2 can receive: the part is still theirs.
+    hub.set_status(1, AccountStatus::Enabled);
+    common::act(pool, shared, "resume_transfers").await;
+    hub.money.work(62 * DAY).await;
+    assert_eq!(hub.got(shared).await, [423, 253, 169, 0]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn of_two_who_hold_a_project_back_at_once_by_two_payments_one_does(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let pool = &hub.site.pool;
+    let [one, other] = [hub.paid().await, hub.paid().await];
+    let mut before = pool.begin().await.unwrap();
+    let hold = "SELECT FROM payments.payments WHERE id = $1 FOR UPDATE";
+    let hold = sqlx::query(hold).bind(one).execute(&mut *before);
+    hold.await.unwrap();
+    let (first, second, ()) = tokio::join!(
+        common::act(pool, one, "suspend_transfers"),
+        async {
+            site::lock_waiters(pool, 1).await;
+            common::act(pool, other, "suspend_transfers").await
+        },
+        async {
+            site::lock_waiters(pool, 2).await;
+            before.commit().await.unwrap();
+        }
+    );
+    assert_eq!((first.0, second.0), (200, 409));
 }

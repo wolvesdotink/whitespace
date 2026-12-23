@@ -20,6 +20,7 @@ use ws_protocol::UnixTime;
 
 use crate::book::Book;
 use crate::error::{Code, Failure};
+use crate::split;
 use crate::store::{Error, begin, book, clock, lock, needs_staff, save, seconds};
 use crate::words::{Act, State as TransferState, SupportState};
 
@@ -63,7 +64,8 @@ struct PaymentCaseView {
     transfer: Option<TransferState>,
     /// What the platform owes the supporter after a failed refund.
     refund_owed: i64,
-    /// Whether staff hold back the transfers to the recipient.
+    /// Whether staff hold back the transfers to the recipient, or all those of
+    /// the project.
     suspended: bool,
     /// Whether the recipient deleted their account. What staff send then goes
     /// to the account at the provider that was theirs.
@@ -72,7 +74,8 @@ struct PaymentCaseView {
     reasons: Vec<String>,
     /// What staff can do now.
     possible: Vec<Act>,
-    /// What staff did, the oldest first.
+    /// What staff did, the oldest first: about this payment, and when they held
+    /// back or let go the money of the same recipient by another one.
     actions: Vec<PaymentActionTaken>,
 }
 
@@ -206,8 +209,14 @@ async fn act_on_payment(
     let now = seconds(time);
 
     let mut tx = begin(state.pool()).await?;
-    // Support locks the payee before the payment too, so the two cannot
-    // deadlock.
+    // Support locks the project or the payee before the payment too, so the
+    // two cannot deadlock.
+    let project = "SELECT project FROM payments.payments WHERE id = $1";
+    let project = sqlx::query_scalar(project).bind(payment);
+    let project: Option<Option<Uuid>> = project.fetch_optional(&mut *tx).await?;
+    if let Some(project) = project.flatten() {
+        split::lock(&mut tx, project).await?;
+    }
     let payee = "SELECT 1 FROM payments.payees JOIN payments.payments USING (payee) \
                  WHERE id = $1 FOR UPDATE OF payees";
     sqlx::query(payee).bind(payment).execute(&mut *tx).await?;
@@ -231,6 +240,9 @@ async fn act_on_payment(
     .bind(book.suspended)
     .execute(&mut *tx)
     .await?;
+    if let Some(project) = book.project {
+        split::hold(&mut tx, project, book.suspended == Some(true)).await?;
+    }
     let answer = Json(view(&mut tx, payment, &book, time).await?);
     let entry = StaffLogEntry {
         action: logged(input.action),
@@ -275,7 +287,11 @@ async fn view(
     let told = needs_staff(conn, Some(id), now).await?.into_iter();
     let actions = sqlx::query_scalar(
         "SELECT to_jsonb(a) || jsonb_build_object('staff', encode(staff, 'hex')) \
-         FROM payments.staff_actions a WHERE payment = $1 ORDER BY at, id",
+         FROM payments.staff_actions a WHERE payment = $1 \
+             OR action IN ('suspend_transfers', 'resume_transfers') AND payment IN ( \
+                 SELECT other.id FROM payments.payments p JOIN payments.payments other \
+                     ON other.payee = p.payee OR other.project = p.project WHERE p.id = $1) \
+         ORDER BY at, id",
     );
     let actions: Vec<Jsonb<PaymentActionTaken>> = actions.bind(id).fetch_all(conn).await?;
     let acts = [

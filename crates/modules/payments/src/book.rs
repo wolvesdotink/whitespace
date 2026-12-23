@@ -107,7 +107,8 @@ pub(crate) struct Intent {
     /// Whether it pays them the fund of the project.
     fund: bool,
     /// When the payee's account was deleted, if it was, and whether staff hold
-    /// back every transfer to them. Both are read with the book.
+    /// back every transfer to them or of the project. Both are read with the
+    /// book.
     #[serde(default, skip_serializing)]
     left: Option<i64>,
     #[serde(default, skip_serializing)]
@@ -219,7 +220,8 @@ pub(crate) struct Book {
     /// Why it last had to.
     pub(crate) back_reason: Option<BackReason>,
     pub(crate) no_refund: Option<NoRefund>,
-    /// Whether staff hold back every transfer to the payee, if there is one.
+    /// Whether staff hold back every transfer to the payee or of the project,
+    /// if there is one.
     pub(crate) suspended: Option<bool>,
     /// Why staff were told to look at the payment, until they close the case
     /// or [`Self::look_for_staff`] finds it dealt with.
@@ -371,6 +373,8 @@ impl Book {
     /// or could not receive it for too long. Then the part of a member goes to
     /// the project's fund, and any other charge goes back. A refund takes the
     /// whole charge, so it never starts here while anybody has a part of it.
+    /// While staff hold back the project no part moves to the fund: the hold is
+    /// no fault of the member, and the fund is held too.
     pub(crate) fn send(
         &mut self,
         id: Uuid,
@@ -378,6 +382,7 @@ impl Book {
         now: i64,
     ) -> Option<Order> {
         let left = self.left();
+        let is_held = self.project.is_some() && self.suspended == Some(true);
         let mut intents = self.intents.iter();
         let can_go_back =
             self.no_refund.is_none() && intents.all(|i| i.state != State::Sent && self.has(i) == 0);
@@ -386,8 +391,8 @@ impl Book {
         let intent = self.intent_in(id, State::Scheduled)?;
         let to = to.filter(|_| !intent.suspended);
         let waited = now.saturating_sub(intent.due_at);
-        let is_over = intent.left.is_some_and(|at| at < intent.due_at);
-        let member = intent.payee.filter(|_| !intent.fund);
+        let is_over = !is_held && intent.left.is_some_and(|at| at < intent.due_at);
+        let member = intent.payee.filter(|_| !intent.fund && !is_held);
         if is_over || to.is_none() && waited >= GIVE_UP {
             if let (Some(split), Some(member)) = (&mut self.split, member) {
                 if can_go_to_fund && split.accepted.remove(&member).is_some() {

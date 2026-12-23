@@ -84,6 +84,9 @@ struct SplitView {
     shares: Vec<ShareView>,
     /// Whether supporters do not see it.
     hidden: bool,
+    /// Whether staff hold back the project's money. Then nobody gets any of it,
+    /// and nobody can support the project.
+    held: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -164,7 +167,7 @@ impl Declared {
         counts.collect()
     }
 
-    fn view(&self, members: &[Member]) -> SplitView {
+    fn view(&self, members: &[Member], held: bool) -> SplitView {
         let accepted = self.accepted(members);
         let mut left = self.shares.clone();
         let shares = members.iter().filter_map(|(member, payee)| {
@@ -186,6 +189,7 @@ impl Declared {
             of: self.of(),
             shares,
             hidden: self.hidden,
+            held,
         }
     }
 }
@@ -297,7 +301,8 @@ async fn read_split(
     let mut tx = begin_read_as::<Code>(state.pool(), standing(&state)?, &caller).await?;
     let (_, members) = member(&mut tx, service, project, &caller).await?;
     let split = load(&mut tx, project, None).await?;
-    Ok(Json(split.view(&members)))
+    let held = is_held(&mut tx, project).await?;
+    Ok(Json(split.view(&members, held)))
 }
 
 /// Declare a project's split.
@@ -367,8 +372,9 @@ async fn set_split(
     };
     store(&mut tx, project, &split).await?;
     let team = members(&mut tx, service, project).await?;
+    let held = is_held(&mut tx, project).await?;
     tx.commit().await?;
-    Ok(Json(split.view(&team)))
+    Ok(Json(split.view(&team, held)))
 }
 
 /// Accept the caller's share of a project's money.
@@ -421,8 +427,9 @@ async fn accept_share(
     }
     mine.accepted_at = Some(now);
     store(&mut tx, project, &split).await?;
+    let held = is_held(&mut tx, project).await?;
     tx.commit().await?;
-    Ok(Json(split.view(&members)))
+    Ok(Json(split.view(&members, held)))
 }
 
 fn project_id(path: PathId, signed: &SignedRequest) -> Result<Uuid, Failure> {
@@ -458,8 +465,28 @@ pub(crate) async fn member(
     Ok((*me.ok_or(unknown)?, members))
 }
 
-/// Lets one change of a project's split happen at a time, and one payment to
-/// it begin. It comes before the lock of a payee.
+async fn is_held(conn: &mut PgConnection, project: Uuid) -> Result<bool, sqlx::Error> {
+    let held = "SELECT EXISTS (SELECT FROM payments.held_projects WHERE project = $1)";
+    sqlx::query_scalar(held).bind(project).fetch_one(conn).await
+}
+
+/// Holds back the money of a project, or lets it go. The caller has [`lock`].
+pub(crate) async fn hold(
+    conn: &mut PgConnection,
+    project: Uuid,
+    held: bool,
+) -> Result<(), sqlx::Error> {
+    let hold = if held {
+        "INSERT INTO payments.held_projects VALUES ($1) ON CONFLICT DO NOTHING"
+    } else {
+        "DELETE FROM payments.held_projects WHERE project = $1"
+    };
+    let hold = sqlx::query(hold).bind(project);
+    hold.execute(conn).await.map(|_| ())
+}
+
+/// Lets one change of a project's split or of its hold happen at a time, and
+/// one payment to it begin. It comes before the lock of a payee.
 pub(crate) async fn lock(
     tx: &mut Transaction<'_, Postgres>,
     project: Uuid,

@@ -131,7 +131,7 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 | `transferred` | The money is there |
 | `cannot_receive` | It waits, because the provider lets the recipient receive nothing now |
 | `disputed` | The giver's bank asks about the payment or disputes it. What is not transferred waits |
-| `held` | It waits for staff, or staff hold back the recipient's transfers |
+| `held` | It waits for staff, or staff hold back the recipient's transfers or the project |
 | `no_part` | It is a project's, and the reader gets nothing of it: they had accepted no share when it came, their part went to the fund because they could not receive it, or it is too small for a cent. An owner reads it if they have no part and the fund gets nothing either |
 | `going_back`, `given_back` | A refund is under way, or the money went back |
 
@@ -194,15 +194,15 @@ The worker makes the project's owner the payee of the fund each time it is about
 
 Not built:
 
-- What the owner says the fund is for, and the list of what it was spent on, which the plan proposes and the owner has not confirmed.
+- What the owner says the fund is for, and the list of what it was spent on. Both come after the screens of step 22.
 - A part for which the charge has too little left once somebody kept a large part they had to give back. The provider lets no transfer of this charge pay it, so it waits, and staff see it as `waits_for_payee` after 60 days. Paying it needs a transfer from the platform's balance that names no charge.
-- Staff can hold back nothing of a payment to a project, neither all of it nor the transfers of one recipient: `suspend_transfers` holds back a person, whom it finds by the payment. So a member whose account a moderator closed still gets their part. Step 22 adds it. Only the missing provider keeps support to projects closed: no switch does.
+- Holding back the part of one member. Staff can hold back the whole project, or a person by a payment to that person. That holds their parts too, which go to the fund after 60 days.
 - Support to a project each month, and a screen for any of this. The app shows a payment to a project as one to a deleted account.
 - A project without an owner whose charge also lost a dispute over a part of it: the provider refunds nothing then, and the rest stays with staff as `refund_refused`.
 
 ## A project
 
-**Who can be given money.** A project takes new money while it is public, no moderator removed its page, it is not archived and its owner can receive: their account is open and enabled, and staff do not hold back their transfers. The owner gets the fund and with it each part that nobody else gets, so without them the money would wait and go back. Rejected: a project in which any member can receive, whose fund would wait for 60 days.
+**Who can be given money.** A project takes new money while it is public, no moderator removed its page, it is not archived, staff do not hold it back, and its owner can receive: their account is open and enabled, and staff do not hold back their transfers. The owner gets the fund and with it each part that nobody else gets, so without them the money would wait and go back. Rejected: a project in which any member can receive, whose fund would wait for 60 days.
 
 **Nobody supports a project they belong to,** and nobody one with a member whom they blocked or who blocked them, because all members read who gave. Rejected: a block with the owner alone, which shows the giver's name and amount to a person they blocked. A giver reads `can_receive: false` for each of these, and not which.
 
@@ -217,6 +217,12 @@ Not built:
 In their own list, `GET /payments/received`, a person finds each payment of which they have a part, also after they left the project, and those whose fund they are to get as the owner or were paid. `payments.support_received` goes to each member with a part, and to the owner if the fund gets something.
 
 **When it stops being open.** A moderator's removal of the page ends the sessions that are open. After an archiving, or while the owner cannot receive, a session can still be paid for its 35 minutes. What is paid is divided and sent as always. Rejected: giving it back, which takes from members who did nothing. The event of a removal names the owner and not the project, so the handler looks at every project with an open session.
+
+**When staff hold it back.** `suspend_transfers` on any payment to a project holds back all of its money that has not left: each member's part and the fund, of every payment. `resume_transfers` on any of them ends it. Meanwhile nobody can support the project, a session that is open can still be paid, and money that arrives waits too. Every member reads `held: true` with the split, and the state `held` in the lists for each payment of which they are to get something. The reason that staff wrote stays with staff, as for a person.
+
+No part moves to the fund during the hold, neither for a deleted account nor after 60 days: the hold is no fault of the member, and whoever owns the project is held back with them. A payment of which nobody got anything goes back 60 days after its charge, as one to a person does. If somebody has a part of it, the rest waits, and staff see it as `waits_for_payee`. Rejected: holding the fund alone, since the owner decides about the shares and can be a member with one. Rejected: letting the hold keep money for good, which the provider wants paid out within 90 days.
+
+What is in a member's account at the provider already goes to their bank as always. It lies there with what they got otherwise, and it left before staff decided. To take it back, staff refund the payment.
 
 ## The transfer worker
 
@@ -302,10 +308,10 @@ A reason of `apply` stays until staff close the case, because a later read does 
 | `settle_refund` | While the payment owes its supporter a failed refund and no other refund is under way | Enters `refund_settled`. Do it before paying in another way: a dispute can give the supporter the money in between, and then it is refused |
 | `send_transfer` | For a `failed` intent, and for money whose refund the provider refused | Makes it `scheduled`, which begins a new attempt. After a refused refund the payee gets the money, also one whose account was deleted, and the hub asks for no refund by itself any more |
 | `reverse_transfer` | For a reversal refused for 90 days | Lets the worker ask for 90 days more |
-| `suspend_transfers`, `resume_transfers` | For a payment to a person or an organisation | Holds back every transfer to them, whichever payment it is of, and lets it go on. Meanwhile nobody can support them, and money not sent 60 days after its charge goes back. A call that already began is not stopped |
+| `suspend_transfers`, `resume_transfers` | For a payment that is not to the platform | Holds back every transfer to the recipient, whichever payment it is of, and lets it go on. For one to a project see "A project". Meanwhile nobody can support them, and money not sent 60 days after its charge goes back. A call that already began is not stopped |
 | `close_case` | For a reason of `apply` or a reversal refused for 90 days, but not while the supporter is owed a failed refund or the money of a refused or failed one is held | Clears it. Money that is held stays held. The payee keeps what the hub asked back, and the hub asks again only if more has to go back, or if they got to keep it by a late win and a later dispute takes it |
 
-An action needs a reason of 1 to 500 characters, and an `id` the client made. The hub checks and stores it under the payment's lock, with its entry in the staff log in the same transaction, and calls the provider only afterwards. So of two members who decide at once, the second gets `action_not_possible`, and a repeat with the same `id` answers the payment and does nothing. The staff log holds no text, so the reason is here, in `payments.staff_actions`, and stays after a deletion: it must name nobody.
+An action needs a reason of 1 to 500 characters, and an `id` the client made. The hub checks and stores it under the payment's lock, with its entry in the staff log in the same transaction, and calls the provider only afterwards. So of two members who decide at once, the second gets `action_not_possible`, and a repeat with the same `id` answers the payment and does nothing. `actions` lists what staff did about the payment, and also each time they held back or let go the money of its recipient by another payment, so whoever ends a hold can read why it began. The staff log holds no text, so the reason is here, in `payments.staff_actions`, and stays after a deletion: it must name nobody.
 
 ## The refunds the hub asks for
 
@@ -474,7 +480,7 @@ A reversal needs no step here: the next request finds the account open. A sessio
 | Where the words of a goal live | A field of the profile, with its reports, removals, complaints and deletion | A kind of content of its own, which needs each of those a second time |
 | A monthly support whose goal ended | Goes on without a goal, and its giver reads so | Ending it: the giver chose to support the person, and would have to begin again |
 | Who acts on payments | Staff with `enter_costs`, which only the role finance holds beside the owner | A permission of its own, which no role would hold without the other |
-| Money staff hold back | A mark on the payee, read under the payment's lock before each attempt | Setting their intents to `held`, which the rules would schedule again, and which misses the next payment |
+| Money staff hold back | A mark on the payee or the project, read under the payment's lock before each attempt | Setting their intents to `held`, which the rules would schedule again, and which misses the next payment |
 | A reversal without a refund | Not offered: the payee is owed the money, so the ledger would send it again | An action that takes a transfer back and leaves the debt |
 | When the platform's share is paid | On the first turn of a month, or not that month | On the first day the share is above zero: a few cents would use up the month |
 | What keeps a balance from its bank | Decided anew at each look, from the provider's balance and the payments | A second book of what is in the account, which can say something else than the provider |

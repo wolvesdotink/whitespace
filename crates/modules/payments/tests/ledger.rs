@@ -765,7 +765,8 @@ impl<'a> Story<'a> {
     }
 
     async fn transfer(&mut self, marked: bool) {
-        let suspended = "SELECT coalesce(bool_or(suspended), false) FROM payments.payees";
+        let suspended = "SELECT coalesce(bool_or(suspended), false) \
+                             OR EXISTS (SELECT FROM payments.held_projects) FROM payments.payees";
         let suspended = sqlx::query_scalar(suspended).fetch_one(&self.site.pool);
         if suspended.await.unwrap() {
             return;
