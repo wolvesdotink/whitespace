@@ -1,0 +1,308 @@
+//! The payment provider of a test hub that takes payments: the double of
+//! `ws-core`, the pages a person sees at a provider, and the controls of a
+//! test, all under `/test-provider`.
+//!
+//! The double names its pages `https://checkout.example.com/{session}` and
+//! `https://connect.example.com/{account}`. A test leads the browser from
+//! there to `/test-provider/checkout/{session}` and
+//! `/test-provider/connect/{account}` here.
+//!
+//! Nothing happens by itself, so a test sees each state for as long as it
+//! looks: what a page or a control changed at the provider waits until
+//! `POST /test-provider/events` delivers it to the hub's webhook, and the
+//! worker's steps run only in `POST /test-provider/later/{seconds}`.
+
+use std::fmt::Write;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::{Request, StatusCode};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use sqlx::{Connection, PgConnection, PgPool};
+use tower::ServiceExt;
+use uuid::Uuid;
+use ws_core::payment_double::InMemoryProvider;
+use ws_core::{
+    AccountStatus, BalanceOwner, BalanceTransactionKind, ChargeId, CheckoutId, CheckoutState,
+    ConnectedAccountId, Currency, DisputeStatus, Money, PaymentProvider, WebhookEvent,
+};
+use ws_payments::{
+    PaymentService, closing_step, reconcile_step, refund_step, share_step, transfer_step,
+};
+use ws_protocol::UnixTime;
+
+use crate::Error;
+
+/// What the operator put on the balance, in euro cents: the platform bears
+/// the provider's fees of refunds and disputes.
+const FLOAT: u32 = 100_000;
+
+/// The provider's fee for a dispute, in euro cents.
+const DISPUTE_FEE: i64 = 2_000;
+
+/// How many times the worker's steps run at most until nothing is due.
+const ROUNDS: usize = 100;
+
+/// Gives the database a clock that [`Provider`] can move: its own `now()`
+/// before Postgres's in the search path of every later connection.
+///
+/// The payments module takes its time from the database, and signatures and
+/// certificates are checked against the system clock, so the days pass for
+/// money and nobody has to sign in the future.
+pub async fn movable_clock(url: &str, database: &str) -> Result<(), Error> {
+    let mut conn = PgConnection::connect(url).await?;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE SCHEMA test_clock;
+         CREATE TABLE test_clock.ahead (seconds bigint NOT NULL);
+         INSERT INTO test_clock.ahead VALUES (0);
+         CREATE FUNCTION test_clock.now() RETURNS timestamptz LANGUAGE sql STABLE RETURN
+             pg_catalog.now() + make_interval(secs => (SELECT seconds FROM test_clock.ahead));
+         ALTER DATABASE {database} SET search_path = test_clock, pg_catalog, public;"
+    )))
+    .execute(&mut conn)
+    .await?;
+    conn.close().await?;
+    Ok(())
+}
+
+/// The provider of one hub.
+pub struct Provider {
+    double: Arc<InMemoryProvider>,
+    pool: PgPool,
+    /// What the hub has not heard yet.
+    events: Mutex<Vec<WebhookEvent>>,
+    /// What the hub was given.
+    pub service: PaymentService,
+}
+
+impl Provider {
+    /// A provider that sends the browser back to the app at `app`.
+    pub async fn new(pool: PgPool, app: &str) -> Result<Self, Error> {
+        let double = Arc::new(InMemoryProvider::new(&ws_crypto::random_bytes::<32>()?));
+        let float = BalanceTransactionKind::TopUp;
+        let provider = Self {
+            service: PaymentService {
+                provider: double.clone(),
+                rates: Arc::new(ws_costs::StoredRate),
+                projects: Arc::new(ws_projects::MemberRecords),
+                onboarding_page: format!("{app}/from-provider/receiving"),
+                support_page: format!("{app}/from-provider/support"),
+                giver_cap: 25_000,
+                recipient_cap: 100_000,
+                platform_reserve: FLOAT,
+            },
+            double,
+            pool,
+            events: Mutex::default(),
+        };
+        provider.pass(0).await?;
+        provider
+            .double
+            .move_balance(float, FLOAT.into(), Currency::Eur);
+        Ok(provider)
+    }
+
+    /// The pages and the controls. The events go to `hub`.
+    pub fn routes(self, hub: Router) -> Router {
+        Router::new()
+            .route("/test-provider/{page}/{id}", get(show))
+            .route("/test-provider/checkout/{id}/{press}", post(press))
+            .route("/test-provider/connect/{id}/answer", post(answer))
+            .route("/test-provider/events", post(deliver))
+            .route("/test-provider/later/{seconds}", post(later))
+            .route("/test-provider/disputes/{payment}/{end}", post(dispute))
+            .with_state((Arc::new(self), hub))
+    }
+
+    fn happened(&self, event: WebhookEvent) {
+        let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+        events.push(event);
+    }
+
+    /// Lets `seconds` pass for the hub's money and at the provider.
+    async fn pass(&self, seconds: i64) -> Result<UnixTime, Error> {
+        let ahead = "UPDATE test_clock.ahead SET seconds = seconds + $1";
+        sqlx::query(ahead).bind(seconds).execute(&self.pool).await?;
+        let now = "SELECT extract(epoch FROM now())::bigint";
+        let now: i64 = sqlx::query_scalar(now).fetch_one(&self.pool).await?;
+        self.double.set_time(now);
+        Ok(UnixTime::from_secs(now.try_into()?))
+    }
+
+    /// Does what the worker does at `now`, until nothing is due.
+    async fn work(&self, now: UnixTime) -> Result<(), Error> {
+        let (pool, service) = (&self.pool, &self.service);
+        for _ in 0..ROUNDS {
+            let did = transfer_step(pool, service, now).await?
+                || refund_step(pool, service, now).await?
+                || closing_step(pool, service, now).await?
+                || share_step(pool, service, now).await?
+                || reconcile_step(pool, service, now).await?;
+            if !did {
+                return Ok(());
+            }
+        }
+        Err("the worker always finds something to do".into())
+    }
+
+    /// Pays the session with a European card, whose fee settles at once.
+    async fn pay(&self, id: CheckoutId) -> Result<(), Error> {
+        let charge = self.double.complete_checkout(&id)?;
+        let amount = self.double.read_charge(&charge).await?.amount.amount();
+        let fee = Money::new(amount * 15 / 1000 + 25, Currency::Eur);
+        self.double.settle_charge(&charge, fee)?;
+        self.happened(WebhookEvent::CheckoutChanged(id));
+        Ok(())
+    }
+}
+
+type Test = State<(Arc<Provider>, Router)>;
+
+/// A failure of this file, or a control used wrongly: the test sees why.
+struct Wrong(Error);
+
+impl<E: Into<Error>> From<E> for Wrong {
+    fn from(error: E) -> Self {
+        Self(error.into())
+    }
+}
+
+impl IntoResponse for Wrong {
+    fn into_response(self) -> Response {
+        (StatusCode::INTERNAL_SERVER_ERROR, self.0.to_string()).into_response()
+    }
+}
+
+/// A page with `text` and a button for each path under its own address.
+fn page(text: &str, address: &str, buttons: &[(&str, &str)]) -> Html<String> {
+    let mut forms = String::new();
+    for (path, label) in buttons {
+        let _ = write!(
+            forms,
+            "<form method=\"post\" action=\"{address}/{path}\"><button>{label}</button></form>"
+        );
+    }
+    Html(format!(
+        "<!doctype html><html lang=\"en\"><title>Test provider</title>\
+         <h1>Test provider</h1><p>{text}</p>{forms}</html>"
+    ))
+}
+
+fn checkout_page(text: &str, id: &str) -> Html<String> {
+    let buttons = [("pay", "Pay"), ("decline", "Decline"), ("cancel", "Cancel")];
+    page(text, &format!("/test-provider/checkout/{id}"), &buttons)
+}
+
+async fn show(
+    State((provider, _)): Test,
+    Path((kind, id)): Path<(String, String)>,
+) -> Result<Html<String>, Wrong> {
+    if kind == "connect" {
+        let account = ConnectedAccountId::new(id);
+        provider.double.read_connected_account(&account).await?;
+        let address = format!("/test-provider/connect/{account}");
+        return Ok(page("Who are you?", &address, &[("answer", "Answer")]));
+    }
+    let session = provider
+        .double
+        .read_checkout(&CheckoutId::new(id.clone()))
+        .await?;
+    Ok(match session.state {
+        CheckoutState::Open { .. } => checkout_page("Pay with a card", &id),
+        _ => page("This session has ended.", "", &[]),
+    })
+}
+
+async fn press(
+    State((provider, _)): Test,
+    Path((id, press)): Path<(String, String)>,
+) -> Result<Response, Wrong> {
+    match press.as_str() {
+        "pay" => provider.pay(CheckoutId::new(id)).await?,
+        // The session stays open after both.
+        "decline" => return Ok(checkout_page("The card was declined.", &id).into_response()),
+        "cancel" => {}
+        _ => return Err(Wrong("the page has no such button".into())),
+    }
+    Ok(Redirect::to(&provider.service.support_page).into_response())
+}
+
+async fn answer(State((provider, _)): Test, Path(id): Path<String>) -> Result<Redirect, Wrong> {
+    let account = ConnectedAccountId::new(id);
+    let enabled = AccountStatus::Enabled;
+    provider.double.set_account_status(&account, enabled)?;
+    provider.happened(WebhookEvent::AccountChanged(account));
+    Ok(Redirect::to(&provider.service.onboarding_page))
+}
+
+/// Delivers what happened to the hub's own webhook route, signed.
+async fn deliver(State((provider, hub)): Test) -> Result<StatusCode, Wrong> {
+    let events = provider
+        .events
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .split_off(0);
+    for event in events {
+        let (payload, signature) = provider.double.webhook_payload(&event);
+        let request = Request::post("/payments/webhook")
+            .header("stripe-signature", signature)
+            .body(Body::from(payload))?;
+        let status = hub.clone().oneshot(request).await?.status();
+        if status != StatusCode::NO_CONTENT {
+            return Err(Wrong(
+                format!("{event:?}: the hub answered {status}").into(),
+            ));
+        }
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Lets time pass, has the worker do what is due, and answers what the
+/// recipients have at the provider and what the last comparison of the
+/// ledger with the provider found.
+async fn later(
+    State((provider, _)): Test,
+    Path(seconds): Path<u32>,
+) -> Result<Json<serde_json::Value>, Wrong> {
+    let now = provider.pass(seconds.into()).await?;
+    provider.work(now).await?;
+    let mut balances = Vec::new();
+    for account in provider.double.list_connected_accounts(i64::MIN).await? {
+        let owner = BalanceOwner::Connected(account.id);
+        let balance = provider
+            .double
+            .read_available_balance(&owner, Currency::Eur);
+        balances.push(balance.await?);
+    }
+    let faults = "SELECT alerts FROM payments.reconciled";
+    let faults: Vec<String> = sqlx::query_scalar(faults).fetch_one(&provider.pool).await?;
+    let found = serde_json::json!({ "balances": balances, "faults": faults });
+    Ok(Json(found))
+}
+
+/// The giver's bank opens a dispute over the whole of a payment, or the
+/// platform loses it.
+async fn dispute(
+    State((provider, _)): Test,
+    Path((payment, end)): Path<(Uuid, String)>,
+) -> Result<StatusCode, Wrong> {
+    let charge = "SELECT charge_id FROM payments.payments WHERE id = $1";
+    let charge = sqlx::query_scalar(charge).bind(payment);
+    let charge = ChargeId::new(charge.fetch_one(&provider.pool).await?);
+    let double = &provider.double;
+    let dispute = if end == "open" {
+        let amount = double.read_charge(&charge).await?.amount.amount();
+        double.open_dispute(&charge, amount, DISPUTE_FEE)?
+    } else {
+        let open = double.list_disputes(i64::MIN).await?.into_iter();
+        let open = open.map(|d| (d.charge_id, d.id)).find(|d| d.0 == charge);
+        let dispute = open.ok_or("the payment has no dispute")?.1;
+        double.end_dispute(&dispute, DisputeStatus::Lost)?;
+        dispute
+    };
+    provider.happened(WebhookEvent::DisputeChanged(dispute));
+    Ok(StatusCode::NO_CONTENT)
+}

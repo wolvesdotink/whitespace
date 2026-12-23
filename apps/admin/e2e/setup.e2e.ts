@@ -22,6 +22,7 @@ import { stored } from "../../mobile/e2e/support/storage";
 import type { Kind } from "../src/moderation/words";
 import type { PaymentActionInput, PaymentView } from "../src/payments/words";
 import { type Admin, expect, test } from "./fixtures";
+import { heading, link, signInMember } from "./support";
 
 const intl = createIntl({ locale: "en", timeZone: "UTC", messages: en });
 /** An English message about content of `kind`, as the case screen says it. */
@@ -95,11 +96,6 @@ async function checkStep(
   await page.setViewportSize(viewport);
   return stops;
 }
-
-const heading = (page: Page, text: string) => page.getByRole("heading", { name: text, level: 1 });
-
-const link = (page: Page, name: string) =>
-  page.getByRole("navigation").getByRole("link", { name, exact: true });
 
 /** The button `label` of the one open complaint of a case. */
 const complaintButton = (page: Page) => (label: string) =>
@@ -1589,11 +1585,12 @@ test("a finance member finds nothing to do, then refunds a payment once, also wh
   await id.press("Enter");
   await expect(page.getByText(en["payments.not_found"])).toBeVisible();
 
-  // No test hub has a payment provider, so from here on the page answers for it.
+  // The provider double refuses no refund by itself, so from here on the page answers for the hub.
   let view: PaymentView = {
     amount: 1050,
     currency: "EUR",
     opened_at: 1_790_000_000,
+    supporter: "paid",
     refund_owed: 0,
     suspended: false,
     recipient_deleted: true,
@@ -1728,24 +1725,6 @@ test("an answer that arrives after the device was forgotten signs nobody in and 
   expect((await stored(page)).keys).toEqual([]);
   await expect(heading(page, en["key.title"])).toBeVisible();
 });
-
-/** Makes a key on the page, has the owner enrol it with `roles`, and signs in. Answers the staff id. */
-async function signInMember(
-  page: Page,
-  admin: Admin,
-  roles: Parameters<Admin["owner"]["enrol"]>[1],
-): Promise<string> {
-  await page.goto("/");
-  await page.getByRole("button", { name: en["key.make"] }).click();
-  await expect(heading(page, en["staff_id.title"])).toBeVisible();
-  const publicKey = (await page.getByTestId("public-key").textContent()) ?? "";
-  const enrolled = await admin.owner.enrol(publicKey, roles);
-  if (!enrolled.ok) throw new Error(enrolled.error.message);
-  await page.getByRole("textbox", { name: en["staff_id.label"] }).fill(enrolled.data.staff);
-  await page.getByRole("button", { name: en["staff_id.submit"] }).click();
-  await expect(heading(page, en["home.title"])).toBeVisible();
-  return enrolled.data.staff;
-}
 
 test("a moderator suspends the author of a second illegal post, once, also when the hub's answer is lost, and closes the account for a grave one", async ({
   page,

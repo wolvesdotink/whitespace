@@ -4,7 +4,12 @@
 // (bins/ws-ops/examples/test_ops.rs), the admin app's export for both,
 // and a server that serves it on its own origin. The page reaches the hub
 // and the service on their own origins, as a deployment does, and the
-// gate lets through only the three.
+// gate lets through only the three. A file that sets
+// `test.use({ people: true })` gets the people's app of apps/mobile for the
+// same hub as well: it is then what a path opens, and the gate lets it through.
+//
+// The hub takes payments, through the provider double and its pages
+// (bins/ws-api/examples/test_hub/payments.rs).
 
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -24,9 +29,16 @@ import {
   systemClock,
   type WhitespaceCrypto,
 } from "@whitespace/crypto";
-import { type Film, imageAuthor, type Picture, ratioCode } from "@whitespace/crypto/test-author";
-import { startHub } from "@whitespace/crypto/test-hub";
+import {
+  acceptedTerms,
+  type Film,
+  imageAuthor,
+  type Picture,
+  ratioCode,
+} from "@whitespace/crypto/test-author";
+import { startHub, withHandlers } from "@whitespace/crypto/test-hub";
 import { test as base, guardFor } from "../../mobile/e2e/fixtures";
+import { buildExport as buildPeopleExport } from "../../mobile/e2e/harness/export";
 import { openGate } from "../../mobile/e2e/harness/gate";
 import { serveApp } from "../../mobile/e2e/harness/server";
 import type { Stack } from "../../mobile/e2e/harness/stack";
@@ -45,6 +57,9 @@ export interface Admin {
   readonly opsUrl: string;
   /** The admin app's origin and the hub's, for the harness of apps/mobile/e2e. */
   readonly stack: Stack;
+  /** The origin of the people's app, once `exportPeople` built it. */
+  readonly peopleUrl: string;
+  exportPeople(): Promise<void>;
   /**
    * A new account publishes a post of `text`, `pictures` and `film`, and another
    * reports it with the ground illegal, through the hub's routes. Answers
@@ -131,6 +146,7 @@ export interface Notice {
 /** An account of its own at the hub, signing in this process. */
 async function account(crypto: WhitespaceCrypto, hub: { url: string; rootKey: Uint8Array }) {
   const made = await createAccount(crypto, {
+    ...(await acceptedTerms(hub.url)),
     baseUrl: hub.url,
     hubRootKey: hub.rootKey,
     store: new MemorySecretStore(),
@@ -141,6 +157,8 @@ async function account(crypto: WhitespaceCrypto, hub: { url: string; rootKey: Ui
 }
 
 const buildDir = join(__dirname, "output", "build");
+const peopleDir = join(__dirname, "output", "people");
+const legalTexts = join(appDir, "..", "mobile", "e2e", "support", "legal-texts");
 
 /**
  * Starts the operations service of test_ops.rs on the database of
@@ -212,28 +230,39 @@ async function buildExport(hubUrl: string, rootKey: string, opsUrl: string): Pro
   return dir;
 }
 
-export const test = base.extend<object, { admin: Admin }>({
+export const test = base.extend<{ people: boolean }, { admin: Admin }>({
+  people: [false, { option: true }],
+  baseURL: async ({ admin, people }, use) => {
+    if (people) await admin.exportPeople();
+    await use(people ? admin.peopleUrl : admin.stack.url);
+  },
   // The gate and the guard of apps/mobile/e2e, with the service's origin
   // beside the app's and the hub's.
-  gate: async ({ admin }, use) => {
-    const gate = await openGate(origins(admin));
+  gate: async ({ admin, people }, use) => {
+    const gate = await openGate(origins(admin, people));
     try {
       await use(gate);
     } finally {
       await gate.close();
     }
   },
-  guard: async ({ admin, gate, requests }, use) => {
-    await use(guardFor(gate, origins(admin), requests));
+  guard: async ({ admin, people, gate, requests }, use) => {
+    await use(guardFor(gate, origins(admin, people), requests));
   },
   admin: [
     // biome-ignore lint/correctness/noEmptyPattern: Playwright reads what a fixture needs from this pattern.
     async ({}, use) => {
       const crypto = await loadCrypto();
       const ownerKey = crypto.generateStaffKey();
+      // The provider's pages lead back to the people's app, so the hub needs
+      // its origin first. The server reads the folder at each request.
+      const peopleServer = await serveApp(peopleDir, null);
       // The stand-in reviewer publishes every comment, for the comment case.
       const hub = await startHub({
+        ...withHandlers,
         env: {
+          WS_TEST_HUB_PAYMENTS: peopleServer.url,
+          WS_API_LEGAL_TEXTS_DIR: legalTexts,
           WS_STAFF_FIRST_OWNER_KEY: ownerKey.verifyingKeyText,
           WS_TEST_HUB_REVIEWER: "pass",
           WS_TEST_HUB_PROVES_WEBSITES: "yes",
@@ -465,12 +494,27 @@ export const test = base.extend<object, { admin: Admin }>({
             reportProfile,
             reportOrganisation,
           };
-          await use({ owner, ownerId, opsUrl: ops.url, stack, ...reports });
+          let exported: Promise<void> | undefined;
+          const exportPeople = () => {
+            exported ??= (async () => {
+              rmSync(peopleDir, { recursive: true, force: true });
+              await buildPeopleExport({
+                rootKey,
+                hubUrl: hub.url,
+                ownComputer: false,
+                dir: peopleDir,
+              });
+            })();
+            return exported;
+          };
+          const urls = { opsUrl: ops.url, peopleUrl: peopleServer.url };
+          await use({ owner, ownerId, stack, exportPeople, ...urls, ...reports });
         } finally {
           await ops.stop();
           await server.close();
         }
       } finally {
+        await peopleServer.close();
         await hub.stop();
       }
     },
@@ -479,9 +523,10 @@ export const test = base.extend<object, { admin: Admin }>({
   stack: [async ({ admin }, use) => use(admin.stack), { scope: "worker" }],
 });
 
-/** The origins the page may reach: the app's, the hub's and the operations service's. */
-function origins(admin: Admin): string[] {
-  return [admin.stack.url, admin.stack.hubUrl, admin.opsUrl].map((url) => new URL(url).origin);
+/** The origins the page may reach: the app's, the hub's, the operations service's, and that of the people's app. */
+function origins(admin: Admin, people: boolean): string[] {
+  const urls = [admin.stack.url, admin.stack.hubUrl, admin.opsUrl];
+  return [...urls, ...(people ? [admin.peopleUrl] : [])].map((url) => new URL(url).origin);
 }
 
 export { expect } from "../../mobile/e2e/fixtures";

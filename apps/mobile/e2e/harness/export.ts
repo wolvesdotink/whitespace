@@ -34,6 +34,8 @@ export interface BuildOptions {
   readonly hubUrl: string;
   /** Whether the way to connect a computer of one's own shows (`src/node/open.ts`). */
   readonly ownComputer: boolean;
+  /** Where to write it, in place of a folder named after the others. */
+  readonly dir?: string;
   /** Whether the composer offers videos and sound (`EXPO_PUBLIC_RECORDINGS`). */
   readonly recordings?: boolean;
   /** Whether the app offers messages (`EXPO_PUBLIC_MESSAGES`). */
@@ -45,13 +47,8 @@ export interface BuildOptions {
  * same key and address. Builds run one at a time across the suite's
  * processes, since they share Metro's cache.
  */
-export async function buildExport({
-  rootKey,
-  hubUrl,
-  ownComputer,
-  recordings = false,
-  messages = false,
-}: BuildOptions): Promise<WebBuild> {
+export async function buildExport(options: BuildOptions): Promise<WebBuild> {
+  const { rootKey, hubUrl, ownComputer, recordings = false, messages = false } = options;
   const offers = {
     EXPO_PUBLIC_OWN_COMPUTER: ownComputer ? "open" : "",
     EXPO_PUBLIC_RECORDINGS: recordings ? "on" : "",
@@ -61,7 +58,7 @@ export async function buildExport({
     .update(`${rootKey} ${hubUrl} ${Object.values(offers)}`)
     .digest("hex")
     .slice(0, 16);
-  const dir = join(buildsDir, id);
+  const dir = options.dir ?? join(buildsDir, id);
   mkdirSync(buildsDir, { recursive: true });
   const release = await lock(join(buildsDir, ".lock"));
   try {

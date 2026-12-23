@@ -24448,6 +24448,17 @@
             "format": "int64",
             "description": "What the platform owes the supporter after a failed refund."
           },
+          "supporter": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SupportState",
+                "description": "Where the payment stands as its supporter reads it: paid, disputed,\nor given back. `null` until the hub entered the money."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "suspended": {
             "type": "boolean",
             "description": "Whether staff hold back the transfers to the recipient."

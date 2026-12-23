@@ -9,7 +9,13 @@ import { useText } from "../../i18n";
 import { plain, when } from "../../moderation/words";
 import { ActionForm } from "../../payments/ActionForm";
 import { useCases } from "../../payments/cases";
-import { actionLabel, money, type PaymentView, reasonText } from "../../payments/words";
+import {
+  actionLabel,
+  money,
+  type PaymentView,
+  reasonText,
+  supporterText,
+} from "../../payments/words";
 import { Heading } from "../../screens/Heading";
 import { type Refusal, readsMeAgain, refusalOf } from "../../staff/refusal";
 
@@ -120,6 +126,7 @@ function Now({ id, view }: { id: string; view: PaymentView }) {
   const t = useText();
   const intl = useIntl();
   const owed = money(intl, view.refund_owed, view.currency);
+  const supporter = supporterText(intl, view);
   return (
     <Panel testID="payment-now">
       <Text variant="title" level={2}>
@@ -132,6 +139,7 @@ function Now({ id, view }: { id: string; view: PaymentView }) {
       {view.reasons.map((reason) => (
         <Text key={reason}>{reasonText(intl, reason)}</Text>
       ))}
+      {supporter !== null && <Text>{supporter}</Text>}
       <Text>{t(`payments.transfer.${view.transfer ?? "none"}`)}</Text>
       {view.refund_owed > 0 && <Text>{t("payments.owed", { amount: owed })}</Text>}
       {view.recipient_deleted && <Text>{t("payments.recipient_deleted")}</Text>}

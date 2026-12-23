@@ -1,6 +1,7 @@
 // A gift to another account in one browser: to the payment provider, back
-// later, and the payment's end. No hub has a provider yet, so the spec stands
-// in for the hub's answers about money and for the provider's page.
+// later, and the payment's end. This suite's hub takes no payments, so the spec
+// stands in for its answers about money and for the provider's page. The whole
+// way against a hub that does is apps/admin/e2e/whole-payment.e2e.ts.
 
 import { createHash } from "node:crypto";
 import { expect, test } from "../fixtures";

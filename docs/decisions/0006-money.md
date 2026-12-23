@@ -1,6 +1,6 @@
 # 0006: How money flows through the platform
 
-Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, step 9, support, for people, step 10, the webhooks, step 11, the transfers and the platform's share, step 12, refunds and disputes, step 13, the reconciliation, step 14, the lists, receipts and terms, step 15 but for what the questions leave open, and of step 21 the split and the fund, to which no request opens a payment yet. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
+Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, step 9, support, for people, step 10, the webhooks, step 11, the transfers and the platform's share, step 12, refunds and disputes, step 13, the reconciliation, step 14, the lists, receipts and terms, step 15 but for what the questions leave open, step 16, one-off support end to end against the double, and of step 21 the split and the fund, to which no request opens a payment yet. The payout of a recipient's connected account to their bank (section 8) is not built. No live provider exists yet, so no money can move. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
 
 ## Decision
 
@@ -160,7 +160,7 @@ Stripe keeps the fee of a refunded charge (docs.stripe.com/refunds), and the fee
 
 **Support to the platform.** `support_platform` stands in the place of `payable`, `fees_platform` bears the fee, and there is no commission and no transfer, so a refund or a lost dispute takes no fee, commission or transfer back. A charge of 10.00 leaves 9.45. A refund or a dispute debits `support_platform`, and a dispute won credits it. On a charge already refunded, a dispute and its win go to `losses`, as below.
 
-**The rarer paths.** A script walked every order of a transfer, a refund, its failure and settlement, a dispute, its end and late win, and a reversal that succeeds later, up to eight events after a charge, for a person, a split and support to the platform. The rules below keep both rules of the ledger in all of them. The tests of the payments module run random stories of the same events against the ledger, for a person and for support to the platform, with a second dispute that comes after the first ended. Neither covers two disputes open at the same time, which step 16's tests must.
+**The rarer paths.** A script walked every order of a transfer, a refund, its failure and settlement, a dispute, its end and late win, and a reversal that succeeds later, up to eight events after a charge, for a person, a split and support to the platform. The rules below keep both rules of the ledger in all of them. The tests of the payments module run random stories of the same events against the ledger, for a person and for support to the platform, with a second dispute that comes after the first ended. Neither covers two disputes open at the same time. A test of the reconciliation does, for two disputes over the whole charge of a person who has the money.
 
 - **An inquiry** (dispute status `warning_...`) moves no money and costs no fee. It sets the intent to `held` and writes no entry. A full refund ends most inquiries.
 - **A dispute on a charge already given back** debits `losses`, not the recipient, and nothing is given back a second time. A win credits `losses`.
@@ -347,7 +347,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 13 | Reconciliation (built) | Steps 4, 10, 11 | Nothing |
 | 14 | Receipts, supporter and recipient lists, the terms a supporter agrees to (built) | Steps 4, 10 | Nothing |
 | 15 | Export and deletion (built for people and one-off support; what was not due at a deletion is refunded) | Steps 4, 10, 11 | Nothing |
-| 16 | One-off support end to end against the double, with refund and dispute | Steps 9 to 15 | Nothing |
+| 16 | One-off support end to end against the double, with refund and dispute (built for people: `apps/admin/e2e/whole-payment.e2e.ts` in both apps against one hub) | Steps 9 to 15 | Nothing |
 | 17 | The same against a Stripe test account | Step 16 | A Stripe account (owner) |
 | 18 | One-off support live | Step 17 | Lawyer Q1, Q4 to Q10; Tax Q1 to Q5; owner (store rules) |
 | 19 | Monthly support | Step 16 | Nothing |
@@ -360,6 +360,10 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 26 | The creator directory with audience bands (needs a trait of the social module for follow counts) | Step 5 | Nothing |
 
 **What step 17 must show**, because Stripe's pages leave it open: that a reversal can take a connected account below zero when the platform answers for negative balances (one page says a reversal needs enough balance or connected reserves); how a transfer behaves with `source_transaction` after the charge settled; which fees reach the platform's balance outside a charge; whether the total `fee` is enough on interchange-plus pricing; whether a reversed transfer frees its charge for a new one, which a late win needs; whether Stripe refuses a transfer while a dispute is open; whether a charge with a lost dispute below it takes a transfer of the rest; and whether the list of balance transactions fits into the 30 seconds that one call may take with all its pages. After a long gap it may not, and then the reconciliation never catches up.
+
+**What the run of step 16 does not show**, though the tests of the crates do: an account that is `in_review` or asks for more after it was enabled, a payment that settles later, and an event that comes again after the hub refused it. **What the double cannot show**, so step 17 must as well: a payment that needs the bank's confirmation; money that is pending before it is available; the events Stripe sends for our own refunds, transfers and reversals beside the answers the hub already has; and that a declined or left page keeps its session open, which here is only the test's page.
+
+**What no step named:** section 8 has the hub pay a recipient's connected account out to their bank. Nothing does it yet, while the app already says that it happens. It needs a step before step 18.
 
 ## Questions for the lawyer
 

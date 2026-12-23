@@ -94,7 +94,7 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
     <ActionScreen
       testID="receive-money"
       back={leave}
-      {...((state === "not_begun" || state === "pending") && {
+      {...((state === "not_begun" || state === "pending" || state === "in_review") && {
         actions: (
           <>
             {state === "not_begun" && !ready && (
@@ -102,15 +102,25 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
                 {intl.formatMessage({ id: "money.receive.missing" })}
               </Text>
             )}
-            <PillButton
-              variant="primary"
-              label={intl.formatMessage({ id: asking ? "money.opening" : "money.toProvider" })}
-              disabled={asking || (state === "not_begun" && !ready)}
-              onPress={() => {
-                if (state === "pending") void go(api.money.continueReceiving);
-                else if (country !== null) void go(() => api.money.startReceiving(country));
-              }}
-            />
+            {state !== "in_review" && (
+              <PillButton
+                variant="primary"
+                label={intl.formatMessage({ id: asking ? "money.opening" : "money.toProvider" })}
+                disabled={asking || (state === "not_begun" && !ready)}
+                onPress={() => {
+                  if (state === "pending") void go(api.money.continueReceiving);
+                  else if (country !== null) void go(() => api.money.startReceiving(country));
+                }}
+              />
+            )}
+            {state !== "not_begun" && (
+              // The browser can be back before the hub heard from the provider.
+              <PillButton
+                label={intl.formatMessage({ id: "money.payment.check" })}
+                disabled={asking}
+                onPress={() => void again()}
+              />
+            )}
           </>
         ),
       })}

@@ -309,6 +309,42 @@ fn only_the_staff_module_verifies_staff_requests_and_only_the_hub_and_ws_ops_ins
     );
 }
 
+/// With the payment double in it a hub would show payments that nobody made.
+/// The feature `testing` of ws-core compiles it, so only tests and examples
+/// may turn that on, and no shipped source names it.
+#[test]
+fn no_binary_can_install_the_payment_double() {
+    let metadata = metadata(&workspace_manifest());
+    let mut users = 0;
+    for package in metadata["packages"].as_array().into_iter().flatten() {
+        let name = package["name"].as_str().unwrap_or_default();
+        for dependency in package["dependencies"].as_array().into_iter().flatten() {
+            let features = dependency["features"].as_array().into_iter().flatten();
+            let mut features = features.filter_map(Value::as_str);
+            if dependency["name"] == "ws-core" && features.any(|feature| feature == "testing") {
+                assert_eq!(dependency["kind"], "dev", "{name} ships ws-core/testing");
+                users += 1;
+            }
+        }
+        for (feature, turns_on) in package["features"].as_object().into_iter().flatten() {
+            let mut turns_on = turns_on.as_array().into_iter().flatten();
+            let passes = turns_on.any(|other| {
+                other == "ws-core/testing"
+                    || other == "ws-core?/testing"
+                    || name == "ws-core" && other == "testing"
+            });
+            assert!(!passes, "{name}: the feature {feature} passes it on");
+        }
+    }
+    // The walk is only worth something while it finds who tests with it.
+    assert!(users > 1, "found {users}");
+    assert_eq!(
+        sources_holding(&metadata, "InMemoryProvider"),
+        ["ws-core"],
+        "only tests and examples may name the payment double"
+    );
+}
+
 /// The empty signing context names no purpose, so a second use of it would
 /// let a signature for one pass as the other. `ws-crypto` defines it.
 #[test]

@@ -92,7 +92,7 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 | `open` | The giver can pay until `expires_at`. After that the hub waits for the provider to say how it ended |
 | `ended` | It ended unpaid, or the provider made no page yet. In the second case a repeat with the same id can still make one |
 | `paid` | The giver paid. `paid_at` is `null` until the ledger has the charge |
-| `given_back`, `partly_given_back` | A refund or a lost dispute gave the money back, in full or in part. A refund that failed counts as `paid`, and staff see it |
+| `given_back`, `partly_given_back` | A refund or a lost dispute gave the money back, in full or in part. A refund that failed counts as `paid`, and staff see it. It still does after staff noted that they pay it in another way, because the hub cannot see whether they did. `gone_back` then says that the money goes back |
 | `disputed` | The giver's bank asks about the payment or disputes it |
 
 **What a person got** stands in `GET /payments/received` from the moment the ledger has the charge: `giver`, which is `null` for `unnamed` and for a deleted account, the visibility, the amount, the provider's `fee`, the `commission`, the `share` that is the recipient's after both, `paid_at`, `gone_back` and the state. The hub then publishes `payments.support_received`, which the notifications module hears, unless the payment goes back at once because one side's account is gone. If the provider refuses that refund and staff let the recipient have the money, the list alone tells them.
@@ -172,7 +172,7 @@ A reason of `apply` stays until staff close the case, because a later read does 
 | `charge_amount`, `second_charge`, `fee_amount` | The charge does not fit the payment |
 | `unknown_transfer`, `unknown_reversal`, `second_part_refused` | A transfer or a reversal the hub did not ask for, or cannot enter |
 
-`GET /payments/cases/{id}` answers for any payment, so staff can also refund one that no reason names. `recipient_deleted` says that the recipient deleted their account, so what staff send goes to the account at the provider that was theirs. Its `possible` lists the actions that work now:
+`GET /payments/cases/{id}` answers for any payment, so staff can also refund one that no reason names. `recipient_deleted` says that the recipient deleted their account, so what staff send goes to the account at the provider that was theirs. `supporter` is the `state` that the supporter reads, and `null` until the hub entered the money. Its `possible` lists the actions that work now:
 
 | Action | Possible | Does |
 |---|---|---|

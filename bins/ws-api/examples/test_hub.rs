@@ -44,6 +44,13 @@
 //! step 11), and renews every lease at a node once a second, as if each were
 //! due. This process itself fetches from the nodes, by the rules of `ws-fetch`.
 //! Without it nobody can connect a node.
+//! `WS_TEST_HUB_PAYMENTS` holds the origin of the app, and gives the hub
+//! the payment provider of `test_hub/payments.rs`, which sends the browser
+//! back there: the double of `ws-core` with its pages and the controls of
+//! a test under `/test-provider`. The test moves the database's clock and
+//! with it the time of the payments module, and no worker runs the steps of
+//! that module: a control does. Without the setting the
+//! hub takes no payments, as every hub does today.
 //! `WS_API_LEGAL_TEXTS_DIR` names the operator's legal texts, as for
 //! `ws-api`. Without it, or with `none`, the hub publishes none.
 //! The `WS_WEB_PUSH`, `WS_APPLE_PUSH` and `WS_GOOGLE_PUSH` settings turn
@@ -97,6 +104,9 @@
     clippy::print_stderr,
     reason = "the test hub tells the test that starts it its address on stdout and its errors on stderr"
 )]
+
+#[path = "test_hub/payments.rs"]
+mod payments;
 
 use std::io::Read;
 use std::process::ExitCode;
@@ -362,6 +372,10 @@ const HANDLERS_STOP: std::time::Duration = std::time::Duration::from_secs(5);
 
 async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> {
     let url = with_database(base, database)?;
+    let app_url = std::env::var("WS_TEST_HUB_PAYMENTS").ok();
+    if app_url.is_some() {
+        payments::movable_clock(&url, database).await?;
+    }
     let pool = PgPoolOptions::new()
         .max_connections(8)
         .connect(&url)
@@ -474,6 +488,14 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
         .install(state)
         .with_extension(ws_stories::VideoStories::On);
     let state = with_nodes(state, hub_root.verifying_key())?;
+    let provider = match app_url {
+        Some(app_url) => Some(payments::Provider::new(pool.clone(), &app_url).await?),
+        None => None,
+    };
+    let state = match &provider {
+        Some(provider) => state.with_extension(provider.service.clone()),
+        None => state,
+    };
     let review_state = state.clone();
     // Every client of the tests comes from 127.0.0.1, so the budgets are
     // off but for the `WS_API_RATE_LIMIT_<CLASS>` settings a test passes.
@@ -486,6 +508,10 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
         ws_api::app(&registry, state, limits)?,
         stored.router.clone(),
     );
+    let app = match provider {
+        Some(provider) => app.clone().merge(provider.routes(app)),
+        None => app,
+    };
 
     let line = serde_json::json!({
         "url": address,
