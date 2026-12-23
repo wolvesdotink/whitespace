@@ -72,6 +72,8 @@ export type CaseStoryRead =
       readonly state: components["schemas"]["CaseStoryState"];
       readonly story: VerifiedStory | null;
       readonly delisted: readonly string[];
+      /** What a player may load for a video story, as for a post. */
+      readonly recordings: CasePostRead["recordings"];
     }
   | { readonly ok: false; readonly error: ApiError };
 
@@ -99,6 +101,23 @@ function clientConfig(config: StaffClientConfig) {
       allowCleartextSigning: config.allowCleartextSigning,
     }),
   };
+}
+
+/** What a player may load for each of `derivations`, by its source, as `verify` finds it. */
+function recordingsOf(
+  derivations: readonly components["schemas"]["DerivationView"][],
+  verify: (source: string, derivation: Uint8Array) => readonly DerivedObject[],
+): CasePostRead["recordings"] {
+  const recordings = new Map<string, readonly DerivedObject[] | "altered" | "removed">();
+  for (const { source, derivation, delisted } of derivations) {
+    try {
+      const objects = verify(source, fromBase64(derivation));
+      recordings.set(source, delisted.length > 0 ? "removed" : objects);
+    } catch {
+      recordings.set(source, delisted.length > 0 ? "removed" : "altered");
+    }
+  }
+  return recordings;
 }
 
 function withSignal(signal: AbortSignal | undefined): { signal?: AbortSignal } {
@@ -232,34 +251,28 @@ export class StaffClient {
       path: { case_id: caseId },
       ...withSignal(options.signal),
     });
-    const recordings = new Map<string, readonly DerivedObject[] | "altered" | "removed">();
+    const none = recordingsOf([], () => []);
     if (!answer.ok) {
-      return { state: null, read: { kind: "failed", error: answer.error }, recordings };
+      return { state: null, read: { kind: "failed", error: answer.error }, recordings: none };
     }
     const { state, post, record, derivations = [], ...beside } = answer.data;
-    if (state === "gone") return { state, read: { kind: "not_found" }, recordings };
+    if (state === "gone") return { state, read: { kind: "not_found" }, recordings: none };
     if (post == null || record == null || author === null) {
-      return { state, read: { kind: "unverified" }, recordings };
+      return { state, read: { kind: "unverified" }, recordings: none };
     }
     const given = { ...beside, post, record };
     const read = await verifyGivenPost({ ...target, client, author, given });
-    for (const { source, derivation, delisted } of read.kind === "verified" ? derivations : []) {
-      const objects = () => {
-        const input = {
-          record: fromBase64(record),
-          post: fromBase64(post),
-          manifest: fromBase64(beside.manifest ?? ""),
-          standings: beside.directory.key_standings.map(fromBase64),
-          requestedPost: fromHex(options.postId),
-        };
-        try {
-          return options.viewer.verifyDerivation(input, source, fromBase64(derivation));
-        } catch {
-          return "altered";
-        }
+    if (read.kind !== "verified") return { state, read, recordings: none };
+    const recordings = recordingsOf(derivations, (source, derivation) => {
+      const input = {
+        record: fromBase64(record),
+        post: fromBase64(post),
+        manifest: fromBase64(beside.manifest ?? ""),
+        standings: beside.directory.key_standings.map(fromBase64),
+        requestedPost: fromHex(options.postId),
       };
-      recordings.set(source, delisted.length > 0 ? "removed" : objects());
-    }
+      return options.viewer.verifyDerivation(input, source, derivation);
+    });
     return { state, read, recordings };
   }
 
@@ -368,23 +381,32 @@ export class StaffClient {
       ...withSignal(signal),
     });
     if (!answer.ok) return { ok: false, error: answer.error };
-    const { state, story, record, manifest, directory, delisted } = answer.data;
-    const unshown = { ok: true, state, story: null, delisted } as const;
+    const { state, story, record, manifest, directory, delisted, derivations = [] } = answer.data;
+    const recordings = recordingsOf([], () => []);
+    const unshown = { ok: true, state, story: null, delisted, recordings } as const;
     if (story == null || record == null || author === null) return unshown;
     addCertificates(viewer, directory.hub_key_certificates);
     const error = await pinAccounts(options.directory, viewer, [author], signal);
     if (error?.kind === "network") return { ok: false, error };
     return checkWithPins(options.directory, viewer, signal, (failed): CaseStoryRead => {
       try {
-        const verified = viewer.verifyStoryForCase({
+        const input = {
           record: fromBase64(record),
           story: fromBase64(story),
-          ...(manifest != null && { manifest: fromBase64(manifest) }),
           standings: directory.key_standings.map(fromBase64),
           requestedStory: fromHex(options.storyId),
           requestedAccount: fromHex(author),
+        };
+        const signed = manifest == null ? undefined : fromBase64(manifest);
+        const verified = viewer.verifyStoryForCase({
+          ...input,
+          ...(signed !== undefined && { manifest: signed }),
         });
-        return { ...unshown, story: verified };
+        if (signed === undefined) return { ...unshown, story: verified };
+        const playable = recordingsOf(derivations, (_, derivation) =>
+          viewer.verifyStoryDerivation({ ...input, manifest: signed }, derivation, true),
+        );
+        return { ...unshown, story: verified, recordings: playable };
       } catch (failure: unknown) {
         failed(author, failure);
         return unshown;

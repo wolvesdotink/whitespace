@@ -101,14 +101,17 @@ it.each([
 });
 
 it.each([
-  ["no live story", { ok: true, value: { stories: [], failed: false, unsupported: false } }],
-  ["only stories left out", { ok: true, value: { stories: [], failed: true, unsupported: true } }],
+  ["no live story", { ok: true, value: { stories: [], failed: false, unsupported: [] } }],
+  [
+    "only stories left out",
+    { ok: true, value: { stories: [], failed: true, unsupported: ["s0"] } },
+  ],
   ["a read that failed", refused({ kind: "unreachable" })],
   [
     "only a story that stopped by the clock",
     {
       ok: true,
-      value: { stories: [story("old", "Old.", 86100)], failed: false, unsupported: false },
+      value: { stories: [story("old", "Old.", 86100)], failed: false, unsupported: [] },
     },
   ],
 ] as const)("shows no way in for an account with %s", async (_, answer) => {
@@ -299,7 +302,7 @@ it.each([
   ["loading", deferred<Outcome<AccountStories>>().promise, null, en["stories.loading"]],
   [
     "without a live story",
-    { ok: true, value: { stories: [], failed: false, unsupported: false } },
+    { ok: true, value: { stories: [], failed: false, unsupported: [] } },
     null,
     `${inSentence("Aurelia")} has no story right now. A story ends 24 hours after it is published.`,
   ],
@@ -317,13 +320,13 @@ it.each([
 });
 
 it.each([
-  ["could not be checked", "failed", "unsupported"],
-  ["need a newer version", "unsupported", "failed"],
+  ["could not be checked", "failed", "unsupported", { failed: true }],
+  ["need a newer version", "unsupported", "failed", { unsupported: ["s0"] }],
 ] as const)(
   "says, without a number, that some stories %s, and shows the rest",
-  async (_, says, not) => {
+  async (_, says, not, left) => {
     const memory = memoryApi(world());
-    const value = { stories: [SECOND], failed: false, unsupported: false, [says]: true };
+    const value = { stories: [SECOND], failed: false, unsupported: [], ...left };
     memory.queue("readStories", { ok: true, value });
     await renderStories(memory);
     expect(await screen.findByTestId(`stories-${says}`)).toHaveTextContent(en[`stories.${says}`]);
@@ -332,13 +335,14 @@ it.each([
   },
 );
 
-it("does not say that an account has no story when its one story needs a newer version", async () => {
+it("does not say that an account has no story when its one story needs a newer version, and remembers it as opened", async () => {
   const memory = memoryApi(world());
-  const value = { stories: [], failed: false, unsupported: true };
+  const value = { stories: [], failed: false, unsupported: ["s0"] };
   memory.queue("readStories", { ok: true, value });
   await renderStories(memory);
   expect(await screen.findByTestId("stories-unsupported")).toBeOnTheScreen();
   expect(screen.queryByTestId("stories-none")).toBeNull();
+  expect([...memory.api.openedStorage().read()]).toEqual(["s0"]);
 });
 
 it("says above a story, in its name and when it comes up, that it is advertising", async () => {

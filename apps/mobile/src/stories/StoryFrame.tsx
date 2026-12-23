@@ -1,9 +1,10 @@
 import { SurfaceProvider, Text, textPostLayout, useTheme } from "@whitespace/ui";
-import { type ComponentProps, useRef } from "react";
+import { type ComponentProps, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { type GestureResponderEvent, Pressable, ScrollView, View } from "react-native";
 import { useNodeQuestion } from "../page/NodeQuestion";
 import { PostPhoto, useWanted } from "../page/PostImages";
+import { RecordingPlayer, type RecordingPlayerProps } from "../player/RecordingPlayer";
 import type { StoryContent } from "../session/controller";
 import type { ImageStore } from "../state/images";
 
@@ -11,8 +12,9 @@ import type { ImageStore } from "../state/images";
  * One story in the 9:16 frame. A text story shows its caption and its
  * text in the layout a text post of its length gets. An image story shows
  * its picture filling the frame, drawn as a post's picture is, with the
- * caption above the frame. What marks a story as advertising stands above
- * the frame of either, so no picture lies behind it and no long text scrolls
+ * caption above the frame. A video story shows its video that way, with the
+ * controls below it, and `drive` says whether it plays. What marks a story as advertising stands above
+ * the frame of each, so no picture lies behind it and no long text scrolls
  * it away, and begins the frame's name. With `onStep`, a tap on the end half goes on,
  * on the start half back; the viewer's buttons do the same for a keyboard
  * and a screen reader, so the frame is no control of its own. The picture
@@ -25,6 +27,7 @@ export function StoryFrame({
   label,
   paidPartnership,
   onStep,
+  drive,
   store,
   testID = "story",
   wanted = true,
@@ -34,6 +37,7 @@ export function StoryFrame({
   label: string;
   paidPartnership: boolean;
   onStep?: (step: 1 | -1) => void;
+  drive?: Omit<NonNullable<RecordingPlayerProps["drive"]>, "onTap">;
   store: ImageStore;
   testID?: string;
   wanted?: boolean;
@@ -42,10 +46,10 @@ export function StoryFrame({
   const theme = useTheme();
   const advertising = paidPartnership ? intl.formatMessage({ id: "advertising.label" }) : null;
   const width = useRef(0);
-  const step = (event: GestureResponderEvent) => {
-    const start = event.nativeEvent.locationX < width.current / 2;
-    onStep?.(start === (theme.direction === "rtl") ? 1 : -1);
-  };
+  const [height, setHeight] = useState<number | null>(null);
+  const tapped = (left: boolean) => onStep?.(left === (theme.direction === "rtl") ? 1 : -1);
+  const step = (event: GestureResponderEvent) =>
+    tapped(event.nativeEvent.locationX < width.current / 2);
   const { question, ...asking } = useNodeQuestion(
     store,
     content.kind === "image" ? content.image : null,
@@ -57,7 +61,22 @@ export function StoryFrame({
   );
 
   let inside: React.ReactElement;
-  if (content.kind === "image") {
+  if (content.kind === "video") {
+    inside = (
+      <RecordingPlayer
+        recording={content.recording}
+        store={store}
+        near={wanted}
+        {...(drive !== undefined && {
+          drive: { ...drive, onTap: (across) => tapped(across < 0.5) },
+        })}
+        {...(height !== null && {
+          maxHeight: Math.max(0, height - theme.touch.min - 3 * theme.space.sm),
+        })}
+        testID={`${testID}-video`}
+      />
+    );
+  } else if (content.kind === "image") {
     inside = (
       <Pressable
         accessible={false}
@@ -105,8 +124,11 @@ export function StoryFrame({
           {advertising}
         </Text>
       )}
-      {content.kind === "image" && captionText}
-      <View style={{ flex: 1, alignItems: "center", paddingBottom: theme.space.sm }}>
+      {content.kind !== "text" && captionText}
+      <View
+        style={{ flex: 1, alignItems: "center", paddingBottom: theme.space.sm }}
+        onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
+      >
         <View
           role="region"
           aria-label={advertising === null ? label : `${advertising}, ${label}`}

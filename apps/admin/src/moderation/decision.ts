@@ -293,7 +293,7 @@ export function offersDelisting(content: Shown): boolean {
       return false;
     case "story": {
       const { shown } = content;
-      return shown !== null && (shown.kind !== "story" || shown.story.content.kind === "image");
+      return shown !== null && (shown.kind !== "story" || shown.story.content.kind !== "text");
     }
   }
 }
@@ -551,6 +551,7 @@ export function unseenOf(t: Format, content: Shown): string | null {
     case "story":
       if (content.shown === null) return null;
       if (content.shown.kind !== "story") return t("decide.unseen_post", { kind });
+      if (content.shown.story.content.kind === "video" && content.played === 0) parts = 1;
       break;
     case "profile":
       return content.shown === null || content.shown.kind === "profile"

@@ -2060,3 +2060,37 @@ test("an owner reads a year's numbers beside the public ones and publishes them 
   expect(unsigned()).toEqual([]);
   expect(violations).toEqual([]);
 });
+
+test("a moderator plays the video of a reported story, whose pieces come through the case alone", async ({
+  page,
+  admin,
+  shoot,
+}) => {
+  const { violations, sent } = await watch(page, admin);
+  await signInMember(page, admin, ["moderator"]);
+  const fixture = (name: string) =>
+    new Uint8Array(readFileSync(join(__dirname, "../../../crates/ws-video/tests/fixtures", name)));
+  const altText = "Coloured bars that move.";
+  const { caseId } = await admin.reportStory({
+    file: fixture("portrait.mp4"),
+    poster: fixture("portrait.jpg"),
+    altText,
+  });
+  const words = (id: keyof typeof en) =>
+    intl.formatMessage({ id }, { medium: "video", position: 1, count: 1 });
+  const button = (id: keyof typeof en) => page.getByRole("button", { name: words(id) });
+  const pieces = () => sent.filter(({ line }) => line.includes("/images/"));
+
+  await page.goto(`/moderation/${caseId}`);
+  await expect(page.getByText(altText, { exact: true })).toBeVisible();
+  await expect(page.getByTestId("unseen")).toContainText("You have not seen the video");
+  expect(pieces()).toEqual([]);
+  await button("case.recording_show").click();
+  await button("player.start").last().click();
+  await expect(page.locator("video")).toHaveJSProperty("ended", true);
+  await expect(page.getByTestId("unseen")).toHaveCount(0);
+  await checkStep(page, "reported video story, played", shoot);
+  expect(pieces().length).toBeGreaterThan(1);
+  expect(pieces().every(({ signed }) => signed)).toBe(true);
+  expect(violations).toEqual([]);
+});

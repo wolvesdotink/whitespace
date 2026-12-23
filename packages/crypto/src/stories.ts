@@ -68,7 +68,8 @@ export type StoryList =
       readonly stories: readonly ShownStory[];
       readonly failed: number;
       readonly delisted: number;
-      readonly unsupported: number;
+      /** The ids the hub gave them, hex. */
+      readonly unsupported: readonly string[];
     }
   | { readonly ok: false; readonly error: ApiError };
 
@@ -174,7 +175,7 @@ function checkStories(
   const seen = new Set<string>();
   let failed = 0;
   let delistedCount = 0;
-  let unsupported = 0;
+  const unsupported: string[] = [];
   let standings: Uint8Array[] | undefined;
   for (const entry of list.stories) {
     try {
@@ -243,7 +244,7 @@ function checkStories(
       );
     } catch (error: unknown) {
       const code = error instanceof CryptoError ? error.code : null;
-      if (code === "unsupported_block") unsupported++;
+      if (code === "unsupported_block") unsupported.push(entry.story_id);
       else if (code !== "expired") failed++;
       wrong(error);
     }
@@ -253,7 +254,7 @@ function checkStories(
     stories: Object.freeze(stories),
     failed,
     delisted: delistedCount,
-    unsupported,
+    unsupported: Object.freeze(unsupported),
   };
 }
 

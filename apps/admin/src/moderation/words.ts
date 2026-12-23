@@ -4,6 +4,7 @@
 import type { components } from "@whitespace/api-client";
 import type {
   CaseCommentRead,
+  CasePostRead,
   CaseStoryRead,
   PostBlock,
   PostRead,
@@ -231,6 +232,7 @@ export type StoryShown =
       /** Read as a string, as a comment's. */
       readonly state: string;
       readonly delisted: readonly string[];
+      readonly recordings: CasePostRead["recordings"];
     }
   | { readonly kind: "gone" }
   | { readonly kind: "unverified" }
@@ -238,12 +240,9 @@ export type StoryShown =
 
 export function storyShown(read: CaseStoryRead): StoryShown {
   if (!read.ok) return { kind: "failed", refusal: refusalOf(read.error) };
-  const { state, story, delisted } = read;
+  const { state, story, delisted, recordings } = read;
   if (state === "gone") return { kind: "gone" };
-  // The page plays none yet.
-  if (story !== null && story.content.kind !== "video") {
-    return { kind: "story", story, state, delisted };
-  }
+  if (story !== null) return { kind: "story", story, state, delisted, recordings };
   return { kind: "unverified" };
 }
 
@@ -429,7 +428,12 @@ export type Shown =
       readonly played: number;
     }
   | { readonly kind: "comment"; readonly shown: CommentShown | null }
-  | { readonly kind: "story"; readonly shown: StoryShown | null; readonly seen: number }
+  | {
+      readonly kind: "story";
+      readonly shown: StoryShown | null;
+      readonly seen: number;
+      readonly played: number;
+    }
   | { readonly kind: "profile"; readonly shown: ProfileShown | null }
   | { readonly kind: PageKind; readonly shown: PageShown | null };
 

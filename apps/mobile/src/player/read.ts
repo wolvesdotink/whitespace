@@ -19,10 +19,11 @@ export type PostRecording = {
   /** Whether the hub took it down before the page was read. */
   readonly removed: boolean;
   /**
-   * Asks the hub for the post again and for what to play, so that a video
-   * taken down since does not start. Nothing calls it before a person
-   * presses play. Each download, now and later, waits for `gate` before it
-   * asks a provider. A draft gives the address of its file instead.
+   * Asks for what to play. Nothing calls it before a person presses play or
+   * a story shows. A post's asks the hub for the post again first, so that a
+   * video taken down since does not start; a story's was read with its list.
+   * Each download, now and later, waits for `gate` before it asks a
+   * provider. A draft gives the address of its file instead.
    */
   readonly open:
     | {

@@ -18,20 +18,19 @@ import {
   fromBase64,
   type ImageStoryOptions,
   loadCrypto,
-  type MediaStoryResumable,
   MemorySecretStore,
   publishImageStory,
   publishStory,
-  publishVideoStory,
   readAccountStories,
   readFollowedStories,
   readPlayback,
+  StaffClient,
   systemClock,
   toBase64Url,
   unixSeconds,
   type WhitespaceCrypto,
 } from "../src/index.ts";
-import { imageAuthor, videoOf } from "./author.ts";
+import { filmStory, imageAuthor } from "./author.ts";
 import { startHub, stopAllHubs, type TestHub, withHandlers } from "./hub.ts";
 import { png } from "./png.ts";
 
@@ -107,7 +106,7 @@ test("a text story is published, read back verified and once, refused when tampe
   const through = (edit: (list: Listed) => void) =>
     createApiClient({ baseUrl: hub.url, fetch: editing(edit) });
   const tampered = await readAccountStories({ client: through(tamper), viewer, account });
-  expect(tampered).toEqual({ ok: true, stories: [], failed: 1, delisted: 0, unsupported: 0 });
+  expect(tampered).toEqual({ ok: true, stories: [], failed: 1, delisted: 0, unsupported: [] });
   // A story served again, under its own id and under another, shows once;
   // both repeats fail.
   const twice = await readAccountStories({
@@ -130,7 +129,7 @@ test("a text story is published, read back verified and once, refused when tampe
     stories: [],
     failed: 0,
     delisted: 0,
-    unsupported: 0,
+    unsupported: [],
   });
 
   expect(await deleteStory({ client, storyId: story.storyIdText })).toEqual({ ok: true });
@@ -139,7 +138,7 @@ test("a text story is published, read back verified and once, refused when tampe
     stories: [],
     failed: 0,
     delisted: 0,
-    unsupported: 0,
+    unsupported: [],
   });
 });
 
@@ -275,26 +274,15 @@ test("a video story is read back with what a player may load, and withheld witho
   });
   const fixture = (name: string) =>
     new Uint8Array(readFileSync(join(__dirname, "../../../crates/ws-video/tests/fixtures", name)));
-  const poster = fixture("portrait.jpg");
-  const { bytes, block } = videoOf(crypto, {
-    file: fixture("portrait.mp4"),
-    poster,
-    altText: "The tide comes in.",
-  });
-  const send = (resumable?: MediaStoryResumable) =>
-    publishVideoStory({
-      ...{ crypto, session, client, fetch: globalThis.fetch, clock: systemClock },
-      video: block.video,
-      bytes: async (id) => (id === crypto.contentIdText(poster) ? poster : bytes),
-      ...(resumable !== undefined && { resumable }),
-    });
-  let sent = await send();
-  // The time limit of the test ends this for a hub that never checks the video.
-  while (sent.kind === "retry" && sent.reason === "scan_pending") {
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    sent = await send(sent.resumable);
-  }
-  if (sent.kind !== "published") throw new Error(JSON.stringify(sent));
+  const storyId = await filmStory(
+    crypto,
+    { session, client },
+    {
+      file: fixture("portrait.mp4"),
+      poster: fixture("portrait.jpg"),
+      altText: "The tide comes in.",
+    },
+  );
 
   const viewer = crypto.createViewerState(hub.rootKey);
   const reader = createApiClient({ baseUrl: hub.url });
@@ -302,7 +290,7 @@ test("a video story is read back with what a player may load, and withheld witho
   if (!read.ok) throw new Error(read.error.message);
   const [shown] = read.stories;
   expect(shown?.story).toMatchObject({
-    storyIdText: sent.storyId,
+    storyIdText: storyId,
     content: { kind: "video", width: 180, height: 320, altText: "The tide comes in." },
   });
   expect(shown?.displayHints).toMatchObject({ width: 180, height: 320 });
@@ -312,6 +300,30 @@ test("a video story is read back with what a player may load, and withheld witho
     downloadImage({ crypto, image: { original, size, mediaType: null, locations }, addresses }),
   );
   expect(playback).toMatchObject({ kind: "ready", versions: [{ segments: [{ start: 0 }] }] });
+
+  // A moderator with a case plays it at its end too, with the hub's answers of up to a day ago.
+  const end = unixSeconds(systemClock() + 86_400);
+  const list = await reader.get("/stories/by-account/{account}", { path: { account } });
+  if (!list.ok) throw new Error(list.error.message);
+  const { stories, directory } = list.data;
+  const served = { ...stories[0], record: stories[0]?.publication, author: account, directory };
+  const caseStory = await new StaffClient({
+    baseUrl: hub.url,
+    signer: crypto
+      .generateStaffKey()
+      .staffSigner({ hubRootKey: hub.rootKey, staffId: "5f".repeat(16) }),
+    fetch: async () => Response.json({ ...served, state: "ended" }),
+    allowCleartextSigning: true,
+  }).caseStory({
+    caseId: "9a".repeat(16),
+    storyId,
+    author: account,
+    viewer: crypto.createViewerState(hub.rootKey, () => end),
+    directory: reader,
+  });
+  if (!caseStory.ok) throw new Error(caseStory.error.message);
+  expect(caseStory.story?.storyIdText).toBe(storyId);
+  expect([...caseStory.recordings.values()]).toEqual([objects]);
 
   for (const edit of [
     (list: Listed) => {
