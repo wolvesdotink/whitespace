@@ -105,18 +105,22 @@ pub(crate) async fn delete_without_members(
     projects: &[impl AsRef<[u8]>],
 ) -> Result<(), Failure> {
     let projects: Vec<&[u8]> = projects.iter().map(AsRef::as_ref).collect();
-    let gone: Vec<Vec<u8>> = sqlx::query_scalar(
+    let gone: Vec<(Vec<u8>, bool)> = sqlx::query_as(
         "DELETE FROM projects.projects p
          WHERE p.id = ANY($1) AND NOT EXISTS (
              SELECT 1 FROM projects.members m WHERE m.project = p.id)
-         RETURNING p.id",
+         RETURNING p.id, coalesce(p.public_at <= now(), FALSE)",
     )
     .bind(projects)
     .fetch_all(&mut **tx)
     .await?;
-    for project in gone {
+    for (project, was_public) in gone {
         let project = hex(&project);
-        record(tx, &ProjectDeleted { project }).await?;
+        let event = ProjectDeleted {
+            project,
+            was_public,
+        };
+        record(tx, &event).await?;
     }
     Ok(())
 }

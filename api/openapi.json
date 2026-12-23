@@ -6675,7 +6675,7 @@
             }
           },
           "409": {
-            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and that no moderator ended early, decided the same way; the case stays open.",
+            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that cannot be published now (the post or an account is gone, the post is not public now, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and that no moderator ended early, decided the same way; the case stays open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13135,14 +13135,14 @@
         "tags": [
           "posts"
         ],
-        "summary": "A creator's posts.",
-        "description": "The posts of one account, newest first by the hub's publication time,\nand among posts of the same second the one the hub published later\nfirst. Nothing else decides the order. The answer names the rule in\n`rule`.\n\nPages are read with `cursor`. A walk shows each post at most once and\nnever skips a post that existed when the walk began and still exists\nwhen the walk reaches its place. A post published during the walk comes\nabove its place and is not on the walk. A page holds `limit` posts\nunless the list ends, also when the hub withholds posts in between, and\nthe cursor names only a post the hub served. The cursor holds the\nhub's publication sequence number of that post, so two cursors show how\nmany posts the whole hub published between two posts of the list. No\nanswer says how many posts an account has, and the same answer comes\nfor an account without posts and for an id no account has.",
+        "summary": "The posts of a page.",
+        "description": "The posts on the timeline of one account, newest first by the hub's publication time,\nand among posts of the same second the one the hub published later\nfirst. Nothing else decides the order. The answer names the rule in\n`rule`.\n\nPages are read with `cursor`. A walk shows each post at most once and\nnever skips a post that existed when the walk began and still exists\nwhen the walk reaches its place. A post published during the walk comes\nabove its place and is not on the walk. A page holds `limit` posts\nunless the list ends, also when the hub withholds posts in between, and\nthe cursor names only a post the hub served. The cursor holds the\nhub's publication sequence number of that post, so two cursors show how\nmany posts the whole hub published between two posts of the list. No\nanswer says how many posts an account has, and the same answer comes\nfor an account without posts and for an id no account has.\n\nThe id of an organisation or a project gives the posts of its page: what\nthe organisation publishes and what its members attached to it, or what is\nin the project. Each names its author, who signed it, and in `organisation`\nor `project` the page. That is the hub's word, which no signature covers. A\npage that not everyone reads answers as an id no account has.",
         "operationId": "list_account_posts",
         "parameters": [
           {
             "name": "account",
             "in": "path",
-            "description": "The account, 32 lowercase hex digits.",
+            "description": "The account, organisation or project, 32 lowercase hex digits.",
             "required": true,
             "schema": {
               "type": "string"
@@ -25712,6 +25712,13 @@
             ],
             "description": "The media manifest envelope the post names (structure type 16 of\ndocs/protocol/storage.md), exactly as the hub accepted it, in\nbase64url without padding, or null for a post without media. A\nviewer verifies it with the post (section 11, step 11), at the\nmanifest receipt time of the publication record."
           },
+          "organisation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Hub data, outside every signature: the id of the organisation whose\npage the post shows on because its author attached it, 32 lowercase\nhex digits. Absent if there is none."
+          },
           "post": {
             "type": "string",
             "description": "The post envelope, in base64url without padding."
@@ -25719,6 +25726,13 @@
           "post_id": {
             "type": "string",
             "description": "The post id, 66 lowercase hex digits."
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Hub data, outside every signature: the id of the project whose page the\npost shows on, 32 lowercase hex digits. Absent if there is none."
           },
           "publication": {
             "type": "string",

@@ -222,8 +222,12 @@ async fn a_removed_post_is_withheld_everywhere_and_kept(pool: PgPool) {
             .begin()
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        let locked = PostsRecords.lock_post(&mut tx, &post).await.ok().flatten();
-        let listed = PostsRecords
+        let locked = PostsRecords::default()
+            .lock_post(&mut tx, &post)
+            .await
+            .ok()
+            .flatten();
+        let listed = PostsRecords::default()
             .post_accounts(&mut tx, &[post])
             .await
             .unwrap_or_default();
@@ -323,7 +327,7 @@ async fn a_removed_post_is_withheld_everywhere_and_kept(pool: PgPool) {
         .acquire()
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    let held = PostsRecords
+    let held = PostsRecords::default()
         .held_post(&mut conn, &post, &TestManifests)
         .await
         .unwrap_or_else(|err| panic!("{err}"))
@@ -361,7 +365,7 @@ async fn withhold(site: &Site, post: ContentId, case: [u8; 16]) -> bool {
         .begin()
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    let withheld = PostsRecords
+    let withheld = PostsRecords::default()
         .withhold(&mut tx, &post, case)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
@@ -377,7 +381,7 @@ async fn lift(site: &Site, post: ContentId, case: [u8; 16]) {
         .begin()
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    PostsRecords
+    PostsRecords::default()
         .lift(&mut tx, &post, case)
         .await
         .unwrap_or_else(|err| panic!("{err}"));

@@ -813,7 +813,9 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
     }
 
     /// The account of `post_id`, if the hub published it, did not delete
-    /// it and does not withhold it for a moderation decision, or `None`.
+    /// it, does not withhold it for a moderation decision and shows it where
+    /// everyone reads, or `None`: nobody likes, comments on or reports a post
+    /// that its author alone reads.
     ///
     /// Locks the post id against its publication and its deletion until
     /// the caller's transaction ends, and waits for one that is in
@@ -832,8 +834,8 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, Option<AccountId>>;
 
     /// The accounts of the posts of `post_ids` that the hub published, did
-    /// not delete and does not withhold, in no particular order, without
-    /// locking anything.
+    /// not delete, does not withhold and shows where everyone reads, in no
+    /// particular order, without locking anything.
     /// Any other post id is left out.
     fn post_accounts<'a>(
         &'a self,
@@ -1741,7 +1743,7 @@ pub struct PageWords {
     pub legal_notice: Option<LegalNotice>,
 }
 
-/// Who reads the page of an organisation now.
+/// Who reads the page of an organisation or of a project now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageStanding {
     /// Everyone with an account, while the account of an owner is open.

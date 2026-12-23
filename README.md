@@ -630,7 +630,7 @@ The posts module in `crates/modules/posts` publishes, serves and deletes text po
 | `GET /posts/{post_id}` | no | The post and its publication record |
 | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller, or with the query `organisation` of an organisation. Idempotent. The post id is never published again |
 | `GET /posts/{post_id}/publisher` | yes | For the owners and admins of an organisation: which member published its post |
-| `GET /posts/by-account/{account}` | no | A creator's posts, newest first, in pages |
+| `GET /posts/by-account/{account}` | no | The posts on the page of a person, an organisation or a project, newest first, in pages |
 | `GET /posts/explore` | no | A random sample of recent posts, the same for everyone at one time, in pages |
 | `GET /posts/feed` | yes | The posts of the accounts the caller follows, newest first, in pages, with a mark that tells, on a later walk, which posts are new |
 | `GET /posts/withheld/{post_id}` | yes | For its author only, for an organisation its owners, its admins and who published it: a post of the caller that a moderator removed, with the case id, which every other route answers as deleted |

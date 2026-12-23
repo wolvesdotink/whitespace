@@ -2920,8 +2920,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A creator's posts.
-         * @description The posts of one account, newest first by the hub's publication time,
+         * The posts of a page.
+         * @description The posts on the timeline of one account, newest first by the hub's publication time,
          *     and among posts of the same second the one the hub published later
          *     first. Nothing else decides the order. The answer names the rule in
          *     `rule`.
@@ -2936,6 +2936,12 @@ export interface paths {
          *     many posts the whole hub published between two posts of the list. No
          *     answer says how many posts an account has, and the same answer comes
          *     for an account without posts and for an id no account has.
+         *
+         *     The id of an organisation or a project gives the posts of its page: what
+         *     the organisation publishes and what its members attached to it, or what is
+         *     in the project. Each names its author, who signed it, and in `organisation`
+         *     or `project` the page. That is the hub's word, which no signature covers. A
+         *     page that not everyone reads answers as an id no account has.
          */
         get: operations["list_account_posts"];
         put?: never;
@@ -7401,10 +7407,21 @@ export interface components {
              *     manifest receipt time of the publication record.
              */
             manifest?: string | null;
+            /**
+             * @description Hub data, outside every signature: the id of the organisation whose
+             *     page the post shows on because its author attached it, 32 lowercase
+             *     hex digits. Absent if there is none.
+             */
+            organisation?: string | null;
             /** @description The post envelope, in base64url without padding. */
             post: string;
             /** @description The post id, 66 lowercase hex digits. */
             post_id: string;
+            /**
+             * @description Hub data, outside every signature: the id of the project whose page the
+             *     post shows on, 32 lowercase hex digits. Absent if there is none.
+             */
+            project?: string | null;
             /** @description The publication record, in base64url without padding. */
             publication: string;
         };
@@ -12845,7 +12862,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and that no moderator ended early, decided the same way; the case stays open. */
+            /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that cannot be published now (the post or an account is gone, the post is not public now, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and that no moderator ended early, decided the same way; the case stays open. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -16502,7 +16519,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The account, 32 lowercase hex digits. */
+                /** @description The account, organisation or project, 32 lowercase hex digits. */
                 account: string;
             };
             cookie?: never;

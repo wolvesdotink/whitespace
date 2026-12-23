@@ -1006,7 +1006,7 @@ impl ws_core::Pages for TestPages {
         &'a self,
         conn: &'a mut sqlx::PgConnection,
         ids: &'a [AccountId],
-    ) -> ws_core::LookupFuture<'a, Vec<(AccountId, bool)>> {
+    ) -> ws_core::LookupFuture<'a, Vec<(AccountId, ws_core::PageStanding)>> {
         let (page, sql) = (
             self.page(),
             "SELECT public FROM test_pages.pages WHERE page = $1",
@@ -1015,7 +1015,10 @@ impl ws_core::Pages for TestPages {
             let public = sqlx::query_scalar(sql).bind(&page.as_bytes()[..]);
             let public: Option<bool> = public.fetch_optional(conn).await?;
             let known = public.filter(|_| ids.contains(&page));
-            Ok(known.map(|public| (page, public)).into_iter().collect())
+            let hidden = (page, ws_core::PageStanding::Unverified);
+            let shown = (page, ws_core::PageStanding::Shown);
+            let known = known.map(|public| if public { shown } else { hidden });
+            Ok(known.into_iter().collect())
         })
     }
 

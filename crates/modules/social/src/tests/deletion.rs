@@ -82,7 +82,9 @@ async fn no_follow_outlives_its_project(pool: PgPool) {
                 .await
                 .unwrap_or_else(|err| panic!("{err}"));
             let project = id(PROJECT);
-            ws_core::publish(&mut tx, &ws_core::ProjectDeleted { project })
+            let event = serde_json::json!({ "project": project });
+            let event: ws_core::ProjectDeleted = serde_json::from_value(event).unwrap();
+            ws_core::publish(&mut tx, &event)
                 .await
                 .unwrap_or_else(|err| panic!("{err}"));
             tx.commit().await.unwrap_or_else(|err| panic!("{err}"));

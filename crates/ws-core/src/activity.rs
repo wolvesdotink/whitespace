@@ -244,8 +244,8 @@ pub trait ProjectPlaces: Any + Send + Sync + 'static {
     /// If so, the author stays a member and the project open to posts until
     /// the caller's transaction ends. Otherwise the call never waits for a
     /// lock, unless the author stops being one meanwhile. Call it at
-    /// `READ COMMITTED`, after the locks of accounts and device keys, and
-    /// before any reading of the hub clock.
+    /// `READ COMMITTED`, after the locks of accounts, and before any reading of
+    /// the hub clock.
     fn may_post<'a>(
         &'a self,
         conn: &'a mut PgConnection,

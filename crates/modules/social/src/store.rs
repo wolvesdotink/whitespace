@@ -173,7 +173,9 @@
 use std::collections::HashMap;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{AccountStanding, Event, PageKind, Pages, PublishedPosts, Standing, publish};
+use ws_core::{
+    AccountStanding, Event, PageKind, PageStanding, Pages, PublishedPosts, Standing, publish,
+};
 use ws_protocol::{AccountId, ContentId};
 
 use crate::env::Env;
@@ -302,7 +304,10 @@ async fn shown_kinds(
         for pages in pages {
             let known = pages.known(conn, &ids).await.map_err(lookup_failure)?;
             let known = known.into_iter();
-            found.extend(known.map(|(page, public)| (page, public.then_some(pages.kind()))));
+            found.extend(known.map(|(page, standing)| {
+                let public = standing == PageStanding::Shown;
+                (page, public.then_some(pages.kind()))
+            }));
         }
     }
     let shown = |(page, kind): &(AccountId, Option<i16>)| match found.get(page) {

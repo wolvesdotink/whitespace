@@ -213,7 +213,7 @@ async fn a_post_deletion_waits_for_a_lookup_that_holds_the_post(pool: PgPool) {
         .assert_status(StatusCode::CREATED);
     let id = post_id(&envelope);
     let mut like = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
-    let found = PostsRecords
+    let found = PostsRecords::default()
         .lock_post(&mut like, &content_id(&id))
         .await
         .unwrap_or_else(|err| panic!("{err}"));
@@ -241,7 +241,7 @@ fn content_id(text: &str) -> ContentId {
 /// [`PublishedPosts::lock_post`] in a transaction of its own.
 async fn lookup(pool: &PgPool, id: &str) -> Option<AccountId> {
     let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
-    let found = PostsRecords
+    let found = PostsRecords::default()
         .lock_post(&mut tx, &content_id(id))
         .await
         .unwrap_or_else(|err| panic!("{err}"));

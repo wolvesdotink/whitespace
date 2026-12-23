@@ -90,12 +90,22 @@ pub fn handler_state(pool: PgPool) -> AppState {
         .with_key_directory(ws_identity::IdentityDirectory::new())
         .with_organisation_accounts(ws_identity::IdentityDirectory::new())
         .with_block_check(ws_social::SocialBlockCheck::new())
-        .with_published_posts(ws_posts::PostsRecords)
+        .with_published_posts(published_posts())
         .with_manifest_users(ws_stories::ChainedManifestUsers::new(
             ws_posts::PostsManifests,
             ws_identity::IdentityDirectory::new(),
         ))
         .with_content_cases(ws_moderation::Cases)
+}
+
+/// The posts module's published posts, which asks the pages of organisations
+/// and projects whether everyone reads a post there.
+pub fn published_posts() -> ws_posts::PostsRecords {
+    let owners = Box::new(ws_identity::IdentityDirectory::new());
+    ws_posts::PostsRecords::new(vec![
+        Box::new(ws_organisations::OrganisationRecords(owners)),
+        Box::new(ws_projects::PlaceRecords),
+    ])
 }
 
 #[cfg(test)]

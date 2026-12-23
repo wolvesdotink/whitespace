@@ -693,8 +693,9 @@ async fn publish_appealed(
     if !held {
         return Err(Failure::refuse(
             Code::CannotPublish,
-            "The post or an account is gone, or the writer can no longer comment \
-             there: the comment cannot be published. Reject the appeal instead.",
+            "The comment cannot be published now: the post is not public now or gone, \
+             an account is gone, or the writer can no longer comment there. Reject \
+             the appeal, or decide later if the post may come back.",
         ));
     }
     let published = with

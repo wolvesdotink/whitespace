@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, AppState, DeviceKeyRecord, FollowGraph, HubDirectory, KeyDirectory,
-    ManifestReceipt, ManifestRecords, ObjectHints, Reader,
+    ManifestReceipt, ManifestRecords, ObjectHints, PageStanding, Reader,
 };
 use ws_protocol::story::{SignedStory, StoryContent};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
@@ -205,7 +205,7 @@ async fn shown(
         hidden.extend(
             known
                 .iter()
-                .filter(|(_, public)| !public)
+                .filter(|(_, standing)| *standing != PageStanding::Shown)
                 .map(|(page, _)| page),
         );
     }

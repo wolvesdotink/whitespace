@@ -39,7 +39,7 @@ use ws_protocol::{AccountId, ContentId, KeyId};
 use crate::env::Env;
 use crate::error::{Code, Failure};
 use crate::ordering::{Rule, explore_hour};
-use crate::store::{self, Eligibility, Outcome, Served};
+use crate::store::{self, Audience, Eligibility, Outcome, Served};
 use crate::text;
 use ws_core::HubRecordSigner;
 
@@ -148,6 +148,15 @@ pub struct PostView {
     /// viewer does not show them and deletes its cached copies. Empty for
     /// a post without media.
     pub delisted: Vec<String>,
+    /// Hub data, outside every signature: the id of the organisation whose
+    /// page the post shows on because its author attached it, 32 lowercase
+    /// hex digits. Absent if there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organisation: Option<String>,
+    /// Hub data, outside every signature: the id of the project whose page the
+    /// post shows on, 32 lowercase hex digits. Absent if there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 /// The hub's display hints for one image (section 10.4 of
@@ -472,6 +481,10 @@ fn hints_view(original: &ContentId, hints: &ImageHints) -> DisplayHints {
     }
 }
 
+fn page_id(page: Option<AccountId>) -> Option<String> {
+    page.map(|page| text::hex(page.as_bytes()))
+}
+
 fn post_views(served: &Served) -> Vec<PostView> {
     served
         .posts
@@ -490,6 +503,8 @@ fn post_views(served: &Served) -> Vec<PostView> {
                 .map(|(original, hints)| hints_view(original, hints))
                 .collect(),
             delisted: post.delisted.iter().map(ContentId::to_text).collect(),
+            organisation: page_id(post.places.organisation),
+            project: page_id(post.places.project),
         })
         .collect()
 }
@@ -601,6 +616,16 @@ fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
     state
         .account_standing()
         .ok_or(Failure::Internal("the app has no account standing"))
+}
+
+/// Those who read what `reader` may read, and nothing that is the author's
+/// alone.
+fn audience(state: &AppState, reader: Reader) -> Result<Audience<'_>, Failure> {
+    Ok(Audience {
+        standing: standing(state)?,
+        pages: state.pages(),
+        reader,
+    })
 }
 
 fn cases(state: &AppState) -> Result<&dyn ContentCases, Failure> {
@@ -906,6 +931,7 @@ async fn get_post(
 ) -> Result<Json<PostAnswer>, Failure> {
     let post_id = path_post_id(post_id)?;
     pick(unsigned_query(&query)?.pairs(), [])?;
+    let audience = audience(&state, reader)?;
     let mut found = None;
     for _ in 0..READ_ATTEMPTS {
         let served = store::read(
@@ -913,8 +939,7 @@ async fn get_post(
             directory(&state)?,
             hub(&state)?,
             records(&state)?,
-            standing(&state)?,
-            &reader,
+            &audience,
             &post_id,
         )
         .await?
@@ -1235,9 +1260,9 @@ async fn delete_post(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// A creator's posts.
+/// The posts of a page.
 ///
-/// The posts of one account, newest first by the hub's publication time,
+/// The posts on the timeline of one account, newest first by the hub's publication time,
 /// and among posts of the same second the one the hub published later
 /// first. Nothing else decides the order. The answer names the rule in
 /// `rule`.
@@ -1252,12 +1277,18 @@ async fn delete_post(
 /// many posts the whole hub published between two posts of the list. No
 /// answer says how many posts an account has, and the same answer comes
 /// for an account without posts and for an id no account has.
+///
+/// The id of an organisation or a project gives the posts of its page: what
+/// the organisation publishes and what its members attached to it, or what is
+/// in the project. Each names its author, who signed it, and in `organisation`
+/// or `project` the page. That is the hub's word, which no signature covers. A
+/// page that not everyone reads answers as an id no account has.
 #[utoipa::path(
     get,
     path = "/by-account/{account}",
     tag = "posts",
     params(
-        ("account" = String, Path, description = "The account, 32 lowercase hex digits."),
+        ("account" = String, Path, description = "The account, organisation or project, 32 lowercase hex digits."),
         ("cursor" = Option<String>, Query, description = "A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page."),
         ("limit" = Option<u32>, Query, description = "How many posts a page holds at most: 1 to 50, by default 20.", minimum = 1, maximum = 50),
     ),
@@ -1311,6 +1342,7 @@ async fn list_account_posts(
     let [cursor, limit] = pick(query.pairs(), [b"cursor", b"limit"])?;
     let before = decode(Kind::Account, cursor)?;
     let limit = page_limit(limit)?;
+    let audience = audience(&state, reader)?;
     let mut found = None;
     for _ in 0..READ_ATTEMPTS {
         let page = store::account_page(
@@ -1318,8 +1350,7 @@ async fn list_account_posts(
             directory(&state)?,
             hub(&state)?,
             records(&state)?,
-            standing(&state)?,
-            &reader,
+            &audience,
             &account,
             before,
             limit,
@@ -1400,13 +1431,9 @@ async fn get_explore(
     let [cursor, limit] = pick(query.pairs(), [b"cursor", b"limit"])?;
     let cursor = decode_explore(cursor)?;
     let limit = page_limit(limit)?;
-    let period = store::draw_explore(
-        state.pool(),
-        directory(&state)?,
-        standing(&state)?,
-        &shared.env,
-    )
-    .await?;
+    let audience = audience(&state, reader)?;
+    let period =
+        store::draw_explore(state.pool(), directory(&state)?, &audience, &shared.env).await?;
     // The store keeps every sample of the hour, so a walk goes on in its own
     // after a new draw and shows each post once.
     let (period, from) = match cursor {
@@ -1421,8 +1448,7 @@ async fn get_explore(
             directory(&state)?,
             hub(&state)?,
             records(&state)?,
-            standing(&state)?,
-            &reader,
+            &audience,
             period,
             from,
             limit,
@@ -1549,6 +1575,7 @@ async fn get_feed(
     let before = decode(Kind::Feed, cursor)?;
     let since = decode(Kind::Mark, since)?;
     let limit = page_limit(limit)?;
+    let audience = audience(&state, Reader::signed_in())?;
     let mut found = None;
     for _ in 0..READ_ATTEMPTS {
         let (page, mark) = store::feed_page(
@@ -1557,7 +1584,7 @@ async fn get_feed(
             hub(&state)?,
             records(&state)?,
             graph(&state)?,
-            standing(&state)?,
+            &audience,
             &signed.caller().account(),
             before,
             limit,
@@ -1747,6 +1774,11 @@ mod tests {
                                 manifest: None,
                                 hints: Vec::new(),
                                 delisted: Vec::new(),
+                                places: store::Places {
+                                    organisation: None,
+                                    project: None,
+                                    on_timeline: true,
+                                },
                             })
                             .collect(),
                     },

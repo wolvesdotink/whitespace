@@ -307,7 +307,7 @@ Rules:
 - A post in the voice can belong to a project the organisation is in, and is not attached to an organisation.
 - A post on no page is visible to its author only. The same holds for a post in a private project, which only the project's members see.
 
-Several reads need no signature today: a post, an account's posts, an account's stories and the comments under a post **[code]**. Comments and likes ask the posts module whether a post is published, and it looks only at deletion and removal **[code]**. All of these, and the explore sample, must refuse a post that is on no public page before the first such post can exist, so step 11 changes them together. Step 14 does the same for the stories and posts of a private project.
+Several reads need no signature today: a post, an account's posts, an account's stories and the comments under a post **[code]**. Comments and likes ask the posts module whether a post is published, and it looks only at deletion and removal **[code]**. All of these, and the explore sample, must refuse a post that is on no public page before the first such post can exist, so step 11 changed them together, and step 11b lets posts be attached. Step 14 does the same for the stories and posts of a private project.
 
 The author reads their posts on no page, and a project's members its private posts and stories, through signed requests: `GET /posts/own` and `GET /projects/{id}/posts`, working names.
 
@@ -365,11 +365,12 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 8 | Posts in the voice: role check, `published_by`, member's erasure and export. **Built**: see "Posts" in section 2 | 5, 6, 7 | 600 |
 | 9 | Stories in the voice. **Built**: see "Stories" in section 2 | 8 | 450 |
 | 10 | Social: follow public pages only, the kind of page, follower count for members. **Built**: `Pages` in `ws-core`, which organisations implement, behind the switch until step 18, and which step 13 implements for projects | 3 | 350 |
-| 11 | Posts: the three columns, attach and detach, and every read of section 3 with its rule, the explore sample and the answer to comments and likes included | 8 | 600 |
+| 11 | Posts: the three columns, and every read of section 3 with its rule, the explore sample and the answer to comments and likes included. **Built**: a post in a private project is read by its author alone, on every way in, and not yet by its members | 8 | 550 |
+| 11b | Posts: attaching and detaching after the publication, and the author's own list | 11 | 500 |
 | 12 | Posts: the feed's new reads and the measurement | 10, 11 | 400 |
 | 13 | Projects: publishing a project, its public page, who may post, following it. **Built**: publishing refuses everybody until step 16. `ProjectPlaces::may_post` in `ws-core` is for step 14 | 10 | 600 |
 | 13b | Projects: organisations as owners and members, invited and accepting through the people who act for them, and their erasure, which passes on what they owned | 3, 13 | 500 |
-| 14 | Posts and stories in a project, for a private one to its members only. Blocks also hold in the row of stories | 9, 12, 13 | 500 |
+| 14 | Posts and stories in a project, for a private one to its members only, with their comments and likes, and naming the pages when publishing. Blocks also hold in the row of stories. **Projects must not open before it**: until then the members of a private project do not read its posts, and going public shows the posts of former members too. When a private project goes public, the posts of its present members go with it: the announcement tells each of them, and in the 7 days each can take theirs out. The posts of former members do not: they show nowhere until their author says so, as after the end of a private project. Rejected: publishing them after telling the former member, who may not look within 7 days (question 10) | 9, 11b, 12, 13 | 500 |
 | 15 | App: key setup, sharing, the prompts for a new member and for a rotation | 4 | 600 |
 | 16 | App: project pages, attach, detach, follow, words for `page_not_found`, for which the app has none yet, and whether a push tells of an announcement. **Opens projects to users**, once the app shows members that a moderator removed the page (`removed_by_cases`), and it is decided whether invitations to a project or an organisation, which show its name, stop while its page is removed | 14 | 600 |
 | 17 | Organisations: a member hides their membership. If question 2 is answered with yes, the check looks for the key's code | 3 | 300 |
@@ -437,3 +438,4 @@ The plan also lets members draft posts together before verification. Drafts shar
 7. **Does the member who published get the reasons when moderators remove the post, and may they complain?** Recommendation: they get the reasons. Owners and admins complain, because the post is the organisation's. Ask the lawyer.
 8. **Whose name stands on a project's story, and who sees its views?** Recommendation: the member who posts it, or the organisation if it posts, beside the project's name. That author sees the views, as for a project's posts.
 9. **Who sees how many times a story of an organisation was viewed, once we count views?** Recommendation: its editors, admins and owners see the number. Nobody sees names, as for a person's story.
+10. **When a private project goes public, what becomes of the posts in it?** Recommendation: those of present members go public with it, after 7 days in which each was told and can take theirs out. Those of people who left do not, until they say so themselves.
