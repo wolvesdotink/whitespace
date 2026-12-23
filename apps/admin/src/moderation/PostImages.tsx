@@ -204,7 +204,7 @@ function altOf(text: string | null): string | null {
 }
 
 /** The author's alt text beside an image, or that they gave none. */
-export function AltText({ text }: { text: string | null }) {
+function AltText({ text }: { text: string | null }) {
   const t = useText();
   const alt = altOf(text);
   if (alt === null) return <Text>{t("case.image_no_alt")}</Text>;

@@ -116,10 +116,8 @@ impl<P: ManifestUsers> ManifestUsers for ChainedManifestUsers<P> {
     ) -> LookupFuture<'a, ManifestUse> {
         Box::pin(async move {
             let now = self.directory.peek_hub_clock(conn).await?;
-            if store::names_manifest(conn, manifest_id, now).await? {
-                return Ok(ManifestUse::Served);
-            }
-            self.posts.manifest_use(conn, manifest_id).await
+            let stories = store::manifest_use(conn, manifest_id, now).await?;
+            Ok(stories.max(self.posts.manifest_use(conn, manifest_id).await?))
         })
     }
 
@@ -167,6 +165,11 @@ impl Module for Stories {
                 3,
                 "stories",
                 include_str!("../migrations/0003_moderation.sql"),
+            ),
+            Migration::new(
+                4,
+                "stories their authors deleted, kept for a case",
+                include_str!("../migrations/0004_author_deleted.sql"),
             ),
         ]
     }

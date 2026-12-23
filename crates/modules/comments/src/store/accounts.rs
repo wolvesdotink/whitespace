@@ -1,10 +1,12 @@
 //! The account export, and the deletion of an account or a post.
 
 use sqlx::{PgConnection, PgPool};
+use ws_core::ContentCases;
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
+use super::moderation::keep;
 use super::read::MinePlace;
-use super::{Own, OwnRow, own};
+use super::{Own, OwnRow, begin, own};
 use crate::error::Failure;
 use crate::text;
 
@@ -51,16 +53,38 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
 }
 
 /// Removes every comment on the post `post_id`, in every state, the
-/// post's positions, and its closed-comments row.
-pub(crate) async fn remove_post(pool: &PgPool, post_id: &ContentId) -> Result<(), Failure> {
+/// post's positions, and its closed-comments row. A comment that a case of
+/// `cases` needs stays for moderators alone, see [`release`](super::release).
+pub(crate) async fn remove_post(
+    pool: &PgPool,
+    cases: &dyn ContentCases,
+    post_id: &ContentId,
+) -> Result<(), Failure> {
     let id = &post_id.to_bytes()[..];
-    delete_in_batches(
-        pool,
-        "DELETE FROM comments.comments WHERE comment_id IN (
-             SELECT comment_id FROM comments.comments WHERE post_id = $1 LIMIT $2)",
-        id,
-    )
-    .await?;
+    loop {
+        let mut tx = begin(pool).await?;
+        let ids: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT comment_id FROM comments.comments
+             WHERE post_id = $1 AND kept_as IS DISTINCT FROM 'gone'
+             ORDER BY comment_id LIMIT $2 FOR UPDATE",
+        )
+        .bind(id)
+        .bind(ERASE_BATCH)
+        .fetch_all(&mut *tx)
+        .await?;
+        if ids.is_empty() {
+            break;
+        }
+        keep(&mut tx, cases, &ids, "gone").await?;
+        sqlx::query(
+            "DELETE FROM comments.comments
+             WHERE comment_id = ANY($1) AND kept_as IS DISTINCT FROM 'gone'",
+        )
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+    }
     sqlx::query("DELETE FROM comments.commented_posts WHERE post_id = $1")
         .bind(id)
         .execute(pool)
@@ -103,6 +127,7 @@ pub(crate) async fn export_page(
         own_columns!(),
         " FROM comments.comments
          WHERE account = $1 AND (received_at, comment_id) > ($2, $3)
+           AND kept_as IS DISTINCT FROM 'gone'
          ORDER BY received_at, comment_id
          LIMIT $4"
     ))

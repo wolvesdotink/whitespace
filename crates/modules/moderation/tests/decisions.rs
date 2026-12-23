@@ -369,12 +369,13 @@ async fn two_decisions_of_a_case_at_once_leave_one(pool: PgPool) {
 }
 
 /// A report and a removal of its case at the same moment both end, in
-/// either order, because both take the post before the case row, and a
-/// report that loses to the removal opens no case for what is withheld.
+/// either order, because both take the post or the comment before the case
+/// row, and a report that loses to the removal opens no case for what is
+/// withheld.
 /// The first to start waits on a lock held here, the reporter's standing
 /// or the staff log, holding what it took before, until the second waits
-/// too. A removal of a comment takes no lock a report holds before the
-/// case row, so there only the removal can come first.
+/// too. A report of a comment holds none of the removal's locks while it
+/// waits for the standing, so there only the removal comes first.
 #[sqlx::test(migrations = false)]
 async fn a_report_and_a_decision_of_its_case_at_once_both_end(pool: PgPool) {
     let site = Site::start(pool).await;

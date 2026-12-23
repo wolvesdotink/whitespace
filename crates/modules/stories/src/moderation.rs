@@ -1,13 +1,15 @@
 //! What a moderation case does to a story and reads of it.
 
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
     HeldManifest, HeldStory, KeyDirectory, LookupFuture, ManifestRecords, PublishedStories,
     StoryStanding,
 };
 use ws_protocol::{AccountId, ContentId};
 
-use crate::store::{account_from_db, content_id_from_db, ended_by, key_id_from_db, media_key_of};
+use crate::store::{
+    account_from_db, content_id_from_db, ended_by, key_id_from_db, media_key_of, release_manifest,
+};
 
 /// The module's [`PublishedStories`], by the hub clock of a
 /// [`KeyDirectory`] and with the manifests of the media module.
@@ -33,9 +35,13 @@ impl StoryRecords {
     }
 }
 
-/// A row of a story that is not deleted: whether it ended and whether it is
-/// withheld, its envelope, signer, record and manifest id.
-type HeldRow = (bool, bool, Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>);
+/// A row of a story whose bytes the hub holds: whether its author deleted it,
+/// whether it ended and whether it is withheld, its envelope, signer, record
+/// and manifest id.
+type HeldRow = (bool, bool, bool, Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>);
+
+/// The account of a story and the manifest it names.
+type Named = (Vec<u8>, Option<Vec<u8>>);
 
 impl PublishedStories for StoryRecords {
     fn sent_at<'a>(
@@ -76,15 +82,16 @@ impl PublishedStories for StoryRecords {
         Box::pin(async move {
             let ended = ended_by(self.directory.peek_hub_clock(conn).await?)?;
             let row: Option<HeldRow> = sqlx::query_as(
-                "SELECT published_at <= $2, withheld_by IS NOT NULL, envelope, signer_key_id,
-                        record, manifest_id
+                "SELECT author_deleted, published_at <= $2, withheld_by IS NOT NULL, envelope,
+                        signer_key_id, record, manifest_id
                  FROM stories.stories WHERE story_id = $1 AND NOT deleted",
             )
             .bind(&story_id.to_bytes()[..])
             .bind(ended)
             .fetch_optional(&mut *conn)
             .await?;
-            let Some((ended, withheld, envelope, signer, record, manifest_id)) = row else {
+            let Some((deleted, ended, withheld, envelope, signer, record, manifest_id)) = row
+            else {
                 return Ok(None);
             };
             let manifest = match manifest_id.as_deref().map(content_id_from_db).transpose()? {
@@ -93,6 +100,7 @@ impl PublishedStories for StoryRecords {
             };
             Ok(Some(HeldStory {
                 standing: match (ended, withheld) {
+                    _ if deleted => StoryStanding::Deleted,
                     (true, _) => StoryStanding::Ended,
                     (false, true) => StoryStanding::Withheld,
                     (false, false) => StoryStanding::Live,
@@ -108,40 +116,49 @@ impl PublishedStories for StoryRecords {
 
     fn withhold<'a>(
         &'a self,
-        conn: &'a mut PgConnection,
+        tx: &'a mut Transaction<'static, Postgres>,
         story_id: &'a ContentId,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, bool> {
         Box::pin(async move {
-            let ended = ended_by(self.directory.peek_hub_clock(conn).await?)?;
-            let withheld = sqlx::query(
+            let ended = ended_by(self.directory.peek_hub_clock(tx).await?)?;
+            let withheld: Option<Named> = sqlx::query_as(
                 "UPDATE stories.stories SET withheld_by = coalesce(withheld_by, $2)
-                 WHERE story_id = $1 AND NOT deleted AND published_at > $3",
+                 WHERE story_id = $1 AND NOT deleted AND published_at > $3
+                 RETURNING account, manifest_id",
             )
             .bind(&story_id.to_bytes()[..])
             .bind(&case_id[..])
             .bind(ended)
-            .execute(&mut *conn)
+            .fetch_optional(&mut **tx)
             .await?;
-            Ok(withheld.rows_affected() > 0)
+            let Some((account, manifest)) = withheld else {
+                return Ok(false);
+            };
+            release_manifest(tx, &account, manifest.as_deref()).await?;
+            Ok(true)
         })
     }
 
     fn lift<'a>(
         &'a self,
-        conn: &'a mut PgConnection,
+        tx: &'a mut Transaction<'static, Postgres>,
         story_id: &'a ContentId,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, ()> {
         Box::pin(async move {
-            sqlx::query(
+            let lifted: Option<Named> = sqlx::query_as(
                 "UPDATE stories.stories SET withheld_by = NULL
-                 WHERE story_id = $1 AND withheld_by = $2",
+                 WHERE story_id = $1 AND withheld_by = $2 AND NOT author_deleted
+                 RETURNING account, manifest_id",
             )
             .bind(&story_id.to_bytes()[..])
             .bind(&case_id[..])
-            .execute(&mut *conn)
+            .fetch_optional(&mut **tx)
             .await?;
+            if let Some((account, manifest)) = lifted {
+                release_manifest(tx, &account, manifest.as_deref()).await?;
+            }
             Ok(())
         })
     }

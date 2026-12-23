@@ -347,8 +347,8 @@ impl Loop {
     fn start(site: &Site) -> Self {
         use ws_core::Module;
         let tasks = ws_comments::Comments::new().tasks();
-        let [review] = &tasks[..] else {
-            panic!("the module has one task");
+        let [review, _release] = &tasks[..] else {
+            panic!("the module has two tasks");
         };
         let shutdown = ws_core::CancellationToken::new();
         tokio::time::pause();

@@ -169,7 +169,7 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
     let (_, held) = staff_call(&setup, by_moderator, "GET", &read, None).await;
     assert!(held["manifest"].is_string(), "{held}");
     assert_eq!(held["delisted"], json!([ContentId::of(&photo).to_text()]));
-    let image = format!("{read}/images/{}", ContentId::of(&photo).to_text());
+    let image = format!("{path}/images/{}", ContentId::of(&photo).to_text());
     let (status, _) = staff_call(&setup, by_moderator, "GET", &image, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     // The decision listed the photo in its own transaction: with no
@@ -328,7 +328,7 @@ async fn a_moderator_reads_the_comment_of_a_case_in_each_state_with_the_bytes_th
                               "comment": served["comment"], "record": served["record"],
                               "published_at": served["published_at"],
                               "directory": list["directory"]});
-    for state in ["published", "hidden", "withheld", "gone"] {
+    for state in ["published", "hidden", "withheld", "deleted"] {
         match state {
             "hidden" => {
                 let hiding = format!("/comments/{id}/hidden");
@@ -343,14 +343,11 @@ async fn a_moderator_reads_the_comment_of_a_case_in_each_state_with_the_bytes_th
                     staff_call(&setup, by_owner, "POST", &decide, Some(removal)).await;
                 assert_eq!(status, StatusCode::CREATED, "{body}");
             }
-            "gone" => {
+            "deleted" => {
                 let deleted = setup
                     .call(&writer, "DELETE", &format!("/comments/{id}"))
                     .await;
                 assert_eq!(deleted.status, StatusCode::NO_CONTENT);
-                expected = json!({"writer": expected["writer"], "comment": null, "record": null,
-                                  "published_at": null,
-                                  "directory": {"key_standings": [], "hub_key_certificates": []}});
             }
             _ => {}
         }

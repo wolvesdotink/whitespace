@@ -23,7 +23,6 @@ import { fromBase64, fromHex } from "./bytes.ts";
 import { type PublishedComment, verifyComments } from "./comments.ts";
 import type { StaffSigner, VerifiedStory, ViewerState } from "./core.ts";
 import { addCertificates, checkWithPins, pinAccount } from "./directory.ts";
-import { CryptoError } from "./errors.ts";
 import { type PostRead, verifyGivenPost } from "./post.ts";
 
 /** A staff role, as the hub names it. */
@@ -59,16 +58,13 @@ export type CaseCommentRead =
  * whether it serves the story now and which objects it delisted, and the
  * story if it verified as the case's (`ViewerState.verifyStoryForCase`),
  * which may have ended. `story` is `null` for one that is `gone` and for
- * one that does not verify. `withoutManifest` says that it names a picture
- * whose manifest the hub no longer holds, which its author can delete, so
- * nobody can verify it any more.
+ * one that does not verify.
  */
 export type CaseStoryRead =
   | {
       readonly ok: true;
       readonly state: components["schemas"]["CaseStoryState"];
       readonly story: VerifiedStory | null;
-      readonly withoutManifest: boolean;
       readonly delisted: readonly string[];
     }
   | { readonly ok: false; readonly error: ApiError };
@@ -241,14 +237,14 @@ export class StaffClient {
   }
 
   /**
-   * `GET /moderation/cases/{case_id}/post/images/{content_id}`: an image of
-   * the post of a post's case, also one the hub serves to nobody else, as the
+   * `GET /moderation/cases/{case_id}/images/{content_id}`: an image of the
+   * post or the story of a case, also one the hub serves to nobody else, as the
    * `fetch` of `downloadImage`, which checks the bytes: a refusal is an answer
    * with the hub's status, and it rejects without one. The hub writes each
    * read to the staff log as `case_read`.
    */
-  async casePostImage(caseId: string, contentId: string, signal?: AbortSignal): Promise<Response> {
-    const answer = await this.#client.get("/moderation/cases/{case_id}/post/images/{content_id}", {
+  async caseImage(caseId: string, contentId: string, signal?: AbortSignal): Promise<Response> {
+    const answer = await this.#client.get("/moderation/cases/{case_id}/images/{content_id}", {
       path: { case_id: caseId, content_id: contentId },
       ...withSignal(signal),
     });
@@ -323,7 +319,7 @@ export class StaffClient {
     });
     if (!answer.ok) return { ok: false, error: answer.error };
     const { state, story, record, manifest, directory, delisted } = answer.data;
-    const unshown = { ok: true, state, story: null, withoutManifest: false, delisted } as const;
+    const unshown = { ok: true, state, story: null, delisted } as const;
     if (story == null || record == null || author === null) return unshown;
     addCertificates(viewer, directory.hub_key_certificates);
     const error = await pinAccount(options.directory, viewer, author, signal);
@@ -341,9 +337,7 @@ export class StaffClient {
         return { ...unshown, story: verified };
       } catch (failure: unknown) {
         failed(author, failure);
-        // The manifest is the last check, so everything else of the story passed.
-        const last = failure instanceof CryptoError && failure.code === "manifest_mismatch";
-        return { ...unshown, withoutManifest: last && manifest == null };
+        return unshown;
       }
     });
   }

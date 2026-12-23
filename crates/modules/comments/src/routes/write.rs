@@ -10,7 +10,7 @@ use ws_protocol::comment::SignedComment;
 
 use super::bodies::{NewComment, OwnComment, own_view};
 use super::parse::{COMMENT_ID, POST_ID, PathParam, malformed, no_body, path_id, pick};
-use super::{directory, hub, media_key, posts, standing};
+use super::{cases, directory, hub, media_key, posts, standing};
 use crate::error::{Code, Failure};
 use crate::store::{self, Collaborators, Sent};
 use crate::text;
@@ -270,6 +270,7 @@ pub(super) async fn delete_comment(
     store::delete(
         state.pool(),
         standing(&state)?,
+        cases(&state)?,
         &signed.caller().account(),
         &comment_id,
     )

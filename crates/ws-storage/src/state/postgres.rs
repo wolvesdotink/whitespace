@@ -472,10 +472,11 @@ pub const MIGRATIONS: &[Migration] = &[
 ];
 
 /// Returns those of the content ids that the hub still renews a lease for,
-/// or keeps for its moderators, at the provider, see [`PgStateStore::renewed_by`]. It reads the hub's
+/// or keeps for its moderators, at the provider when its clock reads the
+/// given time, see [`PgStateStore::renewed_by`]. It reads the hub's
 /// records on the store's own connection, inside a step, and takes no lock.
 pub type RenewedObjects =
-    for<'c> fn(&'c mut PgConnection, ProviderId, &'c [ContentId]) -> RenewedFuture<'c>;
+    for<'c> fn(&'c mut PgConnection, ProviderId, UnixTime, &'c [ContentId]) -> RenewedFuture<'c>;
 
 /// The future of a [`RenewedObjects`].
 pub type RenewedFuture<'c> =
@@ -535,10 +536,13 @@ impl PgStateStore {
     async fn still_renewed(
         &self,
         tx: &mut Transaction<'static, Postgres>,
+        clock: UnixTime,
         ids: &[ContentId],
     ) -> Result<Vec<ContentId>, StorageError> {
         match self.renewed {
-            Some((provider, renewed)) if !ids.is_empty() => Ok(renewed(tx, provider, ids).await?),
+            Some((provider, renewed)) if !ids.is_empty() => {
+                Ok(renewed(tx, provider, clock, ids).await?)
+            }
             _ => Ok(Vec::new()),
         }
     }
@@ -1683,8 +1687,9 @@ impl StateStore for PgStateStore {
         // deleted first and never brought back, unless the hub still
         // renews it (rule 7 of the module docs).
         let id = [staged.content_id];
-        let kept =
-            ours || (row.attached.is_some() && !self.still_renewed(&mut tx, &id).await?.is_empty());
+        let kept = ours
+            || (row.attached.is_some()
+                && !self.still_renewed(&mut tx, clock, &id).await?.is_empty());
         let (row, ended) = if kept {
             (row, None)
         } else {
@@ -2328,7 +2333,7 @@ impl StateStore for PgStateStore {
             }
             _ => None,
         };
-        let waiting = self.still_renewed(&mut tx, &ended).await?;
+        let waiting = self.still_renewed(&mut tx, clock, &ended).await?;
         tx.commit().await?;
         ended.retain(|id| !waiting.contains(id));
         Ok(CandidatePage {
@@ -2353,7 +2358,12 @@ impl StateStore for PgStateStore {
         let live = row
             .retain_until
             .is_some_and(|retain_until| rules::is_live(retain_until, clock));
-        if live || !self.still_renewed(&mut tx, &[content_id]).await?.is_empty() {
+        if live
+            || !self
+                .still_renewed(&mut tx, clock, &[content_id])
+                .await?
+                .is_empty()
+        {
             tx.commit().await?;
             return Ok(Decision::Live);
         }

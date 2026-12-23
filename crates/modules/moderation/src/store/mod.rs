@@ -28,7 +28,7 @@
 //!
 //! | Transaction | Locks |
 //! |---|---|
-//! | [`report`] | 1; 2 the reporter's account, if they have one, and the author of the post or the story, and for a comment its writer, or the profile's account; 3 for a profile or an organisation; 5 the open case, by opening or finding it |
+//! | [`report`] | 1; 2 the reporter's account, if they have one, and the author of the post or the story, and for a comment its writer, or the profile's account; 3, shared, for a comment, a profile or an organisation; 5 the open case, by opening or finding it |
 //! | [`appeal`] | 2 the writer; 3; 5 the appeal's case, by inserting it: an earlier one is read without a lock |
 //! | [`decide`] a report's case | for a removal 1 or 3, and 4 when it delists; 5; 6; 7 the author's open complaints, shared, and 8 when it suspends or closes; 9 |
 //! | [`decide`] an appeal's case | 5; for an upheld one 1, 2 the writer and the post's author, whether a block stands between them through [`ws_core::BlockCheck`], then what a pass of the review takes: the switch, 3, the position and the hub clock; for a rejected one 3; 9 |
@@ -36,7 +36,7 @@
 //! | [`complain_with_code`] | 7, by inserting it |
 //! | [`decide_complaint`] | for a reversal that lifts 1 or 3; for one that removes 1 and 2 the author, or 2 the writer or the profile's account and 3, or 3 alone for an organisation, whose case names no author; for a comment, a story, a profile or an organisation 5 the contested case; 4, 5 the removal's case, 6; 7; of 8 the suspension alone, for the author's; 9 |
 //! | [`end_suspension`] | 5 with its decision; 7 the author's, shared; 8; 9 |
-//! | [`read_case`], [`read_case_post`], [`read_case_comment`], [`read_case_story`], [`read_case_profile`], [`read_case_organisation`] | 9 |
+//! | [`read_case`], [`read_case_post`], [`read_case_comment`], [`read_case_story`], [`read_case_manifest`], [`read_case_profile`], [`read_case_organisation`] | 9 |
 //! | [`unlink`], one batch | 5, or 6, or 7 |
 //! | [`clear_contacts`], one batch | 6 |
 //!
@@ -61,10 +61,11 @@
 //! module takes a lock of this one, but for the staff log, which every
 //! transaction that writes it takes last.
 //!
-//! A comment has no lock like the post id, so [`report`] looks at it again
-//! once it holds the case row, and two reversals that remove one comment
-//! meet at the contested case's row, also when the comment is gone. A
-//! report holds a story's row shared from its look at the story on, so it
+//! [`report`] learns from a first look at a comment whom to lock, and looks
+//! again with the comment's row locked, shared: a deletion that waits for
+//! that row sees the case, and keeps the comment for it. Two reversals that
+//! remove one comment meet at the contested case's row, also when the
+//! comment is gone. A report holds a story's row shared from its look at the story on, so it
 //! looks once, and the stories module's removal of ended stories, which
 //! asks [`needed`] with the row locked, sees the case. Two reversals
 //! meet as a comment's do. A report holds the profile's words shared from its
@@ -98,7 +99,7 @@ pub(crate) use accounts::{
 pub(crate) use appeals::appeal;
 pub(crate) use cases::{
     AFTER_URGENT, COMPLAINT_DAYS, Position, needed, queue, read_case, read_case_comment,
-    read_case_organisation, read_case_post, read_case_profile, read_case_story,
+    read_case_manifest, read_case_organisation, read_case_post, read_case_profile, read_case_story,
 };
 pub(crate) use complaints::{
     ComplaintDecided, ComplaintRuling, Contested, Lodged, complain, complain_with_code,

@@ -813,6 +813,9 @@ pub enum CommentStanding {
     Held,
     /// Sent back by the reviewer: to the writer.
     Rephrase,
+    /// Deleted by its writer or gone with its post: to a moderator alone,
+    /// through the case that needs it.
+    Deleted,
 }
 
 /// A comment the hub holds, as [`PublishedComments::held_comment`] answers
@@ -856,9 +859,7 @@ pub struct DecidedComment {
 /// held or sent back.
 ///
 /// The comments module implements it. Every method runs on the caller's
-/// connection, inside the caller's transaction, and
-/// [`published_comment`](Self::published_comment) and
-/// [`held_comment`](Self::held_comment) lock nothing. Whether
+/// connection, inside the caller's transaction. Whether
 /// the post is published is a question for [`PublishedPosts`], and whether
 /// the writer's or the post's account was deleted one for
 /// [`AccountStanding`]: the comments module removes their comments in its
@@ -878,11 +879,15 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
     /// The writer and the post of `comment_id`, if it is published, or
     /// `None`: a comment the hub never received, one that waits, was sent
     /// back, held, found unreviewable, hidden by the post's author or
-    /// deleted.
+    /// deleted. With `lock` the comment's row is locked shared until the
+    /// caller's transaction ends, as
+    /// [`lock_live`](PublishedStories::lock_live) locks a story's, after the
+    /// post and the standings; without it nothing is locked.
     fn published_comment<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         comment_id: &'a ContentId,
+        lock: bool,
     ) -> LookupFuture<'a, Option<CommentOf>>;
 
     /// Who wrote the published comments under each post of `post_ids`,
@@ -908,11 +913,11 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
     }
 
     /// `comment_id` as the hub holds it now, for a moderator who reads the
-    /// case that names it: published, hidden, withheld, held or sent back,
-    /// from one read, so a change of state at the same moment never makes
-    /// it look gone. `None` when the hub holds no such comment, because its
-    /// writer deleted or replaced it or it went with its post or an
-    /// account, and for one that waits or was found unreviewable. Locks
+    /// case that names it: published, hidden, withheld, held, sent back or
+    /// deleted, from one read, so a change of state at the same moment never
+    /// makes it look gone. `None` when the hub holds no such comment, because
+    /// it went with an account, its writer replaced it or no case needed it
+    /// any more, and for one that waits or was found unreviewable. Locks
     /// nothing. The caller answers a held or sent-back comment only for an
     /// appeal: until its writer appeals, only they have seen it.
     fn held_comment<'a>(
@@ -926,9 +931,9 @@ pub trait PublishedComments: Any + Send + Sync + 'static {
     /// serves the comment to anyone but its writer, and
     /// [`published_comment`](Self::published_comment) finds it no more. If
     /// the caller does not commit, nothing is withheld. Returns whether the
-    /// comment is withheld, by this case or an earlier one; false when the
-    /// hub holds no published or hidden comment of this id: one its writer
-    /// deleted, or one gone with its post or an account.
+    /// comment is withheld, by this case or an earlier one, which one is that
+    /// went while a case needed it; false when the hub holds no published or
+    /// hidden comment of this id.
     ///
     /// Locks the comment's row until the caller's transaction ends, and
     /// waits for a write of the comments module on it. Run it at `READ
@@ -1018,6 +1023,8 @@ pub enum StoryStanding {
     Withheld,
     /// To nobody: it ended, and the hub keeps its signed bytes for a case.
     Ended,
+    /// To nobody: its author deleted it, and the hub keeps it for its case.
+    Deleted,
 }
 
 /// The manifest a post or a story names, as [`HeldContent`] holds it.
@@ -1124,11 +1131,13 @@ pub trait PublishedStories: Any + Send + Sync + 'static {
 
     /// Withholds `story_id` for the moderation decision of the case
     /// `case_id`: once the caller commits, no route serves it. Returns
-    /// whether the story is withheld, by this case or an earlier one; false
-    /// when it ended or was deleted before.
+    /// whether the story is withheld, by this case or an earlier one, which
+    /// one is that its author deleted while a case needed it; false when it
+    /// ended or went before. Publishes
+    /// [`ManifestReleased`](crate::ManifestReleased).
     fn withhold<'a>(
         &'a self,
-        conn: &'a mut PgConnection,
+        tx: &'a mut Transaction<'static, Postgres>,
         story_id: &'a ContentId,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, bool>;
@@ -1136,10 +1145,12 @@ pub trait PublishedStories: Any + Send + Sync + 'static {
     /// Lifts the withholding of `story_id` by the case `case_id`, once a
     /// moderator reversed that case's decision: once the caller commits,
     /// the story is served again until it ends, and one that ended or was
-    /// deleted meanwhile is not. A second call changes nothing.
+    /// deleted meanwhile is not. Publishes
+    /// [`ManifestReleased`](crate::ManifestReleased). A second call changes
+    /// nothing.
     fn lift<'a>(
         &'a self,
-        conn: &'a mut PgConnection,
+        tx: &'a mut Transaction<'static, Postgres>,
         story_id: &'a ContentId,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, ()>;
@@ -1279,9 +1290,10 @@ pub trait PublishedProfiles: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, ()>;
 }
 
-/// Which posts and stories a moderation case still needs, for the modules
-/// that own them: they keep a post its author deleted, and a story that
-/// ended, for moderators alone while a case needs it.
+/// Which posts, comments and stories a moderation case still needs, for the
+/// modules that own them: they keep one its author deleted, a comment that
+/// goes with its post and a story that ended for moderators alone while a
+/// case needs it.
 ///
 /// The moderation module implements it. It runs on the caller's
 /// connection, inside the caller's transaction.

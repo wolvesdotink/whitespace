@@ -348,6 +348,10 @@ async fn delete_story(
     store::delete(
         state.pool(),
         standing(&state)?,
+        wired(
+            state.content_cases(),
+            "the app cannot tell which stories a case needs",
+        )?,
         signed.caller().account(),
         &story_id,
     )

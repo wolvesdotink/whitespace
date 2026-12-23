@@ -345,20 +345,61 @@ async fn an_ended_story_stays_for_its_case_alone_while_someone_can_complain(pool
     }
 }
 
+/// To everybody but moderators, its author too, a reported story its author
+/// deletes is the same as one that nobody reported, before and after its end.
 #[sqlx::test(migrations = false)]
-async fn a_case_shows_no_story_its_author_deleted_or_whose_author_is_gone(pool: PgPool) {
+async fn a_story_its_author_deletes_stays_for_its_case_alone_until_the_account_goes(pool: PgPool) {
     let site = Site::start(pool).await;
-    let (deleted, left) = (
-        site.publish("Never mind.").await,
-        site.publish("My brother again.").await,
-    );
-    let (first, second) = (site.case_of(&deleted).await, site.case_of(&left).await);
-    assert_eq!(site.delete(&deleted).await.status, StatusCode::NO_CONTENT);
-    assert_eq!(site.shown(&first).await, (json!("gone"), Value::Null));
+    let mut stories = Vec::new();
+    for text in ["Good night.", "A poem.", "My brother.", "Him again."] {
+        stories.push(site.publish(text).await);
+    }
+    let mut cases = Vec::new();
+    for story in &stories[1..] {
+        cases.push(site.case_of(story).await);
+    }
+    assert_eq!(site.remove(&cases[1]).await, json!(true));
+    for story in &stories {
+        assert_eq!(site.delete(story).await.status, StatusCode::NO_CONTENT);
+    }
+    // A reversal serves none that its author deleted.
+    site.reverse(&cases[1]).await;
+    let alike = async || {
+        assert_eq!(site.served().await, Vec::<String>::new());
+        let (_, bundle) = site.setup.export(&site.author).await;
+        let bundle = String::from_utf8_lossy(&bundle.unwrap_or_default()).into_owned();
+        let mut seen = Vec::new();
+        for story in &stories {
+            let retry = put(&site.setup, &site.author, story).await;
+            let line = bundle.lines().find(|line| line.contains(&id(story)));
+            let line = line.map(|line| line.replace(&id(story), ""));
+            let deletion = site.delete(story).await;
+            seen.push((retry.json(), line, deletion.status));
+        }
+        assert!(seen.iter().all(|one| *one == seen[0]), "{seen:?}");
+    };
+    alike().await;
+    let kept = (json!("deleted"), as_sent(&stories[1]));
+    assert_eq!(site.shown(&cases[0]).await, kept);
 
-    let author = &site.author;
-    let reply = site.setup.send(site.setup.deletion(author)).await;
+    // Without a removal that stands a round of the worker drops it, and with
+    // one it stays past its end.
+    let path = format!("/moderation/cases/{}/decision", cases[0]);
+    let cleared = json!({"outcome": "no_action", "explanation": "It names nobody."});
+    site.staff("POST", &path, Some(cleared)).await;
+    assert_eq!(site.remove(&cases[2]).await, json!(true));
+    site.remove_ended().await;
+    let gone = (json!("gone"), Value::Null);
+    assert_eq!(site.shown(&cases[0]).await, gone);
+    assert_eq!(site.shown(&cases[1]).await, gone);
+    site.clock.set(site.start + DAY);
+    assert_eq!(site.remove_ended().await, 3);
+    alike().await;
+    let kept = (json!("deleted"), as_sent(&stories[3]));
+    assert_eq!(site.shown(&cases[2]).await, kept);
+
+    let reply = site.setup.send(site.setup.deletion(&site.author)).await;
     assert!(reply.status.is_success(), "{:?}", reply.body);
     // Before any handler ran.
-    assert_eq!(site.shown(&second).await, (json!("gone"), Value::Null));
+    assert_eq!(site.shown(&cases[2]).await, gone);
 }

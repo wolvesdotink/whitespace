@@ -311,15 +311,16 @@ pub(super) async fn get_case_post(
     Ok(Json(post))
 }
 
-/// The bytes of an image of the post a case is about. Requires `moderate`.
+/// The bytes of an image of the post or the story a case is about. Requires
+/// `moderate`.
 ///
-/// Also of a post that a removal withholds or that its author deleted, whose
-/// images storage serves to nobody else. The caller checks the bytes against
+/// Also of one that a removal withholds, that its author deleted or that
+/// ended, whose images storage serves to nobody else. The caller checks the bytes against
 /// the content id and the size in the manifest. Every read writes an entry
 /// `case_read` to the staff log before it answers.
 #[utoipa::path(
     get,
-    path = "/cases/{case_id}/post/images/{content_id}",
+    path = "/cases/{case_id}/images/{content_id}",
     tag = "moderation",
     params(
         ("case_id" = String, Path, description = "The case id, 32 lowercase hex digits."),
@@ -331,10 +332,10 @@ pub(super) async fn get_case_post(
         (status = 400, description = "`malformed`: the case id or the content id does not parse.", body = Problem, content_type = PROBLEM),
         (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
-        (status = 404, description = "`case_not_found`: no case has this id. `post_not_found`: the case is about no post, or the hub holds no such image of it, or delisted it.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id. `image_not_found`: the hub holds no such image of the post or the story the case is about, or delisted it.", body = Problem, content_type = PROBLEM),
     ),
 )]
-pub(super) async fn get_case_post_image(
+pub(super) async fn get_case_image(
     State(state): State<AppState>,
     path: Result<Path<(String, String)>, PathRejection>,
     staff: StaffRequest<require::Moderate>,
@@ -348,23 +349,23 @@ pub(super) async fn get_case_post_image(
     let Path((case_id, image)) = path.map_err(|_| malformed())?;
     let image = ContentId::from_text(&image).map_err(|_| malformed())?;
     let manifests = wired(state.manifest_records(), "the app has no manifest records")?;
-    let (_, held) = store::read_case_post(
+    let manifest = store::read_case_manifest(
         state.pool(),
         staff_log(&state)?,
-        (posts(&state)?, manifests),
+        (posts(&state)?, stories(&state)?, manifests),
         standing(&state)?,
         staff.caller(),
         case_id_of(Ok(Path(case_id)))?,
     )
     .await?;
-    let bytes = match held.and_then(|held| held.manifest) {
+    let bytes = match manifest {
         Some(manifest) => manifests.image_for_case(&state, manifest.id, image).await?,
         None => None,
     };
     let bytes = bytes.ok_or_else(|| {
         Failure::refuse(
-            Code::PostNotFound,
-            "The hub holds no such image of the post.",
+            Code::ImageNotFound,
+            "The hub holds no such image for this case.",
         )
     })?;
     Ok(([(header::X_CONTENT_TYPE_OPTIONS, "nosniff")], bytes))
@@ -373,10 +374,11 @@ pub(super) async fn get_case_post_image(
 /// The comment a case names. Requires `moderate`.
 ///
 /// The comment as the hub holds it now, published, hidden by the post's
-/// author or withheld by a removal, with its signed bytes and the
+/// author, withheld by a removal or deleted, with its signed bytes and the
 /// directory answers to verify them as for the post's list, or `gone`
-/// with no text. Every read writes an entry `case_read` to the staff log
-/// before it answers.
+/// with no text. The hub keeps a comment that its writer deleted or that went
+/// with its post as it keeps a deleted post. Every read writes an entry
+/// `case_read` to the staff log before it answers.
 #[utoipa::path(
     get,
     path = "/cases/{case_id}/comment",
@@ -428,6 +430,7 @@ pub(super) async fn get_case_comment(
             CommentStanding::Withheld => CaseCommentState::Withheld,
             CommentStanding::Held => CaseCommentState::Held,
             CommentStanding::Rephrase => CaseCommentState::Rephrase,
+            CommentStanding::Deleted => CaseCommentState::Deleted,
         },
         reason: held.reason,
         comment: Some(base64(&held.envelope)),
@@ -439,12 +442,13 @@ pub(super) async fn get_case_comment(
 
 /// The story a case names. Requires `moderate`.
 ///
-/// The story as the hub holds it now, live, withheld by a removal or ended,
-/// with its signed bytes and the directory answers to verify them, or `gone`
-/// with nothing. The hub keeps an ended story for its case alone, while the
-/// case is open, for 184 days after its decision and while a complaint is
-/// open, and serves it nowhere else. Every read writes an entry `case_read` to the staff log
-/// before it answers.
+/// The story as the hub holds it now, live, withheld by a removal, ended or
+/// deleted by its author, with its signed bytes and the directory answers to
+/// verify them, or `gone` with nothing. The hub keeps an ended story for its
+/// case alone, while the case is open, for 184 days after its decision and
+/// while a complaint is open, and a deleted one as it keeps a deleted post.
+/// It serves both nowhere else. Every read writes an entry `case_read` to the
+/// staff log before it answers.
 #[utoipa::path(
     get,
     path = "/cases/{case_id}/story",
@@ -491,6 +495,7 @@ pub(super) async fn get_case_story(
         StoryStanding::Live => CaseStoryState::Live,
         StoryStanding::Withheld => CaseStoryState::Withheld,
         StoryStanding::Ended => CaseStoryState::Ended,
+        StoryStanding::Deleted => CaseStoryState::Deleted,
     };
     let (manifest, delisted, directory) = beside(&state, &held).await?;
     Ok(Json(CaseStory {

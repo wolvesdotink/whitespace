@@ -29,7 +29,7 @@ import { View } from "react-native";
 import type { Hub } from "../device/hub";
 import { useText } from "../i18n";
 import { openImage } from "./images";
-import { AltText, type ImageFrames, type Open, PostImages } from "./PostImages";
+import { type ImageFrames, type Open, PostImages } from "./PostImages";
 import {
   appealCommentNotice,
   authorOf,
@@ -319,7 +319,7 @@ export function usePost(
         author: content.author ?? null,
         directory: client,
       }),
-    (...image) => staff.casePostImage(...image),
+    (...image) => staff.caseImage(...image),
   );
 }
 
@@ -344,23 +344,28 @@ export function useComment(
   );
 }
 
-/** The reported story of `view`, a story case, as `useCaseRead` reads it. */
+/** The reported story of `view`, a story case, as `useCaseRead` reads it, its picture too. */
 export function useStory(
   staff: StaffClient,
   hub: Hub,
   view: CaseView | null,
   reversed: boolean,
 ): CaseRead<StoryShown> {
-  return useCaseRead(hub, view, reversed, async ({ case_id, content }, { client, ...tools }) =>
-    storyShown(
-      await staff.caseStory({
-        ...tools,
-        caseId: case_id,
-        storyId: content.story_id ?? "",
-        author: content.author ?? null,
-        directory: client,
-      }),
-    ),
+  return useCaseRead(
+    hub,
+    view,
+    reversed,
+    async ({ case_id, content }, { client, ...tools }) =>
+      storyShown(
+        await staff.caseStory({
+          ...tools,
+          caseId: case_id,
+          storyId: content.story_id ?? "",
+          author: content.author ?? null,
+          directory: client,
+        }),
+      ),
+    (...image) => staff.caseImage(...image),
   );
 }
 
@@ -446,8 +451,7 @@ export function ReportedComment({
 /**
  * The reported story as the hub's staff read gave it: when it was
  * published and ends, its state, and its text or its picture, covered as a
- * post's are; or why it shows none. An ended story's picture is not kept,
- * so its place says so.
+ * post's are; or why it shows none.
  */
 export function ReportedStory({
   view,
@@ -474,7 +478,6 @@ export function ReportedStory({
           <>
             <Text>
               {t("case.story_times", {
-                state: shown.state,
                 published: when(intl, shown.story.publishedAt),
                 ends: when(intl, shown.story.expiresAt),
               })}
@@ -486,15 +489,7 @@ export function ReportedStory({
             {shown.story.content.kind === "text" && (
               <Quoted label={t("case.story_text")} text={shown.story.content.text} />
             )}
-            {image !== null && shown.state !== "ended" && (
-              <PostImages images={[image]} frames={frames} />
-            )}
-            {image !== null && shown.state === "ended" && (
-              <>
-                <Text>{t("case.story_picture_gone")}</Text>
-                <AltText text={image.altText} />
-              </>
-            )}
+            {image !== null && <PostImages images={[image]} frames={frames} />}
           </>
         )}
         {shown !== null && shown.kind !== "story" && (

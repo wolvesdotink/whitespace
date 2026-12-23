@@ -222,9 +222,12 @@ pub enum CaseCommentState {
     Held,
     /// Sent back by the reviewer with a reason: only the writer sees it.
     Rephrase,
-    /// To nobody: the writer deleted it, or it went with its post or an
-    /// account, the writer's from the moment of its deletion. The answer
-    /// holds none of its text.
+    /// To a moderator alone, through the case, while the case needs it: the
+    /// writer deleted it, or it went with its post.
+    Deleted,
+    /// To nobody: the hub holds it no more, or an account went with it, the
+    /// writer's from the moment of its deletion. The answer holds none of its
+    /// text.
     Gone,
 }
 
@@ -322,13 +325,15 @@ pub enum CaseStoryState {
     Live,
     /// To nobody: a moderator's removal withholds it until it ends.
     Withheld,
-    /// To nobody: it ended. The hub keeps its signed bytes for the case, and
-    /// not the picture of an image story, whose storage ended with it.
+    /// To nobody: it ended, and the hub keeps it for the case.
     Ended,
-    /// To nobody: the author or the account deletion removed it, or it ended
-    /// and its case needs it no more: 184 days have passed since the decision
-    /// and no complaint is open. A complaint after that finds no story. The
-    /// answer holds nothing of it.
+    /// To nobody: its author deleted it, and the hub keeps it for the case.
+    Deleted,
+    /// To nobody: the account deletion removed it, or it ended or its author
+    /// deleted it and its case needs it no more: 184 days have passed since the
+    /// decision and no complaint is open, or it was deleted and no removal
+    /// stands. A complaint after that finds no story. The answer holds nothing
+    /// of it.
     Gone,
 }
 
@@ -347,8 +352,7 @@ pub struct CaseStory {
     /// The publication record in base64url without padding, null when gone.
     pub record: Option<String>,
     /// The manifest envelope of an image story in base64url without
-    /// padding, null for a text story, when gone, and once the author
-    /// deleted the manifest after the story's end.
+    /// padding, null for a text story and when gone.
     pub manifest: Option<String>,
     /// The content ids of the manifest's objects the hub delisted.
     pub delisted: Vec<String>,

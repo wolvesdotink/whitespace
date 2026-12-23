@@ -42,10 +42,12 @@
 //! serving never depends on [`remove_ended`] having run.
 
 /// The condition on a row its author learns of: any but that of an ended
-/// story that only a case keeps, which would tell them of a report.
+/// story that only a case keeps, which would tell them of a report. One they
+/// deleted answers as a deleted one until its end, and then as one whose row
+/// is gone.
 macro_rules! author_sees {
     () => {
-        "(NOT kept OR withheld_by IS NOT NULL)"
+        "(NOT kept OR withheld_by IS NOT NULL AND NOT author_deleted)"
     };
 }
 
@@ -54,7 +56,8 @@ mod read;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, ContentCases, KeyDirectory, LookupError, ManifestReleased, Standing,
+    AccountStanding, ContentCases, KeyDirectory, LookupError, ManifestReleased, ManifestUse,
+    Standing,
 };
 use ws_protocol::limits::STORY_LIFETIME_SECS;
 use ws_protocol::post::SignedPublication;
@@ -141,7 +144,9 @@ fn account_deleted() -> Failure {
 
 /// Deletes the story `story_id` of `account` (section 5 of the stories
 /// protocol, as posts section 5.3) and publishes [`ManifestReleased`] if it
-/// named a manifest. Deleting a deleted story succeeds.
+/// named a manifest. Deleting a deleted story succeeds. One that a case of
+/// `cases` needs stays for moderators alone, `author_deleted`, until
+/// [`remove_ended`] finds that no case needs it.
 ///
 /// # Errors
 ///
@@ -151,6 +156,7 @@ fn account_deleted() -> Failure {
 pub(crate) async fn delete(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    cases: &dyn ContentCases,
     account: AccountId,
     story_id: &ContentId,
 ) -> Result<(), Failure> {
@@ -168,58 +174,98 @@ pub(crate) async fn delete(
     if standings.contains(&Standing::Deleted) {
         return Err(account_deleted());
     }
-    let Some((_, manifest)) = row.filter(|(owner, _)| owner == account.as_bytes()) else {
+    let Some((owner, manifest)) = row.filter(|(owner, _)| owner == account.as_bytes()) else {
         return Err(Failure::refuse(
             Code::StoryNotFound,
             "No story of this account has this id.",
         ));
     };
-    sqlx::query(
-        "UPDATE stories.stories
-         SET deleted = true, envelope = NULL, signer_key_id = NULL, record = NULL, manifest_id = NULL
-         WHERE story_id = $1",
-    )
-    .bind(&story_id.to_bytes()[..])
-    .execute(&mut *tx)
-    .await?;
-    if let Some(manifest) = manifest {
-        let event = ManifestReleased {
-            manifest_id: content_id_from_db(&manifest)?.to_text(),
-            account: crate::routes::hex(account.as_bytes()),
-        };
-        ws_core::publish(&mut tx, &event)
-            .await
-            .map_err(|_| Failure::Internal("publishing an event failed"))?;
+    match cases.needed(&mut tx, &[*story_id], true).await?.first() {
+        Some((_, case_id)) => {
+            sqlx::query(
+                "UPDATE stories.stories
+                 SET author_deleted = true, withheld_by = coalesce(withheld_by, $2)
+                 WHERE story_id = $1 AND NOT deleted",
+            )
+            .bind(&story_id.to_bytes()[..])
+            .bind(&case_id[..])
+            .execute(&mut *tx)
+            .await?;
+        }
+        None => drop_bytes(&mut tx, &[story_id.to_bytes().to_vec()]).await?,
     }
+    release_manifest(&mut tx, &owner, manifest.as_deref()).await?;
     tx.commit().await?;
     Ok(())
 }
 
-/// Whether a story that is not deleted and not ended at `now` names
-/// `manifest_id`. Locks nothing, see [`ws_core::ManifestUsers`] for why
-/// that suffices.
-pub(crate) async fn names_manifest(
+/// Leaves of each of `stories` the row that refuses its id to a retry.
+async fn drop_bytes(conn: &mut PgConnection, stories: &[Vec<u8>]) -> Result<(), Failure> {
+    sqlx::query(
+        "UPDATE stories.stories
+         SET deleted = true, envelope = NULL, signer_key_id = NULL, record = NULL,
+             manifest_id = NULL, withheld_by = NULL, author_deleted = false
+         WHERE story_id = ANY($1)",
+    )
+    .bind(stories)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Publishes [`ManifestReleased`] for the `manifest` a story of `account`
+/// named, if there is one.
+pub(crate) async fn release_manifest(
+    tx: &mut Transaction<'_, Postgres>,
+    account: &[u8],
+    manifest: Option<&[u8]>,
+) -> Result<(), Failure> {
+    let Some(manifest) = manifest else {
+        return Ok(());
+    };
+    let event = ManifestReleased {
+        manifest_id: content_id_from_db(manifest)?.to_text(),
+        account: crate::routes::hex(account_from_db(account)?.as_bytes()),
+    };
+    ws_core::publish(tx, &event)
+        .await
+        .map_err(|_| Failure::Internal("publishing an event failed"))?;
+    Ok(())
+}
+
+/// Who still needs `manifest_id` at `now` for a story that names it. Once a
+/// story ended that is moderators alone, also before [`remove_ended`] found
+/// whether a case needs it. Locks nothing, see [`ws_core::ManifestUsers`] for
+/// why that suffices.
+pub(crate) async fn manifest_use(
     conn: &mut PgConnection,
     manifest_id: &ContentId,
     now: UnixTime,
-) -> Result<bool, LookupError> {
-    let ended = ended_by(now)?;
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM stories.stories
-         WHERE manifest_id = $1 AND NOT deleted AND published_at > $2)",
+) -> Result<ManifestUse, LookupError> {
+    let stories: Vec<(bool, bool)> = sqlx::query_as(
+        "SELECT DISTINCT author_deleted OR published_at <= $2, withheld_by IS NOT NULL
+         FROM stories.stories WHERE manifest_id = $1 AND NOT deleted",
     )
     .bind(&manifest_id.to_bytes()[..])
-    .bind(ended)
-    .fetch_one(&mut *conn)
-    .await?)
+    .bind(ended_by(now)?)
+    .fetch_all(&mut *conn)
+    .await?;
+    let uses = stories.into_iter().map(|story| match story {
+        (true, _) => ManifestUse::Kept,
+        (false, true) => ManifestUse::Withheld,
+        (false, false) => ManifestUse::Served,
+    });
+    Ok(uses.max().unwrap_or(ManifestUse::Unused))
 }
 
 /// Removes every row of a story that has ended by the hub clock, deleted
 /// or not, in transactions of at most [`BATCH`] rows, but keeps a story
 /// that is not deleted while a case of `cases` needs it. Returns how many
-/// it removed. It asks with the rows locked, so a report that found the
-/// story live is seen, and passes over a row a report holds until the next
-/// round. Two workers can run it at once and a crash loses nothing.
+/// it removed. Drops the bytes of a story its author deleted, ended or not,
+/// once no case needs it. Publishes [`ManifestReleased`] for each story that
+/// ended or whose bytes went. It asks with the rows locked, so a report that
+/// found the story live is seen, and passes over a row a report holds until
+/// the next round. Two workers can run it at once and a crash loses nothing.
 pub(crate) async fn remove_ended(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
@@ -230,12 +276,15 @@ pub(crate) async fn remove_ended(
     loop {
         let mut tx = begin(pool).await?;
         let now = directory.hub_clock(&mut tx).await?;
-        let rows: Vec<(Vec<u8>, i64, bool)> = sqlx::query_as(
-            "SELECT story_id, published_at, deleted FROM stories.stories
-             WHERE published_at <= $1 AND (published_at, story_id) > ($2, $3)
+        let ended_by = ended_by(now)?;
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT story_id, published_at, CASE WHEN NOT deleted THEN author_deleted END,
+                    published_at <= $1 AND NOT kept, account, manifest_id
+             FROM stories.stories
+             WHERE (published_at <= $1 OR author_deleted) AND (published_at, story_id) > ($2, $3)
              ORDER BY published_at, story_id LIMIT $4 FOR UPDATE SKIP LOCKED",
         )
-        .bind(ended_by(now)?)
+        .bind(ended_by)
         .bind(after.0)
         .bind(&after.1)
         .bind(BATCH)
@@ -245,41 +294,56 @@ pub(crate) async fn remove_ended(
             tx.commit().await?;
             return Ok(removed);
         }
-        let ended = rows
-            .iter()
-            .filter(|(_, _, deleted)| !deleted)
-            .map(|(id, ..)| content_id_from_db(id))
-            .collect::<Result<Vec<_>, _>>()?;
-        let needed: Vec<Vec<u8>> = cases
-            .needed(&mut tx, &ended, false)
-            .await?
-            .iter()
-            .map(|(id, _)| id.to_bytes().to_vec())
-            .collect();
-        sqlx::query("UPDATE stories.stories SET kept = true WHERE story_id = ANY($1) AND NOT kept")
-            .bind(&needed)
-            .execute(&mut *tx)
-            .await?;
-        let unneeded: Vec<&Vec<u8>> = rows
-            .iter()
-            .map(|(id, ..)| id)
-            .filter(|id| !needed.contains(id))
-            .collect();
-        let count = sqlx::query("DELETE FROM stories.stories WHERE story_id = ANY($1)")
-            .bind(&unneeded)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
+        let mut needed: Vec<Vec<u8>> = Vec::new();
+        for by_author in [false, true] {
+            let held = rows
+                .iter()
+                .filter(|(_, _, deleted, ..)| *deleted == Some(by_author))
+                .map(|(id, ..)| content_id_from_db(id))
+                .collect::<Result<Vec<_>, _>>()?;
+            let found = cases.needed(&mut tx, &held, by_author).await?;
+            needed.extend(found.iter().map(|(id, _)| id.to_bytes().to_vec()));
+        }
+        let ids = rows.iter().map(|(id, ..)| id.clone());
+        let unneeded: Vec<Vec<u8>> = ids.filter(|id| !needed.contains(id)).collect();
+        for (id, _, _, just_ended, account, manifest) in &rows {
+            if *just_ended || unneeded.contains(id) {
+                release_manifest(&mut tx, account, manifest.as_deref()).await?;
+            }
+        }
+        sqlx::query(
+            "UPDATE stories.stories SET kept = true
+             WHERE story_id = ANY($1) AND published_at <= $2 AND NOT kept",
+        )
+        .bind(&needed)
+        .bind(ended_by)
+        .execute(&mut *tx)
+        .await?;
+        let count = sqlx::query(
+            "DELETE FROM stories.stories WHERE story_id = ANY($1) AND published_at <= $2",
+        )
+        .bind(&unneeded)
+        .bind(ended_by)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        // Those left have not ended.
+        drop_bytes(&mut tx, &unneeded).await?;
         tx.commit().await?;
         removed = removed.saturating_add(count);
         match rows.last() {
-            Some((id, at, _)) if i64::try_from(rows.len()) == Ok(BATCH) => {
+            Some((id, at, ..)) if i64::try_from(rows.len()) == Ok(BATCH) => {
                 after = (*at, id.clone())
             }
             _ => return Ok(removed),
         }
     }
 }
+
+/// A row as [`remove_ended`] reads it: the story id, P, whether its author
+/// deleted it, or null once the bytes went, whether this round is the first
+/// to find it ended, its account and the manifest it names.
+type Row = (Vec<u8>, i64, Option<bool>, bool, Vec<u8>, Option<Vec<u8>>);
 
 /// The manifest that the story `story_id` names, unless the story was
 /// deleted.
@@ -318,7 +382,7 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
 }
 
 /// One row of the account for the export: the story id, P, and for a
-/// story that is not deleted its envelope and record.
+/// story its author did not delete its envelope and record.
 pub(crate) type ExportRow = (Vec<u8>, i64, Option<Vec<u8>>, Option<Vec<u8>>);
 
 /// The rows of `account` its author learns of after `after`, a publication
@@ -329,7 +393,9 @@ pub(crate) async fn export_page(
     after: (i64, Vec<u8>),
 ) -> Result<Vec<ExportRow>, Failure> {
     Ok(sqlx::query_as(concat!(
-        "SELECT story_id, published_at, envelope, record FROM stories.stories
+        "SELECT story_id, published_at, CASE WHEN NOT author_deleted THEN envelope END,
+                CASE WHEN NOT author_deleted THEN record END
+         FROM stories.stories
          WHERE account = $1 AND (published_at, story_id) > ($2, $3) AND ",
         author_sees!(),
         " ORDER BY published_at, story_id LIMIT $4",

@@ -272,7 +272,7 @@ impl Restrictions<'_> {
     /// of a story that ended, and of a field that says other words by now.
     pub(super) async fn withhold(
         &self,
-        conn: &mut PgConnection,
+        conn: &mut Transaction<'static, Postgres>,
         content: &Content,
         fields: &[ProfileField],
         case_id: [u8; 16],

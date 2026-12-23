@@ -37,6 +37,7 @@ mod store;
 mod text;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use sqlx::{PgConnection, Postgres, Transaction};
 use utoipa_axum::router::OpenApiRouter;
@@ -97,6 +98,11 @@ impl Module for Comments {
                 "the appeal state of a comment",
                 include_str!("../migrations/0005_appeals.sql"),
             ),
+            Migration::new(
+                6,
+                "comments kept for a case",
+                include_str!("../migrations/0006_kept.sql"),
+            ),
         ]
     }
 
@@ -117,8 +123,32 @@ impl Module for Comments {
     }
 
     fn tasks(&self) -> Vec<Task> {
-        vec![review::task()]
+        vec![
+            review::task(),
+            Task::every("release_kept", RELEASE_INTERVAL, |state| async move {
+                release_kept(&state).await
+            }),
+        ]
     }
+}
+
+/// How often the worker looks for deleted comments that no case needs any
+/// more.
+const RELEASE_INTERVAL: Duration = Duration::from_secs(300);
+
+/// One round of the task: finishes the deletion of the comments that the hub
+/// kept for a moderation case which needs them no more.
+///
+/// # Errors
+///
+/// A description fit for a log, which names no comment and no account.
+pub async fn release_kept(state: &AppState) -> Result<(), String> {
+    let cases = state
+        .content_cases()
+        .ok_or("the app cannot tell which comments a case needs")?;
+    store::release(state.pool(), cases)
+        .await
+        .map_err(|failure| export::handler_error(failure).to_string())
 }
 
 /// The module's answer to modules that keep records about a comment, such
@@ -145,9 +175,10 @@ impl PublishedComments for CommentRecords {
         &'a self,
         conn: &'a mut PgConnection,
         comment_id: &'a ContentId,
+        lock: bool,
     ) -> LookupFuture<'a, Option<CommentOf>> {
         Box::pin(async move {
-            store::published(conn, comment_id)
+            store::published(conn, comment_id, lock)
                 .await
                 .map(|found| found.map(|(writer, post_id)| CommentOf { writer, post_id }))
                 .map_err(lookup_error)

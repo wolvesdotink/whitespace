@@ -92,12 +92,11 @@ const closes = { sanction: "close", closing: "grave" } as const;
 const NOW = 1767225600;
 const DAY = 86_400;
 
-const readStory = (state: string, kind: "text" | "image" | null, withoutManifest = false) =>
+const readStory = (state: string, kind: "text" | "image" | null) =>
   ({
     ok: true,
     state,
     story: kind === null ? null : ({ content: { kind } } as VerifiedStory),
-    withoutManifest,
     delisted: [],
   }) as CaseStoryRead;
 const aPost: Shown = { kind: "post", read: null, seen: 0 };
@@ -633,7 +632,7 @@ test.each<[string, CaseCommentRead, string, string | null]>([
   [
     "gone",
     { ok: true, state: "gone", comment: null, reason: null },
-    "The hub holds no text of this comment any more: its writer deleted it, or it went with its post or an account.",
+    "The hub holds no text of this comment any more: it went with an account, or it was deleted, replaced or gone with its post, and no case needed it.",
     `${unreadComment}: the hub holds no text of it any more.`,
   ],
   [
@@ -692,7 +691,7 @@ test.each<[string, CaseStoryRead, number, RegExp, RegExp, string | null, boolean
     false,
   ],
   [
-    "ended, whose picture is not kept",
+    "ended, with a picture not opened",
     readStory("ended", "image"),
     0,
     /the story had ended/,
@@ -719,13 +718,13 @@ test.each<[string, CaseStoryRead, number, RegExp, RegExp, string | null, boolean
     true,
   ],
   [
-    "whose manifest its author deleted",
-    readStory("ended", null, true),
+    "its author deleted, with a picture not opened",
+    readStory("deleted", "image"),
     0,
-    /without the signed record of its picture/,
-    /^The story has ended .+ Its author gets no statement\./,
-    unseenStory,
-    false,
+    /its author had deleted the story\. The hub keeps it for this case alone/,
+    /^The author has deleted the story, .+ they get the statement/,
+    unseenPicture,
+    true,
   ],
   [
     "not read",

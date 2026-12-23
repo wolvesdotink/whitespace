@@ -2,8 +2,8 @@
 
 use sqlx::{PgConnection, PgPool};
 use ws_core::{
-    AccountStanding, BlockCheck, DeviceKeyRecord, HubDirectory, HubRecordSigner, KeyDirectory,
-    PublishedPosts, Standing,
+    AccountStanding, BlockCheck, ContentCases, DeviceKeyRecord, HubDirectory, HubRecordSigner,
+    KeyDirectory, PublishedPosts, Standing,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::comment::{CommentRecord, SignedComment};
@@ -11,6 +11,7 @@ use ws_protocol::post::{DirectoryAnswers, KeyStatus};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use super::accounts::ERASE_BATCH;
+use super::moderation::keep;
 use super::{
     Own, State, account_deleted, begin, comment_not_found, is_closed, lock_standing, lock_switch,
     lock_switch_shared, own_of, post_not_found,
@@ -329,7 +330,8 @@ async fn waiting_of(conn: &mut PgConnection, account: &AccountId) -> Result<i64,
     .await?)
 }
 
-/// The row of the comment a send replaces: its account, post and state.
+/// The row of the comment a send replaces: its account, its post and its
+/// state for its writer.
 struct Replaced {
     account: AccountId,
     post_id: ContentId,
@@ -341,8 +343,9 @@ async fn lock_replaced(
     id: &ContentId,
 ) -> Result<Option<Replaced>, Failure> {
     let row: Option<(Vec<u8>, Vec<u8>, String)> = sqlx::query_as(
-        "SELECT account, post_id, state FROM comments.comments
-         WHERE comment_id = $1 FOR UPDATE",
+        "SELECT account, post_id, CASE WHEN kept_as IS NULL THEN state ELSE 'deleted' END
+         FROM comments.comments
+         WHERE comment_id = $1 AND kept_as IS DISTINCT FROM 'gone' FOR UPDATE",
     )
     .bind(&id.to_bytes()[..])
     .fetch_optional(&mut *conn)
@@ -382,13 +385,13 @@ async fn replace(
 
 /// Turns the comment `id` into a deleted row, which keeps only its id, its
 /// writer, its post, the post's account and its receipt time.
-async fn tombstone(conn: &mut PgConnection, id: &ContentId) -> Result<(), Failure> {
+pub(super) async fn tombstone(conn: &mut PgConnection, id: &ContentId) -> Result<(), Failure> {
     sqlx::query(
         "UPDATE comments.comments
          SET state = 'deleted', envelope = NULL, signer_key_id = NULL, record = NULL,
              media_key_id = NULL, reason = NULL, position = NULL, published_at = NULL,
              replaces = NULL, review_after = 0, failed_reviews = 0, counted_failures = 0,
-             withheld_by = NULL, withheld_hidden = NULL, appeal = NULL
+             withheld_by = NULL, withheld_hidden = NULL, appeal = NULL, kept_as = NULL
          WHERE comment_id = $1",
     )
     .bind(&id.to_bytes()[..])
@@ -398,13 +401,15 @@ async fn tombstone(conn: &mut PgConnection, id: &ContentId) -> Result<(), Failur
 }
 
 /// Deletes the comment `id` of `account`, in any state, a withheld one
-/// too, which no lifting can bring back then. Idempotent: a comment
+/// too, which no lifting can bring back then. One that a case of `cases`
+/// needs stays for moderators alone, see [`keep`]. Idempotent: a comment
 /// deleted before is fine. Refuses with `comment_not_found` if
 /// the account has no comment of this id, and with `account_deleted` for
 /// a deleted account.
 pub(crate) async fn delete(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    cases: &dyn ContentCases,
     account: &AccountId,
     id: &ContentId,
 ) -> Result<(), Failure> {
@@ -419,7 +424,9 @@ pub(crate) async fn delete(
         .await?
         .filter(|row| row.account == *account)
         .ok_or_else(comment_not_found)?;
-    if found.state != State::Deleted {
+    if found.state != State::Deleted
+        && keep(&mut tx, cases, &[id.to_bytes().to_vec()], "deleted").await? == 0
+    {
         tombstone(&mut tx, id).await?;
     }
     tx.commit().await?;

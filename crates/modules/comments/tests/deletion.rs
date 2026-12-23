@@ -334,7 +334,7 @@ async fn only_a_published_comment_answers_as_published_with_its_writer_and_post(
         let id = ContentId::from_text(id).unwrap_or_else(|err| panic!("{err:?}"));
         answered.push(
             CommentRecords
-                .published_comment(&mut conn, &id)
+                .published_comment(&mut conn, &id, false)
                 .await
                 .unwrap_or_else(|err| panic!("{err}")),
         );
