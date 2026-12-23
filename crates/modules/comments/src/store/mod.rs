@@ -110,7 +110,9 @@ mod read;
 mod write;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{AccountStanding, CommentPublished, KeyDirectory, ReviewReason, Standing};
+use ws_core::{
+    AccountStanding, CommentDecided, CommentPublished, KeyDirectory, ReviewReason, Standing,
+};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use crate::error::{Code, Failure};
@@ -118,7 +120,8 @@ use crate::text;
 
 pub(crate) use accounts::{Exported, erase, export_page, remove_post};
 pub(crate) use moderation::{
-    appealable, held, lift, publish_appealed, published, recent_writers, set_appeal, withhold,
+    appealable, decided, held, lift, publish_appealed, published, recent_writers, set_appeal,
+    withhold,
 };
 pub(crate) use queue::{
     Applied, Due, Failed, MAX_REVIEW_DELAY, apply, claim, clock, defer, fail, may_publish,
@@ -417,12 +420,23 @@ async fn publish_comment(
             post_id: ws_core::hex(&post_id),
             author: ws_core::hex(&author),
         };
-        ws_core::publish(conn, &event)
-            .await
-            .map_err(|err| match err {
-                ws_core::Error::Database(err) => Failure::Database(err),
-                _ => Failure::Internal("an event could not be published"),
-            })?;
+        ws_core::publish(conn, &event).await?;
     }
+    Ok(())
+}
+
+/// Publishes `comments.comment_decided` for the comment `id` of `writer`,
+/// whose row the caller changed in this transaction. The erasure of the
+/// writer waits for that row, so the event is there for it to remove.
+async fn publish_decided(
+    tx: &mut Transaction<'static, Postgres>,
+    id: &ContentId,
+    writer: &[u8],
+) -> Result<(), Failure> {
+    let event = CommentDecided {
+        comment_id: id.to_text(),
+        writer: ws_core::hex(writer),
+    };
+    ws_core::publish(tx, &event).await?;
     Ok(())
 }
