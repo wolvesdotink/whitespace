@@ -3,5 +3,5 @@
 packages/crypto/src/generated/wasm.ts -diff linguist-generated
 packages/crypto/src/generated/ws_ffi.js linguist-generated
 packages/crypto/src/generated/ws_ffi.d.ts linguist-generated
-# Written by scripts/notices.mjs; CI checks that it is current.
-packages/ui/licenses/generated/notices.json -diff linguist-generated
+# Written by scripts/*notices.mjs; CI checks that they are current.
+packages/ui/licenses/generated/*.json -diff linguist-generated

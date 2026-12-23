@@ -12,8 +12,8 @@
 // `cargo tree` every linked crate, and the toolchain the crates in its
 // standard library.
 //
-// It does not see the libraries that Gradle and CocoaPods bring into the
-// phone builds.
+// scripts/phone-notices.mjs does the same for the libraries that Gradle and
+// CocoaPods bring into the phone builds.
 
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -21,7 +21,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+export const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const APP_NOTICES = join(root, "packages/ui/licenses/generated/notices.json");
 const APPS = { mobile: ["web", "ios", "android"], admin: ["web"] };
 const WEB = "wasm32-unknown-unknown";
@@ -42,7 +42,7 @@ const HUB_TARGET = "x86_64-unknown-linux-gnu";
 const WITHOUT_TEXT =
   /^(@react-native\/|@ubjs\/|expo-router$|metro-runtime$|standard-navigation|libcrux-|openmls|hpke-rs|uniffi|jni$)/;
 
-const read = (path) => fs.readFileSync(path, "utf8");
+export const read = (path) => fs.readFileSync(path, "utf8");
 const run = (command, args, options) =>
   execFileSync(command, args, { cwd: root, encoding: "utf8", maxBuffer: 2 ** 28, ...options });
 const toolchain = (path) => join(run("rustc", ["--print", "sysroot"]).trim(), path);
@@ -61,7 +61,7 @@ function noticesIn(dir) {
 
 const known = new Map();
 /** The notices in the package folder `dir` and in every folder inside it. */
-function noticesUnder(dir) {
+export function noticesUnder(dir) {
   if (!known.has(dir)) {
     const inside = fs
       .readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -91,6 +91,23 @@ function npmPackage(file) {
   throw new Error(`${file} belongs to no package`);
 }
 
+/**
+ * Throws unless the bundles for a phone hold the list of that phone's
+ * libraries, and no other, and those for the web hold none.
+ */
+function checkPhoneLists(builds) {
+  for (const platform of APPS.mobile) {
+    const held = builds
+      .filter((build) => build.platform === platform)
+      .flatMap(({ sources }) => sources)
+      .flatMap((source) => /licenses\/generated\/(ios|android)\.json$/.exec(source)?.[1] ?? []);
+    const wanted = platform === "web" ? [] : [platform];
+    if (String(held) !== String(wanted)) {
+      throw new Error(`the app for ${platform} holds the lists of [${held}], not of [${wanted}]`);
+    }
+  }
+}
+
 /** The packages with modules in the bundles of the apps. */
 function bundled() {
   const out = fs.mkdtempSync(join(tmpdir(), "notices-"));
@@ -104,10 +121,13 @@ function bundled() {
         stdio: ["ignore", "ignore", "inherit"],
       });
     }
-    const modules = fs
-      .globSync("**/*.map", { cwd: out })
-      .flatMap((map) => JSON.parse(read(join(out, map))).sections)
-      .flatMap((section) => section.map.sources)
+    const builds = fs.globSync("**/*.map", { cwd: out }).map((map) => ({
+      platform: basename(dirname(map)),
+      sources: JSON.parse(read(join(out, map))).sections.flatMap(({ map }) => map.sources),
+    }));
+    checkPhoneLists(builds);
+    const modules = builds
+      .flatMap(({ sources }) => sources)
       .filter((source) => /^\/(node_modules|packages|apps)\//.test(source));
     return [...new Set(modules)].map((module) => npmPackage(join(root, module)));
   } finally {
@@ -199,10 +219,13 @@ function standardLibrary(target) {
 }
 
 /** What stands for the text that packages under `license` lack, if it is known here. */
-function standardText(license = "") {
+export function standardText(license = "") {
   const about = `These packages come without a licence text. They declare ${license}.`;
   if (license === "MPL-2.0") {
     return `${about} Its text: https://mozilla.org/MPL/2.0/. Their source code, by name: https://crates.io or https://www.npmjs.com`;
+  }
+  if (license === "Android Software Development Kit License") {
+    return `${about} Its text: https://developer.android.com/studio/terms.html`;
   }
   const id = ["MIT", "Apache-2.0"].find((known) => license.split(/[ ()/]+/).includes(known));
   if (!id) return undefined;
@@ -210,12 +233,15 @@ function standardText(license = "") {
   return `${about}\n\n${text.replace("<year> <copyright holders>", "their authors")}`;
 }
 
+/** The folders of a package whose texts are its own. An archive for Android has its code in classes.jar. */
+export const OWN = /^(classes\.jar\/?)?(licen[cs]es|META-INF(\/.*)?)?$/i;
+
 /**
  * One entry per licence text, with the packages under it. Texts that differ
  * in white space alone are one. A text inside a package, in a folder that is
- * not for licences, covers what lies there: it names the folder, and the
- * package still needs a text of its own. The order of `packages` does not
- * matter. Throws for a package without a text.
+ * not for licences (META-INF is, in a Java archive), covers what lies there:
+ * it names the folder, and the package still needs a text of its own. The
+ * order of `packages` does not matter. Throws for a package without a text.
  */
 export function grouped(packages, textOf = read) {
   const groups = new Map();
@@ -227,7 +253,7 @@ export function grouped(packages, textOf = read) {
       const folder = relative(dir, dirname(file));
       // Of our own packages, only the folders with the work of others count.
       if (own) found.push([relative(root, dirname(file)), textOf(file)]);
-      else if (/^(licen[cs]es)?$/i.test(folder)) found.push([label, textOf(file)]);
+      else if (OWN.test(folder)) found.push([label, textOf(file)]);
       else found.push([`${label} (${folder})`, textOf(file)]);
     }
     if (!own && !found.some(([name]) => name === label)) {
