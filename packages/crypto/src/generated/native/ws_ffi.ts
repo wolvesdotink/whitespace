@@ -1523,8 +1523,8 @@ const FfiConverterTypeStoryImage = (() => {
 /**
  * A comment that passed its checks, with what a client shows of it: every
  * check of comments section 9 for a published comment
- * ([`ViewerState::verify_comment`]), or the signature of this device for
- * one of its own ([`Session::open_own_comment`]).
+ * ([`ViewerState::verify_comment`]), or those of section 9.1 for one of the
+ * viewer's own ([`ViewerState::verify_own_comment`]).
  */
 export type VerifiedComment = {
     /**
@@ -1549,8 +1549,8 @@ export type VerifiedComment = {
     createdAt: bigint,
     /**
      * When the hub first received the comment, from the signed record.
-     * `None` for one of this device's own comments, which carries no
-     * record.
+     * `None` for one of the viewer's own comments, which the hub serves
+     * without a record.
      */
     receivedAt?: bigint,
     /**
@@ -3251,40 +3251,6 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
- * Opens a comment envelope this device signed for this account, such
- * as one the hub serves back in the writer's own list, at
- * `device_time`. A comment another device of the account signed fails
- * with [`WrongSigner`](ErrorCode::WrongSigner): this session knows no
- * other device key.
- *
- * # Errors
- *
- * The envelope and payload errors of comments section 6,
- * [`WrongSigner`](ErrorCode::WrongSigner),
- * [`BadSignature`](ErrorCode::BadSignature),
- * [`WrongAccount`](ErrorCode::WrongAccount) for a comment of another
- * account, and [`NotYetValid`](ErrorCode::NotYetValid).
- */
-    openOwnComment(envelope: Uint8Array, deviceTime: bigint): VerifiedComment /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_open_own_comment(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-        FfiConverterUint8Array.lower(envelope, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(deviceTime, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterTypeVerifiedComment.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
  * Builds and signs a comment on the post `post_id`, 33 bytes
  * (comments protocol, section 6), and returns the envelope, the
  * comment id and the JSON body of `PUT /comments/{comment_id}`.
@@ -4057,6 +4023,40 @@ export class ViewerState extends UniffiAbstractObject {
     }
     
 /**
+ * Verifies a comment of the viewer's own `account`, 16 bytes, which
+ * the hub serves without a record (comments section 9.1).
+ * `received_at` is the hub's unsigned word. Pin the root key with
+ * [`pin_own_root_key`](Self::pin_own_root_key) first: under one the hub
+ * stated, the hub could call its words the account's.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+ * 16 bytes, then the errors of comments section 9.1.
+ */
+    verifyOwnComment(comment: Uint8Array, standings: Array<Uint8Array>, account: Uint8Array, receivedAt: bigint, systemTime: bigint): VerifiedComment /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_own_comment(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(comment, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(standings, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(receivedAt, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeVerifiedComment.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Verifies a published post from the bytes the hub served, the one
  * entry point for a viewer (posts section 11, directory section 10.3):
  * the publication record, the post envelope, the manifest envelope for
@@ -4497,9 +4497,6 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_is_signed_out() !== 44309) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_is_signed_out");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_session_open_own_comment() !== 3959) {
-        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_open_own_comment");
-    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_comment() !== 30838) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_comment");
     }
@@ -4559,6 +4556,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_comment() !== 43891) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_comment");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_own_comment() !== 61229) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_own_comment");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_post() !== 6817) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_post");

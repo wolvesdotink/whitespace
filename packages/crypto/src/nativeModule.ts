@@ -193,8 +193,6 @@ function session(key: native.Session): wasm.Session {
         const tag = language ?? undefined;
         return owned(run(() => key.signImageStory(image, manifest, tag, paid, BigInt(at))));
       },
-      openOwnComment: (envelope: Uint8Array, at: number) =>
-        comment(run(() => key.openOwnComment(envelope, BigInt(at)))),
       signOut: (at: number) => owned(run(() => key.signOut(BigInt(at)))),
     },
     key,
@@ -342,6 +340,15 @@ class ViewerState extends Owned implements wasm.ViewerState {
     return comment(
       run(() => this.#state.verifyComment(record, envelope, standings, id, BigInt(at))),
     );
+  }
+
+  verifyOwnComment(
+    ...given: Given<Parameters<wasm.ViewerState["verifyOwnComment"]>>
+  ): wasm.VerifiedComment {
+    const [envelope, standings, account, received, at] = given;
+    const verify = () =>
+      this.#state.verifyOwnComment(envelope, standings, account, BigInt(received), BigInt(at));
+    return comment(run(verify));
   }
 
   verifyStory(...given: Given<Parameters<wasm.ViewerState["verifyStory"]>>): wasm.VerifiedStory {

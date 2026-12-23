@@ -578,8 +578,17 @@ fn comments_verify_as_the_vectors_say_against_signed_answers() {
                 now,
             )
             .unwrap();
-        let result =
-            state.verify_comment(&record, &comment, vec![answers.standing], &requested, now);
+        let standings = vec![answers.standing];
+        let result = state.verify_comment(&record, &comment, standings.clone(), &requested, now);
+        // Served back to its writer, a comment comes without its record.
+        let own = |received_at| {
+            let account = answers.account.as_bytes();
+            state.verify_own_comment(&comment, standings.clone(), account, received_at, now)
+        };
+        if let Some(revoked) = revoked_at(&case, "creator") {
+            assert_eq!(code(own(revoked)), ErrorCode::WrongSigner, "{name}");
+            assert!(own(revoked - 1).is_ok(), "{name}");
+        }
         let expected = &case["expected"];
         if expected["result"] == "error" {
             assert_eq!(
@@ -606,6 +615,12 @@ fn comments_verify_as_the_vectors_say_against_signed_answers() {
             "{name}"
         );
         assert_eq!(shown.received_at, record["received_at"].as_u64(), "{name}");
+        let theirs = own(shown.received_at.unwrap()).unwrap();
+        assert_eq!(
+            (theirs.text, theirs.received_at),
+            (shown.text, None),
+            "{name}"
+        );
         assert_eq!(
             shown.signer_key_id,
             ws_protocol::KeyId::of(device.verifying_key()).as_bytes(),

@@ -118,6 +118,7 @@ const PAGE_MESSAGES = {
     invalid_legal_contact: "organisations.error.legalContact",
     invalid_website: "organisations.error.website",
     legal_notice_missing: "organisations.error.noticeMissing",
+    words_changed: "organisations.error.wordsChanged",
     website_missing: "organisations.error.websiteMissing",
     website_changed: "organisations.error.websiteChanged",
     website_unreachable: "organisations.error.websiteUnreachable",
@@ -252,6 +253,8 @@ export type Problem =
   | { readonly kind: "story_gone" }
   /** The hub shows no profile of the account a report named (404 `profile_not_found`). */
   | { readonly kind: "profile_gone" }
+  /** The organisation a report named has no public page (404 `organisation_not_found`). */
+  | { readonly kind: "organisation_gone" }
   /**
    * The comment can no longer be appealed (404 `comment_not_found`): it
    * was published, deleted or replaced. A repeat of an open or rejected
@@ -550,6 +553,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (context === "report" && error.status === 404 && code === "profile_not_found") {
         return { kind: "profile_gone" };
       }
+      if (context === "report" && error.status === 404 && code === "organisation_not_found") {
+        return { kind: "organisation_gone" };
+      }
       const field = data.pointer === null ? undefined : FIELDS[data.pointer];
       if (field !== undefined && isFieldCode(code)) {
         const retryAt = retryAtOf(data.headers.get("Retry-After"));
@@ -632,6 +638,10 @@ export function searchProblemOf(error: ApiError): Problem {
   }
   return problemOf(error);
 }
+
+/** Whether the hub refused the text of a search: the same text again gets the same answer. */
+export const refusesText = ({ kind }: Problem) =>
+  kind === "query_too_short" || kind === "search_malformed";
 
 /** A `Retry-After` HTTP-date or delay in seconds, as seconds since the Unix epoch. */
 function retryAtOf(header: string | null, now: number = Date.now()): number | undefined {
@@ -722,6 +732,8 @@ export function messageOf(problem: Problem): {
       return { id: "report.storyGone" };
     case "profile_gone":
       return { id: "report.profileGone" };
+    case "organisation_gone":
+      return { id: "report.organisationGone" };
     case "appeal_gone":
       return { id: "comments.appealGone" };
     case "export_busy":

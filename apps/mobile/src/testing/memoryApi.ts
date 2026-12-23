@@ -445,6 +445,7 @@ export function memoryApi(
           commentStatements: of("comment"),
           storyStatements: of("story"),
           profileStatements: of("profile"),
+          organisationStatements: of("organisation"),
           nextCursor,
         },
       };
@@ -463,6 +464,7 @@ export function memoryApi(
           commentReports: of("comment"),
           storyReports: of("story"),
           profileReports: of("profile"),
+          organisationReports: of("organisation"),
           nextCursor,
         },
       };

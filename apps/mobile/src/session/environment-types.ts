@@ -60,6 +60,7 @@ export type CryptoCore = Pick<
   | "publishImageStory"
   | "deleteStory"
   | "readOwnComments"
+  | "verifyOwnComments"
   | "sendComment"
   | "deleteComment"
   | "setCommentHidden"

@@ -2006,6 +2006,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/organisations/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search organisations by name.
+         * @description Finds the organisations whose public page everyone who is signed in can
+         *     read and whose name has every word of the query as the start of a word,
+         *     without regard to case. The newest verification comes first.
+         *
+         *     The route is unsigned, so the hub does not learn who searched, and needs a
+         *     reading pass, as the page of an organisation needs an account. The request
+         *     log records only the route, not the query.
+         */
+        get: operations["search_organisations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organisations/{id}": {
         parameters: {
             query?: never;
@@ -2021,9 +2047,22 @@ export interface paths {
          *     same 404.
          */
         get: operations["get_one"];
-        put?: never;
+        /**
+         * Change the name and the description.
+         * @description An owner replaces both, by the rules of a new organisation. A verified
+         *     one stays verified, and its page shows the new words at once. If neither
+         *     the words named in `replaces` nor the new ones stand, nothing changes.
+         */
+        put: operations["set_words"];
         post?: never;
-        delete?: never;
+        /**
+         * Delete an organisation.
+         * @description An owner closes the organisation for good, also while it has other owners
+         *     and members: the page, the memberships and the invitations go. A caller
+         *     who is not a member always gets 204, so a repeat succeeds and the route
+         *     tells nobody whether the organisation exists.
+         */
+        delete: operations["delete_organisation"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4780,6 +4819,22 @@ export interface components {
              */
             account: string;
         };
+        /** @description One match of `GET /organisations/search`. */
+        FoundOrganisation: {
+            /** @description The organisation, 32 hex digits. */
+            id: string;
+            /** @description Its name. */
+            name: string;
+            /** @description The website it verified. */
+            website: string;
+        };
+        /** @description The response of `GET /organisations/search`. */
+        FoundPage: {
+            /** @description The cursor of the next page, or null on the last page. */
+            next_cursor?: string | null;
+            /** @description The matches, the newest verification first. */
+            organisations: components["schemas"]["FoundOrganisation"][];
+        };
         /** @description What an upload grant is for. */
         GrantBody: {
             /** @description The content id of the bytes to upload, 66 lowercase hex digits. */
@@ -5262,6 +5317,11 @@ export interface components {
         MyComments: {
             /** @description The comments of this page, newest first. */
             comments: components["schemas"]["OwnComment"][];
+            /**
+             * @description The directory answers for every comment of the page (section 9.1 of
+             *     docs/protocol/comments.md).
+             */
+            directory: components["schemas"]["CommentDirectory"];
             /**
              * @description The cursor of the next page, or null on the last page. Treat it as
              *     opaque.
@@ -6689,6 +6749,13 @@ export interface components {
             /** @description The field. */
             field: components["schemas"]["ProfileField"];
         };
+        /** @description The name and the description as the caller last read them. */
+        ReplacedWords: {
+            /** @description The description. */
+            description: string;
+            /** @description The name. */
+            name: string;
+        };
         /** @description The removal that holds in place of a reversed decision of no action. */
         ReplacingRemoval: {
             /**
@@ -7329,6 +7396,11 @@ export interface components {
             comment: string;
             /** @description The comment id, 66 lowercase hex digits. */
             comment_id: string;
+            /**
+             * @description The directory answers for its signing key (section 9.1 of
+             *     docs/protocol/comments.md).
+             */
+            directory: components["schemas"]["CommentDirectory"];
             /** @description The post the comment answers, 66 lowercase hex digits. */
             post_id: string;
             /**
@@ -7351,6 +7423,18 @@ export interface components {
              *     lowercase hex digits, as its statement of reasons names it.
              */
             case_id: string;
+        };
+        /** @description The body of `PUT /organisations/{id}`. */
+        WordsInput: {
+            /**
+             * @description The new description, by the rules of a new organisation. It may be
+             *     empty but not missing.
+             */
+            description: string;
+            /** @description The new name, by the rules of a new organisation. */
+            name: string;
+            /** @description The words that the new ones replace. */
+            replaces: components["schemas"]["ReplacedWords"];
         };
     };
     responses: never;
@@ -7765,6 +7849,26 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Internal error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key. `busy`: it reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     get_withheld: {
@@ -7836,6 +7940,26 @@ export interface operations {
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key. `busy`: it reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -13341,6 +13465,60 @@ export interface operations {
             };
         };
     };
+    search_organisations: {
+        parameters: {
+            query: {
+                /** @description The search query, 2 to 100 characters, at most 8 terms. */
+                q: string;
+                /** @description The `next_cursor` of the page before. */
+                cursor?: string;
+                /** @description 1 to 100, by default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the matches. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundPage"];
+                };
+            };
+            /** @description `query_too_short`, `invalid_cursor`, `invalid_limit` or `malformed`: the query or a parameter breaks another rule. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `sign_in_required`: the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `profile_search`. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_one: {
         parameters: {
             query?: never;
@@ -13408,6 +13586,180 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_words: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organisation, 32 hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WordsInput"];
+            };
+        };
+        responses: {
+            /** @description The organisation after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganisationView"];
+                };
+            };
+            /** @description `malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `words_changed`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_organisation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organisation, 32 hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organisation is gone, or the caller is not a member. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `malformed`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     [name: string]: unknown;

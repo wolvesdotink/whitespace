@@ -216,8 +216,8 @@ export interface SignedComment {
 
 /**
  * A comment that passed its checks: every check of comments protocol
- * section 9 for a published one (`ViewerState.verifyComment`), or this
- * device's signature for one of its own (`Session.openOwnComment`).
+ * section 9 for a published one (`ViewerState.verifyComment`), or of section
+ * 9.1 for one of the viewer's own (`ViewerState.verifyOwnComment`).
  */
 export interface VerifiedComment {
   readonly commentIdText: string;
@@ -226,7 +226,7 @@ export interface VerifiedComment {
   readonly signerKeyId: Uint8Array;
   /** What the writer's device says. */
   readonly createdAt: UnixSeconds;
-  /** When the hub first received it, from its signed record; `null` for one of this device's own. */
+  /** When the hub first received it, from its signed record; `null` for one of the viewer's own. */
   readonly receivedAt: UnixSeconds | null;
   readonly language: string | null;
   readonly text: string;
@@ -242,6 +242,18 @@ export interface CommentToVerify {
   readonly standings: readonly Uint8Array[];
   /** The post id whose comments the viewer asked for, 33 bytes. */
   readonly requestedPost: Uint8Array;
+}
+
+/** What `ViewerState.verifyOwnComment` checks. */
+export interface OwnCommentToVerify {
+  /** The comment envelope, decoded. */
+  readonly comment: Uint8Array;
+  /** The key standing answers the hub served beside the comment. */
+  readonly standings: readonly Uint8Array[];
+  /** The viewer's own account, 16 bytes. */
+  readonly account: Uint8Array;
+  /** When the hub says it received the comment, outside every signature. */
+  readonly receivedAt: UnixSeconds;
 }
 
 /** A signed story and the body of `PUT /stories/{story_id}`. */
@@ -1183,17 +1195,6 @@ export class Session {
   }
 
   /**
-   * Opens a comment envelope this device signed for this account, such as
-   * one of `GET /comments/mine`. One another device signed fails with
-   * `wrong_signer`: this session knows no other device key.
-   */
-  openOwnComment(envelope: Uint8Array, deviceTime: UnixSeconds): VerifiedComment {
-    const time = unixSeconds(deviceTime);
-    const bytes = plainCopy(envelope);
-    return verifiedComment(call(() => this.#session.openOwnComment(bytes, time)));
-  }
-
-  /**
    * Signs the sign-out statement. The result is the body of
    * `POST /identity/accounts/{account}/sign-outs`.
    *
@@ -1365,6 +1366,27 @@ export class ViewerState {
         input.comment,
         [...input.standings],
         input.requestedPost,
+        now,
+      ),
+    );
+    return verifiedComment(made);
+  }
+
+  /**
+   * Verifies a comment of the viewer's own account, which the hub serves
+   * without a record, whichever device of the account signed it (comments
+   * protocol section 9.1). Pin the account's root key with `pinOwnRootKey`
+   * first: under one the hub stated, the hub could make a comment its own.
+   */
+  verifyOwnComment(input: OwnCommentToVerify): VerifiedComment {
+    const receivedAt = unixSeconds(input.receivedAt);
+    const now = this.#now();
+    const made = call(() =>
+      this.#state.verifyOwnComment(
+        input.comment,
+        [...input.standings],
+        input.account,
+        receivedAt,
         now,
       ),
     );

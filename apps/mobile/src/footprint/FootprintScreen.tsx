@@ -21,7 +21,7 @@ import type { UsageDay } from "./store";
 export function FootprintScreen({ read }: { read: PageReader<UsageDay> }) {
   const intl = useIntl();
   const theme = useTheme();
-  const leave = useLeave();
+  const leave = useLeave("/account");
   const [list] = useState(() => new PagedList<UsageDay>(read));
   const { first, items: days, more } = useSnapshot(list);
   const { showMore, rowRef } = useShowMore(list);
@@ -37,10 +37,7 @@ export function FootprintScreen({ read }: { read: PageReader<UsageDay> }) {
       : { label: intl.formatMessage({ id: "common.tryAgain" }), onPress };
 
   return (
-    <ActionScreen
-      testID="footprint"
-      actions={<PillButton label={intl.formatMessage({ id: "common.back" })} onPress={leave} />}
-    >
+    <ActionScreen testID="footprint" back={leave}>
       <Text variant="title" level={1} role="heading">
         {intl.formatMessage({ id: "footprint.title" })}
       </Text>

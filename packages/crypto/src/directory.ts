@@ -22,6 +22,17 @@ export function addCertificates(viewer: ViewerState, certificates: readonly stri
   }
 }
 
+/** The bytes of the `standings` that decode. One that does not stands for no key. */
+export function readableStandings(standings: readonly string[]): Uint8Array[] {
+  return standings.flatMap((standing) => {
+    try {
+      return [fromBase64(standing)];
+    } catch {
+      return [];
+    }
+  });
+}
+
 /**
  * Pins the root key of `account` in `viewer` from the hub's answer to
  * `GET /directory/accounts/{account}/root-key`: the statement and the root

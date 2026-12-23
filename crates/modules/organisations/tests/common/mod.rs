@@ -20,7 +20,10 @@ pub use site::*;
 
 impl Site {
     pub async fn start(pool: PgPool) -> Self {
-        Self::with(pool, Organisations::new()).await
+        Self::with_state(pool, Organisations::new(), |state| {
+            state.with_reading_access(ws_core::ReadableByAll)
+        })
+        .await
     }
 
     /// `POST /organisations` as `caller`, with the creation key of `key`.
@@ -85,6 +88,14 @@ impl Site {
     pub async fn set_role(&self, caller: u8, org: &str, target: u8, role: &str) -> Reply {
         let path = member(org, target);
         self.tell("PUT", account(caller), &path, json!({"role": role}))
+            .await
+    }
+
+    /// `PUT /organisations/{id}` as `caller`, who read the words of [`Site::org_of`].
+    pub async fn set_words(&self, caller: u8, org: &str, name: &str, about: &str) -> Reply {
+        let old = json!({"name": "Acme", "description": ""});
+        let body = json!({"name": name, "description": about, "replaces": old});
+        self.tell("PUT", account(caller), &format!("/{org}"), body)
             .await
     }
 

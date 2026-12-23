@@ -12,7 +12,9 @@ import { memoryApi } from "../testing/memoryApi";
 
 it("speaks the same sentence twice on iOS when it is said twice", async () => {
   expect(Platform.OS).toBe("ios");
-  const spoken = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation();
+  const spoken = jest
+    .spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions")
+    .mockImplementation();
   const { api } = memoryApi();
   const { announcer } = storesFor(api);
   render(
@@ -23,8 +25,8 @@ it("speaks the same sentence twice on iOS when it is said twice", async () => {
   await act(async () => announcer.say("postMenu.deleted"));
   await act(async () => announcer.say("postMenu.deleted"));
   expect(spoken.mock.calls).toEqual([
-    [MESSAGES.en["postMenu.deleted"]],
-    [MESSAGES.en["postMenu.deleted"]],
+    [MESSAGES.en["postMenu.deleted"], { queue: true }],
+    [MESSAGES.en["postMenu.deleted"], { queue: true }],
   ]);
   spoken.mockRestore();
 });

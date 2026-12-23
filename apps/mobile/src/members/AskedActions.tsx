@@ -1,9 +1,10 @@
 import type { MessageId } from "@whitespace/i18n";
-import { PillButton } from "@whitespace/ui";
+import { PillButton, TextField } from "@whitespace/ui";
 import { useState } from "react";
 import { useIntl } from "react-intl";
+import { typedMatches } from "../account/DeleteScreen";
 import { isolate } from "../i18n/isolate";
-import { Confirm, useConfirmation } from "../onboarding/Confirm";
+import { Confirm, type ConfirmProps, useConfirmation } from "../onboarding/Confirm";
 import type { Change } from "./useChange";
 
 /** A button of the action bar that asks before it acts. */
@@ -13,6 +14,8 @@ export type AskedAction = {
   readonly question: MessageId;
   /** Where the question only says what comes first: the button that goes there, and closes it. */
   readonly goTo?: MessageId;
+  /** For what nobody can undo: the action waits until the person typed the name. */
+  readonly typeName?: true;
   readonly act: () => unknown;
 };
 
@@ -29,10 +32,11 @@ export function AskedActions({
   const intl = useIntl();
   const [asked, setAsked] = useState<MessageId | null>(null);
   const { confirming, ask, cancel, trigger } = useConfirmation(failed);
-  return actions.map(({ label, question, goTo, act }) =>
+  return actions.map(({ label, question, goTo, typeName, act }) =>
     confirming && asked === question ? (
-      <Confirm
+      <Question
         key={question}
+        nameToType={typeName ? name : null}
         question={intl.formatMessage({ id: question }, { name: isolate(name) })}
         confirmLabel={intl.formatMessage({ id: goTo ?? label })}
         cancelLabel={intl.formatMessage({ id: "common.cancel" })}
@@ -56,4 +60,30 @@ export function AskedActions({
       />
     ),
   );
+}
+
+/** A question, which for `nameToType` has a field for it and no way on before it is typed. */
+function Question({
+  nameToType,
+  ...asked
+}: Omit<ConfirmProps, "gate"> & { nameToType: string | null }) {
+  const intl = useIntl();
+  const [typed, setTyped] = useState("");
+  if (nameToType === null) return <Confirm {...asked} />;
+  const field = (
+    <TextField
+      testID="type-name"
+      label={intl.formatMessage({ id: "organisation.typeName" }, { name: isolate(nameToType) })}
+      value={typed}
+      onChangeText={setTyped}
+      autoCapitalize="none"
+      autoComplete="off"
+      autoCorrect={false}
+      spellCheck={false}
+      // Enter deletes nothing: only the button does. The field keeps the focus.
+      blurOnSubmit={false}
+      disabled={asked.busy ?? false}
+    />
+  );
+  return <Confirm {...asked} gate={{ field, ready: typedMatches(typed, nameToType, false) }} />;
 }

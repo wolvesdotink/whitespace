@@ -80,7 +80,7 @@ it("tells of a sign-in found when the app comes to the front, until it is dismis
   const storage = memoryStorage();
   const memory = memoryApi({ devices: [own] }, { storage });
   const routes = {
-    index: () => <AccountNotices api={memory.api} onStopped={onStopped} />,
+    index: () => <AccountNotices api={memory.api} onShown={() => {}} onStopped={onStopped} />,
     "signed-in-devices": () => null,
   };
   const { unmount } = await renderScreens(memory.api, routes);
@@ -105,7 +105,9 @@ it("tells of a sign-in found when the app comes to the front, until it is dismis
 it("someone else's device is blocked with the words, and the app says so until new words", async () => {
   const storage = memoryStorage();
   const memory = memoryApi({ devices: [own, device("a", AT + 1)] }, { storage });
-  const notices = () => <AccountNotices api={memory.api} onStopped={onStopped} />;
+  const notices = () => (
+    <AccountNotices api={memory.api} onShown={() => {}} onStopped={onStopped} />
+  );
   const page = () => {
     const { block } = useLocalSearchParams<{ block: string }>();
     return (
@@ -147,7 +149,7 @@ it("keeps a notice that the person answers before the replacements are read", as
   const memory = memoryApi({ devices: [own, device("a", AT + 1)] });
   memory.world.replacements = { kept: [AT - DAY], endedAt: null };
   memory.queue("readReplacements", refused({ kind: "unreachable" }));
-  const page = () => <AccountNotices api={memory.api} onStopped={onStopped} />;
+  const page = () => <AccountNotices api={memory.api} onShown={() => {}} onStopped={onStopped} />;
   await renderScreens(memory.api, { index: page, "signed-in-devices": page });
   const answer = async () =>
     fireEvent.press(await screen.findByRole("button", { name: en["devices.someoneElse"] }));
@@ -162,7 +164,7 @@ it("says that the words were replaced to a device they signed out", async () => 
   const replacements = { kept: [], endedAt: AT + DAY };
   const memory = memoryApi({ devices: [own], replacements });
   memory.queue("readDevices", refused({ kind: "device_not_accepted" }));
-  const index = () => <AccountNotices api={memory.api} onStopped={onStopped} />;
+  const index = () => <AccountNotices api={memory.api} onShown={() => {}} onStopped={onStopped} />;
   await renderScreens(memory.api, { index });
   await waitFor(() =>
     expect(onStopped).toHaveBeenLastCalledWith({ kind: "ended", replaced: true }),
@@ -180,7 +182,7 @@ it("tells of a sign-in that the page does not show yet, and shows it with the re
   const memory = memoryApi({ devices: [own, ...acting, ended] });
   const list = () => (
     <>
-      <AccountNotices api={memory.api} onStopped={onStopped} />
+      <AccountNotices api={memory.api} onShown={() => {}} onStopped={onStopped} />
       <DevicesScreen api={memory.api} />
     </>
   );
@@ -201,7 +203,7 @@ it("follows the browser's settings when the app comes to the front", async () =>
   };
   const index = () => (
     <>
-      <AccountNotices api={api} onStopped={onStopped} />
+      <AccountNotices api={api} onShown={() => {}} onStopped={onStopped} />
       <PushControl push={storesFor(api).push} />
     </>
   );
@@ -228,7 +230,7 @@ it("reads an open list again when the person presses the notification", async ()
     },
   };
   const api = { ...memory.api, push };
-  const list = () => <AccountNotices api={api} onStopped={onStopped} />;
+  const list = () => <AccountNotices api={api} onShown={() => {}} onStopped={onStopped} />;
   await renderScreens(api, { "signed-in-devices": list }, "/signed-in-devices");
   memory.world.devices.push(device("a", AT + 1));
   await act(async () => press("open_devices"));

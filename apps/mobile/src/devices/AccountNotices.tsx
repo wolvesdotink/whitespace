@@ -1,6 +1,6 @@
 import { Panel, PillButton, SurfaceProvider, Text, useTheme } from "@whitespace/ui";
 import { usePathname, useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useIntl } from "react-intl";
 import { AppState, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -30,9 +30,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  */
 export function AccountNotices({
   api,
+  onShown,
   onStopped,
 }: {
   api: AccountApi;
+  /** Hears whether one shows, which then keeps clear of the top edge for the screens below. */
+  onShown: (shown: boolean) => void;
   onStopped: (stopped: Stopped | null) => void;
 }) {
   const theme = useTheme();
@@ -106,8 +109,14 @@ export function AccountNotices({
   }, [api, devices, push, router, title, body]);
   // The list of devices says the same, with the way to block one.
   const reminder = someone !== null && dismissed.includes(someone) && pathname !== DEVICES_PATH;
-  if (ended || pausedUntil !== null) return null;
-  if (notices.length === 0 && !reminder && !offered) return null;
+  const stopped = ended || pausedUntil !== null;
+  const shown = !stopped && (notices.length > 0 || reminder || offered);
+  // Before paint, or the screen below would jump.
+  useLayoutEffect(() => {
+    onShown(shown);
+    return () => onShown(false);
+  }, [shown, onShown]);
+  if (!shown) return null;
   const dismiss = (ids: readonly string[]) => {
     const all = [...new Set([...dismissed, ...ids])];
     storage.write(all);

@@ -315,10 +315,6 @@ export class Session {
      */
     isSignedOut(): boolean;
     /**
-     * Opens a comment this device signed.
-     */
-    openOwnComment(envelope: Uint8Array | number[], device_time: number): VerifiedComment;
-    /**
      * Loads a session from its stored form. The buffer is wiped.
      *
      * The public hub key comes first. The generated glue copies the
@@ -749,6 +745,10 @@ export class ViewerState {
      */
     verifyComment(record: Uint8Array | number[], comment: Uint8Array | number[], standings: Uint8Array[], requested_post: Uint8Array | number[], system_time: number): VerifiedComment;
     /**
+     * Verifies a comment of the viewer's own account.
+     */
+    verifyOwnComment(comment: Uint8Array | number[], standings: Uint8Array[], account: Uint8Array | number[], received_at: number, system_time: number): VerifiedComment;
+    /**
      * Verifies a published post.
      */
     verifyPost(record: Uint8Array | number[], post: Uint8Array | number[], manifest: Uint8Array | number[] | null | undefined, standings: Uint8Array[], requested_post: Uint8Array | number[] | null | undefined, requested_account: Uint8Array | number[] | null | undefined, system_time: number): VerifiedPost;
@@ -924,7 +924,6 @@ export interface InitOutput {
     readonly session_exportForDeviceStorage: (a: number) => [number, number, number];
     readonly session_generate: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly session_isSignedOut: (a: number) => number;
-    readonly session_openOwnComment: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly session_restore: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly session_signComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly session_signImageStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number];
@@ -1009,6 +1008,7 @@ export interface InitOutput {
     readonly viewerstate_rootKeyChangesNaming: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly viewerstate_rootKeyReplacedAt: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly viewerstate_verifyComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
+    readonly viewerstate_verifyOwnComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
     readonly viewerstate_verifyPost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly viewerstate_verifyProviderEntry: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly viewerstate_verifyStanding: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];

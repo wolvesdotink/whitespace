@@ -150,7 +150,7 @@ fn unauthorized(code: &'static str, detail: &'static str) -> Response {
 pub fn sign_in_required() -> Response {
     unauthorized(
         "sign_in_required",
-        "The account shows this only to people who are signed in.",
+        "Only people who are signed in may read this.",
     )
 }
 
@@ -195,7 +195,7 @@ impl FromRequestParts<AppState> for Reader {
 }
 
 /// A [`ReadingAccess`] for tests of modules whose tests set no account to
-/// signed-in readers only: everybody may read everything.
+/// signed-in readers only: everybody may read everything, and any pass is good.
 #[cfg(any(test, feature = "testing"))]
 #[derive(Debug, Clone, Copy)]
 pub struct ReadableByAll;
@@ -219,6 +219,6 @@ impl ReadingAccess for ReadableByAll {
         _conn: &'a mut PgConnection,
         _pass: &'a [u8],
     ) -> LookupFuture<'a, bool> {
-        Box::pin(async { Ok(false) })
+        Box::pin(async { Ok(true) })
     }
 }

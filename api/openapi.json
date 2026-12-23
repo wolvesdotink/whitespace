@@ -564,6 +564,36 @@
                 }
               }
             }
+          },
+          "500": {
+            "description": "Internal error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable`: the directory cannot serve with its current configuration or key. `busy`: it reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before asking again. Sent with `busy` only."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -656,6 +686,36 @@
           },
           "429": {
             "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable`: the directory cannot serve with its current configuration or key. `busy`: it reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before asking again. Sent with `busy` only."
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7746,6 +7806,97 @@
         "x-whitespace-limit-class": "account_read"
       }
     },
+    "/organisations/search": {
+      "get": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Search organisations by name.",
+        "description": "Finds the organisations whose public page everyone who is signed in can\nread and whose name has every word of the query as the start of a word,\nwithout regard to case. The newest verification comes first.\n\nThe route is unsigned, so the hub does not learn who searched, and needs a\nreading pass, as the page of an organisation needs an account. The request\nlog records only the route, not the query.",
+        "operationId": "search_organisations",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "The search query, 2 to 100 characters, at most 8 terms.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 100, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the matches.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FoundPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`query_too_short`, `invalid_cursor`, `invalid_limit` or `malformed`: the query or a parameter breaks another rule.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`sign_in_required`: the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `profile_search`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
+        "x-whitespace-limit-class": "profile_search"
+      }
+    },
     "/organisations/{id}": {
       "get": {
         "tags": [
@@ -7843,6 +7994,223 @@
           }
         ],
         "x-whitespace-limit-class": "account_read"
+      },
+      "put": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Change the name and the description.",
+        "description": "An owner replaces both, by the rules of a new organisation. A verified\none stays verified, and its page shows the new words at once. If neither\nthe words named in `replaces` nor the new ones stand, nothing changes.",
+        "operationId": "set_words",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WordsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The organisation after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganisationView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`words_changed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "organisation_write"
+      },
+      "delete": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Delete an organisation.",
+        "description": "An owner closes the organisation for good, also while it has other owners\nand members: the page, the memberships and the invitations go. A caller\nwho is not a member always gets 204, so a repeat succeeds and the route\ntells nobody whether the organisation exists.",
+        "operationId": "delete_organisation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The organisation is gone, or the caller is not a member."
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "organisation_write"
       }
     },
     "/organisations/{id}/invitations": {
@@ -17762,6 +18130,52 @@
           }
         }
       },
+      "FoundOrganisation": {
+        "type": "object",
+        "description": "One match of `GET /organisations/search`.",
+        "required": [
+          "id",
+          "name",
+          "website"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The organisation, 32 hex digits."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "website": {
+            "type": "string",
+            "description": "The website it verified."
+          }
+        }
+      },
+      "FoundPage": {
+        "type": "object",
+        "description": "The response of `GET /organisations/search`.",
+        "required": [
+          "organisations"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page."
+          },
+          "organisations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FoundOrganisation"
+            },
+            "description": "The matches, the newest verification first."
+          }
+        }
+      },
       "GrantBody": {
         "type": "object",
         "description": "What an upload grant is for.",
@@ -18690,7 +19104,8 @@
         "type": "object",
         "description": "One page of the caller's comments that are not published.",
         "required": [
-          "comments"
+          "comments",
+          "directory"
         ],
         "properties": {
           "comments": {
@@ -18699,6 +19114,10 @@
               "$ref": "#/components/schemas/OwnComment"
             },
             "description": "The comments of this page, newest first."
+          },
+          "directory": {
+            "$ref": "#/components/schemas/CommentDirectory",
+            "description": "The directory answers for every comment of the page (section 9.1 of\ndocs/protocol/comments.md)."
           },
           "next_cursor": {
             "type": [
@@ -21192,6 +21611,24 @@
           }
         }
       },
+      "ReplacedWords": {
+        "type": "object",
+        "description": "The name and the description as the caller last read them.",
+        "required": [
+          "name",
+          "description"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "The description."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name."
+          }
+        }
+      },
       "ReplacingRemoval": {
         "type": "object",
         "description": "The removal that holds in place of a reversed decision of no action.",
@@ -22285,7 +22722,8 @@
           "case_id",
           "received_at",
           "published_at",
-          "comment"
+          "comment",
+          "directory"
         ],
         "properties": {
           "case_id": {
@@ -22299,6 +22737,10 @@
           "comment_id": {
             "type": "string",
             "description": "The comment id, 66 lowercase hex digits."
+          },
+          "directory": {
+            "$ref": "#/components/schemas/CommentDirectory",
+            "description": "The directory answers for its signing key (section 9.1 of\ndocs/protocol/comments.md)."
           },
           "post_id": {
             "type": "string",
@@ -22338,6 +22780,29 @@
           }
         ],
         "description": "A post of the caller that a moderation decision withheld."
+      },
+      "WordsInput": {
+        "type": "object",
+        "description": "The body of `PUT /organisations/{id}`.",
+        "required": [
+          "name",
+          "description",
+          "replaces"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "The new description, by the rules of a new organisation. It may be\nempty but not missing."
+          },
+          "name": {
+            "type": "string",
+            "description": "The new name, by the rules of a new organisation."
+          },
+          "replaces": {
+            "$ref": "#/components/schemas/ReplacedWords",
+            "description": "The words that the new ones replace."
+          }
+        }
       }
     },
     "securitySchemes": {

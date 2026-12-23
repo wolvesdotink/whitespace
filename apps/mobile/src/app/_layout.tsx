@@ -23,14 +23,18 @@ import {
 } from "react";
 import { useIntl } from "react-intl";
 import { AccessibilityInfo, AppState, Platform, StyleSheet, View } from "react-native";
-import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  SafeAreaInsetsContext,
+  SafeAreaProvider,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 import { Announcements } from "../components/Announcements";
 import { UnloadGuard } from "../compose/UnloadGuard";
 import { COSTS_PATH } from "../costs/routes";
 import { AccountNotices } from "../devices/AccountNotices";
 import { type Stopped, StoppedDevice } from "../devices/StoppedDevice";
 import { I18nProvider } from "../i18n/I18nProvider";
-import { LEGAL_PATH } from "../legal/routes";
+import { FREE_SOFTWARE_PATH, LEGAL_PATH } from "../legal/routes";
 import { DocumentTitle } from "../navigation/DocumentTitle";
 import { PageNeedsAccount, useWantedPage } from "../navigation/wanted";
 import { OPEN_REPORT_PATH } from "../report/openReport";
@@ -216,6 +220,9 @@ function Navigation() {
   const { state, actions } = useSession();
   const [stopped, setStopped] = useState<Stopped | null>(null);
   const theme = useMemo(() => navigationTheme(colors), [colors]);
+  // A notice above the screens keeps clear of the top edge for them.
+  const [notice, setNotice] = useState(false);
+  const below = useMemo(() => (notice ? { ...insets, top: 0 } : insets), [notice, insets]);
   // Before any list needs them, so the signed read stands beside no
   // unsigned one (app README, "Decisions").
   const api = state.status === "signed_in" ? state.api : null;
@@ -238,7 +245,7 @@ function Navigation() {
   // be: a link to one does not wait for the client core.
   const pathname = usePathname();
   const open =
-    [COSTS_PATH, OPEN_REPORT_PATH].some((path) => path === pathname) ||
+    [COSTS_PATH, FREE_SOFTWARE_PATH, OPEN_REPORT_PATH].some((path) => path === pathname) ||
     pathname.startsWith(LEGAL_PATH);
   const loading = state.status === "loading" && !open;
   const hidden = loading || stopped !== null;
@@ -253,7 +260,14 @@ function Navigation() {
   return (
     <NavigationThemeProvider value={theme}>
       <StatusBar style={STATUS_BAR_STYLE} />
-      {signedIn && <AccountNotices key={state.record} api={state.api} onStopped={setStopped} />}
+      {signedIn && (
+        <AccountNotices
+          key={state.record}
+          api={state.api}
+          onShown={setNotice}
+          onStopped={setStopped}
+        />
+      )}
       <View
         ref={covered}
         style={{ flex: 1 }}
@@ -261,14 +275,17 @@ function Navigation() {
         importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
       >
         <PageNeedsAccount value={needsAccount}>
-          <Routes
-            onboarding={onboarding}
-            signedIn={signedIn}
-            withAccount={state.status === "signed_in"}
-            withPhrase={state.status === "signed_in" && state.phraseDue}
-            empty={state.status === "none"}
-            visitor={isVisitor(state)}
-          />
+          <SafeAreaInsetsContext value={below}>
+            <Routes
+              onboarding={onboarding}
+              signedIn={signedIn}
+              withAccount={state.status === "signed_in"}
+              loading={status === "loading"}
+              withPhrase={state.status === "signed_in" && state.phraseDue}
+              empty={state.status === "none"}
+              visitor={isVisitor(state)}
+            />
+          </SafeAreaInsetsContext>
         </PageNeedsAccount>
       </View>
       {/* Lists scroll to the top edge, so their text would run through the clock. */}
@@ -320,6 +337,7 @@ function Routes({
   onboarding,
   signedIn,
   withAccount,
+  loading,
   withPhrase,
   empty,
   visitor,
@@ -327,6 +345,7 @@ function Routes({
   onboarding: boolean;
   signedIn: boolean;
   withAccount: boolean;
+  loading: boolean;
   /** This device still has the recovery phrase to show. */
   withPhrase: boolean;
   /** This device holds no account, so one can sign in. */
@@ -430,6 +449,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "report.profileTitle" }) }}
         />
         <Stack.Screen
+          name="report/organisation/[organisation]"
+          options={{ title: intl.formatMessage({ id: "report.organisationTitle" }) }}
+        />
+        <Stack.Screen
           name="new-story"
           options={{ title: intl.formatMessage({ id: "storyWriter.title" }) }}
         />
@@ -456,8 +479,9 @@ function Routes({
       </Stack.Protected>
       {/* Any signed-in device can sign out, also during onboarding: a hub
           that no longer accepts the device's key stops the profile step.
-          The export and the deletion open from the same screen. */}
-      <Stack.Protected guard={withAccount}>
+          The screens below the account screen open there too. They stay open
+          while the session loads, so a reload keeps its place. */}
+      <Stack.Protected guard={withAccount || loading} redirectTo="welcome">
         <Stack.Screen
           name="account"
           options={{ title: intl.formatMessage({ id: "account.title" }) }}
@@ -486,16 +510,19 @@ function Routes({
           name="footprint"
           options={{ title: intl.formatMessage({ id: "footprint.title" }) }}
         />
+      </Stack.Protected>
+      {/* Closed while the session loads, so no link lands somebody here. */}
+      <Stack.Protected guard={withAccount}>
         <Stack.Screen
           name="delete-account"
           options={{ title: intl.formatMessage({ id: "deleteAccount.title" }) }}
         />
       </Stack.Protected>
       {/* The platform's costs, its operator's legal texts, a report without
-          an account and an invitation link are public: open in every state. A guard
-          that closes falls back to the first open route in the router's
-          order (groups, then shorter names), so a public route needs a
-          name longer than "welcome". */}
+          an account, the licences and an invitation link are public: open in
+          every state. A guard that closes falls back to the first open route
+          in the router's order (groups, then shorter names), so a public
+          route needs a name longer than "welcome". */}
       <Stack.Screen
         name="platform-costs"
         options={{ title: intl.formatMessage({ id: "costs.title" }) }}
@@ -508,6 +535,10 @@ function Routes({
       <Stack.Screen
         name="report-content"
         options={{ title: intl.formatMessage({ id: "openReport.title" }) }}
+      />
+      <Stack.Screen
+        name="free-software"
+        options={{ title: intl.formatMessage({ id: "freeSoftware.title" }) }}
       />
     </Stack>
   );

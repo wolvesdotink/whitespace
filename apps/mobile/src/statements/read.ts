@@ -12,15 +12,16 @@ import { removedContent } from "./sentences";
 export type ContentOfStatement =
   /** Verified or not, as `Post` says. */
   | { readonly kind: "post"; readonly post: Post; readonly delisted: readonly string[] }
-  /** Opened with this device's key or not, as `WithheldComment` says. */
+  /** Verified or not, as `WithheldComment` says. */
   | { readonly kind: "comment"; readonly comment: WithheldComment }
   /** The hub no longer serves it, or has no route for it. The statement stands. */
   | { readonly kind: "gone" }
   | { readonly kind: "failed"; readonly problem: Problem }
   /**
    * Nothing to read: the statement names a story, which the hub serves to
-   * its author no more, a profile, whose words it holds itself, content of a kind this version cannot read, or a removal that was reversed, whose content the hub no
-   * longer serves as withheld (moderation protocol section 8.4).
+   * its author no more, a profile or an organisation, whose words it holds
+   * itself, content of a kind this version cannot read, or a removal that was
+   * reversed, whose content the hub no longer serves as withheld (moderation protocol section 8.4).
    */
   | { readonly kind: "none" };
 
@@ -47,7 +48,7 @@ function withheldOf(statement: Statement): Withheld | null {
   if ((statement.reversed_at ?? null) !== null) return null;
   const kind = removedContent(statement);
   // The hub serves a withheld story to nobody but its case's staff, and the
-  // statement about a profile holds its words.
+  // statement about a profile or an organisation holds its words.
   if (kind !== "post" && kind !== "comment") return null;
   const id = kind === "post" ? statement.content.post_id : statement.content.comment_id;
   return id == null ? null : { kind, id };
@@ -65,10 +66,11 @@ async function readWithheld(api: AccountApi, { kind, id }: Withheld): Promise<Co
 }
 
 /**
- * Reads one page of statements about posts, comments, stories and the
- * profile, as one list in the hub's order, newest first and by case id within
- * a second; then the content of each that is still withheld, a few at once.
- * The statement about a profile holds its words, so there is nothing to read.
+ * Reads one page of statements about posts, comments, stories, the profile
+ * and organisations, as one list in the hub's order, newest first and by case
+ * id within a second; then the content of each that is still withheld, a few
+ * at once. The statement about a profile or an organisation holds its words,
+ * so there is nothing to read.
  */
 export async function readStatementsPage(
   api: AccountApi,
@@ -76,10 +78,16 @@ export async function readStatementsPage(
 ): Promise<Outcome<Page<StatementEntry>>> {
   const answer = await api.readStatements(cursor);
   if (!answer.ok) return answer;
-  const { statements, commentStatements, storyStatements, profileStatements, nextCursor } =
-    answer.value;
+  const {
+    statements,
+    commentStatements,
+    storyStatements,
+    profileStatements,
+    organisationStatements,
+    nextCursor,
+  } = answer.value;
   const merged = newestFirst(
-    [statements, commentStatements, storyStatements, profileStatements],
+    [statements, commentStatements, storyStatements, profileStatements, organisationStatements],
     (statement) => statement.decided_at,
     (statement) => statement.case_id,
   );

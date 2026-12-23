@@ -144,6 +144,8 @@ test("an owner sets the notice, names the website and has it checked, and a stra
   await expect(stranger.page.getByTestId("organisation-notice")).toContainText("28195 Bremen");
   await expect(stranger.page.getByText("Vera Viewer")).toHaveCount(0);
   await inspect(stranger.page, "public page");
+  await stranger.page.getByRole("button", { name: text("share.page"), exact: true }).click();
+  await expect(stranger.page.getByTestId("share-said")).toHaveText(text("share.closed"));
 
   // The press opens the website beside the app, which stays.
   await stranger.page.context().route(`${SITE}/**`, (route) => route.fulfill({ body: "North" }));
