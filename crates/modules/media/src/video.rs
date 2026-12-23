@@ -35,7 +35,7 @@ pub const VIDEO_SCAN_POLL_SECS: u64 = 2;
 
 /// The version of the parser a scan is kept under. Raise its number when a
 /// change to `ws-video` changes a verdict or a derived object for any input.
-pub(crate) const PARSER: &str = "ws-video r1";
+pub(crate) const PARSER: &str = "ws-video r2";
 
 /// The media types this scan reads. A clean copy is an MP4, so an original
 /// that says it is QuickTime is refused.

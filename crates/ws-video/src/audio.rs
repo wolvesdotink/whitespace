@@ -7,7 +7,8 @@
 //! out and [`inspect`] refuses.
 
 use crate::parse::{Medium, parse_file};
-use crate::{AudioInfo, Object, Refusal, VideoInput, judge, segments, write_copy};
+use crate::segments::{self, Version};
+use crate::{AudioInfo, Object, Refusal, VideoInput, judge, write_copy};
 
 /// No limit on the duration: [`crate::MAX_MOOV_BYTES`] is reached long before.
 const ANY_DURATION: u32 = u32::MAX;
@@ -62,6 +63,11 @@ pub fn repackage<I: VideoInput + ?Sized>(
     store: impl FnMut(&Object<'_, I>) -> std::io::Result<[u8; 33]>,
 ) -> Result<AudioDesc, Refusal> {
     let (parsed, cut) = judge(input, Medium::Audio, ANY_DURATION)?;
-    segments::write(input, original, &parsed.movie, &cut, store)?;
+    let version = Version {
+        movie: &parsed.movie,
+        cut: &cut,
+        inputs: [input, input],
+    };
+    segments::write(original, &[version], store)?;
     parsed.audio()
 }

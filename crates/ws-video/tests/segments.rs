@@ -5,7 +5,7 @@ mod mp4;
 use mp4::{Node, clean, copied, edited, fixture, refresh, resampled, samples, unit, word, words};
 use ws_video::{
     Limit, MAX_OBJECTS, MAX_SEGMENT_BYTES, Object, ObjectKind, POST_MAX_DURATION_SECS, Refusal,
-    audio, clean_copy, describe, repackage,
+    Rendition, VideoInput, audio, clean_copy, cuts, describe, repackage, repackage_with,
 };
 
 type Edit = fn(&mut Node);
@@ -25,6 +25,7 @@ fn id(bytes: &[u8]) -> [u8; 33] {
 }
 
 /// The objects of a file, each with the text form of its id.
+#[derive(PartialEq)]
 struct Package(Vec<(String, ObjectKind, Vec<u8>)>);
 
 impl Package {
@@ -38,6 +39,20 @@ impl Package {
         let desc = repackage(file, original, POST_MAX_DURATION_SECS, store);
         assert_eq!(desc, describe(file));
         Self(objects)
+    }
+
+    fn with(file: &[u8], renditions: &[Rendition<'_, [u8]>]) -> Result<Self, Refusal> {
+        let mut objects = Vec::new();
+        let store = Self::store(&mut objects);
+        repackage_with(file, &ORIGINAL, POST_MAX_DURATION_SECS, renditions, store)?;
+        Ok(Self(objects))
+    }
+
+    /// The objects of each version, and last the multivariant playlist.
+    fn versions(&self) -> Vec<Self> {
+        let ends = |object: &(_, ObjectKind, _)| object.1 == ObjectKind::MediaPlaylist;
+        let versions = self.0.split_inclusive(ends);
+        versions.map(|objects| Self(objects.to_vec())).collect()
     }
 
     fn of_sound(file: &[u8]) -> Self {
@@ -204,13 +219,18 @@ fn listed(copy: &[u8], trak: &str) -> Vec<Played> {
 /// picture a sync sample, after `edit`. A picture lasts a third of a second
 /// (512 of 1536 ticks), a frame of sound 1024 of 4410; the movie counts 4410.
 fn slow(name: &str, step: usize, edit: Edit) -> Vec<u8> {
+    slow_from(name, &(1..=30).step_by(step).collect::<Vec<_>>(), edit)
+}
+
+/// The same with the pictures of these numbers as the sync samples.
+fn slow_from(name: &str, syncs: &[usize], edit: Edit) -> Vec<u8> {
     let mut file = clean(&fixture(name), |f| {
         for kid in 1..f.at("moov").kids.len() {
             slower(f.at(&format!("trak:{}/mdhd", kid - 1)));
         }
         slower(f.at("mvhd"));
     });
-    refresh(&mut file, &(1..=30).step_by(step).collect::<Vec<_>>());
+    refresh(&mut file, syncs);
     clean(&file, edit)
 }
 
@@ -309,7 +329,7 @@ fn the_playlists_and_through_their_ids_every_byte_stay_the_same() {
 #EXT-X-VERSION:6
 #EXT-X-INDEPENDENT-SEGMENTS
 #EXT-X-STREAM-INF:BANDWIDTH=13640,AVERAGE-BANDWIDTH=12334,CODECS=\"avc1.64000d,mp4a.40.2\",RESOLUTION=320x360,CLOSED-CAPTIONS=NONE
-010000000000000000000000000000000000000000000000005eb551f8687dcc02
+01000000000000000000000000000000000000000000000000c205b561880afea7
 ";
     assert_eq!(turned.text(ObjectKind::MultivariantPlaylist), expected);
     let expected = "\
@@ -320,9 +340,9 @@ fn the_playlists_and_through_their_ids_every_byte_stay_the_same() {
 #EXT-X-PLAYLIST-TYPE:VOD
 #EXT-X-MAP:URI=\"01000000000000000000000000000000000000000000000000d29a912f54985896\"
 #EXTINF:6.000000,
-010000000000000000000000000000000000000000000000000fa6a64ab69b865a
+01000000000000000000000000000000000000000000000000be6659c75a786853
 #EXTINF:4.000000,
-01000000000000000000000000000000000000000000000000ac8c784cdf9d6ab0
+01000000000000000000000000000000000000000000000000375484d2d615d6d7
 #EXT-X-ENDLIST
 ";
     assert_eq!(turned.text(ObjectKind::MediaPlaylist), expected);
@@ -463,4 +483,326 @@ fn an_error_of_the_store_ends_the_call() {
         (result, calls),
         (Err(Refusal::Io("the storage is full".into())), 1)
     );
+}
+
+/// Pictures of a third of a second, 160x120, ten seconds long and with key
+/// pictures at 0 and 6 seconds, as the program that converts returns them.
+fn converted(edit: Edit) -> Vec<u8> {
+    clean(&fixture("rendition.mp4"), edit)
+}
+
+fn asked(pictures: &[u8]) -> Rendition<'_, [u8]> {
+    Rendition {
+        pictures,
+        width: 160,
+        height: 120,
+        max_bitrate_bps: 750_000,
+    }
+}
+
+/// A silent video whose pictures are shown when they are decoded, from 0 on.
+const PLAIN: Edit = |f| {
+    f.at("stbl").remove(b"ctts");
+    edit(f, "trak", 0, 0);
+};
+
+#[test]
+fn a_rendition_plays_its_pictures_with_the_sound_and_at_the_times_of_the_original() {
+    #[rustfmt::skip]
+    let cases = [
+        ("in step", slow("good.mp4", 3, |_| ())),
+        // Its first picture is the earliest there can be. That of the
+        // rendition is decoded two thirds of a second before it is shown.
+        ("nearly a second before the start, and no delay", slow("no_audio.mp4", 3, |f| {
+            f.at("stbl").remove(b"ctts");
+            edit(f, "trak", 0, 1535);
+        })),
+        ("pictures before the start, after a wait",
+            slow("good.mp4", 3, |f| edit(f, "trak", 441, 1024 + 384))),
+    ];
+    let pictures = converted(|_| ());
+    for (label, original) in cases {
+        // Counted from the first picture in the file, shown or not.
+        assert_eq!(cuts(&original, 60), Ok(vec![6_000_000]), "{label}");
+        let package = Package::with(&original, &[asked(&pictures)]).unwrap();
+        package.checked(ObjectKind::MultivariantPlaylist);
+        let [small, large, _] = &package.versions()[..] else {
+            panic!("{label}");
+        };
+        // The original's own objects are those it has without a rendition.
+        assert!(*large == Package::new(&original).versions()[0], "{label}");
+        // The same durations and the same start, so one time axis.
+        let times = |version: &Package| -> Vec<String> {
+            version.checked(ObjectKind::MediaPlaylist);
+            let lines = version.text(ObjectKind::MediaPlaylist).lines();
+            let lines = lines.filter(|line| line.starts_with('#') && !line.contains("MAP"));
+            lines.map(String::from).collect()
+        };
+        assert_eq!(times(small), times(large), "{label}");
+
+        let segments = |version: &Package, track| -> Vec<Vec<Played>> {
+            let segments = version.all(ObjectKind::MediaSegment).into_iter();
+            segments.map(|bytes| fragment(bytes, track)).collect()
+        };
+        assert!(segments(small, 2) == segments(large, 2), "{label}: sound");
+        let played = segments(small, 1).concat();
+        let source = listed(&pictures, "trak");
+        assert!(
+            played
+                .iter()
+                .map(|s| (&s.bytes, s.ticks, s.sync))
+                .eq(source.iter().map(|s| (&s.bytes, s.ticks, s.sync))),
+            "{label}"
+        );
+        // When a picture is shown, in microseconds. Every picture is moved by
+        // the same time.
+        let shown = |s: &Played, clock: i64| (s.decoded + i64::from(s.shift)) * 1_000_000 / clock;
+        let moved = |(a, b): (&Played, &Played)| shown(a, 12_288) - shown(b, 12_288);
+        let by: Vec<_> = played.iter().zip(&source).map(moved).collect();
+        assert!(
+            by.iter().all(|now| now.abs_diff(by[0]) <= 1),
+            "{label}: {by:?}"
+        );
+        for (number, (ours, theirs)) in segments(small, 1)
+            .iter()
+            .zip(segments(large, 1))
+            .enumerate()
+        {
+            let theirs = shown(&theirs[0], 1536);
+            assert!(ours[0].sync, "{label}");
+            // Two clocks round.
+            assert!(
+                shown(&ours[0], 12_288).abs_diff(theirs) < 1000,
+                "{label}: {number}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_player_chooses_between_the_renditions_in_their_order_and_the_original() {
+    let original = slow("good.mp4", 3, |_| ());
+    let one = converted(|_| ());
+    let other = converted(|f| f.at("elst").put(8, 9_666));
+    let package = Package::with(&original, &[asked(&one), asked(&other)]).unwrap();
+    let ids: Vec<_> = package
+        .0
+        .iter()
+        .filter(|object| object.1 == ObjectKind::MediaPlaylist)
+        .map(|object| object.0.as_str())
+        .collect();
+    let expected = format!(
+        "\
+#EXTM3U
+#EXT-X-VERSION:6
+#EXT-X-INDEPENDENT-SEGMENTS
+#EXT-X-STREAM-INF:BANDWIDTH=25128,AVERAGE-BANDWIDTH=23616,CODECS=\"avc1.4d400a,mp4a.40.2\",RESOLUTION=160x120,CLOSED-CAPTIONS=NONE
+{}
+#EXT-X-STREAM-INF:BANDWIDTH=24212,AVERAGE-BANDWIDTH=23249,CODECS=\"avc1.4d400a,mp4a.40.2\",RESOLUTION=160x120,CLOSED-CAPTIONS=NONE
+{}
+#EXT-X-STREAM-INF:BANDWIDTH=14787,AVERAGE-BANDWIDTH=13031,CODECS=\"avc1.64001f,mp4a.40.2\",RESOLUTION=320x240,CLOSED-CAPTIONS=NONE
+{}
+",
+        ids[0], ids[1], ids[2]
+    );
+    assert_eq!(package.text(ObjectKind::MultivariantPlaylist), expected);
+}
+
+fn within(seconds: u32, original: &[u8], rendition: Rendition<'_, [u8]>) -> Result<(), Refusal> {
+    let mut count = 0;
+    let result = repackage_with(original, &ORIGINAL, seconds, &[rendition], |_| {
+        count += 1;
+        Ok([1; 33])
+    });
+    assert_eq!(result.is_err(), count == 0);
+    result.map(drop)
+}
+
+fn tried(original: &[u8], rendition: Rendition<'_, [u8]>) -> Result<(), Refusal> {
+    within(60, original, rendition)
+}
+
+#[test]
+fn a_rendition_that_is_not_as_asked_is_refused_before_the_first_object() {
+    let original = slow("good.mp4", 3, |_| ());
+    let no = |why| Err(Refusal::NotAsAsked(why));
+    let size = no("it has another size, or is turned or stretched");
+    let codec = no("it is not H.264 Main at level 3.1 or below");
+    let length = no("it is not as long as the original");
+    #[rustfmt::skip]
+    let cases: [(&str, Edit, Result<(), Refusal>); 10] = [
+        ("one picture shorter", |f| f.at("elst").put(8, 9_666), Ok(())),
+        ("more than one shorter", |f| f.at("mdhd").put(12, 12_720), length.clone()),
+        ("a last picture of three seconds", |f| {
+            timed(f, &[29, 4096, 1, 3 * 12_288]);
+            f.at("stbl").remove(b"ctts");
+        }, length.clone()),
+        // Thirteen seconds of decoding, of which it shows nothing in the first
+        // three, and then a picture each third of a second.
+        ("three seconds late", |f| {
+            timed(f, &[30, 5325]);
+            let shifts = (0..30).flat_map(|n| [1, 3 * 12_288 - n * (5325 - 4096)]);
+            f.at("ctts").data = words(&[0, 30].into_iter().chain(shifts).collect::<Vec<_>>());
+        }, no("its first picture is shown too late")),
+        ("upside down", |f| {
+            let one = 1u32 << 16;
+            let turned = [one.wrapping_neg(), 0, 0, 0, one.wrapping_neg(), 0, 0, 0, 1 << 30];
+            f.at("tkhd").data[40..76].copy_from_slice(&words(&turned));
+        }, size.clone()),
+        ("stretched", |f| f.at("pasp").data = words(&[3, 2]), size.clone()),
+        ("level 3.1", |f| level(f, 31), Ok(())),
+        ("level 3.2", |f| level(f, 32), codec.clone()),
+        ("30 pictures a second", |f| faster(f, 10), length),
+        ("33 pictures a second", |f| faster(f, 11), no("it has more than 30 pictures a second")),
+    ];
+    for (label, edit, expected) in cases {
+        assert_eq!(
+            tried(&original, asked(&converted(edit))),
+            expected,
+            "{label}"
+        );
+    }
+
+    let pictures = converted(|_| ());
+    let wide = Rendition {
+        width: 162,
+        ..asked(&pictures)
+    };
+    assert_eq!(tried(&original, wide), size);
+    // Shown at the size asked for, by pixels that are not square.
+    let stretched = converted(|f| f.at("pasp").data = words(&[3, 2]));
+    let shown = Rendition {
+        width: 240,
+        ..asked(&stretched)
+    };
+    assert_eq!(tried(&original, shown), size);
+    let same = |pictures| Rendition {
+        width: 320,
+        height: 240,
+        ..asked(pictures)
+    };
+    assert_eq!(tried(&original, same(&original)), no("it holds sound"));
+    assert_eq!(
+        tried(&original, same(&slow("no_audio.mp4", 3, |_| ()))),
+        codec
+    );
+    let raw = fixture("rendition.mp4");
+    assert_eq!(
+        tried(&original, asked(&raw)),
+        Err(Refusal::NonAllowlistBoxes)
+    );
+
+    // The first segment lasts six seconds, and the buffer holds two more, so
+    // the rate is its size in bytes.
+    let first: usize = samples(&pictures, "trak")[..18].iter().map(Vec::len).sum();
+    let at = |max_bitrate_bps| Rendition {
+        max_bitrate_bps,
+        ..asked(&pictures)
+    };
+    assert_eq!(tried(&original, at(first as u64)), Ok(()));
+    let over = no("it is over the highest bit rate");
+    assert_eq!(tried(&original, at(first as u64 - 1)), over);
+
+    // Ten seconds are the limit, and the rendition is a picture longer.
+    let longer = converted(|f| f.at("mdhd").put(12, 11_900));
+    let original_of_ten = slow("no_audio.mp4", 3, PLAIN);
+    assert_eq!(within(10, &original_of_ten, asked(&longer)), Ok(()));
+
+    // The rendition can start again at six seconds, its nineteenth picture.
+    let far = no("no key picture where a segment starts");
+    for (cut, expected) in [(17, &far), (18, &Ok(())), (20, &Ok(())), (21, &far)] {
+        let original = slow_from("no_audio.mp4", &[1, cut], PLAIN);
+        assert_eq!(tried(&original, asked(&pictures)), *expected, "{cut}");
+    }
+    // That picture lasts until after the cut at eight seconds, two later.
+    let long = converted(|f| {
+        f.at("stbl").remove(b"ctts");
+        timed(f, &[18, 4096, 1, 3 * 12_288, 11, 1117]);
+    });
+    let original = slow_from("no_audio.mp4", &[1, 25], PLAIN);
+    assert_eq!(tried(&original, asked(&long)), far);
+}
+
+#[test]
+fn a_segment_of_a_rendition_has_the_limit_of_every_segment() {
+    // One segment of fifteen seconds, in which the rendition has two groups of
+    // pictures that fit alone.
+    let slower: Edit = |f| {
+        for times in ["mvhd", "mdhd"] {
+            let times = f.at(times);
+            times.put(12, word(&times.data, 12) * 2 / 3);
+        }
+    };
+    let original = clean(&slow_from("no_audio.mp4", &[1], PLAIN), slower);
+    let pictures = converted(slower);
+    let sized = |bytes: usize| {
+        resampled(&pictures, |number, sample| match number {
+            1 | 19 => unit(&vec![0x65; bytes]),
+            _ => sample.to_vec(),
+        })
+    };
+    let most = MAX_SEGMENT_BYTES as usize / 2;
+    for (bytes, expected) in [
+        (most - 20_000, Ok(())),
+        (most, Err(Refusal::OverLimit(Limit::SyncGap))),
+    ] {
+        let pictures = sized(bytes);
+        let rendition = Rendition {
+            max_bitrate_bps: 25_000_000,
+            ..asked(&pictures)
+        };
+        assert_eq!(tried(&original, rendition), expected);
+    }
+}
+
+/// Gives the pictures of a converted file these numbers and durations, and
+/// lets it play all of them from 0 on.
+fn timed(file: &mut Node, runs: &[u32]) {
+    let ticks = runs.chunks(2).map(|run| run[0] * run[1]).sum();
+    let millis = ticks / 12_288 * 1000;
+    let count = runs.len() as u32 / 2;
+    file.at("stts").data = [words(&[0, count]), words(runs)].concat();
+    file.at("elst").data = words(&[0, 1, millis, 0, 1 << 16]);
+    file.at("mdhd").put(16, ticks);
+    file.at("mvhd").put(16, millis);
+    file.at("tkhd").put(20, millis);
+}
+
+fn level(file: &mut Node, level: u8) {
+    // In `avcC`, and in the parameter set after its length and type.
+    let avcc = &mut file.at("avcC").data;
+    (avcc[3], avcc[11]) = (level, level);
+}
+
+fn faster(file: &mut Node, by: u32) {
+    for times in ["mvhd", "mdhd"] {
+        let times = file.at(times);
+        times.put(12, word(&times.data, 12) * by);
+    }
+}
+
+#[test]
+fn all_versions_together_fit_into_one_derivation() {
+    let original = slow("good.mp4", 3, |_| ());
+    let pictures = converted(|_| ());
+    // Two segments, their start and their list for each version, and the
+    // multivariant playlist.
+    let counted = |renditions: usize| {
+        let version = || Rendition {
+            pictures: &pictures as &dyn VideoInput,
+            width: 160,
+            height: 120,
+            max_bitrate_bps: 750_000,
+        };
+        let versions: Vec<_> = (0..renditions).map(|_| version()).collect();
+        let (mut count, input) = (0, &original as &dyn VideoInput);
+        let result = repackage_with(input, &ORIGINAL, 60, &versions, |_| {
+            count += 1;
+            Ok([1; 33])
+        });
+        (result.map(drop), count)
+    };
+    assert_eq!(counted(510), (Ok(()), 2045));
+    let too_many = Refusal::OverLimit(Limit::Segments);
+    assert_eq!(counted(511), (Err(too_many), 0));
 }

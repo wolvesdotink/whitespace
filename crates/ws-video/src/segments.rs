@@ -19,9 +19,9 @@ const VIDEO_AIM_SECS: u64 = 6;
 /// The same for sound alone, of which 30 seconds are about half a megabyte.
 const AUDIO_AIM_SECS: u64 = 30;
 
-/// The objects that are no media segment: the initialisation segment and the
-/// two playlists.
-const OTHER_OBJECTS: usize = 3;
+/// The objects of a version that are no media segment: the initialisation
+/// segment and the media playlist.
+const OTHER_OBJECTS: usize = 2;
 
 /// The bytes of the box that names the original.
 const OWNER_BYTES: u64 = 41;
@@ -35,16 +35,16 @@ const TRACK_BYTES: u64 = 64;
 /// The bytes of a row: duration, size, flags and composition offset.
 const ROW_BYTES: u64 = 16;
 
-const UNPLANNED: Refusal = Refusal::Malformed("the segments do not fit the samples");
+pub(crate) const UNPLANNED: Refusal = Refusal::Malformed("the segments do not fit the samples");
 
 /// What one media segment holds.
 #[derive(Clone, Copy)]
 pub(crate) struct Segment {
     /// How many samples of the first track, and how many of the sound of a
     /// video.
-    counts: [usize; 2],
+    pub counts: [usize; 2],
     /// How many bytes these have together.
-    payload: u64,
+    pub payload: u64,
     /// How long the playlist says it plays.
     pub micros: u64,
 }
@@ -88,7 +88,7 @@ pub(crate) struct Cut {
     pub skipped_micros: u64,
     /// The time in the segments at which the first sample of each track is
     /// decoded, in ticks of the track.
-    zeros: [u64; 2],
+    pub zeros: [u64; 2],
 }
 
 /// Puts as many groups of pictures as fit into each segment, with the sound
@@ -147,7 +147,8 @@ pub(crate) fn plan(movie: &Movie) -> Result<Cut, Refusal> {
             *last = both;
             continue;
         }
-        if segments.len() >= MAX_OBJECTS.saturating_sub(OTHER_OBJECTS) {
+        // With this one there must be room for the multivariant playlist.
+        if objects(segments.len().saturating_add(1)) >= MAX_OBJECTS {
             return Err(Refusal::OverLimit(Limit::Segments));
         }
         segments.push(group);
@@ -161,9 +162,15 @@ pub(crate) fn plan(movie: &Movie) -> Result<Cut, Refusal> {
 
 /// Puts the edit lists into the times of the samples: each track starts so
 /// much later or earlier that sound and picture are in step without them.
-/// Whole seconds, which every timescale holds exactly, keep both above 0.
+/// Whole seconds, which every timescale holds exactly, keep both above 0. A
+/// video gets at least two: one for what its edit skips, and one because the
+/// first picture of a rendition may be decoded that much before it is shown.
 fn zeros(movie: &Movie) -> [u64; 2] {
-    let tracks = [Some(&movie.main), movie.sound.as_ref()];
+    let least = match movie.main.codec {
+        Codec::Picture(_) => 2,
+        Codec::Sound(_) => 0,
+    };
+    let tracks = [Some(&movie.main), movie.sound.as_deref()];
     let times = tracks.map(|track| {
         track.map_or((0, 0, 1), |track| {
             let timescale = track.played.timescale;
@@ -173,14 +180,20 @@ fn zeros(movie: &Movie) -> [u64; 2] {
     });
     let seconds = times
         .map(|(wait, start, timescale)| rescale(start.saturating_sub(wait), timescale, 1, true));
-    let seconds = seconds.into_iter().max().unwrap_or(0);
+    let seconds = seconds.into_iter().fold(least, u64::max);
     times.map(|(wait, start, timescale)| {
         let moved = seconds.saturating_mul(timescale.into());
         moved.saturating_add(wait).saturating_sub(start)
     })
 }
 
-fn payload(samples: &[Sample]) -> u64 {
+/// How many objects a version of so many segments becomes, but for the
+/// multivariant playlist, which all versions share.
+fn objects(segments: usize) -> usize {
+    segments.saturating_add(OTHER_OBJECTS)
+}
+
+pub(crate) fn payload(samples: &[Sample]) -> u64 {
     let sizes = samples.iter().map(|sample| u64::from(sample.size));
     sizes.fold(0, u64::saturating_add)
 }
@@ -197,19 +210,19 @@ pub enum ObjectKind {
     MediaSegment,
     /// The list of the segments.
     MediaPlaylist,
-    /// Where a player starts: it names the media playlist.
+    /// Where a player starts: it names each media playlist.
     MultivariantPlaylist,
 }
 
 /// An object of a repackaged file. Its samples are not in memory: each call
-/// of [`Object::write_to`] reads them from the input.
+/// of [`Object::write_to`] reads them from their input.
 pub struct Object<'a, I: ?Sized> {
     kind: ObjectKind,
     /// The bytes before the samples, or all.
     head: Vec<u8>,
-    samples: [&'a [Sample]; 2],
+    /// The samples, and where to read them.
+    samples: Vec<(&'a I, &'a [Sample])>,
     size: u64,
-    input: &'a I,
 }
 
 impl<I: VideoInput + ?Sized> Object<'_, I> {
@@ -227,11 +240,11 @@ impl<I: VideoInput + ?Sized> Object<'_, I> {
     pub fn write_to(&self, out: &mut (impl Write + ?Sized)) -> io::Result<()> {
         out.write_all(&self.head)?;
         let mut buffer = Vec::new();
-        for samples in self.samples {
+        for (input, samples) in &self.samples {
             // Samples that touch are read as one.
             for run in samples.chunk_by(|a, b| a.source().end == b.at) {
                 if let Some((first, last)) = run.first().zip(run.last()) {
-                    copy_bytes(self.input, first.at..last.source().end, &mut buffer, out)?;
+                    copy_bytes(*input, first.at..last.source().end, &mut buffer, out)?;
                 }
             }
         }
@@ -239,47 +252,59 @@ impl<I: VideoInput + ?Sized> Object<'_, I> {
     }
 }
 
-/// Gives `store` every object of the file `cut` was made of.
-pub(crate) fn write<I: VideoInput + ?Sized>(
-    input: &I,
+/// What a player can choose: pictures with sound, or one of the two.
+pub(crate) struct Version<'a, I: ?Sized> {
+    pub movie: &'a Movie,
+    pub cut: &'a Cut,
+    /// Where to read the first track, and where the sound of a video.
+    pub inputs: [&'a I; 2],
+}
+
+/// Gives `store` every object of these versions of the file `original`: those
+/// of each version in turn, then the playlist that names them in this order.
+pub(crate) fn write<'a, I: VideoInput + ?Sized>(
     original: &[u8; 33],
-    movie: &Movie,
-    cut: &Cut,
+    versions: &[Version<'a, I>],
     mut store: impl FnMut(&Object<'_, I>) -> io::Result<[u8; 33]>,
 ) -> Result<(), Refusal> {
+    let count = versions.iter().map(|v| objects(v.cut.segments.len()));
+    if count.fold(1, usize::saturating_add) > MAX_OBJECTS {
+        return Err(Refusal::OverLimit(Limit::Segments));
+    }
     let mut give =
-        |object: Object<'_, I>| store(&object).map_err(|error| Refusal::Io(error.to_string()));
+        |object: Object<'a, I>| store(&object).map_err(|error| Refusal::Io(error.to_string()));
     let whole = |kind, head: Vec<u8>| Object {
         kind,
         size: u64::try_from(head.len()).unwrap_or(u64::MAX),
         head,
-        samples: [&[], &[]],
-        input,
+        samples: Vec::new(),
     };
-    let start = initialisation(movie, original)?;
-    let start = give(whole(ObjectKind::InitialisationSegment, start))?;
-    let sound = movie.sound.as_ref();
-    let mut left = [
-        &movie.main.samples[..],
-        sound.map_or(&[], |track| &track.samples),
-    ];
-    let mut ids = Vec::new();
-    for (number, segment) in (1..).zip(&cut.segments) {
-        let mut samples = [&[][..]; 2];
-        for ((now, left), count) in samples.iter_mut().zip(&mut left).zip(segment.counts) {
-            (*now, *left) = left.split_at_checked(count).ok_or(UNPLANNED)?;
+    let mut playlists = Vec::new();
+    for Version { movie, cut, inputs } in versions {
+        let start = initialisation(movie, original)?;
+        let start = give(whole(ObjectKind::InitialisationSegment, start))?;
+        let sound = movie.sound.as_ref();
+        let mut left = [
+            &movie.main.samples[..],
+            sound.map_or(&[], |track| &track.samples),
+        ];
+        let mut ids = Vec::new();
+        for (number, segment) in (1..).zip(&cut.segments) {
+            let mut samples = [&[][..]; 2];
+            for ((now, left), count) in samples.iter_mut().zip(&mut left).zip(segment.counts) {
+                (*now, *left) = left.split_at_checked(count).ok_or(UNPLANNED)?;
+            }
+            ids.push(give(Object {
+                kind: ObjectKind::MediaSegment,
+                head: head(original, number, segment, samples, cut.zeros)?,
+                samples: inputs.iter().copied().zip(samples).collect(),
+                size: segment.bytes(),
+            })?);
         }
-        ids.push(give(Object {
-            kind: ObjectKind::MediaSegment,
-            head: head(original, number, segment, samples, cut.zeros)?,
-            samples,
-            size: segment.bytes(),
-            input,
-        })?);
+        let media = playlist::media(cut, &start, &ids).into_bytes();
+        playlists.push(give(whole(ObjectKind::MediaPlaylist, media))?);
     }
-    let media = playlist::media(cut, &start, &ids).into_bytes();
-    let media = give(whole(ObjectKind::MediaPlaylist, media))?;
-    let multivariant = playlist::multivariant(movie, cut, &media).into_bytes();
+    let multivariant = playlist::multivariant(versions, &playlists).into_bytes();
     give(whole(ObjectKind::MultivariantPlaylist, multivariant))?;
     Ok(())
 }

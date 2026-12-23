@@ -2,14 +2,16 @@
 
 Reads untrusted MP4 and QuickTime files for the Whitespace hub, writes the clean copy a device uploads, and repackages it for streaming. [Decision record 0004](../../docs/decisions/0004-video-and-audio.md) says why.
 
-The crate answers a description of the file or a refusal with a code. It decodes no frame. The client core (`crates/ws-ffi`, `clean_video` and `clean_sound`) writes the clean copies with it; the media module runs `repackage` in the hub. It is steps 1 to 3, 7 and 8 of the pipeline: read the box tree and judge the file, write it anew without what the parser does not know, filter what the samples hold, and cut the file into segments with playlists, for a video and for a file of sound alone.
+The crate answers a description of the file or a refusal with a code. It decodes no frame. The client core (`crates/ws-ffi`, `clean_video` and `clean_sound`) writes the clean copies with it; the media module runs `repackage` in the hub. It is steps 1 to 3, 7 and 8 of the pipeline: read the box tree and judge the file, write it anew without what the parser does not know, filter what the samples hold, and cut the file into segments with playlists, for a video and for a file of sound alone. It is also step 2 of [decision record 0008](../../docs/decisions/0008-transcoding-service.md): it checks the smaller versions of a video that a service makes, and packs them beside the original.
 
-## Four entry points
+## Entry points
 
 - `describe` reads the box tree and returns a `VideoDesc` that includes any box types outside the allowlist. The client core uses it to understand a phone's recording.
 - `clean_copy` takes a file `describe` accepts, with the caller's limit on the duration, and writes a new MP4 to a `std::io::Write`. It returns the description of the copy. `inspect` accepts the copy with the same limit: a file whose copy it would refuse is refused before the first byte is written. After `io_error` the output may hold a part of the copy, which the caller throws away.
 - `inspect` refuses a file the hub must not store and serve as it is: one that is not a clean copy, whose durations disagree, or that exceeds a limit. The hub uses it.
 - `repackage` accepts what `inspect` accepts and gives the caller, one by one, the objects a player streams. The hub stores and signs them.
+- `repackage_with` is `repackage` with smaller versions, the renditions, for a player to choose from.
+- `cuts` says where a rendition needs its key pictures.
 
 All share one reader.
 
@@ -79,13 +81,33 @@ ffmpeg writes its name and version into a fill element at the start of the first
 
 **Sound alone** goes the same way, each frame a group of its own, and its segments last up to 30 seconds. The multivariant playlist states the codec and no resolution. The encoder's first frame is what `EXT-X-START` skips.
 
-**Time.** The initialisation segment has no edit list. Instead each track starts so much earlier or later that sound and picture are in step. Both are moved by the same number of whole seconds where a track would else start before 0.
+**Time.** The initialisation segment has no edit list. Instead each track starts so much earlier or later that sound and picture are in step. Both are moved by the same number of whole seconds where a track would else start before 0, and in a video by at least two: one for what its edit skips, one for the delay of a rendition's encoder.
 
 - The durations in the playlist are those between the sync samples, and add up to the duration in the description. If the video waits while the sound plays, the first segment lasts that much longer.
-- Pictures from before the start of the edit are in the first segment. `EXT-X-START` asks the player to start after them, and nothing makes it do so. Some of them show at a normal start where the video waits behind the sound, since the player then starts with the sound, and in a player that counts from the first decoding time (hls.js, about two pictures). Whoever seeks back or fetches the first segment sees them all.
+- Pictures from before the start of the edit are in the first segment. `EXT-X-START` asks the player to start after them, and nothing makes it do so. Some of them show at a normal start where the video waits behind the sound, since the player then starts with the sound, and in a player that counts from the first decoding time (hls.js, about two pictures). Whoever seeks back or fetches the first segment sees them all, in every version.
 - Sound may last up to a second longer than the last segment says, as in the file.
 
-**What fits.** At most 2,048 objects, so 2,045 media segments, each at most 32 MiB with its boxes. Sound alone stays far below both: `moov` is full first, after more than five hours at 44,100 or 48,000 Hz. A video of a post always stays far below that number; without the caller's limit on the duration, 100 minutes always fit, whatever the sync samples. The largest file is that of `inspect`, 1 GiB. What can fail is a long way from one sync sample to the next: at 25 Mbit/s, one every 10 seconds fits. `clean_copy` and `inspect` plan the segments too, so the device refuses such a file before the upload, and `repackage` before the first object.
+**What fits.** At most 2,048 objects, so 2,045 media segments, each at most 32 MiB with its boxes. Sound alone stays far below both: `moov` is full first, after more than five hours at 44,100 or 48,000 Hz. A video of a post always stays far below that number; without the caller's limit on the duration, 100 minutes always fit, whatever the sync samples. The largest file is that of `inspect`, 1 GiB. With renditions, all versions together have at most 2,048 objects. What can fail is a long way from one sync sample to the next: at 25 Mbit/s, one every 10 seconds fits. `clean_copy` and `inspect` plan the segments too, so the device refuses such a file before the upload, and `repackage` before the first object.
+
+## The renditions
+
+`repackage_with` takes, beside the original, files of pictures that another program made of it, each with the size and the highest bit rate that were asked for. It decodes nothing, so **it cannot see that the pictures show something else**. What it refuses, before the first object:
+
+- a file `inspect` would refuse, with sound, or not H.264 Main at level 3.1 or below;
+- another size than asked for, pixels that are not square, a rotation;
+- a picture shorter than a thirtieth of a second;
+- a segment whose pictures take more than the highest rate gives in its time and two seconds more. The encoder may assume a buffer of that size (`-bufsize` of twice `-maxrate` in ffmpeg);
+- a length that differs from the original's by more than one picture, of whichever has the longer last one;
+- no sync sample within one picture of a cut. `cuts` gives the times to ask for. They are rounded down, so a program that takes the first picture at or after each finds the right one;
+- a first picture that is decoded so long before it is shown that it cannot be shown when the original's is. A second always fits.
+
+For the length and for a cut, a picture of the rendition counts for at most a second.
+
+**Times count from the first picture a file holds,** whatever its edit list says, since a segment has none. So whoever makes a rendition passes over the edit list of the original, gives all its pictures, and counts from the first (in ffmpeg, `-ignore_editlist 1` before the input and `setpts=PTS-STARTPTS` as the first filter).
+
+**What comes of it.** Each segment holds the pictures of the rendition and, byte for byte, the frames of sound that the original's segment of the same number holds. The media playlists of all versions state the same durations and the same start: those of the original, which are right for a rendition to one picture. A rendition holds the pictures from before the start of the edit too, so a player skips the same time in each version. Whoever can see them in the original can see them there, and nobody else.
+
+**In which order.** The objects of each rendition come first, then those of the original, last the one multivariant playlist, which names the versions in the same order. A player may start with the first, so the caller puts the one to start with there; the original is always the last. Its segments, its initialisation segment and its media playlist are the objects `repackage` gives without renditions, so a caller that stored them need not store them again.
 
 ## What it checks
 
@@ -156,6 +178,7 @@ As audio: one track of AAC-LC at any rate of its table from 7,350 to 96,000 Hz, 
 | `unsupported_audio` | The audio is not AAC-LC, or its config or descriptor flags have another shape than the accepted one; for `clean_copy` and `inspect` also a frame that starts with an element of other channels |
 | `non_allowlist_boxes` | Boxes outside the allowlist are present (inspect only) |
 | `not_a_clean_copy` | The file differs from what `clean_copy` writes (inspect only) |
+| `not_as_asked` | A rendition is not what was asked for, or does not fit the original (`repackage_with` only) |
 
 ## Input
 
@@ -169,7 +192,7 @@ In the video samples `inspect` reads from the header of a unit 512 bytes, or wha
 
 `clean_copy` walks the samples the same way, keeps only their sizes, and then reads what it copies in pieces of at most 64 KiB. It walks a second time through the sound and the video samples that change. `repackage` reads as `inspect` does, and then for each `write_to` the samples of that object in the same pieces.
 
-Memory is bounded by the sample tables: a row of 40 bytes a sample, 16 more during the walk, the planned `moov`, that buffer, and one unit of at most 65,535 bytes. `repackage` adds 16 bytes for each sample of the segment at hand and 33 for each object. The moov of a ten-minute, 60-fps video with one AAC-LC audio track holds sample tables of about 1.5 MiB:
+Memory is bounded by the sample tables: a row of 40 bytes a sample, 16 more during the walk, the planned `moov`, that buffer, and one unit of at most 65,535 bytes. `repackage` adds 16 bytes for each sample of the segment at hand and 33 for each object. `repackage_with` holds the rows of every version at once, those of the sound once for each. The moov of a ten-minute, 60-fps video with one AAC-LC audio track holds sample tables of about 1.5 MiB:
 
 - Video (36,000 samples): stts 288 KB + ctts 288 KB + stss 1.2 KB + stsc 432 KB + stsz 144 KB + stco 144 KB = about 1.3 MiB
 - Audio (25,900 frames at 44.1 kHz / 1024): stts ~24 B + stsz 103 KB + stco 103 KB = about 207 KB
@@ -179,7 +202,7 @@ Total about 1.5 MiB. The 4 MiB bound covers it with margin.
 
 ## Fixtures
 
-The test fixtures under `tests/fixtures/` are committed. The script `make_fixtures.sh` beside them states the exact ffmpeg commands and version (`n9.1-7-gb19b76de55-20261203`), including a post-processing step that recursively strips non-allowlist boxes (such as `btrt`, `udta`, `sgpd`, `sbgp`) from every container level including inside sample entries, and fixes chunk offsets. Each valid fixture decodes with `ffmpeg -v error -i <f> -f null -`. It is not run in CI. Total fixture size is about 230 KB.
+The test fixtures under `tests/fixtures/` are committed. The script `make_fixtures.sh` beside them states the exact ffmpeg commands and version (`n9.1-7-gb19b76de55-20261203`), including a post-processing step that recursively strips non-allowlist boxes (such as `btrt`, `udta`, `sgpd`, `sbgp`) from every container level including inside sample entries, and fixes chunk offsets. Each valid fixture decodes with `ffmpeg -v error -i <f> -f null -`. `rendition.mp4` is what ffmpeg wrote, so a test makes the clean copy first. The script is not run in CI.
 
 ## Decisions
 
@@ -235,7 +258,7 @@ The test fixtures under `tests/fixtures/` are committed. The script `make_fixtur
 
 26. **The samples are walked twice where they change.** Rejected: keeping the pieces found by the first walk, which a file of tiny units makes larger than the file.
 
-27. **Sound and picture are in the same segments.** They cannot drift apart where a player loads or resumes one without the other, and a player opens one source and one request for each few seconds. Rejected: a rendition for the sound through `EXT-X-MEDIA`, which doubles the objects and pays off only when several video renditions share it. The step that adds renditions can decide anew.
+27. **Sound and picture are in the same segments.** They cannot drift apart where a player loads or resumes one without the other, and a player opens one source and one request for each few seconds. Rejected: a rendition for the sound through `EXT-X-MEDIA`, which changes how every video is packed. With renditions it would save one copy of the sound for each, about 1 MB a minute.
 
 28. **`store` returns the binary id.** Rejected: text from the caller, which could hold a line break or a URL and so another tag or address; and a plan of all segments first and playlists after, where the caller could mix up the order.
 
@@ -249,7 +272,7 @@ The test fixtures under `tests/fixtures/` are committed. The script `make_fixtur
 
 33. **`BANDWIDTH` is the peak as RFC 8216 defines it**, over segments in a row of half to one and a half target durations. Rejected: the highest single segment, which a last segment of one picture would decide.
 
-34. **No `FRAME-RATE`.** Phones write pictures of varying durations, so the highest rate says little, and there is no other rendition to choose. Rejected: the average, which is not what the attribute means.
+34. **No `FRAME-RATE`.** Phones write pictures of varying durations, so the highest rate says little, and a rendition never has more pictures than a device that plays the original can show. Rejected: the average, which is not what the attribute means.
 
 35. **Each segment names its original.** Rejected: letting an object stay while the manifest of another original names it, which needs a count that every delisting and every upload must agree on.
 
@@ -264,6 +287,20 @@ The test fixtures under `tests/fixtures/` are committed. The script `make_fixtur
 40. **The size of `moov` bounds the length of an audio file.** Its tables are read into memory whole. Rejected: a larger `moov` for audio, whose rows take ten times its size in memory.
 
 41. **A frame holds at most 6,144 bits a channel.** That is the room the standard gives a decoder. Rejected: no limit, which would let one frame be as large as the file.
+
+42. **One call writes all versions.** It alone knows that all fit together into one derivation, and it refuses before it writes. Rejected: a call for each rendition, and a multivariant playlist put together by the caller, who would have to keep the bit rates of the original somewhere or read them from the old playlist.
+
+43. **A rendition's playlist states the durations of the original's segments.** Players find the place in another version by adding them up, and all playlists need one target duration (RFC 8216, section 6.2.4). Rejected: the exact ones, which round to another target duration now and then.
+
+44. **A video starts at two seconds or later.** Its edit may skip one, and the pictures of an encoder with B-frames are shown up to a few pictures after they are decoded; a rendition must start when the original does. Rejected: negative composition offsets in `trun`, which ffmpeg shows late by that delay; and renditions without B-frames, which look worse at the same rate.
+
+45. **The highest rate is judged for each segment, with the encoder's buffer.** Rejected: the peak that `BANDWIDTH` states, which an encoder that keeps to its limit can exceed.
+
+46. **The caller says what it asked for, and the crate holds no table of sizes.** The media module owns which renditions a video gets. Only what every phone plays stands here: Main, level 3.1, 30 pictures a second. Rejected: the table here too, a second owner.
+
+47. **Inputs of two types go in as `dyn VideoInput`.** Rejected: a second type parameter on `Object`, which every caller would have to name.
+
+48. **A rendition holds what the original holds, also from before the start of the edit.** Rejected: only the pictures shown. A player that starts with such a rendition skips the start of the video, and one that changes to the original jumps back.
 
 ## Rules taken from memory of a standard
 
@@ -292,6 +329,7 @@ These rules come from memory of ISO/IEC 14496-12, 14496-15, 14496-3 and the H.26
 - `dref` structure: full box, entry count, entries with self-contained flag
 - That a reader passes over `free` wherever it stands, before a `moof` too
 - Fragments: the fields and flags of `trex`, `mfhd`, `tfhd`, `tfdt` and `trun`, the flags of a sample, and the brand `iso6`
+- That `RESOLUTION`, `CODECS` and `BANDWIDTH` are enough for a player to choose a version
 - HLS (RFC 8216): version 6 for `EXT-X-MAP`, a target duration of at least each duration rounded to the nearest second, the peak bit rate, `TIME-OFFSET` counted from the start of the first segment, and `CLOSED-CAPTIONS=NONE`
 - That AVPlayer, ExoPlayer and hls.js play sound and picture from one segment, and tracks that start above 0. ffmpeg, Media Source Extensions in Chromium and hls.js there were tried; AVPlayer and ExoPlayer were not
 - Scaling list parsing in the SPS: 6 lists of 16 entries, 2 of 64 entries, each preceded by a present flag and containing signed exp-golomb deltas
@@ -302,6 +340,7 @@ These rules come from memory of ISO/IEC 14496-12, 14496-15, 14496-3 and the H.26
 - What follows the sound in an AAC frame, see "Inside the frames of sound"
 - The fields that go into the copy without being judged: the content of picture parameter sets, of a sequence parameter set after its cropping, of `pasp`, the timescales, and whether the length before a unit has a size the standard allows
 - A waveform
+- Changing between the versions while a video plays, in AVPlayer, ExoPlayer and hls.js: step 1 of decision record 0008. ffmpeg read each version, in step with the original, for sources of 10, 25, 29.97 and 60 pictures a second and one of varying rate
 - Real phone recordings: the fixtures are synthetic. Short, impersonal clips from current iOS and Android stock cameras must be tested before this is used in production. For audio nobody has tried yet: a voice memo of an iPhone and of a Samsung and a Pixel phone, a song bought or encoded with Apple Music, exports of GarageBand and Audacity, a file of an encoder based on fdk-aac, and an audiobook with chapters
 - Playing the segments of sound in AVPlayer and ExoPlayer: ffmpeg and Media Source Extensions in Chrome were tried
 - A fuzz target

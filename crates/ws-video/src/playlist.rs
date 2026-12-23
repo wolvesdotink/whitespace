@@ -4,8 +4,8 @@
 //! bytes, and there are at most 2,045.
 
 use crate::moov::shown_size;
-use crate::parse::{Codec, Movie};
-use crate::segments::{Cut, Segment};
+use crate::parse::Codec;
+use crate::segments::{Cut, Segment, Version};
 
 /// Every playlist starts with these. `EXT-X-MAP` needs version 6.
 const START: [&str; 3] = ["#EXTM3U", "#EXT-X-VERSION:6", "#EXT-X-INDEPENDENT-SEGMENTS"];
@@ -33,9 +33,21 @@ pub(crate) fn media(cut: &Cut, initialisation: &[u8; 33], ids: &[[u8; 33]]) -> S
     lines.join("\n")
 }
 
-/// The multivariant playlist with the one rendition there is.
-pub(crate) fn multivariant(movie: &Movie, cut: &Cut, media: &[u8; 33]) -> String {
-    let rendition = match &movie.main.codec {
+/// The multivariant playlist, which names the media playlist of each version
+/// in the order of `media`.
+pub(crate) fn multivariant<I: ?Sized>(versions: &[Version<'_, I>], media: &[[u8; 33]]) -> String {
+    let mut lines = START.map(String::from).to_vec();
+    for (version, media) in versions.iter().zip(media) {
+        lines.push(format!("#EXT-X-STREAM-INF:{}", attributes(version)));
+        lines.push(text(media));
+    }
+    lines.push(String::new());
+    lines.join("\n")
+}
+
+/// What a player chooses a version by.
+fn attributes<I: ?Sized>(Version { movie, cut, .. }: &Version<'_, I>) -> String {
+    let codec = match &movie.main.codec {
         Codec::Picture(picture) => {
             let [profile, flags, level] = picture.format.stated;
             let sound = movie.sound.as_ref().map_or("", |_| ",mp4a.40.2");
@@ -49,13 +61,7 @@ pub(crate) fn multivariant(movie: &Movie, cut: &Cut, media: &[u8; 33]) -> String
     };
     let average = rate(cut.segments.iter().fold((0, 0), add));
     let peak = peak(&cut.segments, target(cut)).max(average);
-    let mut lines = START.map(String::from).to_vec();
-    lines.push(format!(
-        "#EXT-X-STREAM-INF:BANDWIDTH={peak},AVERAGE-BANDWIDTH={average},{rendition}"
-    ));
-    lines.push(text(media));
-    lines.push(String::new());
-    lines.join("\n")
+    format!("BANDWIDTH={peak},AVERAGE-BANDWIDTH={average},{codec}")
 }
 
 /// The longest segment in whole seconds, at least 1.

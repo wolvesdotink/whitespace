@@ -1,6 +1,6 @@
 # 0008: The service that converts videos
 
-Status: proposed, 2026-12-23. The decision document that step 19 of [0004](0004-video-and-audio.md) asks for. Applies to `crates/ws-video`, `crates/modules/media`, a new crate and a new program, `deploy/` and `infra/`. Nothing of it is built.
+Status: proposed, 2026-12-23. The decision document that step 19 of [0004](0004-video-and-audio.md) asks for. Applies to `crates/ws-video`, `crates/modules/media`, a new crate and a new program, `deploy/` and `infra/`. Step 2 is built.
 
 Marks: **[M]** measured for this document, **[R]** read in the linked source on 2026-12-23, **[?]** not checked. Everything else is a decision or follows from the marked facts.
 
@@ -76,12 +76,14 @@ One thing helps every operator and costs nothing: step 5 of 0004 should ask the 
 | Middle | 480 | 1.1, 1.65 Mbit/s | at most 30 | the same |
 | Small | 360 | 0.5, 0.75 Mbit/s | at most 30 | the same |
 
+- **The highest rate** is x264's `maxrate`, with a buffer of two seconds of it.
 - **A rendition is made only if it helps:** its shorter side is below the original's, or equal to it at a highest rate below the original's average. A video that is small already gets fewer or none.
 - **The original stays in the list**, so a good line gets what the creator uploaded, and one rendition is always free of anything the service did. Rejected: a new 1080p at 5 Mbit/s in its place. It saves storage, and gives that up.
 - **H.264 Main.** Every phone must play it, see section 1, and `ws-video` reads it. Rejected: High, which Android does not promise; HEVC, which most browsers play only with a hardware decoder; AV1, which iPhones before the 15 Pro do not play (0004) and which would have to come in addition.
 - **Preset `veryfast`.** `medium` takes 1.8 times the work and gains 2 points of 100 in VMAF at 720p (88.6 to 90.9) and 4 at 480p (75.2 to 78.7) [M]. Change it when the server has time to spare.
 - **Three, not two.** Two (720p, and 360p at 0.6 Mbit/s) take 72 CPU seconds instead of 94 [M] and leave lines of 1.5 to 3 Mbit/s with the smallest picture.
-- **The same cuts.** HLS wants the same target duration in all renditions and the same content at the same time ([RFC 8216](https://www.rfc-editor.org/rfc/rfc8216), section 6.2.4) [R]. The hub sends the times at which the original's segments start, and ffmpeg puts a key picture there. It did so exactly in a trial from 60 to 30 pictures a second [M]. How AVPlayer, ExoPlayer and hls.js change between an untouched original and our renditions is not tried: step 1.
+- **The same cuts.** HLS wants the same target duration in all renditions and the same content at the same time ([RFC 8216](https://www.rfc-editor.org/rfc/rfc8216), section 6.2.4) [R]. The hub sends the times at which the original's segments start, counted from the first picture the file holds (`ws_video::cuts`), and ffmpeg puts a key picture there. It did so exactly in a trial from 60 to 30 pictures a second [M]. How AVPlayer, ExoPlayer and hls.js change between an untouched original and our renditions is not tried: step 1.
+- **What a person trimmed away.** A trimmed recording keeps up to a second from before its new start, because the first pictures shown need the ones before them. These pictures are in the file and in its first segment today: players start after them, but whoever seeks back or downloads the video sees them. The renditions hold them too (ffmpeg reads with `-ignore_editlist 1` and `setpts=PTS-STARTPTS`), no more and no less visible. Rejected: renditions without them. A player that starts with one skips up to a second of the video, and jumps back when it changes to the original; and the original would still show them. Only a new encoding on the device takes them out of the file, and an app that trims should do that for the first second.
 - **The sound comes from the original**, byte for byte, in every rendition. So nobody who takes over the service can put words into a person's mouth, no second encoder is involved, and a change of rendition cannot be heard. Rejected: sound at a lower rate, which saves about 60 kbit/s in the smallest one; a separate sound rendition, which Apple prefers (same page, 9.5) and which would change how every video is packed today. This settles decision 27 of `ws-video`.
 - **Limits.** What the scan accepted: 10 minutes, 1080p, 25 Mbit/s, 1 GiB. With four renditions a video has at most about 830 objects, of the 2,048 a derivation may hold.
 
@@ -132,10 +134,12 @@ ffmpeg runs as a child of our program, reads a file and not an address, and know
 It writes each rendition to an unnamed file on its own disk, so what it checks is what it stores, and then asks `ws-video`:
 
 1. It is a clean copy, as for an original: known boxes only, none of the encoder's notes, H.264 at 8 bits, no high dynamic range. Our program makes it with `clean_copy` in the same confinement.
-2. It holds pictures and no sound, is as wide and high as asked, is Main at level 3.1 or below, and stays under the highest rate asked for.
-3. It is as long as the original to one picture, with at most 30 pictures a second, and has a key picture within one picture of each cut.
+2. It holds pictures and no sound, is as wide and high as asked, is Main at level 3.1 or below, and stays under the highest rate asked for: no segment has more than that rate gives in its time and two seconds more, the encoder's buffer.
+3. It is as long as the original to one picture, with at most 30 pictures a second, has a key picture within one picture of each cut, and can start when the original does.
 
-Then it adds the sound, cuts, stores each object with `store_derived`, writes a new multivariant playlist and signs a new derivation, which takes the place of the first (`attach_derivation` does that today). Before it stores, it asks again whether the post still exists and is not delisted.
+Then it adds the sound, cuts, stores each object it does not have yet with `store_derived`, writes a new multivariant playlist and signs a new derivation, which takes the place of the first (`attach_derivation` does that today). Before it stores, it asks again whether the post still exists and is not delisted.
+
+Two renditions with the same samples in one segment, such as two highest rates that a still picture reaches neither of, give two segments with one content id, and storage section 9.2 refuses a derivation that names an id twice. So where `store` meets an id again, the hub leaves out the later of the two renditions and writes the rest anew. Rejected: a failed try, since each further try would give the same.
 
 ### What a taken-over service can do
 
@@ -180,12 +184,12 @@ Each is one change of at most about 500 lines with its tests. The sizes are esti
 | Step | What | Needs | Tested without the server by | Lines |
 |---|---|---|---|---|
 | 1 | **Two trials**, results in this document. The three players change between an original and renditions made by hand. The two Rust decoders read the test set of 0004, in step with ffmpeg | The players of 0004, step 15; a phone of each kind | It is the test | 150 |
-| 2 | `ws-video`: pictures of one file with the sound of another, at given cuts and with the original's start; the checks of section 3; a multivariant playlist of several renditions | Nothing | Small files made with ffmpeg once, as the present ones | 500 |
+| 2 | **Done:** `repackage_with` and `cuts` in [`ws-video`](../../crates/ws-video/README.md). Pictures of one file with the sound of another, at given cuts and with the original's start; the checks of section 3; a multivariant playlist of several renditions | Nothing | Small files made with ffmpeg once, as the present ones | 500 |
 | 3 | `crates/ws-transcode-http`: the line of the request, the frames, the hub's client with its time limits. In `HOSTILE_CRATES` | Nothing | A double on 127.0.0.1 that sends good, cut off, late and endless answers | 450 |
 | 4 | `bins/ws-transcode`: one job from standard input to output, the check that there is no network, `clean_copy` of what ffmpeg wrote | 2, 3 | A script in the place of ffmpeg that copies a fixture, hangs, or writes too much | 450 |
 | 5 | The build of ffmpeg and x264 from pinned sources, in CI and `release.sh`, one real conversion there that passes the checks of step 2, the source beside the archive, and a weekly CI job that fails when a fixed version is out | 4 | It is the test | 250 |
 | 6 | Media module: the table, the question for the next video, the claim, the tries; deletion and export | Nothing | Postgres, as the scan's jobs | 450 |
-| 7 | Media module: run a job, check, store, sign for every live manifest and at a later registration; the setting; the metering | 2, 3, 6 | The double of step 3, a real Postgres and storage: a viewer reads a derivation with four renditions; with the double away, the original plays | 500 |
+| 7 | Media module: run a job, check, store, sign for every live manifest and at a later registration; leave out a rendition that repeats a segment; the setting; the metering | 2, 3, 6 | The double of step 3, a real Postgres and storage: a viewer reads a derivation with four renditions; with the double away, the original plays | 500 |
 | 8 | Moderators see the original's rendition; the app's player starts with the smallest one and changes by itself | 7; 0004, step 15 | The browser suite, with a derivation from fixtures | 300 |
 | 9 | `infra/` and `deploy/`, section 4 | 4, 5, 7 | `tofu test`; the units in step 10 | 450 |
 | 10 | **End to end** in `deploy/prove/run.sh`: a fourth container. A phone's video is posted and plays at once; it gets three more renditions; Chromium plays the smallest; the service is stopped, a second video is posted and plays, and is converted after the start; a job finds no network and leaves no file | 7, 8, 9 | It is the test | 350 |

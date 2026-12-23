@@ -99,6 +99,9 @@ pub enum Refusal {
     /// The file is not what `clean_copy` writes (hub entry point only).
     #[error("the file is not a clean copy")]
     NotACleanCopy,
+    /// A rendition is not what was asked for, or does not fit its original.
+    #[error("the rendition is not as asked: {0}")]
+    NotAsAsked(&'static str),
 }
 
 impl Refusal {
@@ -122,6 +125,7 @@ impl Refusal {
             Self::UnsupportedAudio(_) => "unsupported_audio",
             Self::NonAllowlistBoxes => "non_allowlist_boxes",
             Self::NotACleanCopy => "not_a_clean_copy",
+            Self::NotAsAsked(_) => "not_as_asked",
         }
     }
 }
