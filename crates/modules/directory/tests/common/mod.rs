@@ -37,7 +37,7 @@ use ws_core::{
     AppState, DeviceKeyRecord, KeyDirectory, KeyRecords, LookupError, LookupFuture, ModuleRegistry,
     RecordedDevice, RecordedRevocation, RecordedRootKey,
 };
-use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
+use ws_crypto::{ContentHash, SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_directory::{
     CertificateFile, Directory, DirectoryKey, ProviderSetting, SignedDirectory, StartError,
     StartSettings,
@@ -46,7 +46,10 @@ use ws_protocol::directory::{
     DirectoryState, HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring, RootKeyPins,
     SignedRootKeyStatement, VerifiedKeyStanding,
 };
-use ws_protocol::identity::{DeviceCertificate, DeviceRevocation, SignOut};
+use ws_protocol::identity::{
+    Audience, DeviceCertificate, DeviceRevocation, DeviceState, RootKeyChange, RootKeyChangeFields,
+    SignOut,
+};
 use ws_protocol::{AccountId, Error, KeyId, UnixTime};
 
 /// Upper bound for any wait. Tests that pass never wait this long.
@@ -210,7 +213,13 @@ CREATE TABLE IF NOT EXISTS test_identity.devices (
     certificate bytea NOT NULL,
     certified_at bigint NOT NULL,
     revocation bytea,
-    revoked_at bigint
+    revoked_at bigint,
+    left_out boolean
+);
+CREATE TABLE IF NOT EXISTS test_identity.changes (
+    number bigserial PRIMARY KEY,
+    account bytea NOT NULL REFERENCES test_identity.accounts,
+    envelope bytea NOT NULL
 );
 ";
 
@@ -323,7 +332,8 @@ impl KeyRecords for TestIdentity {
             // The lock first, then the record in a statement of its own, so
             // the record is read after the lock was granted.
             let found: Option<i32> = sqlx::query_scalar(
-                "SELECT 1 FROM test_identity.devices WHERE key_id = $1 FOR SHARE",
+                "SELECT 1 FROM test_identity.devices
+                 WHERE key_id = $1 AND left_out IS NOT TRUE FOR SHARE",
             )
             .bind(&key_id.as_bytes()[..])
             .fetch_optional(&mut *conn)
@@ -381,16 +391,20 @@ impl KeyRecords for TestIdentity {
         account: &'a AccountId,
     ) -> LookupFuture<'a, Option<RecordedRootKey>> {
         Box::pin(async move {
-            let row: Option<(Vec<u8>, i64)> = sqlx::query_as(
-                "SELECT root_key, recorded_at FROM test_identity.accounts WHERE account = $1",
+            let row: Option<(Vec<u8>, i64, Vec<Vec<u8>>)> = sqlx::query_as(
+                "SELECT root_key, recorded_at,
+                        ARRAY(SELECT envelope FROM test_identity.changes c
+                              WHERE c.account = a.account ORDER BY number)
+                 FROM test_identity.accounts a WHERE account = $1",
             )
             .bind(&account.as_bytes()[..])
             .fetch_optional(&mut *conn)
             .await
             .map_err(lookup)?;
-            Ok(row.map(|(root_key, at)| RecordedRootKey {
+            Ok(row.map(|(root_key, at, changes)| RecordedRootKey {
                 root_key,
                 recorded_at: from_db(at),
+                changes,
             }))
         })
     }
@@ -402,17 +416,16 @@ impl KeyRecords for TestIdentity {
         account: &'a AccountId,
     ) -> LookupFuture<'a, Option<RecordedRootKey>> {
         Box::pin(async move {
-            let row: Option<(Vec<u8>, i64)> = sqlx::query_as(
-                "SELECT root_key, recorded_at FROM test_identity.accounts WHERE account = $1 FOR SHARE",
-            )
-            .bind(&account.as_bytes()[..])
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(lookup)?;
-            Ok(row.map(|(root_key, at)| RecordedRootKey {
-                root_key,
-                recorded_at: from_db(at),
-            }))
+            let found =
+                sqlx::query("SELECT 1 FROM test_identity.accounts WHERE account = $1 FOR SHARE")
+                    .bind(&account.as_bytes()[..])
+                    .fetch_optional(&mut *conn)
+                    .await
+                    .map_err(lookup)?;
+            match found {
+                Some(_) => self.root_key(conn, account).await,
+                None => Ok(None),
+            }
         })
     }
 }
@@ -670,6 +683,101 @@ impl Site {
         r.as_secs()
     }
 
+    /// Replaces the root key of `account` with the one of seed `seed`, as
+    /// section 9.6 of `docs/protocol/identity.md` has it: records a change
+    /// that lists `devices`, and records it as the revocation, at the hub
+    /// clock, of every device key that does not go on and has none.
+    /// Returns the change's envelope.
+    pub async fn change_root_key(
+        &self,
+        account: &mut Account,
+        seed: u8,
+        devices: &[(&Device, DeviceState)],
+    ) -> Vec<u8> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let id = account.id.as_bytes().to_vec();
+        for lock in [
+            "SELECT 1 FROM test_identity.accounts WHERE account = $1 FOR NO KEY UPDATE",
+            "SELECT 1 FROM test_identity.devices WHERE account = $1
+             ORDER BY key_id FOR NO KEY UPDATE",
+        ] {
+            sqlx::query(lock)
+                .bind(&id)
+                .execute(&mut *tx)
+                .await
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
+        let before = TestIdentity
+            .root_key(&mut tx, &account.id)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+            .and_then(|recorded| recorded.changes.last().map(|c| ContentHash::of(c)));
+        let at = TestIdentity
+            .hub_clock(&mut tx)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let new = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa87, &[seed; 32]);
+        let fields = RootKeyChangeFields {
+            account: account.id,
+            audience: Audience::of(hub_root().verifying_key()),
+            previous_change: before,
+            signed_at: at,
+            devices: devices.iter().map(|(d, s)| (d.key_id(), *s)).collect(),
+            extensions: Vec::new(),
+        };
+        let change = RootKeyChange::sign(fields, &account.root, &new)
+            .unwrap_or_else(|err| panic!("{err}"))
+            .as_bytes()
+            .to_vec();
+        let listed = |as_: DeviceState| -> Vec<Vec<u8>> {
+            let listed = devices.iter().filter(|(_, state)| *state == as_);
+            let ids = listed.map(|(device, _)| device.key_id().as_bytes().to_vec());
+            ids.collect()
+        };
+        let (kept, ended) = (listed(DeviceState::GoesOn), listed(DeviceState::Ended));
+        let at = i64::try_from(at.as_secs()).unwrap_or(0);
+        for query in [
+            sqlx::query("INSERT INTO test_identity.changes (account, envelope) VALUES ($1, $2)")
+                .bind(&id)
+                .bind(&change),
+            sqlx::query(
+                "UPDATE test_identity.accounts SET root_key = $2, recorded_at = $3
+                 WHERE account = $1",
+            )
+            .bind(&id)
+            .bind(new.verifying_key().as_bytes())
+            .bind(at),
+            sqlx::query(
+                "UPDATE test_identity.devices SET revocation = $2, revoked_at = $3
+                 WHERE account = $1 AND revoked_at IS NULL AND key_id <> ALL($4)",
+            )
+            .bind(&id)
+            .bind(&change)
+            .bind(at)
+            .bind(&kept),
+            // The first change that ends a key decides whether it left it out.
+            sqlx::query(
+                "UPDATE test_identity.devices SET left_out = key_id <> ALL($3)
+                 WHERE account = $1 AND left_out IS NULL AND key_id <> ALL($2)",
+            )
+            .bind(&id)
+            .bind(&kept)
+            .bind(&ended),
+        ] {
+            query
+                .execute(&mut *tx)
+                .await
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
+        tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+        account.root = new;
+        change
+    }
+
     async fn record_revocation(
         &self,
         conn: &mut PgConnection,
@@ -781,19 +889,25 @@ impl Site {
                 .add(&certificate, t(at))
                 .unwrap_or_else(|err| panic!("{err}"));
         }
-        let statement = self
-            .get(&format!(
-                "/directory/accounts/{}/root-key",
-                hex(account.id.as_bytes())
-            ))
-            .await
-            .bytes("statement");
-        let statement =
-            SignedRootKeyStatement::from_bytes(&statement).unwrap_or_else(|err| panic!("{err}"));
+        self.pin(&mut state, account, at).await;
         state
-            .pin(&account.id, &statement, &[], t(at))
+    }
+
+    /// Pins the root key of `account` in `viewer` from the hub's answer, or
+    /// follows its root key changes there, at `at`. Returns the answer.
+    pub async fn pin(&self, viewer: &mut DirectoryState, account: &Account, at: u64) -> Reply {
+        let path = format!(
+            "/directory/accounts/{}/root-key",
+            hex(account.id.as_bytes())
+        );
+        let reply = self.get(&path).await;
+        let changes = reply.list("changes");
+        let changes: Vec<&[u8]> = changes.iter().map(Vec::as_slice).collect();
+        let pinned = SignedRootKeyStatement::from_bytes(&reply.bytes("statement"))
+            .and_then(|statement| viewer.pin(&account.id, &statement, &changes, t(at)))
             .unwrap_or_else(|err| panic!("{err}"));
-        state
+        assert_eq!(pinned.contents().root_key(), account.root.verifying_key());
+        reply
     }
 }
 

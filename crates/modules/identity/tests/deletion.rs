@@ -41,7 +41,7 @@ async fn count(pool: &PgPool, sql: &'static str, bytes: &[u8]) -> i64 {
 #[sqlx::test(migrations = false)]
 async fn a_deletion_removes_the_account_and_refuses_everything_after(pool: PgPool) {
     let hub = Hub::start(pool.clone()).await;
-    let account = hub.create_account().await;
+    let mut account = hub.create_account().await;
     let second = device_key();
     hub.add_device(&account, &second).await;
     hub.revoke(
@@ -54,6 +54,10 @@ async fn a_deletion_removes_the_account_and_refuses_everything_after(pool: PgPoo
         .await
         .assert_status(StatusCode::OK);
     let other = hub.create_account().await;
+    let mut conn = pool.acquire().await.unwrap_or_else(|err| panic!("{err}"));
+    account.root = root_key();
+    change_root_key(&mut conn, account.id, 1, &account.root, &[], hub.now()).await;
+    drop(conn);
 
     let reply = hub.delete_account(&account).await;
     let body = reply.assert_status(StatusCode::ACCEPTED);
@@ -97,6 +101,7 @@ async fn a_deletion_removes_the_account_and_refuses_everything_after(pool: PgPoo
     for sql in [
         "SELECT count(*) FROM identity.accounts WHERE account = $1",
         "SELECT count(*) FROM identity.device_keys WHERE account = $1",
+        "SELECT count(*) FROM identity.root_key_changes WHERE account = $1",
         "SELECT count(*) FROM identity.reservations WHERE account = $1",
         "SELECT count(*) FROM identity.account_ids WHERE account = $1 AND issued_at IS NOT NULL",
     ] {

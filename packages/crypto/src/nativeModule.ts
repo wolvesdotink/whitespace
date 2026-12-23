@@ -46,8 +46,11 @@ function missing(): never {
   throw new Error("the phone build does not have this");
 }
 
+/** The native key of each root key that this module made, for a call that takes two. */
+const nativeKeys = new WeakMap<object, native.RootKey>();
+
 function rootKey(key: native.RootKey): wasm.RootKey {
-  return owned(
+  const made: wasm.RootKey = owned(
     {
       verifyingKey: () => key.verifyingKey(),
       keyId: () => key.keyId(),
@@ -60,9 +63,18 @@ function rootKey(key: native.RootKey): wasm.RootKey {
         owned(run(() => key.revokeDevice(account, id, BigInt(at)))),
       deleteAccount: (account: Uint8Array, hub: Uint8Array, at: number) =>
         owned(run(() => key.deleteAccount(account, hub, BigInt(at)))),
+      change: (...given: Given<Parameters<wasm.RootKey["change"]>>) => {
+        const [account, hub, next, previous, keep, end, at] = given;
+        const newKey = nativeKeys.get(next);
+        if (newKey === undefined) throw new TypeError("a root key of another module");
+        const before = previous ?? undefined;
+        return run(() => key.change(account, hub, newKey, before, keep, end, BigInt(at)));
+      },
     },
     key,
   );
+  nativeKeys.set(made, key);
+  return made;
 }
 
 class Owned {
@@ -269,8 +281,8 @@ class ViewerState extends Owned implements wasm.ViewerState {
     run(() => this.#state.addHubKeyCertificate(envelope, BigInt(at)));
   }
 
-  pinRootKey(account: Uint8Array, envelope: Uint8Array, at: number): void {
-    run(() => this.#state.pinRootKey(account, envelope, BigInt(at)));
+  pinRootKey(account: Uint8Array, envelope: Uint8Array, changes: Uint8Array[], at: number): void {
+    run(() => this.#state.pinRootKey(account, envelope, changes, BigInt(at)));
   }
 
   pinOwnRootKey(account: Uint8Array, key: Uint8Array): void {

@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
+  deleteViewerState,
   loadCrypto,
   loadViewerState,
   MemorySecretStore,
@@ -103,6 +106,27 @@ test("the viewer state round trips through a store", async () => {
   );
 });
 
+test("a state from before an update loads, and a page from before it cannot replace what is saved then", async () => {
+  // Written by the last version that stored a state without root key changes.
+  const old = new Uint8Array(readFileSync(join(__dirname, "fixtures", "viewer-state-v1.bin")));
+  const store = new MemorySecretStore();
+  const load = () => loadViewerState(crypto, store, f.hubRootKey, () => f.now);
+  await store.set("viewer-state", old);
+  const state = await load();
+  if (state === null) throw new Error("the state did not load");
+  expect(state.pinnedRootKey(f.account)).toEqual(f.accountRootKey);
+  expect(state.knowsRevocation(f.account, f.revoked.deviceKeyId)).toBe(true);
+  await saveViewerState(store, state);
+  expect(await store.get("viewer-state")).toBeNull();
+
+  // The page from before the update saves under the name it knows.
+  const empty = crypto.createViewerState(f.hubRootKey, () => f.now);
+  await store.set("viewer-state", empty.exportForDeviceStorage());
+  expect((await load())?.knowsRevocation(f.account, f.revoked.deviceKeyId)).toBe(true);
+  await deleteViewerState(store);
+  expect(await load()).toBeNull();
+});
+
 test("saving wipes the exported bytes after the store copies them", async () => {
   const kept: Uint8Array[] = [];
   const store = new MemorySecretStore();
@@ -121,5 +145,5 @@ test("saving wipes the exported bytes after the store copies them", async () => 
   );
   expect(kept).toHaveLength(1);
   expect(kept[0]?.every((b) => b === 0)).toBe(true);
-  expect((await store.get("viewer-state"))?.some((b) => b !== 0)).toBe(true);
+  expect((await store.get("viewer-state-2"))?.some((b) => b !== 0)).toBe(true);
 });
