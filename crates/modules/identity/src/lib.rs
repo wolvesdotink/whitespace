@@ -397,6 +397,11 @@ impl Module for Identity {
                 "organisation keys shared with devices",
                 include_str!("../migrations/0021_key_shares.sql"),
             ),
+            Migration::new(
+                22,
+                "voice keys that are due to be replaced",
+                include_str!("../migrations/0022_voice_losses.sql"),
+            ),
         ]
     }
 

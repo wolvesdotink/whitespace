@@ -39,6 +39,8 @@
 //! the review does: `pass` passes every comment, `rephrase` sends every
 //! comment back with the reason `mockery`. Without it comments wait, as on
 //! a hub without a reviewer; another value refuses to start.
+//! `WS_TEST_HUB_VOICES=yes` lets organisations have a voice of their own, which
+//! `ws-api` does not do yet (decision 0007, step 18).
 //! `WS_TEST_HUB_NODES=yes` sends new uploads of an account that connected a
 //! storage node to that node, which `ws-api` does not do yet (decision 0005,
 //! step 11), and renews every lease at a node once a second, as if each were
@@ -495,6 +497,10 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     let state = match &provider {
         Some(provider) => state.with_extension(provider.service.clone()),
         None => state,
+    };
+    let state = match std::env::var("WS_TEST_HUB_VOICES").as_deref() {
+        Ok("yes") => state.with_extension(ws_core::VoicesOpen),
+        _ => state,
     };
     let review_state = state.clone();
     // Every client of the tests comes from 127.0.0.1, so the budgets are

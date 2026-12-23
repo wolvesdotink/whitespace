@@ -4581,6 +4581,95 @@
           }
         ],
         "x-whitespace-limit-class": "account_read"
+      },
+      "delete": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Say that a key of an organisation did not open on this device.",
+        "description": "The hub deletes the share, so that the owners and admins see that the device\nhas none, and share the key again. A share of another key stays, such as\none of the next voice key that came meanwhile.",
+        "operationId": "drop_key_share",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key_id",
+            "in": "query",
+            "description": "The key id in the share, 64 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The hub has no share of this key for this device."
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`account_suspended`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller does not have the role, the organisation has no\naccount of its own or does not exist, or organisations have no voice on this hub yet.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "own_keys"
       }
     },
     "/identity/key-shares/{device}": {
@@ -5157,7 +5246,7 @@
           "identity"
         ],
         "summary": "Read which voice key is the current one of an organisation.",
-        "description": "For its owners, who name it when they approve the next one.",
+        "description": "For its owners, who name it when they approve the next one, and whom it\ntells since when a next one is due.",
         "operationId": "voice_key",
         "parameters": [
           {
@@ -25214,6 +25303,15 @@
           "key_id": {
             "type": "string",
             "description": "Its key id, 64 lowercase hex digits."
+          },
+          "replace_since": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Since which day it should be replaced, as the start of that day in UTC,\nin seconds since the Unix epoch. The hub knows of a device to which this\nkey was shared, and that was blocked since, or whose person left, may no\nlonger publish in the voice, or has no account any more. Null says only\nthat the hub knows of none. It does not count a person suspended until a\ndate, a device that signed out before its person left, or one that has\nthe key without a share, such as the device that made it.",
+            "minimum": 0
           }
         }
       },
@@ -30319,6 +30417,7 @@
         "description": "A device to which a key of the organisation can be sealed.",
         "required": [
           "account",
+          "owner",
           "key_id",
           "recorded_at",
           "receiving_key",
@@ -30332,6 +30431,10 @@
           "key_id": {
             "type": "string",
             "description": "The key id of the device, 64 lowercase hex digits."
+          },
+          "owner": {
+            "type": "boolean",
+            "description": "Whether the member is an owner, whose devices can also get the root key.\nThe hub says so, and a person confirms it before a device seals that key."
           },
           "receiving_key": {
             "type": "string",

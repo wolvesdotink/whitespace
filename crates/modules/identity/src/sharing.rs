@@ -86,6 +86,9 @@ impl SharedKeyKind {
 pub struct ReceivingDevice {
     /// The account of the member, 32 lowercase hex digits.
     pub account: String,
+    /// Whether the member is an owner, whose devices can also get the root key.
+    /// The hub says so, and a person confirms it before a device seals that key.
+    pub owner: bool,
     /// The key id of the device, 64 lowercase hex digits.
     pub key_id: String,
     /// When the hub recorded the device key, in seconds since the Unix epoch.
@@ -112,6 +115,14 @@ pub struct ReceivingDevices {
 pub struct CurrentVoiceKey {
     /// Its key id, 64 lowercase hex digits.
     pub key_id: String,
+    /// Since which day it should be replaced, as the start of that day in UTC,
+    /// in seconds since the Unix epoch. The hub knows of a device to which this
+    /// key was shared, and that was blocked since, or whose person left, may no
+    /// longer publish in the voice, or has no account any more. Null says only
+    /// that the hub knows of none. It does not count a person suspended until a
+    /// date, a device that signed out before its person left, or one that has
+    /// the key without a share, such as the device that made it.
+    pub replace_since: Option<u64>,
 }
 
 /// Refuses everybody while no organisation of the hub has a voice.
@@ -215,9 +226,9 @@ pub(crate) async fn receiving_keys(
     let acts_for = state.acts_for().ok_or(Failure::Internal(NO_ROLES))?;
     let members = acts_for.holders(&mut tx, &organisation, ActingRole::Editor);
     let members = members.await.map_err(lookup_failure)?;
-    let me = signed.caller().account();
-    let owner = acts_for.holds_role(&mut tx, &me, &organisation, ActingRole::Owner);
-    let owner = owner.await.map_err(lookup_failure)?;
+    let owners = acts_for.holders(&mut tx, &organisation, ActingRole::Owner);
+    let owners = owners.await.map_err(lookup_failure)?;
+    let owner = owners.contains(&signed.caller().account());
     let (after, env) = (after.as_ref(), &shared.env);
     let page = sharing::recipients(&mut tx, &organisation, &members, after, None, env).await?;
     let full = i64::try_from(page.len()).is_ok_and(|len| len == sharing::RECIPIENT_PAGE);
@@ -225,6 +236,9 @@ pub(crate) async fn receiving_keys(
         .iter()
         .map(|device| ReceivingDevice {
             account: text::hex(&device.account),
+            owner: owners
+                .iter()
+                .any(|owner| owner.as_bytes()[..] == device.account[..]),
             key_id: text::hex(&device.key_id),
             recorded_at: device.recorded_at,
             receiving_key: text::base64(&device.envelope),
@@ -307,9 +321,46 @@ pub(crate) async fn key_shares(
     Ok(Json(KeyShares { shares }))
 }
 
+/// Say that a key of an organisation did not open on this device.
+///
+/// The hub deletes the share, so that the owners and admins see that the device
+/// has none, and share the key again. A share of another key stays, such as
+/// one of the next voice key that came meanwhile.
+#[utoipa::path(
+    delete, path = "/key-shares", tag = "identity",
+    params(
+        ("organisation" = String, Query, description = "The organisation, 32 hex digits."),
+        ("key_id" = String, Query, description = "The key id in the share, 64 hex digits."),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The hub has no share of this key for this device."),
+        Refused,
+    ),
+)]
+pub(crate) async fn drop_key_share(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<StatusCode, Problem> {
+    let mut tx = store::begin(state.pool()).await?;
+    let organisation = organisation(&state, &mut tx, &signed, ActingRole::Editor).await?;
+    let key = match signed
+        .query_values(b"key_id")
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [one] => key_id(&String::from_utf8_lossy(one))?,
+        _ => return Err(malformed("The query names one key id.").into()),
+    };
+    sharing::drop_share(&mut tx, &signed.caller().key_id(), &organisation, &key).await?;
+    tx.commit().await.map_err(Failure::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Read which voice key is the current one of an organisation.
 ///
-/// For its owners, who name it when they approve the next one.
+/// For its owners, who name it when they approve the next one, and whom it
+/// tells since when a next one is due.
 #[utoipa::path(
     get, path = "/voice-key", tag = "identity",
     params(("organisation" = String, Query, description = "The organisation, 32 hex digits.")),
@@ -328,5 +379,6 @@ pub(crate) async fn voice_key(
     let (current, _) = sharing::current_keys(&mut tx, &organisation).await?;
     Ok(Json(CurrentVoiceKey {
         key_id: text::hex(current.as_bytes()),
+        replace_since: sharing::lost_since(&mut tx, &organisation).await?,
     }))
 }

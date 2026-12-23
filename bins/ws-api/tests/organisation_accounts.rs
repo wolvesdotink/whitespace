@@ -427,17 +427,18 @@ async fn whoever_shares_the_voice_key_sees_the_devices_that_may_publish_now(pool
     for by in [&owner, &admin] {
         assert_eq!(receivers(&setup, by, &org).await, may_publish);
     }
+    let list = of_org("/identity/receiving-keys", &org);
+    let list = setup.call(&admin, "GET", &list).await.json();
+    let devices = list["devices"].as_array().unwrap().iter();
+    let owners: Vec<&Value> = devices.filter(|device| device["owner"] == true).collect();
+    assert_eq!(owners.len(), 1);
+    assert_eq!(owners[0]["receiving_key"], *keys[0]);
     for by in [&editor, &member] {
         let list = of_org("/identity/receiving-keys", &org);
         not_acting(&setup.call(by, "GET", &list).await);
     }
     // The new phone asks to end the editor's first device, which pauses it.
-    let revocation = DeviceRevocation::new(editor.account, key_id(&editor), setup.now());
-    let revocation = revocation.sign(&editor.root).unwrap();
-    let body = json!({"revocation": b64(revocation.as_bytes())});
-    let revocations = format!("/identity/accounts/{}/revocations", id(&editor));
-    let paused = tell(&setup, &phone, "POST", &revocations, &body).await;
-    assert_eq!(paused.status, StatusCode::ACCEPTED, "{:?}", paused.body);
+    assert_eq!(block(&setup, &phone, &editor).await, StatusCode::ACCEPTED);
     let shown = sorted(&[&keys[0], &keys[1], &keys[3]]);
     assert_eq!(receivers(&setup, &owner, &org).await, shown);
     setup.revoke(&phone).await;
@@ -519,6 +520,21 @@ async fn share_with(setup: &Setup, by: &Device, to: &Device, share: &KeyShare) -
     let route = format!("/identity/key-shares/{}", hex(key_id(to).as_bytes()));
     let body = json!({"share": b64(share.as_bytes())});
     tell(setup, by, "PUT", &route, &body).await
+}
+
+/// `by` asks to end `device`, both of one person.
+async fn block(setup: &Setup, by: &Device, device: &Device) -> StatusCode {
+    let revocation = DeviceRevocation::new(device.account, key_id(device), setup.now());
+    let revocation = revocation.sign(&device.root).unwrap();
+    let body = json!({"revocation": b64(revocation.as_bytes())});
+    let revocations = format!("/identity/accounts/{}/revocations", id(device));
+    tell(setup, by, "POST", &revocations, &body).await.status
+}
+
+/// `device` says that its share of the key `key` of `org` did not open.
+async fn drop_share(setup: &Setup, device: &Device, org: &Device, key: &str) -> Reply {
+    let route = format!("{}&key_id={key}", of_org("/identity/key-shares", org));
+    setup.call(device, "DELETE", &route).await
 }
 
 #[track_caller]
@@ -741,6 +757,9 @@ async fn owners_and_admins_learn_that_a_new_device_got_a_key(pool: PgPool) {
     let again = sealed(&org, &org.key, &key);
     stored(&share_with(setup, &admin, &new, &again).await);
     assert_eq!(told(owner).await, first);
+    stored(&drop_share(setup, &new, &org, &hex(key_id(&org).as_bytes())).await);
+    stored(&share_with(setup, &admin, &new, &again).await);
+    assert_eq!(told(owner).await, first);
     share(&setup.second_device(&editor).await).await;
     let second = told(owner).await;
     assert!(second.len() == 1 && second[0] > first[0], "{second:?}");
@@ -792,6 +811,163 @@ async fn an_owner_alone_reads_which_voice_key_is_current(pool: PgPool) {
     not_acting(&setup.call(&admin, "GET", &route).await);
     let unnamed = setup.call(&owner, "GET", "/identity/voice-key").await;
     refused(&unnamed, 400, "malformed");
+}
+
+const DAY: u64 = 86_400;
+
+/// The start of the day `number` days after the one on which the test starts.
+fn day(number: u64) -> Value {
+    json!((1_800_000_000 / DAY + number) * DAY)
+}
+
+/// What `owner` reads of the day since which the voice key of `org` is due.
+async fn replace_since(setup: &Setup, owner: &Device, org: &Device) -> Value {
+    let route = of_org("/identity/voice-key", org);
+    setup.call(owner, "GET", &route).await.json()["replace_since"].clone()
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_owner_reads_since_when_the_voice_key_should_be_replaced(pool: PgPool) {
+    let setup = with_voices(pool).await;
+    let clock = setup.clock.as_ref().unwrap();
+    let owner = setup.device().await;
+    let mut org = voiced(&setup, &owner).await;
+    let other = voiced(&setup, &owner).await;
+    let share = async |org: &Device, to: &Device| {
+        let key = receiver(&setup, to).await;
+        stored(&share_with(&setup, &owner, to, &sealed(org, &org.key, &key)).await);
+    };
+    let since = async |org: &Device| replace_since(&setup, &owner, org).await;
+    let gone = async |place: &str| {
+        let left = setup.call(&owner, "DELETE", place).await;
+        assert_eq!(left.status, StatusCode::NO_CONTENT, "{:?}", left.body);
+    };
+
+    let (editor, idle) = (setup.device().await, setup.device().await);
+    let place = join(&setup, &owner, &editor, &path(&org), "editor").await;
+    let without = join(&setup, &owner, &idle, &path(&org), "editor").await;
+    join(&setup, &owner, &editor, &path(&other), "editor").await;
+    // None of these leaves the key with somebody who should not have it.
+    share(&org, &editor).await;
+    share(&org, &editor).await;
+    stored(&drop_share(&setup, &editor, &org, &hex(key_id(&org).as_bytes())).await);
+    let browser = setup.second_device(&editor).await;
+    share(&org, &browser).await;
+    setup.revoke(&browser).await;
+    gone(&without).await;
+    assert_eq!(since(&org).await, Value::Null);
+
+    share(&org, &editor).await;
+    clock.advance(DAY);
+    gone(&place).await;
+    assert_eq!(since(&org).await, day(1));
+    assert_eq!(since(&other).await, Value::Null);
+
+    // The first loss counts until a new key takes over.
+    join(&setup, &owner, &editor, &path(&org), "editor").await;
+    let phone = setup.second_device(&editor).await;
+    share(&org, &phone).await;
+    clock.advance(DAY);
+    assert_eq!(block(&setup, &editor, &phone).await, StatusCode::CREATED);
+    assert_eq!(since(&org).await, day(1));
+    org = replaced(&setup, &owner, &org).await;
+    assert_eq!(since(&org).await, Value::Null);
+
+    let closed = setup.device().await;
+    join(&setup, &owner, &closed, &path(&org), "admin").await;
+    share(&org, &closed).await;
+    clock.advance(DAY);
+    let mut conn = setup.state.pool().acquire().await.unwrap();
+    let suspension = setup.state.account_suspension().unwrap();
+    let ended = suspension.suspend(&mut conn, &closed.account, [7; 16], None);
+    assert!(ended.await.unwrap());
+    assert_eq!(since(&org).await, day(3));
+
+    org = replaced(&setup, &owner, &org).await;
+    let phone = setup.second_device(&editor).await;
+    share(&org, &phone).await;
+    clock.advance(DAY);
+    assert_eq!(block(&setup, &editor, &phone).await, StatusCode::CREATED);
+    assert_eq!(since(&org).await, day(4));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_device_that_had_the_voice_key_counts_as_lost_however_it_ends(pool: PgPool) {
+    let setup = with_voices(pool).await;
+    let owner = setup.device().await;
+    let mut org = voiced(&setup, &owner).await;
+    let editor = setup.device().await;
+    let place = join(&setup, &owner, &editor, &path(&org), "editor").await;
+    let share = async |org: &Device, to: &Device| {
+        let key = receiver(&setup, to).await;
+        stored(&share_with(&setup, &owner, to, &sealed(org, &org.key, &key)).await);
+    };
+    let since = async |org: &Device| replace_since(&setup, &owner, org).await;
+
+    // A block that a new device asks for counts once its wait is over.
+    let phone = setup.second_device(&editor).await;
+    share(&org, &editor).await;
+    let ask = async || block(&setup, &phone, &editor).await;
+    assert_eq!(ask().await, StatusCode::ACCEPTED);
+    assert_eq!(since(&org).await, Value::Null);
+    setup.clock.as_ref().unwrap().advance(NEW_DEVICE_SECS);
+    assert_eq!(ask().await, StatusCode::OK);
+    assert_eq!(since(&org).await, day(NEW_DEVICE_SECS / DAY));
+
+    // So does one that a sign-out overtakes, which can be the thief's.
+    org = replaced(&setup, &owner, &org).await;
+    let tablet = setup.second_device(&phone).await;
+    share(&org, &phone).await;
+    assert_eq!(block(&setup, &tablet, &phone).await, StatusCode::ACCEPTED);
+    assert_eq!(since(&org).await, Value::Null);
+    setup.revoke(&phone).await;
+    assert_eq!(since(&org).await, day(NEW_DEVICE_SECS / DAY));
+
+    // And a device that named another receiving key after it got the key.
+    org = replaced(&setup, &owner, &org).await;
+    share(&org, &tablet).await;
+    receiver(&setup, &tablet).await;
+    assert_eq!(handed(&setup, &tablet, &org).await, [""; 0]);
+    let left = setup.call(&owner, "DELETE", &place).await;
+    assert_eq!(left.status, StatusCode::NO_CONTENT, "{:?}", left.body);
+    assert_eq!(since(&org).await, day(NEW_DEVICE_SECS / DAY));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_device_says_that_a_key_did_not_open_and_gets_it_again(pool: PgPool) {
+    let setup = with_voices(pool).await;
+    let (owner, heir) = (setup.device().await, setup.device().await);
+    let org = voiced(&setup, &owner).await;
+    join(&setup, &owner, &heir, &path(&org), "owner").await;
+    let tablet = setup.second_device(&heir).await;
+    let share = async |to: &Device, key: &DecapsulationKey, of: &SigningKey| {
+        stored(&share_with(&setup, &owner, to, &sealed(&org, of, key)).await);
+    };
+    let kinds = async |of: &Device| shared(&setup, &owner, &org, of).await;
+    let (key, other) = (
+        receiver(&setup, &heir).await,
+        receiver(&setup, &tablet).await,
+    );
+    share(&heir, &key, &org.key).await;
+    share(&heir, &key, &org.root).await;
+    share(&tablet, &other, &org.key).await;
+
+    refused(
+        &drop_share(&setup, &heir, &org, "voice").await,
+        400,
+        "malformed",
+    );
+    // One of another key, such as of an earlier voice key, drops nothing.
+    let earlier = hex(key_id(&heir).as_bytes());
+    stored(&drop_share(&setup, &heir, &org, &earlier).await);
+    assert_eq!(kinds(&heir).await, json!(["voice", "root"]));
+    let voice = hex(key_id(&org).as_bytes());
+    stored(&drop_share(&setup, &heir, &org, &voice).await);
+    assert_eq!(kinds(&heir).await, json!(["root"]));
+    assert_eq!(kinds(&tablet).await, json!(["voice"]));
+    assert_eq!(handed(&setup, &heir, &org).await.len(), 1);
+    share(&heir, &key, &org.key).await;
+    assert_eq!(kinds(&heir).await, json!(["voice", "root"]));
 }
 
 #[sqlx::test(migrations = false)]

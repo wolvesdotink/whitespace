@@ -1122,7 +1122,7 @@ A device MAY derive the key pair from its device key, so that it stores no furth
 
 A device has one receiving key, the last one the hub accepted from it. The hub accepts one only from the device that signed it, and drops it when the device key ends. A receiving key needs no revocation of its own: one whose device key is revoked does not verify. A dishonest hub can hand out an earlier key of the same device, which was the device's own too, but no key of its own, because it cannot sign for the device.
 
-The hub lists the receiving keys to the owners and admins of an organisation, for the devices of everybody who may publish in its voice at that moment, each with when the hub recorded the device key. It leaves out a device that is paused, and every device of a person who is suspended or whose account is closed, because none of them may get a key then. The directory still answers that such a key acts, so an owner or admin can infer from the two that a member's device is paused or a member suspended.
+The hub lists the receiving keys to the owners and admins of an organisation, for the devices of everybody who may publish in its voice at that moment, each with when the hub recorded the device key and whether the person is an owner, whose devices alone can get the root key. A dishonest hub can call anybody an owner, so a person MUST confirm that role before a device seals the root key. The list leaves out a device that is paused, and every device of a person who is suspended or whose account is closed, because none of them may get a key then. The directory still answers that such a key acts, so an owner or admin can infer from the two that a member's device is paused or a member suspended.
 
 ### 20.4 Key share
 
@@ -1155,6 +1155,8 @@ Step 4 is why a share needs no signature: a false one never gives the expected k
 Before a device seals a share it MUST verify the receiving key and its device's certificate against the root key of the recipient's account, and a person MUST have confirmed the recipient by name. The hub passes on who the members are, so without the confirmation a dishonest hub could name an invented one and be sent the key. The hub stores a share for its recipient and can open none.
 
 The hub takes a share of the current voice key from an owner or admin, for a device of an owner, admin or editor, and a share of the root key from an owner, for a device of an owner. The device must be neither revoked nor paused, and the share must name its current receiving key. The hub hands the share to that device alone. It deletes the share in the same step in which one of these ends or changes: the role that allows it, the device key, its receiving key, the voice key, for a share of it, the account, or the organisation.
+
+A device whose share does not open tells the hub the key id in it, and the hub drops the share, so that the owners and admins see that the device needs it again. An owner reads since which day the voice key should be replaced (`replace_since`): a device to which it was shared was blocked, or its person lost the role or the account. This is a help and no proof, because the hub learns nothing of a copy, and a dishonest one can keep it to itself.
 
 What a dishonest hub can still do:
 

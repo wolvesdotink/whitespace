@@ -213,7 +213,8 @@ async fn revoke(
     .await?;
     if recorded.rows_affected() == 1 {
         let ended = [revoked.as_bytes().to_vec()];
-        end_keys(tx, organisation, &ended, false).await?;
+        let kind = RevocationKind::DeviceRevocation;
+        end_keys(tx, organisation, &ended, kind, clock).await?;
     }
     let recorded_at: Option<i64> = sqlx::query_scalar(
         "SELECT r.recorded_at FROM identity.revocations r
@@ -404,7 +405,10 @@ async fn make_current(
         .bind(&organisation.as_bytes()[..])
         .execute(&mut **tx)
         .await?;
-    sharing::delete_shares(tx, Some(organisation), None, &[SharedKey::Voice]).await
+    let voice = &[SharedKey::Voice];
+    sharing::delete_shares(tx, Some(organisation), None, voice, None).await?;
+    // Last: whoever records a loss of the old key holds a share of it first.
+    sharing::forget_loss(tx, organisation).await
 }
 
 pub(crate) fn lookup_failure(error: LookupError) -> Failure {
@@ -484,8 +488,10 @@ impl OrganisationAccounts for IdentityDirectory {
         person: &'a AccountId,
         role: ActingRole,
     ) -> OrganisationFuture<'a, ()> {
-        Box::pin(
-            async move { Ok(sharing::end_shares(conn, Some(organisation), person, role).await?) },
-        )
+        Box::pin(async move {
+            // The time shows to the owners and decides nothing, so a peek does.
+            let clock = peek_hub_clock(conn, self.env()).await?;
+            Ok(sharing::end_shares(conn, Some(organisation), person, role, clock).await?)
+        })
     }
 }

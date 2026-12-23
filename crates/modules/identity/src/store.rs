@@ -100,12 +100,17 @@
 //! after the clock: an organisation's transaction locks its own, and a deletion
 //! those of the account and those its owner gave, in the order of their
 //! organisations. Rows of `key_shares` come last, after the clock wherever a
-//! transaction takes both, in the order [`sharing::delete_shares`] states.
+//! transaction takes both, in the order [`sharing::delete_shares`] states, and
+//! rows of `voice_losses` after those.
 //! [`hub_clock`] takes no lock when the stored value is current, so a
 //! transaction that may read the clock again after it took such rows takes the
 //! clock with [`lock_hub_clock`] before them. One that closes several
 //! organisations deletes the shares of one after those of another. Where that
-//! crosses the order of a device's end, Postgres ends one of the two.
+//! crosses the order of a device's end, Postgres ends one of the two. So it is
+//! with `voice_losses`: a root key change writes losses in two steps, for the
+//! revocations that were due and then for the keys it ends, each in the order of
+//! the organisations. Where the second step of one crosses another transaction's
+//! losses, Postgres ends one of the two.
 //! The task that deletes expired approvals skips a locked row, so it
 //! waits for none. A reversal, which lifts without
 //! it, waits for neither an account, a key nor the clock afterwards. After its account row, an
@@ -1523,8 +1528,7 @@ pub(crate) async fn record_revocation(
         .bind(to_db(clock.as_secs())?)
         .execute(&mut *tx)
         .await?;
-        let signed_out = kind == RevocationKind::SignOut;
-        end_keys(&mut tx, account, &[key_id.as_bytes().to_vec()], signed_out).await?;
+        end_keys(&mut tx, account, &[key_id.as_bytes().to_vec()], kind, clock).await?;
     }
     let device = load_device(&mut tx, key_id).await?;
     hook!(env, RevocationRecorded);
@@ -1574,24 +1578,36 @@ async fn write_due(
     .bind(RevocationKind::DeviceRevocation.as_str())
     .fetch_all(&mut **tx)
     .await?;
-    end_keys(tx, account, &due, false).await
+    end_keys(tx, account, &due, RevocationKind::DeviceRevocation, clock).await
 }
 
 /// What follows when the hub records the revocation of `keys` of `account`:
 /// they never act again, so their replay records have no use, no revocation of
 /// them waits any more, nobody encrypts for them, what was sealed to them goes,
-/// and the other modules hear of it. The caller holds the keys' locks, as
-/// section 11 requires for the replay records.
+/// and the other modules hear of it. A sign-out loses no key of an organisation,
+/// because the device deletes those itself, unless a revocation of it waits:
+/// then whoever signs it out can be the thief. `clock` is the reading of the
+/// revocation. The caller holds the keys' locks, as section 11 requires for the
+/// replay records.
 async fn end_keys(
     tx: &mut Transaction<'_, Postgres>,
     account: &AccountId,
     keys: &[Vec<u8>],
-    signed_out: bool,
+    kind: RevocationKind,
+    clock: UnixTime,
 ) -> Result<(), Failure> {
     if keys.is_empty() {
         return Ok(());
     }
-    sharing::delete_shares(tx, None, Some(keys), BOTH).await?;
+    let signed_out = kind == RevocationKind::SignOut;
+    let waits: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM identity.waiting_revocations WHERE key_id = ANY($1))",
+    )
+    .bind(keys)
+    .fetch_one(&mut **tx)
+    .await?;
+    let lost = (!signed_out || waits).then_some(clock);
+    sharing::delete_shares(tx, None, Some(keys), BOTH, lost).await?;
     for statement in [
         "DELETE FROM identity.replay_records WHERE key_id = ANY($1)",
         "DELETE FROM identity.waiting_revocations WHERE key_id = ANY($1)",
@@ -1825,7 +1841,8 @@ pub(crate) async fn record_root_key_change(
     .bind(at)
     .fetch_all(&mut *tx)
     .await?;
-    end_keys(&mut tx, account, &revoked, false).await?;
+    let kind = RevocationKind::RootKeyChange;
+    end_keys(&mut tx, account, &revoked, kind, clock).await?;
     // The change lifts the pause of a key it keeps.
     sqlx::query("DELETE FROM identity.waiting_revocations WHERE key_id = ANY($1)")
         .bind(&keys)
@@ -2057,8 +2074,8 @@ pub(crate) async fn suspend(
         .execute(&mut *conn)
         .await?;
     if ends_at.is_none() {
-        lock_hub_clock(conn, env).await?;
-        sharing::end_shares(conn, None, account, ActingRole::Member).await?;
+        let clock = lock_hub_clock(conn, env).await?;
+        sharing::end_shares(conn, None, account, ActingRole::Member, clock).await?;
     }
     Ok(true)
 }
@@ -2449,8 +2466,9 @@ async fn erase(
     .bind(keys)
     .execute(&mut **tx)
     .await?;
-    sharing::delete_shares(tx, None, Some(keys), BOTH).await?;
-    sharing::delete_shares(tx, Some(account), None, BOTH).await?;
+    sharing::delete_shares(tx, None, Some(keys), BOTH, Some(clock)).await?;
+    sharing::delete_shares(tx, Some(account), None, BOTH, None).await?;
+    sharing::forget_loss(tx, account).await?;
     for statement in [
         "DELETE FROM identity.replay_records WHERE key_id = ANY($1)",
         "DELETE FROM identity.revocations WHERE key_id = ANY($1)",
