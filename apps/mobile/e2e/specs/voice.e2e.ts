@@ -1,8 +1,9 @@
 // How two people come to post as one organisation: an owner sets it up, and
 // lets an editor's device in once the codes on both screens are the same. The
-// key goes from one app to the other through the real hub.
+// key goes from one app to the other through the real hub. Then the owner
+// renews it, and again after the editor left.
 
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
 import { isolated, newProfile, openApp, secondAccount, signedInAccount } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
@@ -14,9 +15,10 @@ test.use({ pages: true, hubEnv: { WS_TEST_HUB_VOICES: "yes" } });
 
 const from = isolated("Studio North");
 const ada = isolated("Ada Author");
-const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const button = (page: Page | Locator, name: string) =>
+  page.getByRole("button", { name, exact: true });
 
-test("an owner sets an organisation up, and lets an editor in after both compared the code @desktop", async ({
+test("an owner lets an editor in after both compared the code, and renews the right to post @desktop", async ({
   page,
   newContext,
   shoot,
@@ -87,4 +89,30 @@ test("an owner sets an organisation up, and lets an editor in after both compare
   await openApp(editor.page, address);
   await expect(theirs).toContainText(text("voice.can", { name: from }));
   await inspect(editor.page, "can post");
+
+  await page.getByRole("link", { name: text("voice.seeDevices"), exact: true }).click();
+  await expect(page.getByTestId("voice-device")).toHaveCount(2);
+  await inspect(page, "devices that can post");
+  const renew = async () => {
+    await button(page, text("voice.renew")).click();
+    await expect(page.getByTestId("confirm-question")).toBeFocused();
+    await button(page.getByTestId("confirm"), text("voice.renew")).click();
+    await expectAnnounced(page, "announcements", text("voice.renewed"));
+    await expect(page.getByTestId("confirm")).toHaveCount(0);
+  };
+  await renew();
+  // The editor's app gets the new one by itself.
+  await openApp(editor.page, address);
+  await expect(theirs).toContainText(text("voice.can", { name: from }));
+
+  await button(editor.page, text("organisation.leave")).click();
+  await button(editor.page.getByTestId("confirm"), text("organisation.leave")).click();
+  await expect(theirs).toHaveCount(0);
+  await openApp(page, address);
+  const due = text("voice.due", { from, date: "DATE" }).split("DATE")[0] ?? "";
+  await expect(own).toContainText(due);
+  await inspect(page, "somebody is gone");
+  await renew();
+  await expect(own).not.toContainText(due);
+  await expect(own).toContainText(text("voice.can", { name: from }));
 });

@@ -168,7 +168,7 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     "a key that a new device got",
     { kind: "key_shared", organisation: CASE },
     "notifications.keyShared",
-    [`/organisation/${CASE}`],
+    [`/organisation-devices/${CASE}`],
   ],
   [
     "an invitation to a project",

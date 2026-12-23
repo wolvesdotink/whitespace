@@ -238,6 +238,7 @@ test("a set-up that breaks off goes on with the same keys", async () => {
     held: ["voice", "root"],
     damaged: [],
     unfinished: false,
+    replacing: false,
   });
   expect(JSON.parse(await kept()).organisations[org].rootKey).toBe(first);
 }, 60_000);
@@ -250,7 +251,7 @@ test("of two owners who set up at once, the second one's keys go and the first o
     return send();
   });
   expect(await second.keys(overtaken).setUp(org)).toBe("other_owner");
-  expect(await second.keys().read(org)).toEqual({ held: [], damaged: [], unfinished: false });
+  expect(await second.keys().read(org)).toMatchObject({ held: [], unfinished: false });
 
   await second.keys().receive(org);
   const keys = first.keys();
@@ -267,6 +268,75 @@ test("of two owners who set up at once, the second one's keys go and the first o
   await keys.confirm(org, second.account, second.code, "root");
   expect(await keys.share(org, "root", devices)).toBe("shared");
   expect((await second.keys().receive(org)).held).toEqual(["voice", "root"]);
+}, 60_000);
+
+test("after somebody left, an owner replaces the voice key for those they confirmed", async () => {
+  const [owner, editor, gone] = [await person(), await person(), await person()];
+  const org = await organisation(owner, editor, "editor");
+  await join(org, owner, gone, "editor");
+  const keys = owner.keys();
+  await keys.setUp(org);
+  for (const { account, code, keys: theirs } of [editor, gone]) {
+    await theirs().receive(org);
+    await keys.confirm(org, account, code, "voice");
+    const listed = (await keys.members(org)).find((member) => member.account === account);
+    expect(await keys.share(org, "voice", listed?.devices ?? [])).toBe("shared");
+    expect((await theirs().receive(org)).held).toEqual(["voice"]);
+  }
+  expect(await keys.dueSince(org)).toBeNull();
+  const path = { id: org, account: gone.account };
+  done(await owner.client.delete("/organisations/{id}/members/{account}", { path }));
+  expect(await keys.dueSince(org)).not.toBeNull();
+  const voice = async ({ store }: Person): Promise<string> => {
+    const kept = new TextDecoder().decode((await store.get("organisation-keys")) ?? undefined);
+    return JSON.parse(kept).organisations[org].keys.voice.key;
+  };
+  const old = await voice(owner);
+
+  // It breaks off before the old key ends, and the device keeps both.
+  const offline = once("/voice-key/revocations", () => Promise.reject(new TypeError("offline")));
+  await expect(owner.keys(offline).replace(org)).rejects.toMatchObject({ kind: "network" });
+  expect(await keys.read(org)).toMatchObject({ held: ["voice", "root"], replacing: true });
+  const next = await voice(owner);
+  expect(next).not.toBe(old);
+
+  expect(await keys.replace(org)).toBe("done");
+  expect(await keys.read(org)).toMatchObject({ held: ["voice", "root"], replacing: false });
+  expect(await voice(owner)).toBe(next);
+  expect((await editor.keys().receive(org)).held).toEqual(["voice"]);
+  expect(await voice(editor)).toBe(next);
+  expect(await voice(gone)).toBe(old);
+  expect(await keys.dueSince(org)).toBeNull();
+
+  // The device asks for its shares when the hub took the next key but has no share of it yet.
+  const between = once("/identity/key-shares/", async (send) => {
+    await owner.keys().receive(org);
+    return send();
+  });
+  expect(await owner.keys(between).replace(org)).toBe("done");
+  expect((await keys.read(org)).held).toEqual(["voice", "root"]);
+}, 60_000);
+
+test("of two owners who replace the voice key at once, the second one's goes", async () => {
+  const [first, second] = [await person(), await person()];
+  const org = await organisation(first, second, "owner");
+  const keys = first.keys();
+  await keys.setUp(org);
+  await second.keys().receive(org);
+  await keys.confirm(org, second.account, second.code, "root");
+  const listed = (await keys.members(org)).find(({ account }) => account === second.account);
+  for (const kind of ["voice", "root"] as const) await keys.share(org, kind, listed?.devices ?? []);
+  await second.keys().receive(org);
+  const overtaken = once("/voice-key/approval", async (send) => {
+    expect(await first.keys().replace(org)).toBe("done");
+    return send();
+  });
+  await expect(second.keys(overtaken).replace(org)).rejects.toMatchObject({ kind: "problem" });
+  expect(await second.keys().replace(org)).toBe("other_owner");
+  expect(await second.keys().receive(org)).toMatchObject({
+    held: ["voice", "root"],
+    replacing: false,
+  });
 }, 60_000);
 
 test("a device says that a key did not open, and gets it again", async () => {
@@ -288,7 +358,7 @@ test("a device says that a key did not open, and gets it again", async () => {
     const body = JSON.stringify({ shares: [shares[0].slice(0, -4).concat("AAAA")] });
     return new Response(body, { headers: { "Content-Type": "application/json" } });
   });
-  const damaged = { held: [], damaged: ["voice"], unfinished: false };
+  const damaged = { held: [], damaged: ["voice"], unfinished: false, replacing: false };
   expect(await editor.keys(altered).receive(org)).toEqual(damaged);
   // Also after a new start, until it comes again.
   expect(await editor.keys().receive(org)).toEqual(damaged);

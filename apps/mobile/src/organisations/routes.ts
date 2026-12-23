@@ -15,6 +15,11 @@ export function reportOrganisationHref(id: string): Href {
   return { pathname: "/report/organisation/[organisation]", params: { organisation: id } };
 }
 
+/** The devices that can post as an organisation, for its owners and admins, by id. */
+export function organisationDevicesHref(id: string): Href {
+  return { pathname: "/organisation-devices/[organisation]", params: { organisation: id } };
+}
+
 /** One organisation as its members see it, by id. */
 export function organisationHref(id: string): Href {
   return { pathname: "/organisation/[organisation]", params: { organisation: id } };

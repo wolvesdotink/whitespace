@@ -43,6 +43,13 @@ export interface VoiceApi {
     code: string,
     kind: KeyKind,
   ): Promise<Outcome<void>>;
+  /**
+   * For an owner: since which day somebody who could post is gone or lost a
+   * device, in seconds since the Unix epoch as the start of a day in UTC.
+   */
+  readDueSince(organisation: string): Promise<Outcome<number | null>>;
+  /** For an owner whose device holds `root`. Repeating it is safe. */
+  replace(organisation: string): Promise<Outcome<"done" | "other_owner">>;
   /** Lets `devices` in, or with `root` lets them shut others out. */
   share(organisation: string, kind: KeyKind, devices: readonly KeyDevice[]): Promise<Outcome<null>>;
 }
@@ -94,6 +101,8 @@ export function voiceApi(
     },
     read,
     setUp: (organisation) => run((keys) => keys.setUp(organisation)),
+    readDueSince: (organisation) => run((keys) => keys.dueSince(organisation)),
+    replace: (organisation) => run((keys) => keys.replace(organisation)),
     readMembers: (organisation) => run((keys) => keys.members(organisation)),
     confirm: (organisation, account, code, kind) =>
       run((keys) => keys.confirm(organisation, account, code, kind)),
