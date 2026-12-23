@@ -21,6 +21,11 @@
 //! accounts within that many days and prints its code. It
 //! needs only `DATABASE_URL`, and a running hub takes the code at once.
 //!
+//! `ws-api --export-account` and `ws-api --delete-account` do for a person
+//! who lost their keys what the person's own export and deletion do (see
+//! [`ws_api::operator`]). Both need the shared settings and a database at
+//! the version of this binary, the export also `WS_HUB_ROOT_KEY_FILE`.
+//!
 //! `ws-api --adopt-storage` adopts existing unbound hosted storage: it
 //! checks the backend directory's files against the provider state and
 //! binds them only if they match (see [`ws_api::hosted::adopt`]), then
@@ -32,16 +37,32 @@
     reason = "a command-line program: the OpenAPI document and the grant key go to stdout, startup errors to stderr"
 )]
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::num::NonZeroU16;
 use std::process::ExitCode;
 
 use ws_api::config::Config;
+use ws_api::operator::{self, Order, Subject};
 use ws_app::config::{CommonConfig, Vars};
 
-const USAGE: &str = "usage: ws-api [--print-openapi | --print-grant-key | --adopt-storage | \
-                     --enter-costs FILE | --invite USES DAYS]\n\
-                     USES and DAYS are from 1 to 65535";
+const USAGE: &str = "\
+usage: ws-api [--print-openapi | --print-grant-key | --adopt-storage | --enter-costs FILE]
+       ws-api --invite USES DAYS
+       ws-api --export-account ACCOUNT --by OWNER --reason TEXT --to FILE [--confirm HANDLE]
+       ws-api --delete-account ACCOUNT --by OWNER --reason TEXT [--confirm HANDLE]
+
+USES     how many accounts the invitation is for, DAYS how long it stands: 1 to 65535
+ACCOUNT  an account id, or the handle the account has now
+FILE     a new file, which only you can read: delete it once it is handed over
+OWNER    the staff id of a current owner: yours. The staff log names it with the
+         account and the time, and nothing proves that it is you
+TEXT     why, in one line: the kind of request and the number of your own file on
+         it, such as \"asked by the person, file 14\". Write no name, no address
+         and nothing about the person: the hub keeps this line
+HANDLE   the account's handle, or its id if it has no profile: goes on without
+         asking for it at the terminal
+
+Read \"When somebody who cannot sign in asks\" in docs/deploy.md first.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -58,19 +79,27 @@ fn main() -> ExitCode {
         ["--enter-costs", path] => enter_costs(path),
         ["--invite", uses, days] => match (uses.parse(), days.parse()) {
             (Ok(uses), Ok(days)) => invite(uses, days),
-            _ => usage(),
+            _ => usage_error(),
         },
+        [command, id, "--by", owner, "--reason", why, rest @ ..] => {
+            let (rest, confirm) = match rest {
+                [rest @ .., "--confirm", handle] => (rest, Some(*handle)),
+                _ => (rest, None),
+            };
+            match (*command, rest) {
+                ("--export-account", ["--to", file]) => {
+                    export_account([id, owner, why], confirm, file)
+                }
+                ("--delete-account", []) => delete_account([id, owner, why], confirm),
+                _ => usage_error(),
+            }
+        }
         ["--help" | "-h"] => {
             println!("{USAGE}");
             ExitCode::SUCCESS
         }
-        _ => usage(),
+        _ => usage_error(),
     }
-}
-
-fn usage() -> ExitCode {
-    eprintln!("{USAGE}");
-    ExitCode::from(2)
 }
 
 fn invite(uses: NonZeroU16, days: NonZeroU16) -> ExitCode {
@@ -96,6 +125,11 @@ fn invite(uses: NonZeroU16, days: NonZeroU16) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn usage_error() -> ExitCode {
+    eprintln!("{USAGE}");
+    ExitCode::from(2)
 }
 
 fn print_openapi() -> ExitCode {
@@ -183,84 +217,63 @@ fn read_cost_file(path: &str) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn enter_costs(path: &str) -> ExitCode {
-    let config = match CommonConfig::from_vars(&Vars::from_process()) {
-        Ok(config) => config,
-        Err(err) => {
-            eprintln!("ws-api: invalid configuration: {err}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let file = match read_cost_file(path) {
-        Ok(bytes) => ws_costs::ManualFile::new(bytes),
-        Err(err) => {
-            eprintln!("ws-api: cannot read {path}: {err}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let runtime = match tokio::runtime::Runtime::new() {
-        Ok(runtime) => runtime,
-        Err(err) => {
-            eprintln!("ws-api: cannot start the async runtime: {err}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let entered = runtime.block_on(async {
-        let pool = ws_app::connect(&config, "ws-api-costs")
+/// Runs `work` on the database of the shared settings, which must be at the
+/// version of this binary.
+fn on_database<T>(
+    config: &CommonConfig,
+    name: &str,
+    work: impl AsyncFnOnce(&sqlx::PgPool) -> Result<T, String>,
+) -> Result<T, String> {
+    let runtime = tokio::runtime::Runtime::new()
+        .map_err(|err| format!("cannot start the async runtime: {err}"))?;
+    runtime.block_on(async {
+        let pool = ws_app::connect(config, name)
             .await
             .map_err(|err| format!("cannot connect to the database: {err}"))?;
-        let result = async {
-            ws_app::registry()
-                .map_err(|err| err.to_string())?
-                .check_migrated(&pool)
-                .await
-                .map_err(|err| {
-                    let advice = match &err {
-                        ws_core::Error::PendingMigration { .. } => {
-                            "Start the hub of this version first, which migrates the database, \
-                             then run this command again"
-                        }
-                        ws_core::Error::MissingMigration { .. } => {
-                            "The database is newer than this ws-api: run the command from the \
-                             version of the running hub"
-                        }
-                        ws_core::Error::ChecksumMismatch { .. } => {
-                            "A migration of this ws-api differs from the one the database \
-                             applied: run the command from the version of the running hub"
-                        }
-                        _ => {
-                            return format!(
-                                "the cost ledger took in nothing: cannot confirm that the \
-                                 database is at the version of this ws-api ({err})"
-                            );
-                        }
-                    };
-                    format!(
-                        "the cost ledger took in nothing: the database is not at the version \
-                         of this ws-api ({err}). {advice}"
-                    )
-                })?;
-            ws_costs::take_in(&pool, &file)
-                .await
-                .map_err(|err| match err {
-                    ws_costs::TakeInError::Refused(_) => {
-                        format!("the cost ledger took in nothing from {path}:\n{err}")
-                    }
-                    ws_costs::TakeInError::Database(_) | ws_costs::TakeInError::Internal(_) => {
-                        format!("the cost ledger took in nothing: {err}")
-                    }
-                })
-        }
-        .await;
+        let result = match at_this_version(&pool).await {
+            Ok(()) => work(&pool).await,
+            Err(err) => Err(err),
+        };
         pool.close().await;
         result
-    });
-    match entered {
-        Ok(taken) => {
-            println!(
-                "ws-api: {} entries added to the cost ledger, {} were in it already",
-                taken.added, taken.already
-            );
+    })
+}
+
+async fn at_this_version(pool: &sqlx::PgPool) -> Result<(), String> {
+    ws_app::registry()
+        .map_err(|err| err.to_string())?
+        .check_migrated(pool)
+        .await
+        .map_err(|err| {
+            let advice = match &err {
+                ws_core::Error::PendingMigration { .. } => {
+                    "Start the hub of this version first, which migrates the database, \
+                     then run this command again"
+                }
+                ws_core::Error::MissingMigration { .. } => {
+                    "The database is newer than this ws-api: run the command from the \
+                     version of the running hub"
+                }
+                ws_core::Error::ChecksumMismatch { .. } => {
+                    "A migration of this ws-api differs from the one the database \
+                     applied: run the command from the version of the running hub"
+                }
+                _ => {
+                    return format!(
+                        "cannot confirm that the database is at the version of this \
+                         ws-api ({err})"
+                    );
+                }
+            };
+            format!("the database is not at the version of this ws-api ({err}). {advice}")
+        })
+}
+
+/// Prints how a command ended.
+fn finish(done: Result<String, String>) -> ExitCode {
+    match done {
+        Ok(text) => {
+            println!("ws-api: {text}");
             ExitCode::SUCCESS
         }
         Err(err) => {
@@ -268,6 +281,100 @@ fn enter_costs(path: &str) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn common_config(vars: &Vars<'_>) -> Result<CommonConfig, String> {
+    CommonConfig::from_vars(vars).map_err(|err| format!("invalid configuration: {err}"))
+}
+
+fn enter_costs(path: &str) -> ExitCode {
+    let entered = common_config(&Vars::from_process()).and_then(|config| {
+        let file = read_cost_file(path)
+            .map(ws_costs::ManualFile::new)
+            .map_err(|err| format!("cannot read {path}: {err}"))?;
+        on_database(&config, "ws-api-costs", async |pool| {
+            Ok(ws_costs::take_in(pool, &file).await)
+        })
+        .map_err(|err| format!("the cost ledger took in nothing: {err}"))?
+        .map_err(|err| match err {
+            ws_costs::TakeInError::Refused(_) => {
+                format!("the cost ledger took in nothing from {path}:\n{err}")
+            }
+            ws_costs::TakeInError::Database(_) | ws_costs::TakeInError::Internal(_) => {
+                format!("the cost ledger took in nothing: {err}")
+            }
+        })
+    });
+    finish(entered.map(|taken| {
+        format!(
+            "{} entries added to the cost ledger, {} were in it already",
+            taken.added, taken.already
+        )
+    }))
+}
+
+/// Runs `work` on the account a command names, once it is shown with
+/// `warning` and the operator confirmed its handle, in `confirm` or at the
+/// terminal. Logging is on, so they see what an export or a deletion reports.
+fn on_account(
+    [account, owner, reason]: [&str; 3],
+    confirm: Option<&str>,
+    warning: &str,
+    work: impl AsyncFnOnce(&sqlx::PgPool, &Subject, &Order) -> Result<String, String>,
+) -> ExitCode {
+    finish(Order::parse(owner, reason).and_then(|order| {
+        let config = common_config(&Vars::from_process())?;
+        ws_app::init_logging(config.log_format, &config.log_filter)
+            .map_err(|err| format!("cannot set up logging: {err}"))?;
+        on_database(&config, "ws-api-operator", async |pool| {
+            let subject = Subject::find(pool, account).await?;
+            println!("{subject}\n{warning}");
+            let expected = subject.confirmation();
+            let typed = confirm.map_or_else(|| ask(&expected), |typed| Ok(typed.to_owned()))?;
+            if typed.trim() != expected {
+                return Err(format!("that is not {expected}, so nothing was done"));
+            }
+            work(pool, &subject, &order).await
+        })
+    }))
+}
+
+fn export_account(named: [&str; 3], confirm: Option<&str>, file: &str) -> ExitCode {
+    let warning = "The file will hold what this account can export, in the clear. Compare the \
+                   dates above with what you were told.";
+    on_account(named, confirm, warning, async |pool, subject, order| {
+        let audience = ws_api::config::hub_audience(&Vars::from_process())
+            .map_err(|err| format!("invalid configuration: {err}"))?;
+        operator::export(pool, &audience, subject, order, file.as_ref()).await?;
+        Ok(format!(
+            "exported to {file}, which only you can read. Delete it once it is handed over"
+        ))
+    })
+}
+
+fn delete_account(named: [&str; 3], confirm: Option<&str>) -> ExitCode {
+    let warning = "This cannot be undone, and takes effect at once on every device that still \
+                   has the account's keys.";
+    on_account(named, confirm, warning, async |pool, subject, order| {
+        operator::delete(pool, subject, order).await?;
+        Ok("deleted. The worker now removes the account's data: \
+            GET /identity/accounts/ID/deletion, with the account id above, says \"complete\" \
+            once it is done"
+            .to_owned())
+    })
+}
+
+/// What a person types at the terminal to go on with the account shown.
+fn ask(expected: &str) -> Result<String, String> {
+    if !std::io::stdin().is_terminal() {
+        return Err("no terminal to ask at, so nothing was done: see --confirm".to_owned());
+    }
+    println!("Type {expected} to go on:");
+    let mut typed = String::new();
+    std::io::stdin()
+        .read_line(&mut typed)
+        .map_err(|err| format!("cannot read the answer: {err}"))?;
+    Ok(typed)
 }
 
 fn serve() -> ExitCode {
