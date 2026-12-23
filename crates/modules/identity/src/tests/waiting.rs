@@ -5,8 +5,9 @@
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use ws_core::KeyDirectory;
+use ws_core::{KeyDirectory, OrganisationAccounts};
 use ws_crypto::SigningKey;
+use ws_protocol::AccountId;
 use ws_protocol::limits::NEW_DEVICE_SECS;
 
 use super::common::*;
@@ -14,6 +15,7 @@ use super::gated_hub;
 use crate::IdentityDirectory;
 use crate::env::Env;
 use crate::hooks::Point;
+use crate::store::organisations::delete_expired_approvals;
 use crate::store::write_due_revocations;
 
 const FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
@@ -293,4 +295,38 @@ async fn a_due_revocation_counts_for_the_other_modules_before_the_worker_writes_
     .await
     .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(told, 1);
+}
+
+/// The worker deletes the approvals of voice keys that expired, and waits for
+/// no transaction that holds one.
+#[sqlx::test(migrations = false)]
+async fn expired_approvals_go_without_waiting_for_one_in_use(pool: PgPool) {
+    let hub = Hub::start(pool.clone()).await;
+    let env = Env::new(hub.clock.clone());
+    let directory = IdentityDirectory::with_clock(hub.clock.clone());
+    let owner = hub.create_account().await;
+    let [held, expired, open] = [1, 2, 3].map(|seed| AccountId::from_bytes([seed; 16]));
+    for organisation in [held, expired, open] {
+        if organisation == open {
+            hub.clock.advance(601);
+        }
+        let mut tx = ws_core::begin_write(&pool).await.unwrap();
+        let (root, key) = (root_key().verifying_key().clone(), key_id(&device_key()));
+        let reserved = directory.reserve(&mut tx, &organisation, &root, key, &owner.id);
+        reserved.await.unwrap();
+        tx.commit().await.unwrap();
+    }
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM identity.voice_approvals WHERE account = $1 FOR UPDATE")
+        .bind(&held.as_bytes()[..])
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tokio::time::timeout(WAIT_LIMIT, delete_expired_approvals(&pool, &env))
+        .await
+        .unwrap()
+        .unwrap();
+    let left = "SELECT account FROM identity.voice_approvals ORDER BY account";
+    let left: Vec<[u8; 16]> = sqlx::query_scalar(left).fetch_all(&pool).await.unwrap();
+    assert_eq!(left, [*held.as_bytes(), *open.as_bytes()]);
 }

@@ -467,7 +467,7 @@ fn entries(page: &Page) -> Vec<AccountEntry> {
             description = "`following_limit_reached`: the caller already follows 5,000 \
                            accounts. \
                            `follow_not_allowed`: a block between the two accounts prevents \
-                           the follow.",
+                           the follow, or the account is an organisation's.",
             body = Problem,
             content_type = "application/problem+json",
         ),

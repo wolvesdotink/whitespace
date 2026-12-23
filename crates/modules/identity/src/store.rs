@@ -72,7 +72,7 @@
 //! in key id order, the clock row, and last its row of `account_ids`,
 //! which it updates. Who else takes these locks, and in which order:
 //!
-//! | Transaction | Export slot | Account row | Device key rows | Clock row | `account_ids` row |
+//! | Transaction | Export slot or organisation | Account row | Device key rows | Clock row | `account_ids` row |
 //! |---|---|---|---|---|---|
 //! | [`create_account`] | | inserts it | inserts one | last | |
 //! | [`add_device`] | | `FOR SHARE` first | inserts one, or one `FOR NO KEY UPDATE` | last | |
@@ -84,6 +84,7 @@
 //! | [`lock_to_suspend`], and so [`suspend`], for another module | | `FOR KEY SHARE`, after the caller's locks | every one `FOR NO KEY UPDATE`, in key id order | the caller's, last | |
 //! | [`lock_recorded_root_key`], for the directory module | | `FOR SHARE`, before any lock of the caller but the configuration row | | the caller's, last | |
 //! | [`delete_account`] | | `FOR UPDATE` | `FOR UPDATE`, in key id order | yes | updates it, last |
+//! | [`organisations`], every one | first, an advisory lock on the organisation's id | `FOR UPDATE`, then the owner's `FOR SHARE` for an enrolment | every one `FOR NO KEY UPDATE`, in key id order | then its row of `voice_approvals` | inserts it for a reservation, an approval or an end, before the approval; an end also updates it, last |
 //! | [`lock_for_export`] | first, an advisory lock | `FOR KEY SHARE` | | | `FOR NO KEY UPDATE NOWAIT`, then the directory's configuration row shared, until the header is signed |
 //!
 //! Every transaction takes these locks in the order of the columns, so no
@@ -93,7 +94,11 @@
 //! deletion needs: the deletion needs none. [`lock_to_suspend`] comes after a
 //! moderation decision's locks of content and case: who holds a key's row
 //! waits for none of these. Rows of `suspensions` come after the keys: the
-//! end of one takes [`lock_to_suspend`] first. A reversal, which lifts without
+//! end of one takes [`lock_to_suspend`] first. Rows of `voice_approvals` come
+//! after the clock: an organisation's transaction locks its own, and a deletion
+//! those of the account and those its owner gave, in the order of their
+//! organisations. The task that deletes expired ones skips a locked row, so it
+//! waits for none. A reversal, which lifts without
 //! it, waits for neither an account, a key nor the clock afterwards. After its account row, an
 //! export waits only for the directory's configuration row, and only
 //! while a start that activates holds it, which takes none of these rows
@@ -164,7 +169,10 @@ use crate::hooks::hook;
 use crate::invitations;
 use crate::terms::Accepted;
 
-/// How long a reserved account id waits for its first device certificate.
+pub(crate) mod organisations;
+
+/// How long a reserved account id waits for its first device certificate, and
+/// an approved voice key for its enrolment.
 pub const RESERVATION_LIFETIME_SECS: u64 = 600;
 
 /// How many expired reservations one new reservation deletes at most.
@@ -446,40 +454,38 @@ pub(crate) async fn reservation_root_key(
     )
 }
 
-/// The current root key of `account`, if the account exists, read with
-/// `executor`: the pool, or a connection the caller already holds.
+/// The current root key of the person's account `account`, if there is one,
+/// read with `executor`: the pool, or a connection the caller already holds.
 pub(crate) async fn root_key<'e>(
     executor: impl sqlx::PgExecutor<'e>,
     account: &AccountId,
 ) -> Result<Option<Vec<u8>>, Failure> {
-    Ok(
-        sqlx::query_scalar("SELECT root_key FROM identity.accounts WHERE account = $1")
-            .bind(&account.as_bytes()[..])
-            .fetch_optional(executor)
-            .await?,
+    Ok(sqlx::query_scalar(
+        "SELECT root_key FROM identity.accounts WHERE account = $1 AND voice_key IS NULL",
     )
+    .bind(&account.as_bytes()[..])
+    .fetch_optional(executor)
+    .await?)
 }
 
 /// The account whose root key is `root_key`, or was until a change replaced
-/// it. There is one at most: the hub refuses a replaced root key as a new one.
+/// it, and whether it is a person's. There is one at most: the hub refuses a
+/// replaced root key as a new one.
 pub(crate) async fn account_of_root_key<'e>(
     executor: impl sqlx::PgExecutor<'e>,
     root_key: &[u8],
-) -> Result<Option<AccountId>, Failure> {
-    let account: Option<Vec<u8>> = sqlx::query_scalar(
-        "SELECT account FROM identity.accounts WHERE sha256(root_key) = sha256($1)
+) -> Result<Option<(AccountId, bool)>, Failure> {
+    let account: Option<(Vec<u8>, bool)> = sqlx::query_as(
+        "SELECT account, voice_key IS NULL FROM identity.accounts
+         WHERE sha256(root_key) = sha256($1)
          UNION ALL
-         SELECT account FROM identity.root_key_changes WHERE replaced_root_key = sha256($1)",
+         SELECT account, true FROM identity.root_key_changes WHERE replaced_root_key = sha256($1)",
     )
     .bind(root_key)
     .fetch_optional(executor)
     .await?;
     account
-        .map(|bytes| {
-            <[u8; 16]>::try_from(bytes)
-                .map(AccountId::from_bytes)
-                .map_err(|_| Failure::Internal("account id of the wrong length in the database"))
-        })
+        .map(|(bytes, person)| Ok((account_id(&bytes)?, person)))
         .transpose()
 }
 
@@ -791,27 +797,7 @@ pub(crate) async fn create_account(
     };
     let expires_at = UnixTime::from_secs(from_db(expires_at)?);
 
-    lock_root_key(&mut tx, root_key).await?;
-    // Waits for a deletion or a root key change of another account with this
-    // root key to end. Neither ever needs what is held here.
-    let inserted = sqlx::query(
-        "INSERT INTO identity.accounts (account, root_key, recorded_at, creation_key_id)
-         VALUES ($1, $2, 0, $3)
-         ON CONFLICT DO NOTHING",
-    )
-    .bind(&account.as_bytes()[..])
-    .bind(root_key)
-    .bind(&device.key_id.as_bytes()[..])
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
-    if inserted == 0 || was_replaced(&mut tx, root_key).await? {
-        return Err(Failure::refuse(
-            Code::AccountExists,
-            Place::Content,
-            "This root key already has an account, or had one.",
-        ));
-    }
+    insert_account(&mut tx, account, root_key, &device.key_id).await?;
     if let Err(conflict) = insert_device(&mut tx, account, device, env).await? {
         // The reservation stays open for another device key. The clock
         // reading that the refusal acted on is stored.
@@ -870,6 +856,39 @@ pub(crate) async fn create_account(
     }
     tx.commit().await?;
     Ok(Creation::Created)
+}
+
+/// Inserts the row of `account` with a placeholder time, for the caller that
+/// inserts its first key next. Refuses with `account_exists` if the root key
+/// has another account or a change replaced it.
+async fn insert_account(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    root_key: &[u8],
+    creation_key: &KeyId,
+) -> Result<(), Failure> {
+    lock_root_key(conn, root_key).await?;
+    // Waits for a deletion or a root key change of another account with this
+    // root key to end. Neither ever needs what is held here.
+    let inserted = sqlx::query(
+        "INSERT INTO identity.accounts (account, root_key, recorded_at, creation_key_id)
+         VALUES ($1, $2, 0, $3)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(root_key)
+    .bind(&creation_key.as_bytes()[..])
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if inserted == 0 || was_replaced(conn, root_key).await? {
+        return Err(Failure::refuse(
+            Code::AccountExists,
+            Place::Content,
+            "This root key already has an account, or had one.",
+        ));
+    }
+    Ok(())
 }
 
 /// Removes the account row that this transaction inserted.
@@ -1047,7 +1066,9 @@ pub(crate) async fn add_device(
 }
 
 /// The device key `key_id` of `account` and whether it is revoked, as
-/// encoded verifying key bytes.
+/// encoded verifying key bytes. `None` for a voice key: those who hold one
+/// send nothing for the organisation with it but its enrolment (section 20.1
+/// of the identity protocol).
 pub(crate) async fn device_key(
     pool: &PgPool,
     account: &AccountId,
@@ -1055,7 +1076,9 @@ pub(crate) async fn device_key(
 ) -> Result<Option<(Vec<u8>, bool)>, Failure> {
     Ok(sqlx::query_as(
         "SELECT d.device_key, r.key_id IS NOT NULL
-         FROM identity.device_keys d LEFT JOIN identity.revocations r ON r.key_id = d.key_id
+         FROM identity.device_keys d
+         JOIN identity.accounts a ON a.account = d.account AND a.voice_key IS NULL
+         LEFT JOIN identity.revocations r ON r.key_id = d.key_id
          WHERE d.key_id = $1 AND d.account = $2",
     )
     .bind(&key_id.as_bytes()[..])
@@ -1936,7 +1959,7 @@ pub(crate) async fn suspended(
 }
 
 /// Locks `account` and its keys for the caller that suspends it or ends that.
-/// Returns false if the hub has no such account.
+/// Returns false if no person has such an account.
 ///
 /// The lock on the account row waits for a deletion, but not for an export,
 /// which holds the row for as long as a download takes. The locks on the
@@ -1948,17 +1971,18 @@ pub(crate) async fn lock_to_suspend(
     conn: &mut PgConnection,
     account: &AccountId,
 ) -> Result<bool, Failure> {
-    let found = sqlx::query("SELECT 1 FROM identity.accounts WHERE account = $1 FOR KEY SHARE")
-        .bind(&account.as_bytes()[..])
-        .execute(&mut *conn)
-        .await?;
+    let found = sqlx::query(
+        "SELECT 1 FROM identity.accounts WHERE account = $1 AND voice_key IS NULL FOR KEY SHARE",
+    )
+    .bind(&account.as_bytes()[..])
+    .execute(&mut *conn)
+    .await?;
     lock_keys(conn, account).await?;
     Ok(found.rows_affected() == 1)
 }
 
 /// Suspends `account` for the case `case_id` until `ends_at`, or closes it
-/// with `None`, under [`lock_to_suspend`]. Returns false if the hub has no
-/// such account.
+/// with `None`, under [`lock_to_suspend`]. Returns false where that does.
 pub(crate) async fn suspend(
     conn: &mut PgConnection,
     account: &AccountId,
@@ -2359,6 +2383,9 @@ async fn erase(
     // keys to the account are checked at once, the account's to its creation
     // key at commit.
     for statement in [
+        "DELETE FROM identity.voice_approvals WHERE account IN (
+             SELECT account FROM identity.voice_approvals WHERE account = $1 OR owner = $1
+             ORDER BY account FOR UPDATE)",
         "DELETE FROM identity.suspensions WHERE account = $1",
         "DELETE FROM identity.root_key_changes WHERE account = $1",
         "DELETE FROM identity.device_keys WHERE account = $1",
@@ -2378,22 +2405,24 @@ async fn erase(
 }
 
 /// When the hub recorded `account`, in seconds since the Unix epoch, or
-/// `None` if it holds no such account.
+/// `None` if no person has such an account.
 ///
 /// # Errors
 ///
 /// The database error.
 pub async fn recorded_at(pool: &PgPool, account: &AccountId) -> Result<Option<i64>, sqlx::Error> {
-    sqlx::query_scalar("SELECT recorded_at FROM identity.accounts WHERE account = $1")
-        .bind(&account.as_bytes()[..])
-        .fetch_optional(pool)
-        .await
+    sqlx::query_scalar(
+        "SELECT recorded_at FROM identity.accounts WHERE account = $1 AND voice_key IS NULL",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_optional(pool)
+    .await
 }
 
 /// Deletes `account` as [`delete_account`] does, without its keys, for the
 /// operator, in the returned transaction: nothing happened until the caller
-/// commits it with its record of who deleted. `None` if the hub holds no
-/// such account. Takes the locks of [`delete_account`] in the same order.
+/// commits it with its record of who deleted. `None` if no person has such an
+/// account. Takes the locks of [`delete_account`] in the same order.
 ///
 /// # Errors
 ///
@@ -2407,11 +2436,12 @@ pub async fn delete_unsigned(
     let erased = async {
         let mut tx = begin(pool).await?;
         set_deletion_lock_timeout(&mut tx, env).await?;
-        let found: Option<i32> =
-            sqlx::query_scalar("SELECT 1 FROM identity.accounts WHERE account = $1 FOR UPDATE")
-                .bind(&account.as_bytes()[..])
-                .fetch_optional(&mut *tx)
-                .await?;
+        let found: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM identity.accounts WHERE account = $1 AND voice_key IS NULL FOR UPDATE",
+        )
+        .bind(&account.as_bytes()[..])
+        .fetch_optional(&mut *tx)
+        .await?;
         if found.is_none() {
             return Ok(None);
         }
@@ -2467,7 +2497,7 @@ fn deletion_expired() -> Failure {
 }
 
 /// The standing of each account of `accounts`, in the same order, with
-/// each active account locked against its deletion until the caller's
+/// each account that exists locked against its deletion until the caller's
 /// transaction ends.
 ///
 /// `FOR SHARE` on the account rows, in account id order, conflicts with
@@ -2481,8 +2511,9 @@ pub(crate) async fn lock_standing(
     let mut ids: Vec<Vec<u8>> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
     ids.sort_unstable();
     ids.dedup();
-    let active: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT account FROM identity.accounts WHERE account = ANY($1) ORDER BY account FOR SHARE",
+    let mut found: Vec<(Vec<u8>, bool)> = sqlx::query_as(
+        "SELECT account, voice_key IS NULL FROM identity.accounts WHERE account = ANY($1)
+         ORDER BY account FOR SHARE",
     )
     .bind(&ids)
     .fetch_all(&mut *conn)
@@ -2494,33 +2525,36 @@ pub(crate) async fn lock_standing(
             .await?;
     // Sorted, so each account is looked up in logarithmic time: a caller
     // such as the hub's metering step may lock many thousands at once.
-    let mut active = active;
-    active.sort_unstable();
+    found.sort_unstable();
     deleted.sort_unstable();
-    let found =
-        |list: &[Vec<u8>], bytes: &[u8]| list.binary_search_by(|x| x.as_slice().cmp(bytes)).is_ok();
     Ok(accounts
         .iter()
         .map(|a| {
             let bytes = &a.as_bytes()[..];
-            if found(&active, bytes) {
-                ws_core::Standing::Active
-            } else if found(&deleted, bytes) {
-                ws_core::Standing::Deleted
-            } else {
-                ws_core::Standing::Unknown
+            let row = found.binary_search_by(|(x, _)| x.as_slice().cmp(bytes));
+            match row.ok().and_then(|at| found.get(at)) {
+                Some((_, true)) => ws_core::Standing::Active,
+                Some((_, false)) => ws_core::Standing::Organisation,
+                None if deleted
+                    .binary_search_by(|x| x.as_slice().cmp(bytes))
+                    .is_ok() =>
+                {
+                    ws_core::Standing::Deleted
+                }
+                None => ws_core::Standing::Unknown,
             }
         })
         .collect())
 }
 
-/// How many accounts the hub created and has not deleted: the rows of
+/// How many accounts of people the hub created and has not deleted: rows of
 /// `accounts`, which the account and its first device key enter together
 /// and the deletion removes. A reservation is not an account yet.
 pub(crate) async fn count_accounts(conn: &mut PgConnection) -> Result<u64, Failure> {
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM identity.accounts")
-        .fetch_one(&mut *conn)
-        .await?;
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM identity.accounts WHERE voice_key IS NULL")
+            .fetch_one(&mut *conn)
+            .await?;
     u64::try_from(count).map_err(|_| Failure::Internal("a negative count of accounts"))
 }
 

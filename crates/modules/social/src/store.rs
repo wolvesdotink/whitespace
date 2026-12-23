@@ -244,15 +244,22 @@ fn deleted() -> Failure {
     Failure::refuse(Code::AccountDeleted, "The hub deleted this account.")
 }
 
+fn not_allowed() -> Failure {
+    Failure::refuse(
+        Code::FollowNotAllowed,
+        "This account cannot follow that account.",
+    )
+}
+
 /// Step 0 of the lock order: locks the standing of `caller` and `other`.
-/// Refuses if the caller is deleted. Returns whether `other` is.
+/// Refuses if the caller is deleted. Returns the standing of `other`.
 async fn lock_standing(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
     caller: &AccountId,
     other: &AccountId,
     env: &Env,
-) -> Result<bool, Failure> {
+) -> Result<Standing, Failure> {
     let standings = standing
         .lock_standing(conn, &[*caller, *other])
         .await
@@ -260,7 +267,7 @@ async fn lock_standing(
     hook!(env, StandingLocked);
     match standings.as_slice() {
         [Standing::Deleted, _] => Err(deleted()),
-        [_, other] => Ok(*other == Standing::Deleted),
+        [_, other] => Ok(*other),
         _ => Err(Failure::Internal("the standing of two accounts is not two")),
     }
 }
@@ -517,8 +524,12 @@ pub(crate) async fn follow(
     env: &Env,
 ) -> Result<Follow, Failure> {
     let mut tx = begin(pool).await?;
-    let gone = lock_standing(&mut tx, standing, follower, followee, env).await?;
-    if gone || is_hidden(&mut tx, standing, followee).await? {
+    let followed = lock_standing(&mut tx, standing, follower, followee, env).await?;
+    // Nobody follows an organisation before its members can see that count.
+    if followed == Standing::Organisation {
+        return Err(not_allowed());
+    }
+    if followed == Standing::Deleted || is_hidden(&mut tx, standing, followee).await? {
         return Err(deleted());
     }
     let counts = lock_accounts(&mut tx, follower, followee, Lock::Insert, env)
@@ -544,10 +555,7 @@ pub(crate) async fn follow(
         .is_empty()
     {
         tx.rollback().await?;
-        return Err(Failure::refuse(
-            Code::FollowNotAllowed,
-            "This account cannot follow that account.",
-        ));
+        return Err(not_allowed());
     }
     insert_edge(&mut tx, follower, followee).await?;
     record(
@@ -576,7 +584,7 @@ pub(crate) async fn unfollow(
     env: &Env,
 ) -> Result<bool, Failure> {
     let mut tx = begin(pool).await?;
-    if lock_standing(&mut tx, standing, follower, followee, env).await? {
+    if lock_standing(&mut tx, standing, follower, followee, env).await? == Standing::Deleted {
         tx.rollback().await?;
         return Ok(false);
     }
@@ -615,7 +623,7 @@ pub(crate) async fn remove_follower(
     env: &Env,
 ) -> Result<bool, Failure> {
     let mut tx = begin(pool).await?;
-    if lock_standing(&mut tx, standing, account, follower, env).await? {
+    if lock_standing(&mut tx, standing, account, follower, env).await? == Standing::Deleted {
         tx.rollback().await?;
         return Ok(false);
     }
@@ -917,8 +925,8 @@ pub(crate) async fn like(
         return Err(post_not_found());
     };
     hook!(env, PostLocked);
-    let gone = lock_standing(&mut tx, standing, liker, &author, env).await?;
-    if gone || is_hidden(&mut tx, standing, &author).await? {
+    let author_standing = lock_standing(&mut tx, standing, liker, &author, env).await?;
+    if author_standing == Standing::Deleted || is_hidden(&mut tx, standing, &author).await? {
         tx.rollback().await?;
         return Err(post_not_found());
     }

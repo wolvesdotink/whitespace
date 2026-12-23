@@ -14,7 +14,7 @@ A module that needs another module's records takes a trait from this crate, impl
 |---|---|
 | `RequestVerifier` | The identity module |
 | `StaffRequestVerifier`, `StaffLog` | The staff module |
-| `KeyDirectory`, `KeyRecords`, `AccountStanding`, `AccountCount`, `ReadingAccess` | The identity module |
+| `KeyDirectory`, `KeyRecords`, `AccountStanding`, `AccountCount`, `ReadingAccess`, `OrganisationAccounts` | The identity module |
 | `FollowGraph`, `BlockCheck` | The social module |
 | `ManifestRecords`, `MediaDelisting` | The media module |
 | `ManifestUsers`, `PublishedPosts` | The posts module |

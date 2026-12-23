@@ -164,6 +164,21 @@ Decisions:
 - **A closing hides, it does not delete.** Rejected: treating the account as deleted, which no complaint could undo.
 - **An ended row stays until the account is deleted**, for the export. Rejected: a task that removes it.
 
+## Accounts of organisations
+
+An organisation can have an account of its own, whose device key its members share: the voice key (section 20 of the identity protocol). Nobody can get one yet: `ws_core::OrganisationAccounts`, which this module implements, has no caller before step 3 of [decision 0007](../../../docs/decisions/0007-organisation-voice.md).
+
+The organisations module checks the owner's request and calls the trait in its own transaction, to reserve the account, approve a later voice key, revoke an old one or end the account. The key then enrols at `POST /identity/accounts/{account}/certificates`. That route asks `ws_core::ActsFor` whether the approver is still an owner.
+
+Decisions:
+
+- **An account is an organisation's if `accounts.voice_key` is set.** The column also says which voice key is the current one. Rejected: a column for the kind beside it, which could disagree with it.
+- **A voice key is refused as if the hub did not know it.** One filter where the module looks up who signed a request closes every signed route, also the ones to come. Rejected: a refusal of its own in each route, which a new route can forget.
+- **`AccountStanding` answers `Organisation`, not `Active`.** A module that demands `Active` refuses them, without a word about organisations: invitations, support, notifications, shares of costs. One that only refuses `Deleted`, as most writes do, would take them; there it is the request verifier that keeps them out, because no voice key signs a request. So the step that lets a member act for an organisation looks at each of these writes. Rejected: `Active` and a second question for the kind, with which also the first group would take them.
+- **Approvals have a table of their own.** Rejected: the rows of `reservations`, which hold no key id and no owner, and whose ids the hub draws itself.
+- **An approval is not in the owner's export.** It holds two public keys and ends after 600 seconds. It goes with the owner's account. Rejected: a record in the bundle that is nearly always empty.
+- **An organisation without an account ends too**, and its id never gets one. Rejected: doing nothing, with which an enrolment under way would give a closed organisation an account.
+
 ## The account export
 
 **Who and how often.** The account itself, with a request signed by any of its device keys for its own account id. The hub allows four export transactions across all processes and one per account: another export of the same account gets 409 `export_in_progress`, and a fifth export 429 `export_busy`. The four slots are Postgres advisory locks of class `0x69646578`, and the account's own lock is a `FOR NO KEY UPDATE NOWAIT` lock on its row of `identity.account_ids`, so neither can collide with another account. When every slot is taken, the slots decide first: a second export of the same account then also gets 429. On top of that, the rate limit class `account_export` allows each account three exports an hour (see the root README). An export whose account has no budget left is refused with 429 `rate_limited` after its signature check and before it takes its own pool connection, a slot or a lock. Only an export that holds its slot spends the budget, so a 409, a 429 `export_busy` or a 503 costs nothing of it. Each export costs a signed request and runs with bounded memory.

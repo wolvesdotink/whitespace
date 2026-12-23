@@ -110,6 +110,8 @@ pub enum StructureType {
     ProviderEntry,
     /// An MLS key certificate, signed by a device key. Code 19.
     MlsKeyCertificate,
+    /// A receiving key, signed by a device key. Code 23.
+    ReceivingKey,
     /// A connection statement, signed by a node's identity key. Code 6.
     ConnectionStatement,
 }
@@ -136,6 +138,7 @@ impl StructureType {
             Self::CommentRecord => 65,
             Self::HubKeyCertificate => 48,
             Self::MlsKeyCertificate => 19,
+            Self::ReceivingKey => 23,
             Self::ConnectionStatement => 6,
             Self::KeyStanding => 49,
             Self::RootKeyStatement => 50,
@@ -177,6 +180,7 @@ impl StructureType {
             Self::MlsKeyCertificate => {
                 SigningContext::new(b"whitespace/identity/v1/messaging-key-certificate")
             }
+            Self::ReceivingKey => SigningContext::new(b"whitespace/identity/v1/receiving-key"),
             Self::ConnectionStatement => {
                 SigningContext::new(b"whitespace/storage/v1/connection-statement")
             }
@@ -211,6 +215,7 @@ impl StructureType {
             | Self::RootKeyStatement
             | Self::ProviderEntry
             | Self::MlsKeyCertificate
+            | Self::ReceivingKey
             | Self::ConnectionStatement => SIGNATURE_ALGORITHM,
         }
     }
@@ -240,7 +245,7 @@ pub(crate) trait Codec: Sized {
 /// [`Post`], a [`Publication`], a [`Story`], a [`Comment`], a [`CommentRecord`], or one
 /// of the directory structures
 /// [`HubKeyCertificate`], [`KeyStanding`], [`RootKeyStatement`] and
-/// [`ProviderEntry`], an [`MlsKeyCertificate`] or a
+/// [`ProviderEntry`], an [`MlsKeyCertificate`], a [`ReceivingKey`] or a
 /// [`ConnectionStatement`]. Other crates cannot implement it.
 ///
 /// The trait gives no access to the payload codec, so a generic function
@@ -275,6 +280,7 @@ pub(crate) trait Codec: Sized {
 /// [`RootKeyStatement`]: crate::directory::RootKeyStatement
 /// [`ProviderEntry`]: crate::directory::ProviderEntry
 /// [`MlsKeyCertificate`]: crate::identity::MlsKeyCertificate
+/// [`ReceivingKey`]: crate::identity::ReceivingKey
 /// [`ConnectionStatement`]: crate::ConnectionStatement
 pub trait Structure: private::Sealed {
     /// The structure type in the envelope header.

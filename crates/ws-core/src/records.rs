@@ -228,18 +228,23 @@ pub trait FollowGraph: Any + Send + Sync + 'static {
 /// The identity module implements it. The number is a platform total that
 /// names no account, so the rule that counts are for their owner does not
 /// cover it. It says nothing about what any account did: an account
-/// counts from its creation to its deletion, whether it was used or not.
+/// counts from its creation to its deletion, whether it was used or not. The
+/// account of an organisation does not count, because its members do.
 pub trait AccountCount: Any + Send + Sync + 'static {
-    /// How many accounts the hub created and has not deleted, as the
-    /// caller's transaction sees them. Locks nothing.
+    /// How many accounts of people the hub created and has not deleted, as
+    /// the caller's transaction sees them. Locks nothing.
     fn count_accounts<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, u64>;
 }
 
 /// Where an account stands on this hub.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Standing {
-    /// The hub created the account and has not deleted it.
+    /// The account of a person: the hub created it and has not deleted it.
     Active,
+    /// The account of an organisation, which the hub has not deleted. A
+    /// module that asks for [`Active`](Self::Active) refuses it or leaves it
+    /// out until it has a rule for organisations.
+    Organisation,
     /// The hub accepted the account's deletion. Nothing may be written or
     /// served for it any more, also while modules still remove its data.
     Deleted,
@@ -263,7 +268,7 @@ pub enum Standing {
 pub trait AccountStanding: Any + Send + Sync + 'static {
     /// The standing of each account in `accounts`, in the same order.
     ///
-    /// Locks each active account against its deletion until the caller's
+    /// Locks each account that exists against its deletion until the caller's
     /// transaction ends, and waits for a deletion that is in progress.
     /// Locks of several callers do not wait for each other. Run it in a
     /// transaction at `READ COMMITTED`, before any lock of the caller's own
@@ -308,7 +313,8 @@ pub trait AccountSuspension: Any + Send + Sync + 'static {
     /// Takes the locks of [`suspend`](Self::suspend) on `account` alone, for
     /// a caller that decides under them whether to [`lift`](Self::lift):
     /// until the commit nobody else suspends, closes or deletes the account.
-    /// Returns false for an account that does not exist.
+    /// Returns false for an account that does not exist, and for one of an
+    /// organisation.
     fn lock<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -316,8 +322,8 @@ pub trait AccountSuspension: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, bool>;
 
     /// Suspends `account` until `ends_at`, or closes it with `None`, for the
-    /// case `case_id`. Returns false, and records nothing, for an account
-    /// that does not exist.
+    /// case `case_id`. Returns false, and records nothing, where
+    /// [`lock`](Self::lock) does.
     ///
     /// Waits for every holder of [`KeyDirectory::lock_publishing_key`] of
     /// the account. Call it before any reading of

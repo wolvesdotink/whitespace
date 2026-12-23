@@ -29,6 +29,7 @@ The storage protocol, `docs/protocol/storage.md`, is the companion document. Thi
 17. Test vectors
 18. Open questions
 19. The order of building root key changes
+20. An organisation's account
 
 ## 1. Conventions
 
@@ -55,6 +56,8 @@ Every account has one root key and one or more device keys.
 ### Account holder
 
 A person with an account. They hold the root key in their recovery phrase (sections 6.1 and 6.2), and one device key per signed-in device. The account holder is trusted for one thing: the choice of which device keys act for the account.
+
+An organisation can have an account too. Its keys are held by several people, see section 20.
 
 ### Device
 
@@ -170,7 +173,7 @@ Rules:
 - An account has exactly one root key at a time. The hub records it when it creates the account, and a new one with a root key change (section 9.6).
 - A root key belongs to at most one account of a hub at a time. The hub MUST refuse to create an account with the root key of another one, or with one that a root key change replaced (section 9.6), and it MUST refuse a change to such a root key. Only the holder of the root key can try, because the first certificate is signed by it. So a recovery phrase never leaves a choice between accounts (section 6.3), and nobody can take a root key away from its holder. Rejected alternative: several accounts for one root key, which the app would have to list for a person who only meant to sign in.
 - A root key MUST NOT sign anything but the identity structures in its row. It never signs a storage structure, a post or a request. The envelope enforces this: each structure type allows one parameter set (section 7.3).
-- A device MUST generate its own device key and MUST NOT export it. A device MUST use a separate device key for each account it is signed in to.
+- A device MUST generate its own device key and MUST NOT export it. A device MUST use a separate device key for each account it is signed in to. The one exception is the voice key of an organisation, which its holders pass on in the way of section 20 and in no other.
 - The hub MUST refuse a certificate for a device key whose key id it has already certified for another account, and a certificate for any key id whose revocation it has recorded (section 9.4). The same holds for every device key of an account the hub deleted (section 9.5). So a key id names at most one account, and a revoked key never acts again.
 - The hub MUST record a certificate only from a request signed by the device key it certifies (section 10.8). So no one can make the hub record a key they do not hold, and the one account a key id names is the account its holder enrolled it in.
 - The key id of a key is computed by storage section 6.4. Because the tag byte is part of the hash, a root key and a device key never share a key id.
@@ -378,6 +381,7 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 20 | root key change | old root key, and the new one inside | ML-DSA-87 | `whitespace/identity/v1/root-key-change` |
 | 21 | account deletion | root key | ML-DSA-87 | `whitespace/identity/v1/account-deletion` |
 | 22 | export header | hub directory key | ML-DSA-65 | `whitespace/identity/v1/export-header` |
+| 23 | receiving key | device key | ML-DSA-65 | `whitespace/identity/v1/receiving-key` |
 | 32 | post | device key | ML-DSA-65 | `whitespace/posts/v1/post` |
 | 33 | publication record | hub media key | ML-DSA-65 | `whitespace/posts/v1/publication` |
 | 34 | story | device key | ML-DSA-65 | `whitespace/posts/v1/story` |
@@ -389,9 +393,9 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 65 | comment record | hub media key | ML-DSA-65 | `whitespace/comments/v1/record` |
 | none | signed request | device key | ML-DSA-65 | `whitespace/identity/v1/api-request` |
 
-Codes 1 to 6 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 48 to 51 are defined in the directory protocol, `docs/protocol/directory.md`, which reserves codes up to 63 (its section 5.2). Codes 64 and 65 are defined in the comments protocol, `docs/protocol/comments.md`, which reserves codes up to 79 (its section 6.2). Codes 16 to 31 are for identity structures. 19 is the MLS key certificate, defined in `docs/protocol/messaging.md` section 5.2. 20 is the root key change of section 9.6, whose inner signature has the context `whitespace/identity/v1/root-key-acceptance` and no type code. 22 is the export header of section 10.9, the one identity structure a hub key signs; codes 23 to 31 are not assigned. No other protocol may use a context string that starts with `whitespace/identity/`.
+Codes 1 to 6 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 48 to 51 are defined in the directory protocol, `docs/protocol/directory.md`, which reserves codes up to 63 (its section 5.2). Codes 64 and 65 are defined in the comments protocol, `docs/protocol/comments.md`, which reserves codes up to 79 (its section 6.2). Codes 16 to 31 are for identity structures. 19 is the MLS key certificate, defined in `docs/protocol/messaging.md` section 5.2. 20 is the root key change of section 9.6, whose inner signature has the context `whitespace/identity/v1/root-key-acceptance` and no type code. 22 is the export header of section 10.9, the one identity structure a hub key signs. 23 is the receiving key of section 20.3; codes 24 to 31 are not assigned. No other protocol may use a context string that starts with `whitespace/identity/`.
 
-Every purpose outside MLS uses a nonempty FIPS 204 context string, so a signature for MLS cannot verify for another purpose and the reverse (see `ws_crypto::SigningContext`). A device key signs seven kinds of message: manifests, posts, stories, comments, sign-outs, requests and MLS key certificates. The hub media key signs three: derivations (storage section 9, which the reference hub does not sign yet), publication records and comment records (comments section 7). Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
+Every purpose outside MLS uses a nonempty FIPS 204 context string, so a signature for MLS cannot verify for another purpose and the reverse (see `ws_crypto::SigningContext`). A device key signs eight kinds of message: manifests, posts, stories, comments, sign-outs, requests, MLS key certificates and receiving keys. The hub media key signs three: derivations (storage section 9, which the reference hub does not sign yet), publication records and comment records (comments section 7). Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
 
 A staff key, which acts for a staff member and not for an account, signs requests in the canonical form of section 10.3 under the context `whitespace/staff/v1/api-request`, see [staff requests](staff.md).
 
@@ -1024,6 +1028,8 @@ The file `crates/ws-protocol/tests/vectors/identity-export-v1.json` holds a stor
 
 The file `crates/ws-protocol/tests/vectors/identity-phrase-v1.json` holds the vectors of the recovery phrase (section 6.1): seeds in hex with their phrases, other spellings that read as the last of these, and texts that are refused with the fault and the position of a wrong word. The entries named after BIP-39 are published vectors of that scheme. A test of `crates/ws-ffi` checks the file.
 
+The file `crates/ws-protocol/tests/vectors/identity-key-sharing-v1.json` holds the vectors of section 20: `keys` and `recipients` by name with their seeds; `receiving_keys`, each with `envelope`, `key`, `account`, `status` (`active` or `revoked`, the directory's word on the device key) and `now`; and `shares`, each with `share`, `organisation`, `expected_key` and `recipient`. `expected` is the error code or the contents, for a share the kind of the key and its seed. Sealing is randomized, so the reference tests keep the stored shares while they still open.
+
 The command that regenerates `identity-v1.json` is in its `regenerate` member:
 
 ```sh
@@ -1066,3 +1072,77 @@ Each step is one change of at most 600 lines, tests included, vectors and genera
 11. **The screens for replacing the words.** The steps of section 6.5 and one browser test of the whole way. Needs the screens that show and confirm a phrase.
 
 The messaging backup, once it exists, follows messaging section 11.2.
+
+## 20. An organisation's account
+
+[Decision 0007](../decisions/0007-organisation-voice.md) says why an organisation has an account and why its members share one key. This section says what a hub and an app do differently for such an account. A verifier does nothing differently: a post in an organisation's voice verifies like a person's.
+
+### 20.1 The account and its keys
+
+The account has the id of the organisation, 16 random bytes that the hub drew when the organisation was made. An account belongs to a person or to an organisation from its creation to its end.
+
+| Key | Parameter set | Held by | Signs |
+|---|---|---|---|
+| root key | ML-DSA-87 | devices of the organisation's owners | certificates and revocations of voice keys |
+| voice key, in every format a device key | ML-DSA-65 | devices of its owners, admins and editors | posts, stories and media manifests of the organisation, and its own enrolment |
+
+The hub MUST refuse everything else that a key of such an account signs: every request but the enrolment of section 20.2, sign-outs, comments and MLS key certificates. It MUST NOT take a revocation, a root key change or a deletion of the account through the requests that a person's device sends for its own account. Without these rules, a former editor who kept the voice key could sign it out, and a former owner who kept the root key could delete the account. The hub refuses each as if it knew neither the key nor the account: a request with `wrong_signer`.
+
+A voice key is a software key. A device stores it encrypted at rest, and passes it on only as a key share (section 20.4).
+
+### 20.2 Approval, enrolment, revocation and end
+
+The people who act for the organisation sign requests with the device keys of their own accounts. The hub knows their roles, and no verifier can check them.
+
+1. An owner's request asks the hub to approve a voice key: for the first one it names the organisation, its root key and the key id of the voice key, for a later one the key id and the key id of the voice key it replaces. The hub approves a later key only while the named one is the current voice key, so of two owners who replace it at once, one wins. An organisation has at most one approval, and a new one takes the place of the old one. It ends after 600 seconds.
+2. The voice key signs the enrolment request of section 10.8 for the organisation's account. In the atomic step there, the hub also checks that an approval names this key, that it has not ended by the replay clock, and that the person who asked for it is still an owner. The first enrolment creates the account. From then on this key is the current voice key, and the approval is used up. A retry needs no approval, because the hub has a record of the key.
+3. To revoke a voice key, an owner's request carries a device revocation (section 9.1) signed by the organisation's root key. The hub refuses it for the current voice key, so an open organisation always has one that works.
+4. An organisation ends by an owner's request alone, or by the hub when nobody is left to act for it. The hub then does what section 9.5 says from D on. No key of the account signs this, because an owner who does not hold the root key must be able to close the organisation too.
+
+### 20.3 Receiving key
+
+A device names the key to which others encrypt an organisation's keys for it. Structure type 23, signed by the device key, in the person's own account. The payload is 1594 bytes plus the extension list.
+
+| Field | Type | Rule |
+|---|---|---|
+| version | `u8` | 1 |
+| account | `bytes[16]` | the person's account id |
+| receiving key | `bytes[1569]` | an ML-KEM-1024 encapsulation key in the `ws-crypto` encoding, tag byte `0x21` |
+| issued at | `u64` | seconds since the Unix epoch, device clock |
+| extensions | extension list | storage section 6.6 |
+
+Parsing: version other than 1 gives `unknown_version`; another tag byte gives `unsupported_algorithm`, an invalid key `malformed`; then the extension list and no trailing bytes.
+
+Verifying, with a device key that the directory shows for the account: storage section 6.2 as structure type 23 (the key and signature must be ML-DSA-65), then parsing, then `wrong_account`, then `not_yet_valid`, and last `wrong_signer` if the device key is revoked. The statement does not expire.
+
+The device MUST generate the key pair itself and MUST NOT export the decapsulation key. Rejected alternative: the key packages of MLS, which are used once and belong to another protocol.
+
+### 20.4 Key share
+
+A share carries the 32-byte seed of the voice key or the root key to one receiving key, in 1727 bytes. It has no envelope, no type code and no signature.
+
+| Offset | Field | Type | Rule |
+|---|---|---|---|
+| 0 | magic | `bytes[4]` | ASCII `wsks` |
+| 4 | version | `u8` | 1 |
+| 5 | kind | `u8` | 1 voice key (ML-DSA-65), 2 root key (ML-DSA-87) |
+| 6 | organisation | `bytes[16]` | the organisation's account id |
+| 22 | key id | `bytes[32]` | the key id of the shared key |
+| 54 | recipient | `bytes[32]` | BLAKE3 of the encoded receiving key |
+| 86 | KEM ciphertext | `bytes[1569]` | ML-KEM-1024, tag byte `0x22` |
+| 1655 | sealed seed | `bytes[72]` | XChaCha20-Poly1305: nonce, ciphertext, tag, with empty associated data |
+
+The sealing key is BLAKE3 `derive_key` with the context `whitespace/identity/v1/key-share` over the KEM shared secret, then the BLAKE3 hash of bytes 0 to 1654. So the seed opens only in the share it was sealed in.
+
+Parsing: another magic or length gives `malformed`, version other than 1 `unknown_version`, another kind or ciphertext tag `unsupported_algorithm`.
+
+Opening needs the key the recipient expects: the organisation's root key it has pinned, or the voice key of a certificate that this root key signed. In this order:
+
+1. `wrong_account` if the share names another organisation.
+2. `wrong_signer` if the key id or the kind is not that of the expected key.
+3. `bad_signature` if the recipient is not this device's receiving key, or if the sealed seed does not open.
+4. `wrong_signer` if the seed does not give the expected key.
+
+Step 4 is why a share needs no signature: a false one never gives the expected key, whoever made it.
+
+Before a device seals a share it MUST verify the receiving key and its device's certificate against the root key of the recipient's account, and a person MUST have confirmed the recipient by name. The hub passes on who the members are, so without the confirmation a dishonest hub could name an invented one and be sent the key. The hub stores a share for its recipient and can open none.

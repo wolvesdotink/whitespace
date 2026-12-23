@@ -49,7 +49,7 @@ Refusals are problem details with a `code`:
 | `cannot_follow_self` | 422 | `PUT /social/following/{account}` names the caller |
 | `cannot_block_self` | 422 | `PUT /social/blocks/{account}` names the caller |
 | `following_limit_reached` | 409 | The caller already follows 5,000 accounts |
-| `follow_not_allowed` | 409 | A block between the two accounts prevents the follow |
+| `follow_not_allowed` | 409 | A block between the two accounts prevents the follow, or the account is an organisation's |
 | `like_not_allowed` | 409 | A block between the caller and the post's account prevents the like |
 | `block_limit_reached` | 409 | The caller already has 5,000 blocks |
 | `account_deleted` | 410 | The hub deleted the caller's account, or the write names an account the hub deleted, or a follow one it closed |
@@ -106,6 +106,7 @@ These are the rules and defaults of the first version. The project owner may cha
 |---|---|---|
 | Following oneself | Refused with `cannot_follow_self` (422). `DELETE` and `GET` for oneself answer as for any account the caller does not follow | Accepting it: a follow of oneself means nothing and would count |
 | Accounts that do not exist | Any well-formed account id can be followed or blocked. A follow of an id no account has is inert | Checking: the module reads no other module's data. It asks only whether an account was deleted, through `ws_core::AccountStanding` |
+| A follow of an organisation | Refused with `follow_not_allowed`, until step 10 of [decision 0007](../../../docs/decisions/0007-organisation-voice.md) records which kind of page a follow is of. A block of one is allowed | Accepting it now: the organisation would stand in the lists of people one follows |
 | A follow of a deleted account | Refused with `account_deleted` (410). The hub's deletion status is public anyway (`GET /identity/accounts/{account}/deletion`), so the answer tells nothing new | Answering as for any account: the edge would land after the deletion and keep the deleted account's id |
 | A closed account | A follow of it and a like of its posts are refused as for a deleted account. The lists and the counts keep it, because a reversal must bring the follow back and the reader must be able to unfollow | Hiding its rows: a filter in the query of each page |
 | Ending a follow with a deleted account | 204 and no change, no event: the deletion handler removes the edge | Removing it in the request: the handler does it anyway, and an event would name the deleted account again |

@@ -160,6 +160,7 @@ mod moderation;
 mod module;
 pub mod money;
 mod name;
+mod organisations;
 mod page;
 mod payment;
 #[cfg(any(test, feature = "testing"))]
@@ -214,6 +215,7 @@ pub use moderation::{
 };
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
+pub use organisations::{ActingRole, ActsFor, OrganisationAccounts, OrganisationFuture};
 pub use page::{
     DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, page_query, search_page_query,
 };

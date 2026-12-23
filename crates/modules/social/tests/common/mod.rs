@@ -863,6 +863,9 @@ impl TestStanding {
     }
 }
 
+/// The one account of [`TestStanding`] that is an organisation's.
+pub const ORGANISATION: AccountId = AccountId::from_bytes([0x5a; 16]);
+
 impl ws_core::AccountStanding for TestStanding {
     fn lock_standing<'a>(
         &'a self,
@@ -887,7 +890,9 @@ impl ws_core::AccountStanding for TestStanding {
             Ok(ids
                 .iter()
                 .map(|id| {
-                    if active.contains(id) {
+                    if active.contains(id) && id == ORGANISATION.as_bytes() {
+                        ws_core::Standing::Organisation
+                    } else if active.contains(id) {
                         ws_core::Standing::Active
                     } else if deleted.contains(id) {
                         ws_core::Standing::Deleted

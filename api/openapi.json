@@ -2184,7 +2184,7 @@
             }
           },
           "404": {
-            "description": "`unknown_account`: no account has this root key.",
+            "description": "`unknown_account`: no account of a person has this root key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2331,7 +2331,7 @@
           "identity"
         ],
         "summary": "Add a device key to an account.",
-        "description": "The hub verifies the certificate with the account's root key, as\nsection 8 of the identity protocol says, and refuses it if the device\nkey is certified for another account or revoked.\n\nSigned by the device key that the certificate certifies, with this\naccount in the signature, as section 10.8 of the identity protocol\nsays: the new device signs its own enrolment. The root key never signs\nrequests. If the key already acts for this account, the request is a\nretry: the hub accepts it like any other request of the key, keeps the\ncertificate it has, and answers 200 with it.",
+        "description": "The hub verifies the certificate with the account's root key, as\nsection 8 of the identity protocol says, and refuses it if the device\nkey is certified for another account or revoked.\n\nSigned by the device key that the certificate certifies, with this\naccount in the signature, as section 10.8 of the identity protocol\nsays: the new device signs its own enrolment. The root key never signs\nrequests. If the key already acts for this account, the request is a\nretry: the hub accepts it like any other request of the key, keeps the\ncertificate it has, and answers 200 with it.\n\nFor the account of an organisation the device key is a voice key, which an\nowner approved before (section 20.2). The first one creates the account.",
         "operationId": "add_certificate",
         "parameters": [
           {
@@ -2396,7 +2396,7 @@
             }
           },
           "403": {
-            "description": "The certificate is not signed by the account's root key (`wrong_signer`, `bad_signature`) or names another account (`wrong_account`).",
+            "description": "The certificate is not signed by the account's root key (`wrong_signer`, `bad_signature`) or names another account (`wrong_account`). `not_approved`: no owner of the organisation approved the voice key, or the approval ended.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2416,7 +2416,7 @@
             }
           },
           "409": {
-            "description": "`key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked.",
+            "description": "`key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the root key of an organisation's first voice key has another account.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14509,7 +14509,7 @@
             }
           },
           "409": {
-            "description": "`following_limit_reached`: the caller already follows 5,000 accounts. `follow_not_allowed`: a block between the two accounts prevents the follow.",
+            "description": "`following_limit_reached`: the caller already follows 5,000 accounts. `follow_not_allowed`: a block between the two accounts prevents the follow, or the account is an organisation's.",
             "content": {
               "application/problem+json": {
                 "schema": {

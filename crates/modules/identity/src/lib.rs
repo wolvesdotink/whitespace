@@ -15,7 +15,7 @@
 //! | `POST /identity/reservations` | nobody | There is no account yet, and a reservation binds nothing to anyone. |
 //! | `POST /identity/account-lookups` | nobody | A person who signs in holds only the recovery phrase, and a root key is public. |
 //! | `POST /identity/accounts` | the device key that the certificate in the body certifies, for the reserved account | The certificate proves the caller holds the root key, the signature that it holds the device key (section 10.8). |
-//! | `POST /identity/accounts/{account}/certificates` | the device key that the certificate in the body certifies, for this account | As above. The root key never signs requests. |
+//! | `POST /identity/accounts/{account}/certificates` | the device key that the certificate in the body certifies, for this account | As above. The root key never signs requests. The voice key of an organisation also needs the approval of an owner. |
 //! | `POST /identity/accounts/{account}/revocations` | another device key of this account, the revocation in the body is signed by the root key | A device that is new cannot end an older one at once. |
 //! | `POST /identity/accounts/{account}/sign-outs` | nobody, the sign-out in the body is signed by the device key | A request signature would come from the same key and add nothing. |
 //! | `GET /identity/accounts/{account}/keys` | a device key of this account | How many devices a person has, and when they signed in, is their own business. |
@@ -61,7 +61,8 @@
 //! `key_in_use`, `root_key_in_use`, `revoked`, `unknown_account`, `account_exists`,
 //! `account_deleted`, `not_deleted`, `account_busy`, `export_in_progress`,
 //! `export_busy`, `export_unavailable`, `terms_not_current`,
-//! `sign_up_closed`, `invitation_unknown` and `invitation_over`. The status
+//! `sign_up_closed`, `invitation_unknown`, `invitation_over`, `not_approved`,
+//! `voice_key_replaced` and `last_voice_key`. The status
 //! depends on the code and on where the check failed, see [`status`]:
 //!
 //! | Code | In the signature of a request | In the body or path |
@@ -70,11 +71,11 @@
 //! | `unknown_critical_extension`, `wrong_structure_type` | | 400 |
 //! | `missing_signature`, `replayed` | 401 | |
 //! | `wrong_signer`, `wrong_account`, `bad_signature` | 401 | 403 |
-//! | `wrong_audience`, `device_too_new`, `sign_up_closed`, `invitation_unknown`, `invitation_over` | | 403 |
+//! | `wrong_audience`, `device_too_new`, `sign_up_closed`, `invitation_unknown`, `invitation_over`, `not_approved` | | 403 |
 //! | `device_paused` | 403 | |
 //! | `not_yet_valid` | 401 | 422 |
 //! | `expired` | 401 | 422 |
-//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress` | | 409 |
+//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress`, `voice_key_replaced`, `last_voice_key` | | 409 |
 //! | `unknown_account`, `not_deleted` | | 404 |
 //! | `account_deleted` | | 410 |
 //! | `export_busy` | | 429 |
@@ -263,21 +264,25 @@ impl Default for Identity {
     }
 }
 
-/// How often the worker writes down the waiting revocations that are due. They
-/// count without it.
+/// How often the worker writes down the waiting revocations that are due, and
+/// deletes the approvals of voice keys that expired. Both count without it.
 const DUE_INTERVAL: Duration = Duration::from_secs(60);
 
 async fn write_due_revocations(env: Env, state: AppState, shutdown: CancellationToken) -> TaskExit {
     loop {
         let round = async {
-            match store::write_due_revocations(state.pool(), &env).await {
-                Ok(()) => {}
-                Err(error::Failure::Database(error)) => tracing::warn!(
-                    error = %ws_core::loggable_database_error(&error),
-                    "identity: writing down due revocations failed"
-                ),
-                Err(failure) => {
-                    tracing::warn!(?failure, "identity: writing down due revocations failed");
+            let written = store::write_due_revocations(state.pool(), &env).await;
+            let cleaned = store::organisations::delete_expired_approvals(state.pool(), &env).await;
+            for done in [written, cleaned] {
+                match done {
+                    Ok(()) => {}
+                    Err(error::Failure::Database(error)) => tracing::warn!(
+                        error = %ws_core::loggable_database_error(&error),
+                        "identity: writing down what is due failed"
+                    ),
+                    Err(failure) => {
+                        tracing::warn!(?failure, "identity: writing down what is due failed");
+                    }
                 }
             }
             tokio::time::sleep(DUE_INTERVAL).await;
@@ -360,6 +365,11 @@ impl Module for Identity {
                 17,
                 "revocations that wait",
                 include_str!("../migrations/0017_waiting_revocations.sql"),
+            ),
+            Migration::new(
+                18,
+                "accounts of organisations",
+                include_str!("../migrations/0018_organisation_accounts.sql"),
             ),
         ]
     }
