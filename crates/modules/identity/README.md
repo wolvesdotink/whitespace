@@ -62,7 +62,7 @@ Decisions:
 
 - **One pass for everybody.** Rejected: a pass for each person, whose bytes would tie that person's reads together; blind signatures, of which none in use withstands a quantum computer; signed reads, which tell the hub who reads what.
 - **`sign_in_required` tells that the post or the account exists.** A person who opens a link learns that signing in helps. Rejected: the 404 of a missing post, which tells them that it is gone.
-- **A stranger's read is bounded.** A search ends for a reader without a pass once it looked at about 1,000 matches, and the list of a post's comments after about 1,000 comments, also if open ones follow. When nine of ten accounts are closed, a full page of 50 looks at about 750. Without the bound, one search over 100,000 matches of closed accounts took 2.4 seconds on a development build. Rejected: a short page with a cursor, which would name a closed account.
+- **A read ends after about 1,000 rows, also if open ones follow:** a search for every reader, and the list of a post's comments for one without a pass. When nine of ten accounts are closed, a full page of 50 looks at about 750. Without the bound, one search over 100,000 matches of closed accounts took 2.4 seconds on a development build. The cost: a person whose name follows 1,000 hidden ones is found only with more of the name or the handle. Rejected: a short page with a cursor, which would name a closed account.
 - **The lookup of an account by its root key answers for every account.** A new device asks it before it has a key to sign with (section 6.3 of the identity protocol). It names the account id alone, to somebody who has the root key.
 
 ## A new device

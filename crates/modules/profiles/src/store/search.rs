@@ -21,8 +21,9 @@ pub(crate) const DEFAULT_SEARCH_PAGE: u32 = 20;
 /// The most rows one batch of [`search`] reads.
 const MAX_SEARCH_BATCH: i64 = 1024;
 
-/// After how many matches a search ends for a reader without a pass.
-const MAX_STRANGER_MATCHES: i64 = 1000;
+/// After how many matches a search ends that has not filled its page. The
+/// identity module's README says what reading more of them costs.
+const MAX_MATCHES: i64 = 1000;
 
 /// The sort orders a search caller may choose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,9 +138,9 @@ fn can_be_handle_prefix(query: &str) -> bool {
 /// `limit + 1` live profiles or the matches end. So a page is short only
 /// at the end of the matches, and its cursor names a profile the page
 /// shows, never one it left out. The profile of a deleted account stays only
-/// until [`erase`](super::erase) has run. For a reader without a pass the
-/// matches end after [`MAX_STRANGER_MATCHES`], so accounts that keep their
-/// profile cannot make one request read them all.
+/// until [`erase`](super::erase) has run. The matches end after
+/// [`MAX_MATCHES`], so the accounts it leaves out cannot make one request read
+/// them all.
 pub(crate) async fn search(
     pool: &PgPool,
     standing: &dyn AccountStanding,
@@ -165,8 +166,7 @@ pub(crate) async fn search(
     loop {
         let found = matches(&mut conn, &prefix, &words, sort, after.as_ref(), batch).await?;
         read += batch;
-        let ended = i64::try_from(found.len()).unwrap_or(i64::MAX) < batch
-            || (read >= MAX_STRANGER_MATCHES && !reader.is_signed_in());
+        let ended = i64::try_from(found.len()).unwrap_or(i64::MAX) < batch || read >= MAX_MATCHES;
         if let Some(last) = found.last() {
             after = Some(SearchCursor::of(last, sort)?);
         }
@@ -196,14 +196,46 @@ pub(crate) async fn search(
     Ok((live, next))
 }
 
+/// Whether the words of `$2` match the name of a profile.
+macro_rules! named {
+    () => {
+        "$2 <> '' AND to_tsvector('simple', display_name) @@ $2::tsquery"
+    };
+}
+
+/// Whether others see a profile, and under that name.
+macro_rules! named_shown {
+    () => {
+        concat!("NOT ", removed!("display_name"), " AND ", shown!())
+    };
+}
+
 /// The query of one batch, of profiles as others see them: those whose
 /// handle starts with `$1` and those whose shown name matches the tsquery `$2`,
 /// where an empty one matches none, after the place `$after`, in the order
 /// `$order`, at most `$3`.
+///
+/// `near` looks for names among the next 1000 profiles of the order, which
+/// fills a page of a common name. If it does not, the index of the names gives
+/// every match. `OFFSET 0` keeps that branch from walking the order, which
+/// Postgres chooses for a rare name when it cannot tell that it is rare, and
+/// which then reads every profile.
 macro_rules! search_sql {
     ($after:literal, $order:literal) => {
         concat!(
-            "SELECT ",
+            "WITH near AS MATERIALIZED (
+                 SELECT * FROM (SELECT * FROM profiles.profiles WHERE ",
+            $after,
+            " ORDER BY ",
+            $order,
+            " LIMIT 1000) AS profiles WHERE ",
+            named!(),
+            " AND ",
+            named_shown!(),
+            " ORDER BY ",
+            $order,
+            " LIMIT $3)
+             SELECT ",
             shown_columns!(),
             " FROM (
                  (SELECT * FROM profiles.profiles
@@ -214,12 +246,12 @@ macro_rules! search_sql {
             " ORDER BY ",
             $order,
             " LIMIT $3)
+                 UNION SELECT * FROM near
                  UNION
-                 (SELECT * FROM profiles.profiles
-                  WHERE $2 <> '' AND to_tsvector('simple', display_name) @@ $2::tsquery AND NOT ",
-            removed!("display_name"),
-            " AND ",
-            shown!(),
+                 (SELECT * FROM (SELECT * FROM profiles.profiles WHERE ",
+            named!(),
+            " AND NOT EXISTS (SELECT FROM near OFFSET $3 - 1) OFFSET 0) AS profiles WHERE ",
+            named_shown!(),
             " AND ",
             $after,
             " ORDER BY ",
@@ -233,7 +265,7 @@ macro_rules! search_sql {
 }
 
 /// The query of the order `newest`, after the time `$4` and account `$5`.
-const NEWEST_ORDER_SQL: &str = search_sql!(
+pub(crate) const NEWEST_ORDER_SQL: &str = search_sql!(
     "($4::bigint IS NULL OR (created_at, account) < ($4, $5::bytea))",
     "created_at DESC, account DESC"
 );
