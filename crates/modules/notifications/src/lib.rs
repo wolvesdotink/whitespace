@@ -35,6 +35,8 @@
 //! [`About::ProjectOwned`] and [`About::ProjectAnnounced`], from [`ws_core::CommentPublished`],
 //! [`ws_core::Followed`], [`ws_core::AccountInvited`],
 //! [`ws_core::ProjectPlaceOffered`] and [`ws_core::ProjectAnnounced`].
+//! [`About::SupportReceived`] says that somebody gave the account money, from
+//! [`ws_core::SupportReceived`].
 //! [`About::CommentNotPublished`] and [`About::AppealDecided`] say what became
 //! of a comment of the account, from [`ws_core::CommentDecided`]. The list
 //! leaves out one whose comment, follow, invitation, ownership or
@@ -92,7 +94,7 @@ use ws_core::{
     AccountExport, AccountInvited, AccountSuspended, AppState, CommentDecided, CommentPublished,
     CommentRemoved, ComplaintDecided, Followed, Migration, Module, OrganisationRemoved,
     PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ReportDecided,
-    StoryRemoved, Subscription, SuspensionEnded, Task,
+    StoryRemoved, Subscription, SupportReceived, SuspensionEnded, Task,
 };
 
 pub use push::{NewPushTarget, PushSettings, wake_due};
@@ -192,6 +194,11 @@ impl Module for Notifications {
                 "project_announced",
                 include_str!("../migrations/0015_project_announced.sql"),
             ),
+            Migration::new(
+                16,
+                "support",
+                include_str!("../migrations/0016_support.sql"),
+            ),
         ]
     }
 
@@ -216,6 +223,7 @@ impl Module for Notifications {
             events::notify::<AccountInvited>("notify_organisation_invited"),
             events::notify::<ProjectPlaceOffered>("notify_project_place"),
             events::notify::<ProjectAnnounced>("notify_project_announced"),
+            events::notify::<SupportReceived>("notify_support_received"),
             events::wake_on_changed_keys(),
             events::end_target_on_revocation(),
             events::erase_on_deletion(),

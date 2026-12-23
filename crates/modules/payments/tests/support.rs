@@ -16,16 +16,19 @@ use site::{Reply, Site, TestBlockCheck, TestStanding, account, hex};
 use sqlx::PgPool;
 use ws_core::payment_double::{Fault, InMemoryProvider};
 use ws_core::{
-    AccountSuspended, BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId, CheckoutState,
-    Currency, DisputeStatus, FixedRate, Money, PaymentProvider, Refund, RefundStatus, WebhookEvent,
+    AccountStatus, AccountSuspended, BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId,
+    CheckoutState, Currency, DisputeStatus, FixedRate, Money, PaymentProvider, Refund,
+    RefundStatus, WebhookEvent,
 };
-use ws_payments::{PaymentService, Payments, closing_step, refund_step};
+use ws_payments::{PaymentService, Payments, closing_step, refund_step, transfer_step};
 use ws_protocol::{AccountId, UnixTime};
 
 /// The giver, the recipient, and somebody else who can receive.
 const ADA: AccountId = AccountId::from_bytes([1; 16]);
 const BEN: AccountId = AccountId::from_bytes([2; 16]);
 const CLEO: AccountId = AccountId::from_bytes([3; 16]);
+
+const DAY: i64 = 24 * 60 * 60;
 
 struct Hub {
     site: Site,
@@ -87,6 +90,21 @@ impl Hub {
     async fn give(&self, giver: AccountId, gift: &Value) -> Reply {
         let body = gift.clone();
         self.site.tell("POST", giver, "/support", body).await
+    }
+
+    /// The first page of a list, `support` or `received`.
+    async fn listed(&self, who: AccountId, list: &str) -> Vec<Value> {
+        let reply = self.site.ask("GET", who, &format!("/{list}")).await;
+        let payments = reply.assert_status(OK)["payments"].as_array();
+        payments.unwrap().clone()
+    }
+
+    /// `giver` gives and pays, and the hub hears of it.
+    async fn paid(&self, giver: AccountId, gift: &Value) -> ChargeId {
+        let page = session(&self.give(giver, gift).await);
+        let charge = self.pay(&page);
+        self.hear(&page).await;
+        charge
     }
 
     /// Ada's gift, and the session she can pay it in.
@@ -379,58 +397,180 @@ async fn only_the_giver_reads_what_became_of_a_payment(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn an_export_names_a_giver_only_as_they_chose(pool: PgPool) {
+async fn a_list_names_a_giver_only_as_they_chose_and_the_export_says_the_same(pool: PgPool) {
     let hub = Hub::start(pool).await;
-    for (id, visibility) in (1..).zip(["recipient", "unnamed", "public", "public"]) {
-        let given = with(gift(id), "visibility", json!(visibility));
-        let given = with(given, "amount", json!(200 + i32::from(id)));
-        let page = hub.open(&given).await;
-        if id != 4 {
-            hub.pay(&page);
-            hub.hear(&page).await;
-        }
+    let given = |id, visibility: &str| with(gift(id), "visibility", json!(visibility));
+    for (id, visibility) in (1..).zip(["recipient", "unnamed", "public"]) {
+        let given = with(given(id, visibility), "amount", json!(500 + i32::from(id)));
+        hub.paid(ADA, &given).await;
     }
-    let of_ada = hub.site.export(ADA).await;
-    let mut given = Vec::new();
-    for record in &of_ada {
-        let data = &record["data"];
-        assert_eq!(record["kind"], "support_given");
-        assert_eq!(data["recipient"], hex(BEN.as_bytes()));
-        let paid = !data["paid_at"].is_null();
-        given.push(json!([
-            data["amount"],
-            data["visibility"],
-            data["words"],
-            paid
-        ]));
-    }
-    let expected = [
-        json!([201, "recipient", 1, true]),
-        json!([202, "unnamed", 1, true]),
-        json!([203, "public", 1, true]),
-        json!([204, "public", 1, false]),
-    ];
-    assert_eq!(given, expected);
+    // Paid, but the provider has not named its fee, so the ledger lacks it.
+    let given = with(given(4, "public"), "amount", json!(300));
+    let page = hub.open(&given).await;
+    hub.provider.complete_checkout(&page).unwrap();
+    hub.tell(WebhookEvent::CheckoutChanged(page)).await;
 
-    // The whole record: nothing else in it may tell who gave.
-    let ada = json!(hex(ADA.as_bytes()));
-    let names = |names: [Value; 3]| {
-        let records = names.into_iter().zip([201, 202, 203]).zip(&of_ada);
-        let records = records.map(|((giver, amount), given)| {
-            let data = json!({
-                "giver": giver, "amount": amount, "currency": "EUR",
-                "paid_at": given["data"]["paid_at"], "state": "paid",
-            });
-            json!({"type": "record", "section": "payments", "kind": "support_received", "data": data})
-        });
-        records.collect::<Vec<_>>()
+    // 8.25 percent of the amount and the provider's 50 cents.
+    let ada = hex(ADA.as_bytes());
+    let received = hub.listed(BEN, "received").await;
+    let shown = |members: &[&str], list: &[Value]| {
+        let row = |row: &Value| members.iter().map(|name| row[name].clone()).collect();
+        list.iter().map(row).collect::<Vec<Vec<Value>>>()
     };
-    let expected = names([ada.clone(), Value::Null, ada]);
-    assert_eq!(hub.site.export(BEN).await, expected);
+    let members = ["amount", "giver", "fee", "commission", "share", "state"];
+    let expected = json!([
+        [503, ada, 50, 41, 412, "arriving"],
+        [502, null, 50, 41, 411, "arriving"],
+        [501, ada, 50, 41, 410, "arriving"],
+    ]);
+    assert_eq!(json!(shown(&members, &received)), expected);
+
+    let list = hub.listed(ADA, "support").await;
+    let members = ["amount", "recipient", "commission", "state"];
+    let ben = hex(BEN.as_bytes());
+    let expected = json!([
+        [300, ben, null, "paid"],
+        [503, ben, 41, "paid"],
+        [502, ben, 41, "paid"],
+        [501, ben, 41, "paid"],
+    ]);
+    assert_eq!(json!(shown(&members, &list)), expected);
+    assert_eq!(hub.read(ADA, 4).await.body, list[0]);
+
+    for (who, route, whole) in [(ADA, "support", &list), (BEN, "received", &received)] {
+        let route = format!("/{route}");
+        let ids = hub.site.follow(who, &route, "payments", "id").await;
+        let whole: Vec<_> = whole.iter().map(|row| row["id"].clone()).collect();
+        assert_eq!(json!(ids), json!(whole), "{route}");
+    }
+    for (who, route) in [(BEN, "support"), (ADA, "received"), (CLEO, "received")] {
+        assert_eq!(hub.listed(who, route).await, [json!(null); 0], "{route}");
+    }
+
+    let export = async |who, list: &[Value], kind| {
+        let records = hub.site.export(who).await;
+        assert!(records.iter().all(|record| record["kind"] == kind));
+        let payments = records.iter().map(|record| &record["data"]["payment"]);
+        assert_eq!(
+            payments.collect::<Vec<_>>(),
+            list.iter().collect::<Vec<_>>()
+        );
+    };
+    export(ADA, &list, "support_given").await;
+    export(BEN, &received, "support_received").await;
     // The event of the deletion has not arrived yet.
     TestStanding::delete(&hub.site.pool, ADA).await;
-    let nobody = names([Value::Null, Value::Null, Value::Null]);
-    assert_eq!(hub.site.export(BEN).await, nobody);
+    let nobody = hub.listed(BEN, "received").await;
+    assert!(nobody.iter().all(|row| row["giver"].is_null()));
+    export(BEN, &nobody, "support_received").await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_recipient_reads_where_the_money_is_and_both_why_it_went_back(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let pool = &hub.site.pool;
+    let provider = &hub.provider;
+    let connected = provider.create_connected_account("DE", "", "a").await;
+    let connected = connected.unwrap();
+    let enabled = AccountStatus::Enabled;
+    provider.set_account_status(&connected, enabled).unwrap();
+    let connect = "UPDATE payments.payees SET connected_account = $1 WHERE account = $2";
+    let connect = sqlx::query(connect).bind(connected.as_str());
+    let connect = connect.bind(&BEN.as_bytes()[..]).execute(pool);
+    connect.await.unwrap();
+    let mut charges = Vec::new();
+    for id in 1..=5 {
+        let visibility = if id == 5 { "unnamed" } else { "public" };
+        let given = with(gift(id), "visibility", json!(visibility));
+        let given = with(given, "amount", json!(500));
+        charges.push(hub.paid(ADA, &given).await);
+    }
+    let transfer = async |after: i64| {
+        let now = hub.now + after;
+        hub.provider.set_time(now);
+        let now = UnixTime::from_secs(now.unsigned_abs());
+        while transfer_step(pool, &hub.service, now).await.unwrap() {}
+        hub.work(after).await;
+    };
+    // The state of the payment `id` for Ben, and why it went back for each.
+    let shown = async |id: u8| {
+        let id = json!(hex(&[id; 16]));
+        let of = |list: Vec<Value>| list.into_iter().find(|row| row["id"] == id).unwrap();
+        let got = of(hub.listed(BEN, "received").await);
+        let gave = of(hub.listed(ADA, "support").await);
+        assert_eq!(got["gone_back"], gave["gone_back"], "{id}");
+        json!([got["state"], got["gone_back"]])
+    };
+
+    // Staff give the first one back, and the bank takes the second.
+    let first = uuid::Uuid::from_bytes([1; 16]);
+    common::act(pool, first, "refund").await;
+    assert_eq!(shown(1).await, json!(["going_back", "operator"]));
+    hub.work(0).await;
+    assert_eq!(shown(1).await, json!(["given_back", "operator"]));
+    let dispute = provider.open_dispute(&charges[1], 500, 0).unwrap();
+    let changed = WebhookEvent::DisputeChanged(dispute.clone());
+    hub.tell(changed.clone()).await;
+    assert_eq!(shown(2).await, json!(["disputed", null]));
+    provider.end_dispute(&dispute, DisputeStatus::Lost).unwrap();
+    hub.tell(changed).await;
+    assert_eq!(shown(2).await, json!(["given_back", "bank"]));
+
+    let due = hub.listed(BEN, "received").await[0]["due_at"].as_i64();
+    let due = due.unwrap() - hub.now;
+    assert!((7 * DAY..7 * DAY + 600).contains(&due), "{due}");
+    let later = "UPDATE payments.transfer_intents \
+                SET due_at = due_at + 100 * 86400, next_try = next_try + 100 * 86400 \
+                WHERE payment_id <> '03030303-0303-0303-0303-030303030303'";
+    hub.site.run(&[later]).await;
+    transfer(due).await;
+    assert_eq!(shown(3).await, json!(["transferred", null]));
+
+    for (set, state) in [
+        ("suspended = true", "held"),
+        ("suspended = false, state = 'in_review'", "cannot_receive"),
+    ] {
+        let set = format!("UPDATE payments.payees SET {set} WHERE get_byte(account, 0) = 2");
+        sqlx::raw_sql(sqlx::AssertSqlSafe(set))
+            .execute(pool)
+            .await
+            .unwrap();
+        assert_eq!(shown(4).await, json!([state, null]));
+        assert_eq!(shown(3).await, json!(["transferred", null]));
+    }
+    let disabled = AccountStatus::Disabled;
+    provider.set_account_status(&connected, disabled).unwrap();
+    transfer(107 * DAY + 60 * DAY + 600).await;
+    assert_eq!(shown(4).await, json!(["given_back", "not_received"]));
+    // A reason could tell of a giver who chose to stay unnamed.
+    let unnamed = &hub.listed(BEN, "received").await[0];
+    let unnamed = [&unnamed["state"], &unnamed["gone_back"]];
+    assert_eq!(json!(unnamed), json!(["given_back", null]));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_recipient_is_told_once_of_money_that_stays(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let page = hub.open(&gift(1)).await;
+    let told = "SELECT count(*) FROM ws_core.events WHERE topic = 'payments.support_received'";
+    assert_eq!(hub.site.count(told).await, 0);
+    hub.pay(&page);
+    hub.hear(&page).await;
+    hub.hear(&page).await;
+    assert_eq!(hub.site.count(told).await, 1);
+
+    // Cleo's account is deleted while she pays, so the money goes back.
+    let page = session(&hub.give(CLEO, &gift(2)).await);
+    hub.site.erase(3).await;
+    hub.pay(&page);
+    hub.hear(&page).await;
+    assert_eq!(hub.site.count(told).await, 1);
+    let newest = &hub.listed(BEN, "received").await[0];
+    let newest = [&newest["state"], &newest["gone_back"], &newest["giver"]];
+    assert_eq!(
+        json!(newest),
+        json!(["going_back", "account_deleted", null])
+    );
 }
 
 #[sqlx::test(migrations = false)]
@@ -578,11 +718,10 @@ async fn a_closed_account_gets_no_money_until_the_closing_is_reversed(pool: PgPo
 async fn a_hub_without_a_provider_says_so(pool: PgPool) {
     let site = Site::with(pool, Payments::new()).await;
     let ada = site.person(1).await;
-    is(
-        &site.tell("POST", ada, "/support", gift(1)).await,
-        503,
-        "payments_off",
-    );
-    let path = format!("/support/{}", hex(&[1; 16]));
-    is(&site.ask("GET", ada, &path).await, 503, "payments_off");
+    let gives = site.tell("POST", ada, "/support", gift(1)).await;
+    is(&gives, 503, "payments_off");
+    let one = format!("/support/{}", hex(&[1; 16]));
+    for path in [&one, "/support", "/received"] {
+        is(&site.ask("GET", ada, path).await, 503, "payments_off");
+    }
 }

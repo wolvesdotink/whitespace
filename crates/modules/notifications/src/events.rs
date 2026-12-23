@@ -13,7 +13,8 @@ use ws_core::{
     AccountSuspended, AppState, BlockCheck, CommentDecided, CommentPublished, CommentRemoved,
     ComplaintDecided, Delivery, DeviceRevoked, Event, ExportError, ExportFuture, ExportSink,
     Followed, HandlerError, OrganisationRemoved, PostRemoved, ProfileRemoved, ProjectAnnounced,
-    ProjectPlaceOffered, ReportDecided, StoryRemoved, Subscription, SuspensionEnded, parse_hex,
+    ProjectPlaceOffered, ReportDecided, StoryRemoved, Subscription, SupportReceived,
+    SuspensionEnded, parse_hex,
 };
 use ws_protocol::AccountId;
 
@@ -83,6 +84,13 @@ impl Notice for ProjectAnnounced {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let project = parse_hex(self.project.as_bytes())?;
         Some((account(&self.account)?, Subject::ProjectAnnounced(project)))
+    }
+}
+
+impl Notice for SupportReceived {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let payment = parse_hex(self.payment.as_bytes())?;
+        Some((account(&self.recipient)?, Subject::SupportReceived(payment)))
     }
 }
 

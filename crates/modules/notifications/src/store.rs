@@ -18,19 +18,20 @@ use crate::error::Failure;
 pub const KEPT: i64 = 500;
 
 /// How many notifications of each kind of [`FREQUENT`] the hub keeps for an
-/// account, the newest by `seq`. The six kinds together stay below a
+/// account, the newest by `seq`. The seven kinds together stay below a
 /// [`PAGE`], so nobody can push the newest decision off the first one.
 pub const ACTIVITY_KEPT: i64 = 12;
 
 /// The kinds that people cause as often as they like: other accounts, and
 /// with the comments it sends the account itself.
-const FREQUENT: [&str; 6] = [
+const FREQUENT: [&str; 7] = [
     "post_commented",
     "followed",
     "organisation_invited",
     "comment_decided",
     "project_invited",
     "project_owned",
+    "support_received",
 ];
 
 /// The kind of a project that goes public. None may go unread, since a member
@@ -38,7 +39,7 @@ const FREQUENT: [&str; 6] = [
 const ANNOUNCED: &str = "project_announced";
 
 /// How many notifications one page of the route holds: more than
-/// [`ACTIVITY_KEPT`] of each of the six kinds.
+/// [`ACTIVITY_KEPT`] of each of the seven kinds.
 pub const PAGE: i64 = 90;
 
 /// How many rows one read of the export takes.
@@ -87,6 +88,8 @@ pub(crate) enum Subject {
     /// The project with this id, of which the account is a member, goes
     /// public.
     ProjectAnnounced([u8; 16]),
+    /// The account got the payment with this id.
+    SupportReceived([u8; 16]),
 }
 
 impl Subject {
@@ -109,6 +112,7 @@ impl Subject {
             Self::ProjectInvited(_) => "project_invited",
             Self::ProjectOwned(_) => "project_owned",
             Self::ProjectAnnounced(_) => ANNOUNCED,
+            Self::SupportReceived(_) => "support_received",
         }
     }
 
@@ -128,7 +132,8 @@ impl Subject {
             | Self::OrganisationInvited(id)
             | Self::ProjectInvited(id)
             | Self::ProjectOwned(id)
-            | Self::ProjectAnnounced(id) => id,
+            | Self::ProjectAnnounced(id)
+            | Self::SupportReceived(id) => id,
             Self::PostCommented(id) | Self::CommentDecided(id) => id,
         }
     }
@@ -158,6 +163,7 @@ impl Subject {
             "project_invited" => Self::ProjectInvited,
             "project_owned" => Self::ProjectOwned,
             ANNOUNCED => Self::ProjectAnnounced,
+            "support_received" => Self::SupportReceived,
             "post_commented" | "comment_decided" => {
                 let make = match kind {
                     "post_commented" => Self::PostCommented,

@@ -8,8 +8,9 @@ import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { euros } from "./amount";
-import { isClosed, type Payment, type PaymentView } from "./api";
+import { type GivenPayment, isClosed, type Payment } from "./api";
 import { leaveFor } from "./leaveFor";
+import { givenState, isOver } from "./state";
 import { useRead } from "./useRead";
 
 /** What became of the payment under way: where the provider sends the browser back. */
@@ -66,12 +67,11 @@ export function PaymentPart({ api, id }: { api: AccountApi; id: string }) {
     await again();
     setAsking(false);
   };
-  const held: (PaymentView & { name?: string | undefined }) | null = answer?.ok
+  const held: (GivenPayment & { name?: string | undefined }) | null = answer?.ok
     ? answer.value
     : null;
   const open = held?.state === "open";
-  // The hub waits for the provider to say how it ended.
-  const over = open && (closed || held.until * 1000 <= Date.now());
+  const over = open && (closed || isOver(held));
   const recipient = held?.recipient ?? null;
   const price = held && euros(intl, held.amount);
   return (
@@ -89,10 +89,9 @@ export function PaymentPart({ api, id }: { api: AccountApi; id: string }) {
         </Text>
       ) : answer.ok ? (
         <Text testID="payment-state" aria-live="polite">
-          {intl.formatMessage(
-            { id: over ? "money.payment.over" : `money.payment.${held?.state ?? "unknown"}` },
-            { until: new Date((held?.until ?? 0) * 1000) },
-          )}
+          {held === null
+            ? intl.formatMessage({ id: "money.payment.unknown" })
+            : givenState(intl, held, over)}
         </Text>
       ) : (
         <ProblemNotice problem={answer.problem} />

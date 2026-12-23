@@ -26,8 +26,9 @@ import {
 } from "../devices/devices";
 import type { ImageRead, PostImage } from "../images/read";
 import {
+  type GivenPayment,
   type MoneyApi,
-  type PaymentView,
+  type ReceivedPayment,
   type Receiving,
   storedPayment,
   type Terms,
@@ -68,6 +69,7 @@ import {
   type WithheldPost,
 } from "../session/controller";
 import type { Problem } from "../session/problems";
+import type { Page } from "../state/pagedList";
 import { type KeyValue, storedOpened } from "../stories/opened";
 import {
   memoryOrganisations,
@@ -88,6 +90,7 @@ type Method = Exclude<
   | "account"
   | "money"
   | "underWay"
+  | "saveFile"
   | "organisations"
   | "projects"
   | "photos"
@@ -461,8 +464,15 @@ export function memoryApi(
       },
       readPayment: async (id) => {
         requests.push(`GET /payments/support/${id}`);
-        return (await queued<PaymentView | null>("readPayment")) ?? { ok: true, value: null };
+        return (await queued<GivenPayment | null>("readPayment")) ?? { ok: true, value: null };
       },
+      readGiven: async () =>
+        (await queued<Page<GivenPayment>>("readGiven")) ?? { ok: true, value: page([], null) },
+      readReceived: async () =>
+        (await queued<Page<ReceivedPayment>>("readReceived")) ?? {
+          ok: true,
+          value: page([], null),
+        },
       underWay: payment.of(OWN).read,
     },
     account: OWN,

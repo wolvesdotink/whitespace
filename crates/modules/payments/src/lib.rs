@@ -37,6 +37,7 @@ mod book;
 mod cases;
 mod closing;
 mod error;
+mod lists;
 mod onboarding;
 mod payees;
 mod reconcile;
@@ -127,6 +128,7 @@ impl Module for Payments {
             Migration::new(6, "refunds", include_str!("../migrations/0006_refunds.sql")),
             Migration::new(7, "platform_share", share),
             Migration::new(8, "reconciliation", reconciliation),
+            Migration::new(9, "lists", include_str!("../migrations/0009_lists.sql")),
         ]
     }
 

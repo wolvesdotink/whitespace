@@ -16,8 +16,8 @@ use tracing::warn;
 use uuid::Uuid;
 use ws_core::{
     BalanceTransaction, BalanceTransactionKind, Charge, CommissionRate, Dispute, LookupError,
-    Money, Payout, PayoutStatus, ProviderError, Refund, Transfer, WebhookEventId,
-    loggable_database_error,
+    Money, Payout, PayoutStatus, ProviderError, Refund, SupportReceived, Transfer, WebhookEventId,
+    hex, loggable_database_error, publish,
 };
 use ws_protocol::{AccountId, UnixTime};
 
@@ -226,6 +226,7 @@ pub(crate) async fn enter(
         return Ok(Outcome::Waits);
     }
     let entered = book.entries.len();
+    let was_charged = book.is_charged();
     let before = is_again.then(|| book.state());
     book.see(seen, rates.rate(&mut tx).await?, now);
     if book.staff.is_some() && before == Some(book.state()) {
@@ -237,11 +238,27 @@ pub(crate) async fn enter(
         }
     }
     save(&mut tx, id, &book, entered, now).await?;
+    if book.is_charged() && !was_charged && !book.give_back {
+        tell_recipient(&mut tx, id).await?;
+    }
     tx.commit().await?;
     if let Some(why) = book.staff {
         warn!(payment = %id, why, "payments: staff must look at a payment");
     }
     Ok(Outcome::Applied { staff: book.staff })
+}
+
+/// Publishes that a person got the payment `id`.
+async fn tell_recipient(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<(), Error> {
+    let recipient = "SELECT encode(account, 'hex') FROM payments.payments \
+                     JOIN payments.payees USING (payee) WHERE id = $1 AND account IS NOT NULL";
+    let recipient = sqlx::query_scalar(recipient).bind(id);
+    if let Some(recipient) = recipient.fetch_optional(&mut **tx).await? {
+        let payment = hex(id.as_bytes());
+        let told = publish(tx, &SupportReceived { payment, recipient }).await;
+        told.map_err(|_| Error::Internal("publishing an event failed"))?;
+    }
+    Ok(())
 }
 
 /// Changes a payment's book under its lock and stores it. Answers what
@@ -466,7 +483,8 @@ pub(crate) async fn book(conn: &mut PgConnection, id: Uuid) -> Result<Book, sqlx
                  FROM payments.transfer_intents i WHERE i.payment_id = p.id), \
              'giver_left', (SELECT y.deleted_at FROM payments.support s \
                  JOIN payments.payees y ON y.payee = s.giver WHERE s.payment = p.id), \
-             'payee_left', y.deleted_at, 'suspended', y.suspended) \
+             'payee_left', y.deleted_at, 'suspended', y.suspended, \
+             'enabled', y.state = 'enabled') \
          FROM payments.payments p LEFT JOIN payments.payees y USING (payee) WHERE p.id = $1",
     )
     .bind(id)
@@ -492,7 +510,8 @@ pub(crate) async fn save(
     // earlier reason is dealt with.
     sqlx::query(
         "UPDATE payments.payments SET charge_id = $2, staff = coalesce($3, $5), \
-             give_back = $4, no_refund = $6::jsonb #>> '{}' \
+             give_back = $4, no_refund = $6::jsonb #>> '{}', \
+             back_reason = $7::jsonb #>> '{}' \
          WHERE id = $1",
     )
     .bind(id)
@@ -501,6 +520,7 @@ pub(crate) async fn save(
     .bind(book.give_back)
     .bind(&book.case)
     .bind(Json(book.no_refund))
+    .bind(Json(book.back_reason))
     .execute(&mut *conn)
     .await?;
     sqlx::query(

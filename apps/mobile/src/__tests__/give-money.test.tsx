@@ -6,7 +6,7 @@ import { router } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { Linking } from "react-native";
 import { centsOf } from "../money/amount";
-import { moneyApi, type PaymentView, storedPayment } from "../money/api";
+import { type GivenPayment, moneyApi, storedPayment } from "../money/api";
 import { PaymentScreen } from "../money/PaymentPart";
 import { SupportLink, SupportScreen } from "../money/SupportScreen";
 import type { Outcome } from "../session/controller";
@@ -23,8 +23,8 @@ const TERMS = { minimum: 200, maximum: 25_000, commission: 825 };
 
 const answer = <T,>(value: T) => ({ ok: true, value }) as const;
 const GIVEN = { recipient: MIRA, amount: 1050, visibility: "unnamed" } as const;
-const view = (state: PaymentView["state"], until = 4_000_000_000) =>
-  answer<PaymentView>({ ...GIVEN, state, until });
+const view = (state: GivenPayment["state"], expires_at = 4_000_000_000) =>
+  answer<GivenPayment>({ ...GIVEN, id: ID, state, expires_at, opened_at: 1 });
 const press = async (name: string) => fireEvent.press(await screen.findByRole("button", { name }));
 const type = (text: string) => fireEvent.changeText(screen.getByTestId("amount"), text);
 

@@ -29,7 +29,9 @@ use crate::store::Seen;
 use crate::words::Account::{
     CommissionEarned, FeesPlatform, Losses, PlatformBank, ProviderBalance, RefundsOwed,
 };
-use crate::words::{Account, Act, Kind, NoRefund, Stage, State, SupportState};
+use crate::words::{
+    Account, Act, BackReason, Kind, NoRefund, ReceivedState, Stage, State, SupportState,
+};
 
 /// The metadata key under which a transfer carries the id of its intent.
 pub const INTENT_METADATA: &str = "intent";
@@ -149,7 +151,12 @@ pub(crate) struct Book {
     pub(crate) payee_left: Option<i64>,
     /// Whether the hub still has to ask for a refund of the charge.
     pub(crate) give_back: bool,
+    /// Why it last had to.
+    pub(crate) back_reason: Option<BackReason>,
     pub(crate) no_refund: Option<NoRefund>,
+    /// Whether the payee's account at the provider can receive money.
+    #[serde(default)]
+    enabled: Option<bool>,
     /// Whether staff hold back every transfer to the payee, if there is one.
     pub(crate) suspended: Option<bool>,
     /// Why staff were told to look at the payment, until they close the case
@@ -235,7 +242,10 @@ impl Book {
         }
         let failed = self.intents.iter_mut().filter(|i| i.state == State::Failed);
         match act {
-            Act::Refund => (self.give_back, self.no_refund) = (true, None),
+            Act::Refund => {
+                self.no_refund = None;
+                self.go_back(BackReason::Operator);
+            }
             Act::SettleRefund => self.settle_refund(),
             Act::SendTransfer => {
                 failed.for_each(|i| i.state = State::Scheduled);
@@ -309,7 +319,11 @@ impl Book {
         let waited = now.saturating_sub(intent.due_at);
         let is_over = left.is_some_and(|at| at < intent.due_at);
         if can_go_back && (is_over || to.is_none() && waited >= GIVE_UP) {
-            self.give_back = true;
+            self.go_back(if is_over {
+                BackReason::AccountDeleted
+            } else {
+                BackReason::NotReceived
+            });
             self.settle(now);
             return None;
         }
@@ -386,6 +400,10 @@ impl Book {
         self.settle(now);
     }
 
+    fn go_back(&mut self, why: BackReason) {
+        (self.give_back, self.back_reason) = (true, Some(why));
+    }
+
     fn has_left(&self) -> bool {
         self.giver_left.or(self.payee_left).is_some()
     }
@@ -404,7 +422,9 @@ impl Book {
             return self.tell("charge_amount");
         }
         let id = charge.id.as_str();
-        self.give_back |= self.has_left() && self.charge_id.is_none();
+        if self.has_left() && self.charge_id.is_none() {
+            self.go_back(BackReason::AccountDeleted);
+        }
         if self.charge_id.get_or_insert_with(|| id.to_owned()) != id {
             return self.tell("second_charge");
         }
@@ -497,7 +517,11 @@ impl Book {
     fn refund(&mut self, refund: &Refund) {
         let id = refund.id.as_str();
         if !self.claims.contains_key(id) {
-            // What the hub had to ask for is there.
+            // What the hub had to ask for is there, or somebody made it at
+            // the provider.
+            if !self.give_back {
+                self.back_reason = Some(BackReason::Operator);
+            }
             self.give_back = false;
         }
         if !self.is_amount(refund.amount, self.amount) {
@@ -800,6 +824,52 @@ impl Book {
         }
     }
 
+    /// What a recipient reads about a payment whose charge is entered.
+    pub(crate) fn received_state(&self) -> ReceivedState {
+        let at = |stage| self.claims.values().any(|s| *s == stage);
+        let is_refused = self.transfer_state() == Some(State::Failed);
+        if self.given_back_by().is_some() {
+            ReceivedState::GivenBack
+        } else if at(Stage::Inquiry) || at(Stage::Open) {
+            ReceivedState::Disputed
+        } else if self.give_back || at(Stage::Pending) {
+            ReceivedState::GoingBack
+        } else if self.is_undecided() {
+            ReceivedState::Held
+        } else if self.unpaid() <= 0 {
+            ReceivedState::Transferred
+        } else if self.suspended == Some(true) || is_refused {
+            ReceivedState::Held
+        } else if self.enabled != Some(true) {
+            ReceivedState::CannotReceive
+        } else {
+            ReceivedState::Arriving
+        }
+    }
+
+    /// When the money the payee waits for is due.
+    pub(crate) fn due_at(&self) -> Option<i64> {
+        self.intents.last().map(|intent| intent.due_at)
+    }
+
+    /// Why money of the charge goes or went back to the supporter, if any does.
+    pub(crate) fn gone_back(&self) -> Option<BackReason> {
+        let lost = |e: &Entry| self.claims.get(&e.object_id) == Some(&Stage::Lost);
+        if self.disputes_out().any(lost) {
+            return Some(BackReason::Bank);
+        }
+        let is_refunded = self.any(|e| e.kind == Kind::Refund);
+        let is_pending = self.claims.values().any(|s| *s == Stage::Pending);
+        self.back_reason
+            .filter(|_| self.give_back || is_pending || is_refunded)
+    }
+
+    /// What was taken from the charge as `kind`, the fee or the commission.
+    pub(crate) fn taken(&self, kind: Kind) -> i64 {
+        let taken = self.entries.iter().find(|e| e.kind == kind);
+        taken.map_or(0, |e| e.amount)
+    }
+
     /// Where the newest transfer to the payee is.
     pub(crate) fn transfer_state(&self) -> Option<State> {
         self.intents.last().map(|intent| intent.state)
@@ -848,7 +918,7 @@ impl Book {
     }
 
     /// What the payee is to have in the end.
-    fn entitled(&self) -> i64 {
+    pub(crate) fn entitled(&self) -> i64 {
         if self.given_back_by().is_some() {
             return 0;
         }
@@ -1090,6 +1160,8 @@ mod tests {
                 giver_left: None,
                 payee_left: None,
                 give_back: false,
+                back_reason: None,
+                enabled: Some(true),
                 no_refund: None,
                 suspended: Some(false),
                 case: None,

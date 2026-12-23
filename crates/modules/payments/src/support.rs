@@ -8,23 +8,25 @@ use axum::extract::State;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json as Jsonb;
 use sqlx::{PgConnection, PgPool};
+use time::OffsetDateTime;
 use tracing::warn;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 use ws_core::{
-    AppState, CheckoutId, CheckoutState, CreateCheckout, Currency, LimitClass, Money, PathId,
-    Problem, ProviderError, SignedRequest, Standing, begin_read_as, begin_write_on, limited,
-    no_query, parse_hex, path_id,
+    AccountStanding, AppState, CheckoutId, CheckoutState, CreateCheckout, Currency, LimitClass,
+    LookupError, Money, PathId, Position, Problem, ProviderError, SignedRequest, Standing,
+    begin_read_as, begin_write_on, hex, limited, no_query, parse_hex, path_id,
 };
 use ws_protocol::AccountId;
 
+use crate::book::Book;
 use crate::error::{Code, Failure};
 use crate::onboarding::{Refusals, service, standing};
 use crate::store::{self, Recipient, clock, open_payment, seconds};
 use crate::transfers::{DAY, ask};
-use crate::words::{SupportState, Visibility};
+use crate::words::{BackReason, Kind, SupportState, Visibility};
 use crate::{PaymentService, log_word};
 
 /// The version of the words a giver states now. The README holds them.
@@ -69,14 +71,22 @@ struct SupportCheckout {
     expires_at: i64,
 }
 
+/// A payment as its giver reads it.
 #[derive(Serialize, ToSchema)]
-struct SupportView {
+pub(crate) struct SupportView {
+    /// The payment, 32 lowercase hex digits.
+    id: String,
     /// The account it is for, 32 lowercase hex digits, or `null` if it is deleted.
     recipient: Option<String>,
     visibility: Visibility,
     /// The amount in euro cents.
     amount: i64,
+    /// The platform's commission, in euro cents, which it returns when all of
+    /// the payment goes back. `null` until it is paid.
+    commission: Option<i64>,
     state: SupportState,
+    /// Why money of it goes or went back to the giver. `null` if none does.
+    gone_back: Option<BackReason>,
     /// When the giver asked for it, in Unix seconds.
     opened_at: i64,
     /// Until when they can or could pay, in Unix seconds.
@@ -84,6 +94,25 @@ struct SupportView {
     /// When the hub entered the payment, in Unix seconds. `null` until then,
     /// which can be a short time after the giver paid.
     paid_at: Option<i64>,
+}
+
+impl SupportView {
+    pub(crate) async fn of(support: Support, conn: &mut PgConnection) -> Result<Self, sqlx::Error> {
+        let book = support.book(conn).await?;
+        let book = book.as_ref();
+        Ok(Self {
+            id: hex(support.id.as_bytes()),
+            state: support.state(book),
+            commission: (support.paid_at.and(book)).map(|book| book.taken(Kind::Commission)),
+            gone_back: book.and_then(Book::gone_back),
+            recipient: support.other,
+            visibility: support.visibility,
+            amount: support.amount,
+            opened_at: support.opened_at,
+            expires_at: support.expires_at,
+            paid_at: support.paid_at,
+        })
+    }
 }
 
 /// Support a person.
@@ -195,19 +224,13 @@ async fn read_support(
     no_query::<Code>(&signed)?;
     let id = path_id(path, "A payment id is 32 lowercase hex digits.")?;
     let caller = signed.caller().account();
-    let mut tx = begin_read_as::<Code>(state.pool(), standing(&state)?, &caller).await?;
-    let found = list(&mut tx, &caller, None, Some(Uuid::from_bytes(id)), 1).await?;
+    let standing = standing(&state)?;
+    let mut tx = begin_read_as::<Code>(state.pool(), standing, &caller).await?;
+    let only = Some(Uuid::from_bytes(id));
+    let found = list(&mut tx, standing, (&caller, true), (None, only), 1).await?;
     let unknown = Failure::refuse(Code::PaymentNotFound, "The caller gave no such payment.");
-    let found = found.into_iter().find(|found| found.gave).ok_or(unknown)?;
-    Ok(Json(SupportView {
-        amount: found.amount,
-        state: found.state(&mut tx).await?,
-        visibility: found.visibility,
-        opened_at: found.opened_at,
-        expires_at: found.expires_at,
-        paid_at: found.paid_at,
-        recipient: found.other,
-    }))
+    let found = found.into_iter().next().ok_or(unknown)?;
+    Ok(Json(SupportView::of(found, &mut tx).await?))
 }
 
 /// The log does not say for which payment the provider failed.
@@ -330,8 +353,6 @@ pub(crate) async fn end(pool: &PgPool, checkout: &CheckoutId) -> Result<(), sqlx
 #[derive(Deserialize)]
 pub(crate) struct Support {
     pub(crate) id: Uuid,
-    /// Whether the account that asked is the giver, not the recipient.
-    pub(crate) gave: bool,
     /// The account on the other side in hex, or `None` if it is deleted or
     /// is a giver who chose to stay unnamed.
     pub(crate) other: Option<String>,
@@ -342,55 +363,90 @@ pub(crate) struct Support {
     pub(crate) opened_at: i64,
     pub(crate) expires_at: i64,
     pub(crate) paid_at: Option<i64>,
+    /// Where it stands in the list it was read for.
+    listed_at: i64,
     charge_id: Option<String>,
     checkout_id: Option<String>,
     ended: bool,
 }
 
 impl Support {
-    pub(crate) async fn state(&self, conn: &mut PgConnection) -> Result<SupportState, sqlx::Error> {
-        Ok(if self.charge_id.is_some() {
-            store::book(conn, self.id).await?.supporter_state()
-        } else if self.ended || self.checkout_id.is_none() {
-            SupportState::Ended
-        } else {
-            SupportState::Open
-        })
+    /// The payment's book, once somebody paid.
+    pub(crate) async fn book(&self, conn: &mut PgConnection) -> Result<Option<Book>, sqlx::Error> {
+        match self.charge_id {
+            Some(_) => store::book(conn, self.id).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) fn state(&self, book: Option<&Book>) -> SupportState {
+        match book {
+            Some(book) => book.supporter_state(),
+            None if self.ended || self.checkout_id.is_none() => SupportState::Ended,
+            None => SupportState::Open,
+        }
+    }
+
+    /// Where the next page of its list begins.
+    pub(crate) fn position(&self) -> Position {
+        let at = OffsetDateTime::from_unix_timestamp(self.listed_at);
+        (
+            at.unwrap_or(OffsetDateTime::UNIX_EPOCH),
+            *self.id.as_bytes(),
+        )
     }
 }
 
-/// At most `limit` support payments of `account` with an id after `after`, or
-/// `only` the one with this id, in the order of their ids: those it gave, and
-/// those it got that are paid.
+/// At most `limit` support payments, the newest first: with `gave` those
+/// `account` gave, by when it asked for them, otherwise those it got that are
+/// paid, by when they were. Only what comes after the position, and `only`
+/// the one with this id.
 pub(crate) async fn list(
     conn: &mut PgConnection,
-    account: &AccountId,
-    after: Option<Uuid>,
-    only: Option<Uuid>,
+    standing: &dyn AccountStanding,
+    (account, gave): (&AccountId, bool),
+    (after, only): (Option<Position>, Option<Uuid>),
     limit: i64,
-) -> Result<Vec<Support>, sqlx::Error> {
+) -> Result<Vec<Support>, LookupError> {
     let rows: Vec<Jsonb<Support>> = sqlx::query_scalar(
         "SELECT to_jsonb(s) || to_jsonb(p) || jsonb_build_object( \
-             'gave', s.giver = me.payee, 'paid_at', charge.entered_at, \
-             'other', CASE WHEN s.giver = me.payee THEN encode(r.account, 'hex') \
+             'paid_at', charge.entered_at, 'listed_at', listed.at, \
+             'other', CASE WHEN $2 THEN encode(r.account, 'hex') \
                  WHEN s.visibility <> 'unnamed' THEN encode(g.account, 'hex') END) \
          FROM payments.payees me \
          JOIN payments.payments p ON p.id IN ( \
-             SELECT payment FROM payments.support WHERE giver = me.payee \
-             UNION ALL SELECT id FROM payments.payments WHERE payee = me.payee) \
+             SELECT payment FROM payments.support WHERE $2 AND giver = me.payee \
+             UNION ALL SELECT id FROM payments.payments WHERE NOT $2 AND payee = me.payee) \
          JOIN payments.support s ON s.payment = p.id \
          JOIN payments.payees g ON g.payee = s.giver \
          JOIN payments.payees r ON r.payee = p.payee \
          LEFT JOIN payments.entries charge ON charge.payment_id = p.id AND charge.kind = 'charge' \
-         WHERE me.account = $1 AND ($2 IS NULL OR p.id > $2) AND ($3 IS NULL OR p.id = $3) \
-             AND (s.giver = me.payee OR charge.id IS NOT NULL) \
-         ORDER BY p.id LIMIT $4",
+         CROSS JOIN LATERAL ( \
+             SELECT CASE WHEN $2 THEN p.opened_at ELSE charge.entered_at END AS at) listed \
+         WHERE me.account = $1 AND listed.at IS NOT NULL AND ($5 IS NULL OR p.id = $5) \
+             AND ($3 IS NULL OR (listed.at, p.id) < ($3, $4)) \
+         ORDER BY listed.at DESC, p.id DESC LIMIT $6",
     )
     .bind(&account.as_bytes()[..])
-    .bind(after)
+    .bind(gave)
+    .bind(after.map(|(at, _)| at.unix_timestamp()))
+    .bind(after.map(|(_, id)| Uuid::from_bytes(id)))
     .bind(only)
     .bind(limit)
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await?;
-    Ok(rows.into_iter().map(|Jsonb(row)| row).collect())
+    let mut rows: Vec<Support> = rows.into_iter().map(|Jsonb(row)| row).collect();
+    // The hub may have deleted an account and not yet taken it off its row.
+    let named = |row: &Support| {
+        let other = parse_hex(row.other.as_ref()?.as_bytes())?;
+        Some(AccountId::from_bytes(other))
+    };
+    let others: Vec<AccountId> = rows.iter().filter_map(named).collect();
+    let gone = standing.deleted(conn, &others).await?;
+    for row in &mut rows {
+        if named(row).is_some_and(|other| gone.contains(&other)) {
+            row.other = None;
+        }
+    }
+    Ok(rows)
 }

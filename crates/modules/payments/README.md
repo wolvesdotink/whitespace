@@ -1,6 +1,6 @@
 # ws-payments
 
-The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the reconciliation of step 13, the export and deletion of step 15, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
+The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the reconciliation of step 13, the lists of step 14, the export and deletion of step 15, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
 
 No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app, `support_page` is `/from-provider/support`), the two caps on support, and the reserve that stays of the platform's share.
 
@@ -11,6 +11,8 @@ No live provider exists yet, so no hub takes payments. A hub that has one puts a
 | `GET /payments/onboarding` | Whether the caller can receive money, and the countries in which a person can | 200, 400, 401, 410, 413, 429, 503 |
 | `POST /payments/support` | Stores a payment to a person and answers the provider's page to pay it on | 200, 400, 401, 409, 410, 413, 422, 429, 503 |
 | `GET /payments/support/{id}` | What became of a payment the caller gave | 200, 400, 401, 404, 410, 413, 429, 503 |
+| `GET /payments/support` | The payments the caller gave, newest first, in pages | 200, 400, 401, 410, 413, 429, 503 |
+| `GET /payments/received` | The payments the caller got, newest first, in pages | 200, 400, 401, 410, 413, 429, 503 |
 | `GET /payments/recipients/{account}` | Whether the caller can support an account, and on which terms | 200, 400, 401, 410, 413, 429, 503 |
 | `GET /payments/cases` | The payments staff must look at | 200, 401, 403, 429 |
 | `GET /payments/cases/{id}` | Any payment, for staff | 200, 400, 401, 403, 404, 429 |
@@ -62,7 +64,7 @@ The app's screen (`/receive-money`) takes its text from the app's translations. 
 
 Other words need a new version in `WORDS` of `support.rs`. The ones for receiving have a version of their own.
 
-**The visibility** is stored with the payment and cannot change. The request has to name one; a screen proposes `recipient`. No list shows a name yet.
+**The visibility** is stored with the payment and cannot change. The request has to name one; a screen proposes `recipient`. The recipient's list keeps to it. No list for others exists yet.
 
 | Choice | Who learns that this person gave |
 |---|---|
@@ -78,7 +80,7 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 
 **The caps** hold for 24 hours after the end of a session. They count what was paid, also when it went back later, and each session until the provider says that it ended unpaid. The binary that builds the `PaymentService` sets both. The one for a recipient has to be well above the one for a giver, or one person could keep others from giving with sessions they do not pay.
 
-**What became of a payment** only its giver reads: the recipient, `null` once that account is deleted, the visibility, the amount, `opened_at`, `expires_at`, `paid_at` and the state. Everybody else, the recipient included, gets the 404 of an unknown id.
+**What became of a payment** only its giver reads, one at a time or in the list of what they gave: the recipient, `null` once that account is deleted, the visibility, the amount, the commission, `opened_at`, `expires_at`, `paid_at`, the state and `gone_back`. A receipt needs nothing else. Everybody else, the recipient included, gets the 404 of an unknown id.
 
 | State | Meaning |
 |---|---|
@@ -87,6 +89,19 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 | `paid` | The giver paid. `paid_at` is `null` until the ledger has the charge |
 | `given_back`, `partly_given_back` | A refund or a lost dispute gave the money back, in full or in part. A refund that failed counts as `paid`, and staff see it |
 | `disputed` | The giver's bank asks about the payment or disputes it |
+
+**What a person got** stands in `GET /payments/received` from the moment the ledger has the charge: `giver`, which is `null` for `unnamed` and for a deleted account, the visibility, the amount, the provider's `fee`, the `commission`, the `share` that is the recipient's after both, `paid_at`, `gone_back` and the state. The hub then publishes `payments.support_received`, which the notifications module hears, unless the payment goes back at once because one side's account is gone. If the provider refuses that refund and staff let the recipient have the money, the list alone tells them.
+
+| State | Meaning |
+|---|---|
+| `arriving` | The transfer to the recipient's account at the provider is due at `due_at` |
+| `transferred` | The money is there |
+| `cannot_receive` | It waits, because the provider lets the recipient receive nothing now |
+| `disputed` | The giver's bank asks about the payment or disputes it. What is not transferred waits |
+| `held` | It waits for staff, or staff hold back the recipient's transfers |
+| `going_back`, `given_back` | A refund is under way, or the money went back |
+
+**Why money went back** both sides read in `gone_back`, in general words: `account_deleted`, `not_received` after 60 days, `operator` for a refund by staff or at the provider, `bank` after a lost dispute. What staff wrote stays with staff. For an `unnamed` giver the recipient reads `null`, whatever the reason: `account_deleted` would tell of the giver's account, and a gap for that one alone would tell the same.
 
 **What the provider learns** is the amount, the payment's id and one page for everybody. The log names no payment when a call for a session fails.
 
@@ -230,8 +245,8 @@ The hub stores who gives to a person, but nothing opens a payment to the platfor
 
 **The export** has the section `payments` with one record of kind `recipient` for a person who made the statement: `stated_at`, `words`, `country`, `connected_account` and `state`. It leaves out the random id and the hub's bookkeeping of its calls. Then come the support payments, amounts in cents:
 
-- `support_given`, for each payment the person asked for: `id`, `recipient`, `amount`, `currency`, `visibility`, `words`, `opened_at`, `expires_at`, `paid_at` or `null`, and `state`.
-- `support_received`, for each payment to them that was paid: `giver`, `amount`, `currency`, `paid_at` and `state`. `giver` is `null` for `unnamed`, and also for a deleted account, so the file does not say which. It holds neither the payment's id nor its `visibility`, and no payment that was opened and not paid.
+- `support_given`, for each payment the person asked for: `payment`, as `GET /payments/support` answers it, `currency` and `words`.
+- `support_received`, for each payment to them that was paid: `payment`, as `GET /payments/received` answers it, and `currency`.
 
 **A deletion** takes the account off its row and keeps the rest: the random id, the connected account, its state, the statement and the country. What stays names nobody at the hub; the provider knows who the connected account belongs to. The hub closes nothing there. A transfer that was due before the deletion is still sent, also when a dispute held it back or it has to be made a second time. One that was not due is refunded, on the day it would have been sent. `sent` and `failed` ones run their course.
 
@@ -275,6 +290,8 @@ A reversal needs no step here: the next request finds the account open. A sessio
 | Finding an account whose answer got lost | A `reference` and a list in the trait | The idempotency key alone, which the provider forgets after 24 hours and which can hold an error of a call that worked |
 | Where the provider sends the browser | One page for everybody, from the hub's settings | An address the client sends, which could lead a person anywhere |
 | An outdated statement in a repeat | Refused with `words_outdated` | Stored as the current one, which the person did not read |
+| A list and the export | One view of a payment for both | A shape of the export's own, which can say something else than the screen |
+| Why money went back | A column with one of three words, beside the ledger | The reason staff wrote, which can hold what the supporter must not read |
 | The time | The database's clock, one for every process | Each process's own, so that a worker whose clock is ahead would think an hour had passed |
 | An object before its charge | Refused with `Waits`, and its event is not stored | A table of objects that wait, a second queue beside the provider's repeats |
 | Two disputes on one charge | The payee bears one, whichever is still out: the win of one goes to the losses while another is out | The payee bears the first the hub saw: when the win of the first arrives after the second dispute, a loss of the second would never reach the payee |

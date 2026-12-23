@@ -2,10 +2,12 @@
 // keeps the id of. No request here goes to the payment provider: the browser
 // opens its pages.
 
-import type { ApiClient, components } from "@whitespace/api-client";
+import type { ApiClient, ApiFailure, components } from "@whitespace/api-client";
+import type { ExportFile } from "../session/accountExport";
 import type { Outcome } from "../session/controller";
 import { type AccountValue, type DeviceValue, storedValue } from "../session/deviceValue";
 import { mayHaveArrived, type Problem, problemOf } from "../session/problems";
+import type { Page, PageReader } from "../state/pagedList";
 import type { KeyValue } from "../stories/opened";
 
 /** How far this account is with receiving money, as the hub says it. */
@@ -38,16 +40,13 @@ export type Payment = {
   readonly visibility: Visibility;
 };
 
-/** What the hub says of a payment of this account. */
-export type PaymentView = Omit<Payment, "id" | "recipient"> & {
-  /** `null` once the account that got it is deleted. */
-  readonly recipient: string | null;
-  readonly state: components["schemas"]["SupportState"];
-  /** Until when it can be paid, in seconds since the Unix epoch. */
-  readonly until: number;
-};
+/** What the hub says of a payment this account gave, and of one it got. */
+export type GivenPayment = components["schemas"]["SupportView"];
+export type ReceivedPayment = components["schemas"]["SupportReceivedView"];
 
 export interface MoneyApi {
+  /** Hands the person a file, where the platform can. */
+  readonly saveFile?: ((file: ExportFile) => Promise<unknown>) | undefined;
   readReceiving(): Promise<Outcome<Receiving>>;
   /**
    * States what the form says, once, and answers the provider's page to open.
@@ -67,7 +66,10 @@ export interface MoneyApi {
    * What became of a payment, or `null` if the hub never got it, so that
    * nobody can have paid it. One that ended is under way no more.
    */
-  readPayment(id: string): Promise<Outcome<PaymentView | null>>;
+  readPayment(id: string): Promise<Outcome<GivenPayment | null>>;
+  /** What this account gave, and what it got. */
+  readonly readGiven: PageReader<GivenPayment>;
+  readonly readReceived: PageReader<ReceivedPayment>;
   /** The id of the payment made last on this device, until its end is known. */
   underWay(): string | null;
 }
@@ -93,8 +95,26 @@ const mayBeStored = (problem: Problem) =>
   mayHaveArrived(problem) ||
   (problem.kind === "payment" && ["provider_unavailable", "support_closed"].includes(problem.code));
 
-export function moneyApi(hub: ApiClient, kept: AccountValue<string>): MoneyApi {
+type PaymentPage<T> = { payments: readonly T[]; next_cursor?: string | null };
+
+/** A page of payments as the app's lists take it. */
+function pageOfPayments<T>(
+  answer: ApiFailure | { ok: true; data: PaymentPage<T> },
+): Outcome<Page<T>> {
+  if (!answer.ok) return failed(problemOf(answer.error, "payment"));
+  const { payments, next_cursor = null } = answer.data;
+  return { ok: true, value: { items: payments, nextCursor: next_cursor } };
+}
+
+const after = (cursor: string | null) => (cursor === null ? {} : { query: { cursor } });
+
+export function moneyApi(
+  hub: ApiClient,
+  kept: AccountValue<string>,
+  saveFile?: MoneyApi["saveFile"],
+): MoneyApi {
   return {
+    saveFile,
     readReceiving: async () => {
       const answer = await hub.get("/payments/onboarding");
       if (answer.ok) {
@@ -153,9 +173,11 @@ export function moneyApi(hub: ApiClient, kept: AccountValue<string>): MoneyApi {
       if (!answer.ok) {
         return ended ? { ok: true, value: null } : failed(problemOf(answer.error, "payment"));
       }
-      const { recipient = null, amount, visibility, state, expires_at } = answer.data;
-      return { ok: true, value: { recipient, amount, visibility, state, until: expires_at } };
+      return { ok: true, value: answer.data };
     },
+    readGiven: async (cursor) => pageOfPayments(await hub.get("/payments/support", after(cursor))),
+    readReceived: async (cursor) =>
+      pageOfPayments(await hub.get("/payments/received", after(cursor))),
     underWay: kept.read,
   };
 }
