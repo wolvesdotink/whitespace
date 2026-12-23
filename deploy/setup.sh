@@ -20,6 +20,24 @@ export DEBIAN_FRONTEND=noninteractive
 has() { [[ " $roles " == *" $1 "* ]]; }
 roles=$*
 
+# Stops unless the setting $1 matches $2, which $3 says in words.
+whole() {
+  [[ ${!1:-} =~ ^($2)$ ]] && return
+  echo "setup.sh: $1 in site.env is missing or is not $3, see \"Links that open the app\" in docs/app-stores.md" >&2
+  exit 1
+}
+# The phone apps that open links. An operator without one sets nothing.
+apple=${WS_APPLE_PUSH_TEAM_ID:-}${WS_APPLE_PUSH_TOPIC:-} android=${ANDROID_PACKAGE:-}${ANDROID_CERTS:-}
+if [ -n "$apple" ]; then
+  whole WS_APPLE_PUSH_TEAM_ID '[A-Z0-9]{10}' "Apple's team id of 10 characters"
+  whole WS_APPLE_PUSH_TOPIC '[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+' "the iPhone app's bundle id"
+fi
+if [ -n "$android" ]; then
+  print='([0-9A-F]{2}:){31}[0-9A-F]{2}'
+  whole ANDROID_PACKAGE '[A-Za-z]\w*(\.[A-Za-z]\w*)+' "the Android app's package name"
+  whole ANDROID_CERTS "$print(,$print)*" "SHA-256 fingerprints like AB:CD:..., with commas between them"
+fi
+
 (cd "$release" && sha256sum --quiet --check SHA256SUMS)
 chown -R root:root /etc/whitespace
 find /etc/whitespace -type f -exec chmod 600 {} +
@@ -161,6 +179,21 @@ if has hub; then
   [ -z "$HUB_VOLUME" ] || "$here/volume.sh" "$HUB_VOLUME"
   install -D -m 644 "$here/files/caddy.conf" /etc/systemd/system/caddy.service.d/whitespace.conf
   install -m 644 "$here/files/Caddyfile" /etc/caddy/
+  # Caddy prints its environment to the journal: only what its file names.
+  names=$(grep -oP '\{\$\K\w+' "$here/files/Caddyfile" | sort -u)
+  install -m 600 /dev/null /etc/whitespace/caddy.env
+  for name in $names; do
+    [ -z "${!name:-}" ] || echo "$name=${!name}"
+  done >/etc/whitespace/caddy.env
+  links=/opt/whitespace/links/.well-known
+  rm -rf "$links"
+  install -d "$links"
+  # The same two pages as in apps/mobile/app.config.js.
+  [ -z "$apple" ] || jq -nc --arg app "${WS_APPLE_PUSH_TEAM_ID:-}.${WS_APPLE_PUSH_TOPIC:-}" \
+    '{applinks: {details: [{appIDs: [$app], components: [{"/":"/u/*"}, {"/":"/post-comments/*"}]}]}}' >"$links/apple-app-site-association"
+  [ -z "$android" ] || jq -nc --arg package "${ANDROID_PACKAGE:-}" --arg certs "${ANDROID_CERTS:-}" \
+    '[{relation: ["delegate_permission/common.handle_all_urls"], target: {namespace: "android_app", package_name: $package, sha256_cert_fingerprints: ($certs / ",")}}]' >"$links/assetlinks.json"
+  chmod -R a+rX "$links"
   install -m 644 "$here"/files/whitespace-files-backup.* /etc/systemd/system/
   cat >/etc/ssh/ssh_config.d/whitespace.conf <<EOF
 Host whitespace-backup
