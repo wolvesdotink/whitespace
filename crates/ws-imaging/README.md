@@ -469,11 +469,7 @@ cargo test -p ws-imaging
 
 ## Fuzzing
 
-`fuzz/` holds a cargo-fuzz target for the inspect and derive paths, in its own workspace, outside CI. Its `Cargo.lock` holds the workspace's version of every crate they share, so the fuzzer runs the decoders the hub ships; update it with the workspace's lock file. Run it with a nightly toolchain and cargo-fuzz installed, from this directory:
-
-```sh
-cargo +nightly fuzz run inspect
-```
+The target `image` in [`fuzz/`](../../fuzz/README.md) runs the inspect and derive paths.
 
 ## Licence
 

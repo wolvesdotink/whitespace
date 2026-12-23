@@ -301,7 +301,6 @@ WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test story_vectors
 3. How a brand approves a story. The creator signs a story when it runs (section 8.3), after the brand approved a draft, so the signed story differs from the draft. The brand can approve the block, and the hub compares it, as storage section 17.4 does for originals.
 4. Who signs the story of a project, which the plan leaves to phase 4.
 5. How the creator's archive and a collaboration record show an ended story. A viewer refuses it with `expired`; they need a retained reading, as storage section 8 has for a manifest.
-6. A cargo-fuzz target for the story parser.
 
 ## 15. The story row
 

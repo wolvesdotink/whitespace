@@ -895,4 +895,4 @@ Each step is small enough for one change and states what it needs from the ones 
 
 13. **Multi-device join.** A new device joining all conversations of its account. Needs: step 8.
 
-14. **Hardening.** Rate limit tuning, fuzz targets for MLS message parsers, the external crypto review. Needs: all previous steps.
+14. **Hardening.** Rate limit tuning, the external crypto review. Needs: all previous steps.

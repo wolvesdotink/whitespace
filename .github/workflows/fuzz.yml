@@ -1,0 +1,42 @@
+name: fuzz
+
+# Gives the parsers of bytes from strangers five minutes each of inputs that
+# nobody thought of. Weekly and not on a pull request: a run finds something
+# by chance, so it would stop a change that has nothing to do with it. A
+# finding turns the job red and says where it lies. Its input is not kept:
+# everybody can download the files of a run of a public repository. Whoever
+# looks into it runs fuzz/run.sh, see fuzz/README.md.
+on:
+  schedule:
+    - cron: "41 4 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # The digest is the one GitHub gives for the release archive.
+      CARGO_FUZZ_VERSION: 0.13.2
+      CARGO_FUZZ_SHA256: b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain and the checked cargo-fuzz
+        run: |
+          rustup toolchain install
+          name="cargo-fuzz-${CARGO_FUZZ_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          mkdir "$RUNNER_TEMP/cargo-fuzz"
+          cd "$RUNNER_TEMP/cargo-fuzz"
+          curl --proto '=https' --tlsv1.2 -sSfLO \
+            "https://github.com/rust-fuzz/cargo-fuzz/releases/download/${CARGO_FUZZ_VERSION}/${name}"
+          echo "${CARGO_FUZZ_SHA256}  ${name}" | sha256sum --check --strict
+          tar xzf "$name"
+          echo "$PWD" >> "$GITHUB_PATH"
+      # It sets RUSTC_BOOTSTRAP=1: the address sanitizer is not stable yet, and
+      # so the pinned toolchain that builds the hub also builds the targets.
+      - run: fuzz/run.sh 300
