@@ -1,9 +1,9 @@
-import { IconButton, Panel, PillButton, Text } from "@whitespace/ui";
-import { useRouter } from "expo-router";
+import { Panel, PillButton, Text } from "@whitespace/ui";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { useLeave } from "../people/useLeave";
 import type { ExportSummary } from "../session/accountExport";
 import type { AccountApi } from "../session/controller";
 import type { Problem } from "../session/problems";
@@ -27,7 +27,7 @@ type ExportState =
  */
 export function ExportScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
-  const router = useRouter();
+  const leave = useLeave("/account");
   const [state, setState] = useState<ExportState>({ kind: "idle" });
   const running = useRef<AbortController | null>(null);
   useEffect(
@@ -68,6 +68,7 @@ export function ExportScreen({ api }: { api: AccountApi }) {
   return (
     <ActionScreen
       testID="export-data"
+      back={leave}
       actions={
         <PillButton
           variant="primary"
@@ -77,11 +78,6 @@ export function ExportScreen({ api }: { api: AccountApi }) {
         />
       }
     >
-      <IconButton
-        icon="back"
-        label={intl.formatMessage({ id: "common.back" })}
-        onPress={() => (router.canGoBack() ? router.back() : router.replace("/account"))}
-      />
       <Panel gap="lg">
         <Text variant="title" level={1}>
           {intl.formatMessage({ id: "exportData.title" })}

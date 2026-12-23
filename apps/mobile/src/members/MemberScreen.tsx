@@ -1,5 +1,5 @@
 import type { MessageId } from "@whitespace/i18n";
-import { IconButton, Panel, Text } from "@whitespace/ui";
+import { Panel, Text } from "@whitespace/ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -22,6 +22,7 @@ import type { Entry, Membership, PagesApi } from "./api";
 import { InvitationsPart, type Named } from "./InvitationsPart";
 import { type HandOver, MemberPanel } from "./MemberPanel";
 import type { Offers, RoleWords } from "./roles";
+import { LIST_PATHS } from "./routes";
 import { Section } from "./Section";
 import { type Change, ChangeNotice, useChange } from "./useChange";
 
@@ -110,7 +111,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
 }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
-  const back = useLeave();
+  const back = useLeave(LIST_PATHS[kind]);
   const { announcer } = storesFor(api);
   // A list of one: `PagedList` drops an answer that a newer read overtook,
   // and keeps a role changed here through a read that was under way.
@@ -158,13 +159,9 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
       action={{ label: intl.formatMessage({ id: "common.tryAgain" }), onPress: () => void read() }}
     />
   );
-  const backButton = (
-    <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={back} />
-  );
   if (left || isGone(first)) {
     return (
-      <ActionScreen testID={kind}>
-        {backButton}
+      <ActionScreen testID={kind} back={back}>
         <Ended
           testID={`${kind}-ended`}
           text={
@@ -178,8 +175,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   }
   if (shown === undefined) {
     return (
-      <ActionScreen testID={kind}>
-        {backButton}
+      <ActionScreen testID={kind} back={back}>
         {failedRead || (
           <Text tone="muted" aria-live="polite">
             {intl.formatMessage({ id: words.loading })}
@@ -239,6 +235,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   return (
     <ActionScreen
       testID={kind}
+      back={back}
       actions={
         <>
           <ChangeNotice change={change} />
@@ -256,7 +253,6 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
         </>
       }
     >
-      {backButton}
       <PageHeader
         name={shown.name}
         identifier={intl.formatMessage(

@@ -1,5 +1,5 @@
 import type { MessageId } from "@whitespace/i18n";
-import { IconButton, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
+import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import type { Href } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
@@ -57,7 +57,7 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
 }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
-  const leave = useLeave();
+  const leave = useLeave("/account");
   const { announcer } = storesFor(api);
   const [invitations] = useState(
     () =>
@@ -94,6 +94,7 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
   return (
     <ActionScreen
       testID={testID}
+      back={leave}
       actions={
         <>
           <ChangeNotice change={change} />
@@ -101,7 +102,6 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
         </>
       }
     >
-      <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
       <View ref={start} tabIndex={-1} testID={`${testID}-start`}>
         <Text variant="title" level={1}>
           {intl.formatMessage({ id: words.title })}

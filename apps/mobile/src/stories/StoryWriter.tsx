@@ -1,5 +1,5 @@
 import { ratioOf } from "@whitespace/crypto/image-ratio";
-import { IconButton, Notice, Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
+import { Notice, Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { useLocales } from "expo-localization";
 import { useRouter } from "expo-router";
 import { type ComponentRef, useEffect, useMemo, useRef, useState } from "react";
@@ -159,6 +159,7 @@ export function StoryWriter({
   return (
     <ActionScreen
       testID="story-writer"
+      back={leave}
       actions={
         <View style={{ flexGrow: 1, gap: theme.space.sm }}>
           {before ? (
@@ -210,7 +211,6 @@ export function StoryWriter({
         </View>
       }
     >
-      <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
       <Panel gap="lg">
         <Text variant="title" role="heading">
           {intl.formatMessage({ id: "storyWriter.title" })}
