@@ -1,6 +1,6 @@
 # ws-transcode-http
 
-What the hub and the service that converts videos say to each other, and the hub's side of it. [Decision record 0008](../../docs/decisions/0008-transcoding-service.md), section 3, says why it is so. The media module will call it (step 7 there); the service (step 4) uses the same types.
+What the hub and the service that converts videos say to each other, and the hub's side of it. [Decision record 0008](../../docs/decisions/0008-transcoding-service.md), section 3, says why it is so. [The media module](../modules/media/README.md) calls it; the service (step 4) uses the same types.
 
 ## One connection is one job
 

@@ -142,7 +142,21 @@ Decisions:
 
 ## Smaller versions of videos
 
-A service converts videos after they are out, see [decision 0008](../../../docs/decisions/0008-transcoding-service.md). `src/store/renditions.rs` keeps the queue; nothing runs a job yet.
+A service converts videos after they are out, see [decision 0008](../../../docs/decisions/0008-transcoding-service.md). `src/store/renditions.rs` keeps the queue and `src/renditions.rs` runs the jobs. The binary names the servers (`Transcoders`, from `WS_TRANSCODER_URLS`) and calls `convert_next_video` in `CONVERSIONS_PER_SERVER` tasks for each. Without servers no job begins.
+
+**A job.** The hub asks for up to three sizes: 720, 480 and 360 lines at 2.5, 1.1 and 0.5 Mbit/s, none larger than the video, and its own size only where that saves bytes. It sends the original with these sizes and the places to cut at, and nothing that says whose it is. What comes back goes into files without a name. Then:
+
+1. The original's bytes are checked against its content id.
+2. `ws-video` checks every file against the original and against what was asked for, and adds the original's sound. One file that fails ends the job, before anything is stored.
+3. The account that has the job pays for the objects. If it has no room for all of them, the job ends and nothing is stored. Before each object is stored, the hub asks whether a post still shows the video.
+4. The hub signs a derivation of all versions, the original's last, for each live manifest with the video, in place of the one the scan gave it. A manifest that is withheld, or whose account has no room, keeps what it has.
+5. The job is done, and the hub looks once more for manifests that came meanwhile.
+
+Whatever fails, the derivation of the scan stays, and the original plays with it. A later registration of the video, by any account, takes the finished versions at once. If the account has no room, or the provider lost one, it takes what the scan stored; a lost one also has the video converted again.
+
+A server that was taken over can send other pictures in a smaller version, of the same length and with the same cuts. It cannot change the original or its sound, nor touch a video whose job is over. But every later job goes to it too, and the hub does not notice: it cannot tell false pictures from true ones. Decision 0008, section 3, says what limits the damage.
+
+**What is left of a video that ends during its job.** No row and no signature. Objects that were stored and never signed go with the hold of their upload, as those of a scan do, and at once with a delisting or an erasure.
 
 **There is no list of waiting videos.** `claim` asks the database: which video of a live manifest has a good scan and no finished row in `media.renditions`? So a post, its scan and its playback do not know of the queue, videos posted before there was a service are found too, and a hub without one asks nothing and writes no row. The question reads all videos, so ask it every ten seconds or so, not every second.
 
@@ -157,7 +171,7 @@ A service converts videos after they are out, see [decision 0008](../../../docs/
 | The video | Its row goes with |
 |---|---|
 | lost its last post, or its manifest was deleted | the deletion of the manifest (`delete`), once no other live manifest of the account names it |
-| is withheld by a moderator | the same handler. If the removal is reversed, the video starts anew |
+| is withheld by a moderator | the same handler. If the removal is reversed, the video starts anew. If a manifest of another account kept the row of a finished video, the restored one stays with what it had before the removal |
 | was delisted | the handler of the removal, and each pass of `renew_leases` (`tell_provider`) |
 | goes with its account | the erasure |
 | is finished | the last manifest of anybody that names it |
@@ -166,6 +180,9 @@ Before that, `settle` already answers `false` to the running job and removes the
 
 Decisions:
 
+- Two versions with the same samples in one segment, as of a still picture: the later one is left out, and before the original's any other. Rejected: naming the object twice, which the protocol forbids; and failing the job, with which such a video would never get a smaller version.
+- A full account stops the job of its video before anything is stored. Rejected: storing what fits, which would take the last room from the person's next photo for versions nobody sees; signing the versions that still fitted, since the sizes a viewer gets would then depend on the room of the poster; and trying again, which would take turns until somebody makes room.
+- The time of a job is metered by the hub's own clock (`transcode_milliseconds`), also when the job failed. Rejected: the time a server says it took, a number from a machine the hub does not believe.
 - Turns by the last hour. Rejected: newest first alone, where one person who posts a video a minute keeps the only server; turns by the day, where a person's second video of the day would wait for the old videos of everybody else; and turns kept apart from the videos, a record of what a person did with videos they deleted.
 - The pause of a job that was no try doubles. Rejected: always 30 seconds, with which a video that no server ever takes would come back as the first again and again.
 - A finished row goes with the last manifest. Rejected: keeping it as the verdict of a scan is kept, a list of objects that the provider has deleted, and a trace of a video its owner took away.

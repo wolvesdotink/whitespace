@@ -92,8 +92,8 @@ pub struct UsageDay {
     /// caller uploaded and keeps, to anyone.
     #[schema(example = "52428800")]
     pub served_bytes: String,
-    /// Milliseconds of transcoding of the caller's media. Always "0" until
-    /// the video pipeline exists.
+    /// Milliseconds a server worked on smaller versions of the caller's
+    /// videos. Always "0" on a hub without such a server.
     #[schema(example = "0")]
     pub transcode_milliseconds: String,
 }

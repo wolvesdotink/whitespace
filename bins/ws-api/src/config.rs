@@ -64,7 +64,7 @@ use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, SymmetricKey, 
 use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
 use ws_fetch::Egress;
 use ws_identity::SignUp;
-use ws_media::GrantKey;
+use ws_media::{GrantKey, Transcoders};
 use ws_protocol::identity::Audience;
 use ws_protocol::{KeyId, ProviderId, UnixTime, check_base_url};
 use zeroize::Zeroizing;
@@ -553,6 +553,9 @@ pub struct Config {
     /// The `WS_WEB_PUSH`, `WS_APPLE_PUSH` and `WS_GOOGLE_PUSH` settings: the
     /// senders of pushes, which here only check where a device registers.
     pub push: PushSenders,
+    /// `WS_TRANSCODER_URLS`: the servers that make smaller versions of videos.
+    /// `None` leaves each video as it was uploaded.
+    pub transcoders: Option<Transcoders>,
 }
 
 /// The path the hub serves its hosted provider under. The base URL must
@@ -699,8 +702,22 @@ impl Config {
             )?,
             first_owner: first_owner(vars)?,
             push: PushSenders::from_vars(vars)?,
+            transcoders: transcoders(vars)?,
         })
     }
+}
+
+const TRANSCODER_URLS: &str = "WS_TRANSCODER_URLS";
+
+fn transcoders(vars: &Vars<'_>) -> Result<Option<Transcoders>, ConfigError> {
+    vars.get(TRANSCODER_URLS)
+        .map(|list| {
+            Transcoders::new(list.split(',').map(str::trim)).map_err(|err| ConfigError {
+                var: TRANSCODER_URLS,
+                reason: format!("one of the addresses, parted by commas, {err}"),
+            })
+        })
+        .transpose()
 }
 
 const FIRST_OWNER_KEY: &str = "WS_STAFF_FIRST_OWNER_KEY";
@@ -1637,7 +1654,12 @@ mod tests {
             ("WS_API_BODY_LIMIT_BYTES", "1"),
             ("WS_API_REQUEST_TIMEOUT_SECS", "3600"),
             ("WS_API_SHUTDOWN_TIMEOUT_SECS", "1"),
+            (
+                TRANSCODER_URLS,
+                "http://10.0.0.5:8090, http://10.0.0.6:8090",
+            ),
         ])?;
+        assert_eq!(config.transcoders.map(|all| all.servers()), Some(2));
         assert_eq!(config.addr.to_string(), "[::]:0");
         assert_eq!(config.limits.body_limit, 1);
         assert_eq!(config.limits.request_timeout, Duration::from_secs(3600));
@@ -1687,6 +1709,12 @@ mod tests {
                 "WS_API_SHUTDOWN_TIMEOUT_SECS",
                 "3601",
                 "WS_API_SHUTDOWN_TIMEOUT_SECS: \"3601\" is not a whole number from 1 to 3600",
+            ),
+            (
+                TRANSCODER_URLS,
+                "http://10.0.0.5:8090,",
+                "WS_TRANSCODER_URLS: one of the addresses, parted by commas, is not \
+                 http://host:port and nothing more; jobs cross the private network without TLS",
             ),
         ];
         for (var, value, message) in cases {

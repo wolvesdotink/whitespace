@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 axum = { workspace = true, features = ["json"] }
 base64.workspace = true
+futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
@@ -27,13 +28,14 @@ ws-fetch.workspace = true
 ws-imaging.workspace = true
 ws-protocol.workspace = true
 ws-storage.workspace = true
+ws-transcode-http.workspace = true
 ws-video.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
 # sqlx::test needs "migrate" even with `migrations = false`. Tests only.
 sqlx = { workspace = true, features = ["macros", "migrate"] }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "test-util", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "test-util", "time"] }
 tower = { workspace = true, features = ["util"] }
 # Test images built in code.
 png.workspace = true

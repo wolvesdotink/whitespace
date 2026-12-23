@@ -77,7 +77,8 @@
 //! manifest, and [`attach_derivation`] records that the hub made it, in a
 //! derivation the hub media key signed, and leases it with the manifest.
 //! [`scan_next_video`] derives the segments and playlists of a video, and the
-//! registration attaches them.
+//! registration attaches them. [`convert_next_video`] has a service make
+//! smaller versions of it, after the post is out.
 //!
 //! # Storage nodes
 //!
@@ -158,6 +159,7 @@ mod hosted;
 mod keys;
 mod nodes;
 mod records;
+mod renditions;
 mod routes;
 mod scan;
 mod store;
@@ -188,6 +190,9 @@ pub use hosted::{
 pub use keys::{GrantKey, parse_grant_verifying_key};
 pub use nodes::{NodeAccess, NodeFuture, Nodes, check_nodes, renew_node_leases};
 pub use records::{Delister, MediaRecords};
+pub use renditions::{
+    CONVERSION_POLL_SECS, CONVERSIONS_PER_SERVER, InvalidAddress, Transcoders, convert_next_video,
+};
 pub use routes::{
     BODY_LIMIT_BYTES, ConnectBody, GrantBody, GrantView, ManifestView, NO_STORE, NewManifest,
     NodeView, ObjectView, OwnNodeView, ReceiptView, ScanView,

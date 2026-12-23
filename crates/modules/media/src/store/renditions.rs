@@ -15,7 +15,9 @@
 //! one of these two rows before it calls [`drop_unneeded`]. So it either finds
 //! the row of the job, or comes first and the job finds no manifest.
 
-use ws_core::ManifestUsers;
+use std::time::Duration;
+
+use ws_core::{ManifestUsers, PlatformEntry, UsageEntry, UsageKind, UsageRecorded, day_of};
 
 use super::*;
 
@@ -57,7 +59,7 @@ macro_rules! live {
 }
 
 /// A video that a process converts.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Conversion {
     pub(crate) original: ContentId,
     /// Who pays for the objects the job stores.
@@ -91,8 +93,8 @@ pub(crate) enum Progress<'a> {
 /// Takes the next video to convert, or none.
 ///
 /// First come the accounts with the fewest videos converted in the last hour,
-/// of those that are still there, then the newest video. So many videos of one account wait for one of
-/// everybody else, and an account has one job at a time.
+/// of those that are still there, then the newest video. So many videos of one
+/// account wait for one of everybody else, and an account has one job at a time.
 pub(crate) async fn claim(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
@@ -335,6 +337,95 @@ pub(crate) async fn settle(
         log_stop(&job.original);
     }
     Ok(ours)
+}
+
+/// The live manifests with the video `original` whose derivation does not name
+/// `last`, the first registered first.
+pub(crate) async fn lacking(
+    pool: &PgPool,
+    directory: &dyn KeyDirectory,
+    original: &ContentId,
+    last: &ContentId,
+) -> Result<Vec<ContentId>, Failure> {
+    let mut conn = pool.acquire().await?;
+    let now = directory.peek_hub_clock(&mut conn).await?;
+    let rows: Vec<Vec<u8>> = sqlx::query_scalar(concat!(
+        "SELECT o.manifest_id FROM media.manifest_objects o
+         JOIN media.manifests m USING (manifest_id) JOIN media.leases l USING (manifest_id)
+         WHERE o.content_id = $1 AND o.role = 1 AND ",
+        live!("m", "l"),
+        "  AND NOT EXISTS (SELECT 1 FROM media.manifest_objects d
+                           WHERE d.manifest_id = o.manifest_id AND d.source = $1
+                             AND d.content_id = $3)
+         ORDER BY m.received_at, o.manifest_id"
+    ))
+    .bind(&original.to_bytes()[..])
+    .bind(db_time(now)?)
+    .bind(&last.to_bytes()[..])
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter().map(|id| text::content_id_from_db(id)).collect()
+}
+
+/// What the finished job of the video `original` stored, or nothing.
+pub(super) async fn finished(
+    pool: &PgPool,
+    original: &ContentId,
+) -> Result<Vec<ObjectEntry>, Failure> {
+    let rows = sqlx::query_as(
+        "SELECT o.id, o.size, o.role FROM media.renditions,
+                UNNEST(object_ids, object_sizes, object_roles)
+                WITH ORDINALITY AS o (id, size, role, n)
+         WHERE original = $1 AND recipe = $2 ORDER BY o.n",
+    )
+    .bind(&original.to_bytes()[..])
+    .bind(RECIPE)
+    .fetch_all(pool)
+    .await?;
+    video::entries(rows, MediaType::Mp4)
+}
+
+/// Lets the video `original` be converted again, since the provider no longer
+/// holds what its finished job stored.
+pub(super) async fn forget(pool: &PgPool, original: &ContentId) -> Result<(), Failure> {
+    sqlx::query(
+        "DELETE FROM media.renditions WHERE original = $1 AND recipe = $2 AND state = 'done'",
+    )
+    .bind(&original.to_bytes()[..])
+    .bind(RECIPE)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+impl Hub<'_> {
+    /// Reports that a server worked for `took` on a video of `account`. The
+    /// time of a deleted account counts for the platform alone.
+    pub(crate) async fn meter_conversion(
+        &self,
+        account: AccountId,
+        took: Duration,
+    ) -> Result<(), Failure> {
+        let mut tx = begin(self.pool).await?;
+        let active = match lock_standing(&mut tx, self.accounts, &account).await {
+            Ok(()) => true,
+            Err(Failure::Refused { .. }) => false,
+            Err(failure) => return Err(failure),
+        };
+        let day = day_of(self.directory.peek_hub_clock(&mut tx).await?);
+        let (kind, amount) = (UsageKind::TranscodeMilliseconds, took.as_millis());
+        let charged = active.then(|| UsageEntry::new(&account, day, kind, amount));
+        let event = UsageRecorded {
+            source: "video_renditions".to_owned(),
+            entries: charged.into_iter().collect(),
+            platform: vec![PlatformEntry::new(day, kind, amount)],
+        };
+        publish_event(&mut tx, &event)
+            .await
+            .map_err(|_| Failure::Internal("publishing an event failed"))?;
+        tx.commit().await?;
+        Ok(())
+    }
 }
 
 /// Removes the rows of the videos of `manifest_id` that nothing needs any

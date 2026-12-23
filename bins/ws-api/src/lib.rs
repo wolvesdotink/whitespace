@@ -1097,6 +1097,14 @@ pub async fn run(config: Config) -> Result<(), RunError> {
             legal::LEGAL_TEXTS_DIR
         ),
     }
+    let mut converting = 0;
+    match config.transcoders {
+        Some(servers) => {
+            converting = servers.servers() * ws_media::CONVERSIONS_PER_SERVER;
+            state = state.with_extension(servers);
+        }
+        None => info!("no service converts videos: each plays as it was uploaded"),
+    }
     let mut router = app(&registry, state.clone(), config.limits)?;
     let connection_limits = match &hosted {
         Some(hosted) => {
@@ -1108,6 +1116,10 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     let scans: Vec<_> = (0..ws_media::VIDEO_SCAN_SLOTS)
         .filter(|_| hosted.is_some())
         .map(|_| tokio::spawn(scan_videos(state.clone())))
+        .collect();
+    let conversions: Vec<_> = (0..converting)
+        .filter(|_| hosted.is_some())
+        .map(|_| tokio::spawn(convert_videos(state.clone())))
         .collect();
     // In both configurations: with hosted storage off it still removes
     // expired grants.
@@ -1133,7 +1145,8 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     node_renewal.abort();
     checks.abort();
     closing.abort();
-    scans.iter().for_each(tokio::task::JoinHandle::abort);
+    let tasks = scans.iter().chain(&conversions);
+    tasks.for_each(tokio::task::JoinHandle::abort);
     if let Some(hosted) = hosted {
         hosted.shut_down(POOL_CLOSE_TIMEOUT).await;
     }
@@ -1203,6 +1216,19 @@ pub async fn scan_videos(state: AppState) {
             Err(error) => warn!(%error, "scanning a video failed"),
         }
         tokio::time::sleep(Duration::from_secs(ws_media::VIDEO_SCAN_POLL_SECS)).await;
+    }
+}
+
+/// Has videos converted, one after the other. Runs until aborted, which ends the
+/// job on its server; the video is free again a minute later.
+async fn convert_videos(state: AppState) {
+    loop {
+        match ws_media::convert_next_video(&state).await {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(error) => warn!(%error, "having a video converted failed"),
+        }
+        tokio::time::sleep(Duration::from_secs(ws_media::CONVERSION_POLL_SECS)).await;
     }
 }
 
