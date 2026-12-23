@@ -137,7 +137,8 @@ where
 
 /// The CORS headers of section 3.4 on every answer of the upload, object
 /// and description endpoints, and the object endpoint's headers that
-/// every one of its answers carries (section 8).
+/// every one of its answers carries (section 8), with the reservation of
+/// text and data mining that the hub's API sends too (see the root README).
 fn cors(route: &Route<'_>, headers: &mut HeaderMap) {
     let expose = match route {
         Route::Uploads => Some("Retry-After"),
@@ -168,6 +169,10 @@ fn cors(route: &Route<'_>, headers: &mut HeaderMap) {
         headers.insert(
             HeaderName::from_static("cross-origin-resource-policy"),
             HeaderValue::from_static("cross-origin"),
+        );
+        headers.insert(
+            HeaderName::from_static("tdm-reservation"),
+            HeaderValue::from_static("1"),
         );
     }
 }

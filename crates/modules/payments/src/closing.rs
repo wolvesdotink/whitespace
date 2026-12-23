@@ -53,8 +53,13 @@ async fn end_open(state: &AppState, event: &AccountSuspended) -> Result<(), Fail
     {
         return Ok(());
     }
-    let end = "UPDATE payments.support s SET next_try = 0 FROM payments.payments p \
-               WHERE p.id = s.payment AND p.payee = $1 AND p.charge_id IS NULL AND NOT s.ended";
+    // Locked in the same order as by a deletion, so the two cannot deadlock.
+    let end = "WITH open AS (SELECT payment FROM payments.support s \
+                   JOIN payments.payments p ON p.id = payment \
+                   WHERE payee = $1 AND charge_id IS NULL AND NOT ended \
+                   ORDER BY payment FOR UPDATE OF s) \
+               UPDATE payments.support s SET next_try = 0 FROM open \
+               WHERE s.payment = open.payment";
     sqlx::query(end).bind(payee).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
@@ -102,11 +107,15 @@ pub async fn closing_step(
         return Ok(false);
     };
     let wait = close(pool, service, &due, now).await?;
-    let store = "UPDATE payments.support SET ended = $2, next_try = $3 WHERE payment = $1";
+    // A request may have started the payment anew since the claim, or stored
+    // its session. Then what this step found is not about that session.
+    let store = "UPDATE payments.support SET ended = $2, next_try = $3 \
+                 WHERE payment = $1 AND next_try = $4 AND checkout_id IS NOT DISTINCT FROM $5";
     let store = sqlx::query(store).bind(due.id);
     let store = store.bind(wait.is_none() && due.charge_id.is_none());
     let next = wait.map(|wait| seconds(now).saturating_add(wait));
-    store.bind(next).execute(pool).await?;
+    let store = store.bind(next).bind(seconds(now).saturating_add(LEASE));
+    store.bind(due.checkout_id).execute(pool).await?;
     Ok(true)
 }
 

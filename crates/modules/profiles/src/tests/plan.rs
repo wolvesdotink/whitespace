@@ -1,5 +1,5 @@
 //! The work of a search in both orders: how much it reads for a word that no
-//! name has, and when the handles that match all sort last.
+//! name has, when the handles that match all sort last, and at the end.
 
 use sqlx::{AssertSqlSafe, PgPool};
 
@@ -39,6 +39,9 @@ async fn a_search_reads_few_profiles_that_do_not_match(pool: PgPool) {
         ("handle('zz', '''zz'':*', 21, NULL)", "rows=21"),
         ("newest('zz', '''zz'':*', 21, NULL, NULL)", "rows=21"),
         (&format!("handle('', {last}, 21, NULL)"), "rows=1"),
+        // Every name matches, and none follows the cursor.
+        ("handle('', '''n'':*', 21, 'zzz')", "rows=0"),
+        ("newest('', '''n'':*', 21, 0, '')", "rows=0"),
     ] {
         let explain = format!("EXPLAIN (ANALYZE, SUMMARY OFF) EXECUTE {search}");
         let plan: Vec<String> = sqlx::query_scalar(AssertSqlSafe(explain))
@@ -51,6 +54,6 @@ async fn a_search_reads_few_profiles_that_do_not_match(pool: PgPool) {
         let plan = plan.join("\n");
         let removed = plan.split("Rows Removed by Filter: ").skip(1);
         let most = removed.filter_map(|rest| rest.lines().next()?.trim().parse::<u64>().ok());
-        assert!(most.max().is_some_and(|most| most <= 1000), "{plan}");
+        assert!(most.max().unwrap_or(0) <= 1000, "{plan}");
     }
 }
