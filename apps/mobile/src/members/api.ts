@@ -22,10 +22,9 @@ export type Membership<R extends string> = { readonly account: string; readonly 
 /** An open invitation as those who may withdraw it see it. */
 export type SentInvitation<R extends string> = Membership<R> & { readonly id: string };
 
+export type Words = { readonly name: string; readonly description: string };
 /** What a form asks for to make a new one. */
-export type Draft = {
-  readonly name: string;
-  readonly description: string;
+export type Draft = Words & {
   /** 32 hex digits, drawn once per form: a repeat with the same key makes no second one. */
   readonly creationKey: string;
 };

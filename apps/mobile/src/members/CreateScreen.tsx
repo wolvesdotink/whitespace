@@ -1,5 +1,5 @@
 import type { MessageId } from "@whitespace/i18n";
-import { Panel, PillButton, Text, TextField } from "@whitespace/ui";
+import { Panel, PillButton, Text } from "@whitespace/ui";
 import { type Href, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
@@ -9,14 +9,9 @@ import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
 import type { PageKind } from "../session/problems";
 import { storesFor } from "../state/accountStores";
-import type { Entry, PagesApi } from "./api";
-import {
-  ChangeNotice,
-  DESCRIPTION_REFUSALS,
-  NAME_REFUSALS,
-  useChange,
-  useRefusedField,
-} from "./useChange";
+import type { Entry, PagesApi, Words } from "./api";
+import { ChangeNotice, useChange } from "./useChange";
+import { WordsFields } from "./WordsFields";
 
 /** 16 random bytes in hex, which name what a form makes. */
 function newCreationKey(): string {
@@ -28,8 +23,7 @@ function newCreationKey(): string {
  * The form that makes an organisation or a project. It draws one creation
  * key, so that sending again after a lost answer makes no second one. The
  * hub then answers with what it stored and compares nothing, so the fields
- * stay locked until an answer says that nothing was made. The hub alone
- * checks the name and the description; its refusal shows under the field.
+ * stay locked until an answer says that nothing was made.
  */
 export function CreateScreen({
   api,
@@ -52,8 +46,7 @@ export function CreateScreen({
   const leave = useLeave();
   const { announcer } = storesFor(api);
   const [creationKey] = useState(newCreationKey);
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
+  const [typed, setTyped] = useState<Words>({ name: "", description: "" });
   // The answer can arrive after the person went back, or after another
   // account took this one's place. Then it opens nothing.
   const open = useRef(false);
@@ -64,13 +57,11 @@ export function CreateScreen({
     };
   }, []);
   const change = useChange(() => {});
-  const nameField = useRefusedField(change, NAME_REFUSALS);
-  const descriptionField = useRefusedField(change, DESCRIPTION_REFUSALS);
   const { busy, failed } = change;
   const lost = failed !== null && failed.again !== null;
   const send = () =>
     change.run(
-      () => requests.create({ name, description, creationKey }),
+      () => requests.create({ ...typed, creationKey }),
       (made) => {
         void list.refresh();
         announcer.say("newOrganisation.created", { name: isolate(made.name) });
@@ -104,26 +95,7 @@ export function CreateScreen({
           {intl.formatMessage({ id: words.title })}
         </Text>
         <Text tone="muted">{intl.formatMessage({ id: words.intro })}</Text>
-        <TextField
-          {...nameField}
-          testID={`${kind}-name`}
-          label={intl.formatMessage({ id: "newOrganisation.name" })}
-          hint={intl.formatMessage({ id: "newOrganisation.nameHint" })}
-          value={name}
-          onChangeText={setName}
-          autoComplete="off"
-          disabled={busy || lost}
-        />
-        <TextField
-          {...descriptionField}
-          testID={`${kind}-description`}
-          label={intl.formatMessage({ id: "newOrganisation.description" })}
-          hint={intl.formatMessage({ id: "newOrganisation.descriptionHint" })}
-          value={description}
-          onChangeText={setDescription}
-          multiline
-          disabled={busy || lost}
-        />
+        <WordsFields kind={kind} words={typed} setWords={setTyped} change={change} locked={lost} />
         {lost && <Text>{intl.formatMessage({ id: words.lost })}</Text>}
       </Panel>
     </ActionScreen>

@@ -118,6 +118,7 @@ const PAGE_MESSAGES = {
     invalid_legal_contact: "organisations.error.legalContact",
     invalid_website: "organisations.error.website",
     legal_notice_missing: "organisations.error.noticeMissing",
+    words_changed: "organisations.error.wordsChanged",
     website_missing: "organisations.error.websiteMissing",
     website_changed: "organisations.error.websiteChanged",
     website_unreachable: "organisations.error.websiteUnreachable",
@@ -621,6 +622,10 @@ export function searchProblemOf(error: ApiError): Problem {
   }
   return problemOf(error);
 }
+
+/** Whether the hub refused the text of a search: the same text again gets the same answer. */
+export const refusesText = ({ kind }: Problem) =>
+  kind === "query_too_short" || kind === "search_malformed";
 
 /** A `Retry-After` HTTP-date or delay in seconds, as seconds since the Unix epoch. */
 function retryAtOf(header: string | null, now: number = Date.now()): number | undefined {

@@ -9,6 +9,7 @@ import { useLeave } from "../people/useLeave";
 import { ReportPageLink } from "../report/ReportLink";
 import type { AccountApi, Outcome } from "../session/controller";
 import { pageRefusal } from "../session/problems";
+import { ShareButton } from "../share/ShareButton";
 import type { PublicPage } from "./api";
 import { reportOrganisationHref } from "./routes";
 import { NoticeText, WebsiteMark } from "./WebsiteMark";
@@ -57,7 +58,11 @@ function Found({ id, page }: { id: string; page: PublicPage }) {
   const intl = useIntl();
   return (
     <>
-      <PageHeader name={page.name} description={page.description} />
+      <PageHeader
+        name={page.name}
+        description={page.description}
+        actions={<ShareButton organisation={id} />}
+      />
       <WebsiteMark website={page.website} verifiedAt={page.verifiedAt} />
       <Panel testID="organisation-notice">
         <Text variant="title" level={2}>

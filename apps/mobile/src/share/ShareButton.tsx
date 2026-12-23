@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { Platform, View } from "react-native";
 import { handOver } from "../organisations/CopyButton";
+import { organisationPageHref } from "../organisations/routes";
 import { commentsHref, pageHref } from "../people/routes";
 import { isClosedToVisitors } from "../report/openReport";
 import { webAddress } from "./webAddress";
@@ -22,18 +23,24 @@ async function share(address: string): Promise<MessageId | null> {
   return handOver(address);
 }
 
-type Content = { post: string } | { handle: string };
+type Content = { post: string } | { handle: string } | { organisation: string };
+
+const pageOf = (content: Content) =>
+  "post" in content
+    ? commentsHref(content.post)
+    : "handle" in content
+      ? pageHref(content.handle)
+      : organisationPageHref(content.organisation);
 
 /**
- * Shares the web address of a post or of an account's page. The first press
- * asks the hub whether everybody can open it. If not, or without an answer,
- * the button says so and only the next press shares. Nothing is shared once
- * the button left the screen or stands for another address.
+ * Shares the web address of a post, of an account's page or of a verified
+ * organisation's. The first press asks the hub whether everybody can open it;
+ * an organisation's page is always for signed-in people. If not, or without
+ * an answer, the button says so and only the next press shares. Nothing is
+ * shared once the button left the screen or stands for another address.
  */
 export function ShareButton(content: Content) {
-  const address = webAddress(
-    "post" in content ? commentsHref(content.post) : pageHref(content.handle),
-  );
+  const address = webAddress(pageOf(content));
   return address === null ? null : (
     <AddressButton key={address} address={address} content={content} />
   );
@@ -48,7 +55,7 @@ function AddressButton({ address, content }: { address: string; content: Content
   const busy = useRef(false);
   const run = async (): Promise<MessageId | null> => {
     if (!checked.current) {
-      const closed = await isClosedToVisitors(content, stop.signal);
+      const closed = "organisation" in content || (await isClosedToVisitors(content, stop.signal));
       if (stop.signal.aborted) return null;
       checked.current = true;
       if (closed !== false) return closed ? "share.closed" : "share.unchecked";

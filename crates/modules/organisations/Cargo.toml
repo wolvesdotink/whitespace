@@ -25,6 +25,7 @@ ws-fetch.workspace = true
 ws-protocol.workspace = true
 
 [dev-dependencies]
+ws-core = { workspace = true, features = ["testing"] }
 # sqlx::test needs "migrate" even with `migrations = false`. Tests only.
 sqlx = { workspace = true, features = ["macros", "migrate"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }

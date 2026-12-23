@@ -14,7 +14,7 @@ Steps 1 to 4 give the values that a build needs.
 6. Run `apps/mobile/scripts/release.sh android <out-dir>` and, on a Mac, `apps/mobile/scripts/release.sh ios <out-dir>`. If Apple answers that the team has no devices, register one iPhone under [Devices](https://developer.apple.com/account/resources/devices/list) and run it again.
 7. In [App Store Connect](https://appstoreconnect.apple.com/apps), make the app with the bundle id `ink.wolves.whitespace`. Upload the `.ipa` with Apple's app Transporter. It appears under TestFlight.
 8. In the [Play Console](https://play.google.com/console), make the app and accept Play App Signing. Upload the `.aab` under "Internal testing".
-9. Copy Google's fingerprint from the Play Console, "App signing", and serve the two files of "Links that open the app". Do this before testers install: a phone reads the files at the installation.
+9. Copy Google's fingerprint from the Play Console, "App signing", and fill in the settings of "Links that open the app". Do this before testers install: a phone reads the files at the installation.
 10. Enter the answers below, the texts and the screenshots. At Google, fill in the declaration on child safety too, see "Child safety".
 11. Try on a real phone what no simulator shows: a push after a second sign-in, and a link in a message.
 
@@ -40,7 +40,7 @@ An app belongs to the hub it was built for. `release.sh ios-unsigned` needs only
 
 ## Links that open the app
 
-`https://<web app>/u/…` and `https://<web app>/post-comments/…` open the app where it is installed. These are the pages people send each other: a person's page, and the comments on a post. The second does not show the post itself yet.
+`https://<web app>/u/…`, `https://<web app>/post-comments/…` and `https://<web app>/organisation-page/…` open the app where it is installed. These are the pages people send each other: a person's page, a post with its comments, and the public page of an organisation.
 
 The phone compares only the start of an address. The app then looks at all of it (`src/app/+native-intent.tsx`) and opens nothing but these two pages of its own web app; with any other address it opens the feed. An address scheme of its own, which any other app could use, only the development build has. On an iPhone Expo registers two more, the bundle id and `exp+whitespace`; an address with them opens the feed too.
 
@@ -50,25 +50,17 @@ Everything else stays in the browser:
 - **The report without an account.** Anyone may send one, and who has no account needs nothing of the app for it.
 - **The pages about the own account.** Nobody sends a link to them, and a link that opens a deletion or an export in the app would help a trickster.
 
-The phones trust only a file that the web app's own host serves over HTTPS, with status 200, without a redirect, as `application/json`. Today `deploy/files/Caddyfile` answers both addresses with the web app's page, which the phones refuse. It needs this in the block of `{$APP_HOST}`, before `import web app`:
+The phones trust only a file that the web app's own host serves. The hub's server writes both, `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json`, from these lines of the site file ([docs/deploy.md](deploy.md), "Fill in the site file"):
 
-```text
-	handle /.well-known/apple-app-site-association {
-		header Content-Type application/json
-		respond `{"applinks":{"details":[{"appIDs":["{$APPLE_TEAM_ID}.ink.wolves.whitespace"],"components":[{"/":"/u/*"},{"/":"/post-comments/*"}]}]}}`
-	}
-	handle /.well-known/assetlinks.json {
-		header Content-Type application/json
-		respond `[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"ink.wolves.whitespace","sha256_cert_fingerprints":[{$ANDROID_CERTS}]}}]`
-	}
-```
+| Setting | Value |
+|---|---|
+| `WS_APPLE_PUSH_TEAM_ID`, `WS_APPLE_PUSH_TOPIC` | The team id and `ink.wolves.whitespace`, the same lines that pushes to iPhones need |
+| `ANDROID_PACKAGE` | `ink.wolves.whitespace` |
+| `ANDROID_CERTS` | The SHA-256 fingerprints of the keys that sign the Android app, with commas between them and no spaces. Google signs what people install from the store, so its fingerprint from the Play Console has to be there. The upload key's fingerprint, which `release.sh` prints, is needed only for an `.apk` that was installed by hand |
 
-and in `site.env`:
+Without the lines of a phone, the address of its file answers 404, and links stay in the browser there. A part of them, or a value that cannot be right, stops `setup.sh` with the name of the setting. After a change, run `pack` and the commands after it as for a renewal in [docs/deploy.md](deploy.md), without `certify`.
 
-- `APPLE_TEAM_ID`: the team id.
-- `ANDROID_CERTS`: the fingerprints in double quotes, with commas between them, the whole value in single quotes. Google signs what people install from the store, so its fingerprint from the Play Console has to be there. The upload key's fingerprint, which `release.sh` prints, is needed only for an `.apk` that was installed by hand.
-
-Caddy has not run this block yet: it goes into `deploy/files/Caddyfile` together with a proof in `deploy/prove`. Apple's servers fetch the first file and hand it to the phones, so it has to be reachable from the internet, and a change can take a day.
+Apple's servers fetch the first file and hand it to the phones, so it has to be reachable from the internet, and a change can take a day.
 
 ## Privacy answers
 
@@ -292,4 +284,5 @@ Du musst mindestens 16 Jahre alt sein. Der Quellcode ist öffentlich.
 | How Apple signs | A key of App Store Connect, with which Xcode makes the certificate | An account signed in to Xcode: it changes the Mac for all projects. A certificate by hand: more steps, and it runs out unnoticed |
 | Who signs the Android app | Google, with an upload key of ours | A key of ours alone: Google takes no new app without its own signing, and a lost key would end the app |
 | Which processors | 64-bit ARM alone | 32-bit ARM too: the client core is built and tested for 64 bits, and a phone without it could not start the app |
-| Which links open the app | Two paths | All paths: the pages above would leave the browser, where they belong |
+| Which links open the app | Three paths | All paths: the pages above would leave the browser, where they belong |
+| Which iPhone app opens them | The one the hub sends pushes to | Settings of their own: the team id would stand in the site file twice. The cost: no links to an iPhone app without its push key |
