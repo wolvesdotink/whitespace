@@ -208,7 +208,7 @@ it("creates an account, sets up and reads the profile with a post, edits it and 
   other.session.dispose();
 });
 
-it("signs in with the words alone, without a profile and after a lost answer, and deletes the account with them", async () => {
+it("signs in with the words alone, without a profile and after a lost answer, and cannot delete the account yet", async () => {
   const first = await startedController(newBrowser());
   await first.create();
   const made = first.getState();
@@ -243,18 +243,9 @@ it("signs in with the words alone, without a profile and after a lost answer, an
   await fireEvent.press(await button(en["ownProfile.account"]));
   expect(await screen.findByText(en["account.phraseKept"], {}, WAIT)).toBeOnTheScreen();
   await fireEvent.press(await button(en["account.delete"]));
-  await fireEvent.press(await button(en["deleteAccount.delete"]));
-  await fireEvent.changeText(await screen.findByTestId("phrase"), words.replace(/^\w+/, "wrongly"));
-  await fireEvent.press(await button(en["deleteAccount.confirmDelete"]));
-  const wrong = en["signIn.error.wrong_word"].replace("{number}", "1");
-  expect(await screen.findByText(wrong, {}, WAIT)).toBeOnTheScreen();
-  await fireEvent.changeText(screen.getByTestId("phrase"), words);
-  await fireEvent.press(await button(en["deleteAccount.confirmDelete"]));
-  expect(await screen.findByText(en["welcome.deleted"], {}, WAIT)).toBeOnTheScreen();
-  expect(await readAccountRecord(store)).toBeNull();
-  // The other device hears it from the hub.
-  await first.signOut();
-  expect(first.getState()).toMatchObject({ status: "signed_out", gone: "account_deleted" });
+  const newHere = en["deleteAccount.tooNew"].split(",")[0] ?? "";
+  expect(await screen.findByText(newHere, { exact: false }, WAIT)).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: en["deleteAccount.delete"] })).toBeNull();
   first.dispose();
 });
 
