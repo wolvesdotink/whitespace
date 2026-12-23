@@ -3,7 +3,7 @@
 // Without those settings the app has no version of its own and opens no web
 // address.
 
-const catalogue = (language) => require(`../../packages/i18n/messages/${language}.json`);
+const catalogue = (language) => require(`../../packages/i18n/messages/phone/${language}.json`);
 
 /** The two sentences of a push, which the phone shows while the app is closed. */
 const words = (language) => {

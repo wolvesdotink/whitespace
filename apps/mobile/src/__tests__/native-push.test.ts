@@ -66,3 +66,14 @@ it.each(["en", "de"] as const)("gives a phone the texts that the hub names, in %
     });
   }
 });
+
+it.each(["en", "de"] as const)(
+  "writes every message of the phone, and no other, in %s",
+  (language) => {
+    const { ios, android } = appConfig({ config: {} }).locales[language];
+    const { "Localizable.strings": push, ...permissions } = ios;
+    const written = [android, push, permissions].flatMap((texts) => Object.values(texts));
+    const file = `../../../../packages/i18n/messages/phone/${language}.json`;
+    expect(new Set(written)).toEqual(new Set(Object.values(jest.requireActual(file))));
+  },
+);
