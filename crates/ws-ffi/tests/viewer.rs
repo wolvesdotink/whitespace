@@ -392,6 +392,24 @@ fn a_pin_follows_root_key_changes_and_is_stored_with_them() {
 }
 
 #[test]
+fn a_standing_tells_when_the_key_asked_about_was_recorded_while_it_acts() {
+    let f = Fixture::build();
+    let state = ready(&f);
+    let (acts, revoked) = (&f.active, &f.revoked);
+    let ask = |account: &[u8], key: &ws_protocol::KeyId, standing: &[u8]| {
+        state
+            .verify_standing(account, key.as_bytes(), standing, NOW)
+            .unwrap()
+    };
+    let own = f.account.as_bytes();
+    let recorded = Some(NOW - 2_900);
+    assert_eq!(ask(own, &acts.device_key_id, &acts.standing), recorded);
+    assert_eq!(ask(own, &revoked.device_key_id, &acts.standing), None);
+    assert_eq!(ask(&[0xbd; 16], &acts.device_key_id, &acts.standing), None);
+    assert_eq!(ask(own, &revoked.device_key_id, &revoked.standing), None);
+}
+
+#[test]
 fn a_state_stored_before_root_key_changes_loads_with_all_it_knew() {
     // Written by the last version of this crate that stored version 1.
     const STORED: &[u8] =

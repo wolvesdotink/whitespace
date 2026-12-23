@@ -2354,6 +2354,7 @@ export class ViewerState {
      * @param {Uint8Array | number[]} envelope
      * @param {Uint8Array[]} changes
      * @param {number} system_time
+     * @returns {number}
      */
     pinRootKey(account, envelope, changes, system_time) {
         const val4 = +system_time;
@@ -2372,9 +2373,10 @@ export class ViewerState {
             throw e;
         }
         const ret = wasm.viewerstate_pinRootKey(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val4);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
         }
+        return ret[0];
     }
     /**
      * The pinned root key of `account`, if any.
@@ -2423,6 +2425,74 @@ export class ViewerState {
             throw takeFromExternrefTable0(ret[1]);
         }
         return ViewerState.__wrap(ret[0]);
+    }
+    /**
+     * When each root key change that lists the device key was signed.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} device_key_id
+     * @param {boolean} ended
+     * @returns {Float64Array}
+     */
+    rootKeyChangesNaming(account, device_key_id, ended) {
+        const val3 = +ended;
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(device_key_id, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_rootKeyChangesNaming(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v4 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v4;
+    }
+    /**
+     * The verified root key changes that lead to the pinned root key.
+     * @param {Uint8Array | number[]} account
+     * @returns {Uint8Array[]}
+     */
+    rootKeyChanges(account) {
+        const ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.viewerstate_rootKeyChanges(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v2;
+    }
+    /**
+     * When the change that replaced the root key was signed, if one did.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} root_key
+     * @returns {number | undefined}
+     */
+    rootKeyReplacedAt(account, root_key) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(root_key, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_rootKeyReplacedAt(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        return ret[0] === 0 ? undefined : ret[1];
     }
     /**
      * Verifies a published comment.
@@ -2561,18 +2631,35 @@ export class ViewerState {
         return v4;
     }
     /**
-     * Verifies a key standing answer.
+     * When the hub recorded the device key, if the key standing answer says
+     * that it acts for the account.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[]} device_key_id
      * @param {Uint8Array | number[]} envelope
      * @param {number} system_time
+     * @returns {number | undefined}
      */
-    verifyStanding(envelope, system_time) {
-        const val2 = +system_time;
-        const ptr0 = passArray8ToWasm0(envelope, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.viewerstate_verifyStanding(this.__wbg_ptr, ptr0, len0, val2);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
+    verifyStanding(account, device_key_id, envelope, system_time) {
+        const val4 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(device_key_id, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(envelope, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
         }
+        const ret = wasm.viewerstate_verifyStanding(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val4);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        return ret[0] === 0 ? undefined : ret[1];
     }
     /**
      * Verifies the story a moderation case names, also after its end.
@@ -2985,6 +3072,11 @@ function _assertClass(instance, klass) {
     }
 }
 
+function getArrayF64FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getFloat64ArrayMemory0().subarray(ptr / 8, ptr / 8 + len);
+}
+
 function getArrayJsValueFromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     const mem = getDataViewMemory0();
@@ -3012,6 +3104,14 @@ function getDataViewMemory0() {
         cachedDataViewMemory0 = new DataView(wasm.memory.buffer);
     }
     return cachedDataViewMemory0;
+}
+
+let cachedFloat64ArrayMemory0 = null;
+function getFloat64ArrayMemory0() {
+    if (cachedFloat64ArrayMemory0 === null || cachedFloat64ArrayMemory0.byteLength === 0) {
+        cachedFloat64ArrayMemory0 = new Float64Array(wasm.memory.buffer);
+    }
+    return cachedFloat64ArrayMemory0;
 }
 
 function getStringFromWasm0(ptr, len) {
@@ -3143,6 +3243,7 @@ function __wbg_finalize_init(instance, module) {
     wasm = instance.exports;
     wasmModule = module;
     cachedDataViewMemory0 = null;
+    cachedFloat64ArrayMemory0 = null;
     cachedUint16ArrayMemory0 = null;
     cachedUint8ArrayMemory0 = null;
     wasm.__wbindgen_start();

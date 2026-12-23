@@ -1273,10 +1273,15 @@ export class ViewerState {
    * `changes`, the root key changes the hub served with it, from the pin
    * (directory protocol section 8.6). Without them, a statement that names
    * another root key than the pinned one fails with `root_key_changed`.
+   * Returns when the hub signed the statement.
    */
-  pinRootKey(account: Uint8Array, envelope: Uint8Array, changes: readonly Uint8Array[]): void {
+  pinRootKey(
+    account: Uint8Array,
+    envelope: Uint8Array,
+    changes: readonly Uint8Array[],
+  ): UnixSeconds {
     const now = this.#now();
-    call(() => this.#state.pinRootKey(account, envelope, [...changes], now));
+    return unixSeconds(call(() => this.#state.pinRootKey(account, envelope, [...changes], now)));
   }
 
   /** Pins the viewer's own root key, which it knows first hand. */
@@ -1288,10 +1293,47 @@ export class ViewerState {
     return call(() => this.#state.pinnedRootKey(account)) ?? null;
   }
 
-  /** Checks a key standing answer and keeps any revocation it carries. */
-  verifyStanding(envelope: Uint8Array): void {
+  /**
+   * The root key changes that lead to the pinned root key, as this state
+   * verified them, oldest first. Empty without a pin.
+   */
+  rootKeyChanges(account: Uint8Array): Uint8Array[] {
+    return call(() => this.#state.rootKeyChanges(account));
+  }
+
+  /** When the change that replaced `rootKey` was signed, or `null` if the pin shows none. */
+  rootKeyReplacedAt(account: Uint8Array, rootKey: Uint8Array): UnixSeconds | null {
+    const at = call(() => this.#state.rootKeyReplacedAt(account, rootKey));
+    return at === undefined ? null : unixSeconds(at);
+  }
+
+  /**
+   * When each root key change was signed that lists the device `deviceKeyId`
+   * as going on, or with `ended` as ended, oldest first.
+   */
+  rootKeyChangesNaming(
+    account: Uint8Array,
+    deviceKeyId: Uint8Array,
+    ended: boolean,
+  ): UnixSeconds[] {
+    const at = call(() => this.#state.rootKeyChangesNaming(account, deviceKeyId, ended));
+    return Array.from(at, unixSeconds);
+  }
+
+  /**
+   * Checks a key standing answer and keeps any revocation it carries.
+   * Returns when the hub recorded the key's certificate, or `null` if the
+   * answer does not say that `deviceKeyId` acts for `account`, or the state
+   * knows from another one that it was revoked.
+   */
+  verifyStanding(
+    account: Uint8Array,
+    deviceKeyId: Uint8Array,
+    envelope: Uint8Array,
+  ): UnixSeconds | null {
     const now = this.#now();
-    call(() => this.#state.verifyStanding(envelope, now));
+    const at = call(() => this.#state.verifyStanding(account, deviceKeyId, envelope, now));
+    return at === undefined ? null : unixSeconds(at);
   }
 
   knowsRevocation(account: Uint8Array, deviceKeyId: Uint8Array): boolean {

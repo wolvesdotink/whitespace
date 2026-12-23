@@ -32,6 +32,7 @@ import { Announcements } from "../components/Announcements";
 import { UnloadGuard } from "../compose/UnloadGuard";
 import { COSTS_PATH } from "../costs/routes";
 import { AccountNotices } from "../devices/AccountNotices";
+import { type Stopped, StoppedDevice } from "../devices/StoppedDevice";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { FREE_SOFTWARE_PATH, LEGAL_PATH } from "../legal/routes";
 import { DocumentTitle } from "../navigation/DocumentTitle";
@@ -216,7 +217,8 @@ function ThemedApp() {
 function Navigation() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const { state } = useSession();
+  const { state, actions } = useSession();
+  const [stopped, setStopped] = useState<Stopped | null>(null);
   const theme = useMemo(() => navigationTheme(colors), [colors]);
   // A notice above the screens keeps clear of the top edge for them.
   const [notice, setNotice] = useState(false);
@@ -246,23 +248,31 @@ function Navigation() {
     [COSTS_PATH, FREE_SOFTWARE_PATH, OPEN_REPORT_PATH].some((path) => path === pathname) ||
     pathname.startsWith(LEGAL_PATH);
   const loading = state.status === "loading" && !open;
+  const hidden = loading || stopped !== null;
   const covered = useRef<ComponentRef<typeof View>>(null);
   // `aria-hidden` hides the tabs from screen readers but leaves their links
   // in the focus order. `inert` takes them out of both. React Native Web
   // does not pass the attribute on, so it goes on the element itself.
   useEffect(() => {
     if (Platform.OS !== "web") return;
-    webElement(covered.current)?.toggleAttribute("inert", loading);
-  }, [loading]);
+    webElement(covered.current)?.toggleAttribute("inert", hidden);
+  }, [hidden]);
   return (
     <NavigationThemeProvider value={theme}>
       <StatusBar style={STATUS_BAR_STYLE} />
-      {signedIn && <AccountNotices key={state.record} api={state.api} onShown={setNotice} />}
+      {signedIn && (
+        <AccountNotices
+          key={state.record}
+          api={state.api}
+          onShown={setNotice}
+          onStopped={setStopped}
+        />
+      )}
       <View
         ref={covered}
         style={{ flex: 1 }}
-        aria-hidden={loading}
-        importantForAccessibility={loading ? "no-hide-descendants" : "auto"}
+        aria-hidden={hidden}
+        importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
       >
         <PageNeedsAccount value={needsAccount}>
           <SafeAreaInsetsContext value={below}>
@@ -290,6 +300,10 @@ function Navigation() {
         }}
       />
       {loading && <LoadingCover />}
+      {stopped !== null && state.status === "signed_in" && (
+        // The hub takes no withdrawal of a pending post from this device either.
+        <StoppedDevice stopped={stopped} state={state} signOut={() => void actions.signOut()} />
+      )}
       {state.status === "signed_in" && <Announcements api={state.api} />}
       {state.status === "signed_in" && <UnloadGuard api={state.api} />}
     </NavigationThemeProvider>

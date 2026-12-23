@@ -94,7 +94,7 @@ export {
   ViewerState,
   WhitespaceCrypto,
 } from "./core.ts";
-export { pinServedRootKey } from "./directory.ts";
+export { checkWithPins, pinServedRootKey } from "./directory.ts";
 export {
   type DownloadAttempt,
   type DownloadOptions,
@@ -112,6 +112,23 @@ export {
 } from "./download.ts";
 export { CryptoError, type ErrorCode, errorCodes, isErrorCode } from "./errors.ts";
 export { loadCrypto } from "./load.ts";
+export {
+  type BlockDeviceOptions,
+  type BlockDeviceResult,
+  blockDevice,
+  type ListedDevice,
+  listDevices,
+  type NotReady,
+  type OwnReplacements,
+  type PreparationResult,
+  prepareReplacement,
+  type ReplacementResult,
+  type ReplacePhraseOptions,
+  type ReplacePhraseResult,
+  readReplacements,
+  replacePhrase,
+  resumeReplacement,
+} from "./phrase.ts";
 export { type PostRead, readPost } from "./post.ts";
 export {
   type Abandoned,
