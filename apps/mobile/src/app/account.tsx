@@ -1,7 +1,6 @@
 import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text } from "@whitespace/ui";
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
 import { useIntl } from "react-intl";
 import { ReadersPanel } from "../account/Readers";
 import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
@@ -11,7 +10,6 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
 import { DEVICES_PATH } from "../devices/devices";
 import { LegalLinks } from "../legal/LegalLinks";
-import { VOICES_OFFERED } from "../members/offered";
 import { MESSAGES_OFFERED } from "../messages/offered";
 import { MoneyPanel } from "../money/ReceiveScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -24,6 +22,7 @@ import { PushControl } from "../push/PushControl";
 import type { SessionState } from "../session/controller";
 import { needsOnboarding, useSession } from "../session/SessionProvider";
 import { storesFor, useSnapshot } from "../state/accountStores";
+import { ifDecides } from "../voice/decides";
 
 /** What a person does with others, each with the way there. */
 const WITH_OTHERS = [
@@ -101,17 +100,12 @@ function SignedInDevice({
   // The tab bar asks the hub (`useNewMark`).
   const fresh = useSnapshot(storesFor(state.api).newNotifications);
   const nodeAccounts = useSnapshot(storesFor(state.api).nodes);
-  const { voice } = state.api;
-  const [decides, setDecides] = useState(false);
-  useEffect(() => {
-    if (VOICES_OFFERED) void voice.readDecides().then((read) => setDecides(read.ok && read.value));
-  }, [voice]);
   const asks: MessageId[] = ["account.confirm"];
   if (MESSAGES_OFFERED) asks.push("account.confirmMessages");
   if (state.phraseDue) asks.push("account.confirmDue");
-  if (decides) asks.push("account.confirmDecides");
   if (atStake) asks.push("account.confirmUnsent");
-  const { confirming, ask, cancel, trigger } = useConfirmation(asks.join());
+  const { confirming, askAfter, further, cancel, trigger } = useConfirmation(asks.join());
+  if (further !== null) asks.push(further);
   const running = state.busy;
   const busy = running !== null;
   return (
@@ -143,7 +137,7 @@ function SignedInDevice({
                     ? "account.signingOut"
                     : "account.signOut",
             })}
-            onPress={ask}
+            onPress={() => void askAfter(() => ifDecides(state.api, "account.confirmDecides"))}
             disabled={busy}
           />
         )

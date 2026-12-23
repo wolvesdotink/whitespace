@@ -7,6 +7,7 @@ import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-lib
 import type { ComponentType } from "react";
 import { AppState } from "react-native";
 import AccountScreen from "../app/account";
+import DeleteAccountScreen from "../app/delete-account";
 import { AccountNotices } from "../devices/AccountNotices";
 import type { Role } from "../organisations/api";
 import { OrganisationScreen } from "../organisations/OrganisationScreen";
@@ -68,6 +69,8 @@ interface Opened {
   readonly Screen?: ComponentType<{ api: AccountApi; id: string }>;
   readonly dueSince?: number | null;
 }
+
+const DECIDES = holding(["voice", "root"]);
 
 /** Opens the page of an organisation in which the own account has `role`. */
 async function open(
@@ -275,18 +278,48 @@ it.each([
   expect(screen.queryByRole("button", { name: words("voice.letIn", MIRA_SAID) })).toBeNull();
 });
 
-it.each([true, false])(
-  "asks before a sign-out whether others can still be shut out, if this device can: %p",
-  async (decides) => {
+/** The start of `warning` as far as its first full stop, which no other sentence has. */
+const warns = (warning: keyof typeof en) =>
+  screen.queryByText(words(warning).split(". ")[0] ?? "", { exact: false }) !== null;
+
+it.each([
+  ["account.signOut", AccountScreen, "account.confirmDecides"],
+  ["deleteAccount.delete", DeleteAccountScreen, "deleteAccount.confirmDecides"],
+] as const)(
+  "%s warns whoever can shut devices out, also since the screen opened",
+  async (label, Screen, warning) => {
     const { api } = memoryApi();
+    let decides = false;
     const readDecides = async () => ({ ok: true, value: decides }) as const;
     mockApi = { ...api, voice: { ...api.voice, readDecides } };
-    await renderScreens(mockApi, { index: AccountScreen });
-    await press(en["account.signOut"]);
-    const warning = screen.queryByText(new RegExp(en["account.confirmDecides"].slice(0, 60)));
-    expect(warning !== null).toBe(decides);
+    await renderScreens(mockApi, { index: Screen });
+    await press(en[label]);
+    expect(await screen.findByTestId("confirm")).toBeOnTheScreen();
+    expect(warns(warning)).toBe(false);
+    decides = true;
+    await answer(en["common.cancel"]);
+    await press(en[label]);
+    expect(await screen.findByTestId("confirm")).toBeOnTheScreen();
+    expect(warns(warning)).toBe(true);
   },
 );
+
+it("warns an owner who can shut devices out before they leave or lower their role", async () => {
+  const { calls } = await open("owner", DECIDES);
+  calls.readDecides = async (organisation) => ({ ok: true, value: organisation === ID });
+  await press(en["organisation.leave"]);
+  expect(await screen.findByText(new RegExp(words("voice.leaveDecides")))).toBeOnTheScreen();
+  await answer(en["common.cancel"]);
+  await press(en["organisation.memberMenu"].replace("{name}", inSentence("Quill")));
+  await press(en["organisations.role.member"]);
+  expect(await screen.findByText(new RegExp(words("voice.leaveDecides")))).toBeOnTheScreen();
+  await answer(en["common.cancel"]);
+  await press(en["organisations.role.admin"]);
+  // An admin goes on posting, so nothing is said of that.
+  expect(
+    await screen.findByText(new RegExp(`${words("voice.stepDownDecides")}$`)),
+  ).toBeOnTheScreen();
+});
 
 it("fetches what others passed on when the app starts and when it comes to the front", async () => {
   const memory = memoryApi();
@@ -305,7 +338,6 @@ it("fetches what others passed on when the app starts and when it comes to the f
 
 // The start of the day in UTC, which is still the 13th in New York.
 const DUE = Date.UTC(2027, 0, 14) / 1000;
-const DECIDES = holding(["voice", "root"]);
 const dated = (id: keyof typeof en) => words(id).replaceAll("{date}", "January 14, 2027");
 
 it("asks an owner to renew the right to post, and goes on where that broke off", async () => {

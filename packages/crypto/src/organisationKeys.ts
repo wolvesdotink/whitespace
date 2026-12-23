@@ -159,10 +159,15 @@ export class OrganisationKeys {
     return heldOf((await this.#stored()).organisations[organisation] ?? NOTHING);
   }
 
-  /** Whether this device holds the root key of any organisation, without asking the hub. */
-  async holdsRootKey(): Promise<boolean> {
+  /**
+   * Whether this device holds the root key of `organisation`, or without one
+   * that of any, without asking the hub.
+   */
+  async holdsRootKey(organisation?: string): Promise<boolean> {
     const { organisations } = await this.#stored();
-    return Object.values(organisations).some(({ keys }) => keys.root !== undefined);
+    return Object.entries(organisations).some(
+      ([id, { keys }]) => keys.root !== undefined && (organisation ?? id) === id,
+    );
   }
 
   /**

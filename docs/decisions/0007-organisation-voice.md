@@ -135,7 +135,7 @@ The order of a rotation is certify, share, revoke, so there is always one key th
 
 Two things follow:
 
-- Before the last holder of the root key leaves, steps down or deletes their account, the app asks them to make someone else an owner, and waits until that owner's device has confirmed the root key. The hub cannot enforce this: it knows roles, and not who holds the key.
+- Before somebody whose device holds the root key signs out, leaves, steps down or deletes their account, the question says what is lost if no other owner holds it, and where to pass it on first. It rests on what the device knows. The hub cannot enforce this: it knows roles, and not who holds the key. Rejected: holding the person until another owner's device has confirmed the root key, since nobody else may be there to confirm it.
 - Root key replacement comes in a later step. A planned change is signed by the old and the new root key, as a person's is (identity section 9.6, type code 20) **[code]**. An organisation's change also goes inside a current owner's request, and lists voice keys where a person's lists devices. After a loss, the organisation proves its website again, the hub records the new root key, and followers' apps show the change and ask before they accept it. Until then a pinned reader refuses a new root key (directory section 8.2).
 
 ### What a reader can still learn

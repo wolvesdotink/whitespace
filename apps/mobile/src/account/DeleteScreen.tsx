@@ -1,3 +1,4 @@
+import type { MessageId } from "@whitespace/i18n";
 import { List, Panel, PillButton, Text, TextField } from "@whitespace/ui";
 import { useRouter } from "expo-router";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
@@ -12,6 +13,7 @@ import { useLeave } from "../people/useLeave";
 import type { SessionState } from "../session/controller";
 import { messageOf } from "../session/problems";
 import { say } from "../statements/DecisionsPage";
+import { ifDecides } from "../voice/decides";
 import { readSuccession, SUCCESSION_RULES } from "./succession";
 
 type SignedIn = Extract<SessionState, { status: "signed_in" }>;
@@ -64,7 +66,11 @@ export function DeleteScreen({
   const [sent, setSent] = useState(false);
   // The question closes when another tab confirms the phrase: from then on
   // it asks for the words.
-  const { confirming, ask, cancel, close, trigger } = useConfirmation(state.phraseDue);
+  const { confirming, askAfter, further, cancel, close, trigger } = useConfirmation(
+    state.phraseDue,
+  );
+  const asks: MessageId[] = ["deleteAccount.confirm"];
+  if (further !== null) asks.push(further);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const reset = () => {
     setTyped("");
@@ -124,7 +130,7 @@ export function DeleteScreen({
       actions={
         newUntil !== null ? undefined : confirming ? (
           <Confirm
-            question={intl.formatMessage({ id: "deleteAccount.confirm" })}
+            question={asks.map((id) => intl.formatMessage({ id })).join(" ")}
             confirmLabel={intl.formatMessage({
               id:
                 state.busy === "delete" ? "deleteAccount.deleting" : "deleteAccount.confirmDelete",
@@ -197,7 +203,7 @@ export function DeleteScreen({
             label={intl.formatMessage({ id: "deleteAccount.delete" })}
             onPress={() => {
               reset();
-              ask();
+              void askAfter(() => ifDecides(api, "deleteAccount.confirmDecides"));
             }}
             disabled={busy}
           />

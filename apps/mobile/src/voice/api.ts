@@ -18,8 +18,8 @@ export type Voice = HeldKeys & {
 export interface VoiceApi {
   /** The code that others compare before they let this person's devices in. */
   readOwnCode(): Promise<Outcome<string | null>>;
-  /** Whether this device can shut others out in some organisation. It asks no hub. */
-  readDecides(): Promise<Outcome<boolean>>;
+  /** Whether this device can shut others out of `organisation`, or without one of any. It asks no hub. */
+  readDecides(organisation?: string): Promise<Outcome<boolean>>;
   /**
    * Fetches what the owners and admins passed on to this device, in each
    * organisation in whose name the account may post. The app calls it when it
@@ -87,7 +87,7 @@ export function voiceApi(
           : null,
     );
   return {
-    readDecides: () => run((keys) => keys.holdsRootKey()),
+    readDecides: (organisation) => run((keys) => keys.holdsRootKey(organisation)),
     readOwnCode: () => run((keys) => keys.ownCode()),
     receiveAll: async () => {
       let cursor: string | null = null;
