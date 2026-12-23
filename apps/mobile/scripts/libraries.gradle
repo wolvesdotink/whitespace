@@ -1,9 +1,13 @@
 // Lists the archives from outside this repository that a release build of the
-// Android app holds, one line each: the module, a tab and the file. A
-// development build holds more. scripts/phone-notices.mjs reads the list.
-// android.yml calls `:app:releaseLibraries`, which writes
-// app/build/release-libraries.txt.
+// Android app holds, one line each: the module, the file and the POM with its
+// licences, with tabs between them. A development build holds more.
+// scripts/phone-notices.mjs reads the list. android.yml calls
+// `:app:releaseLibraries`, which writes app/build/release-libraries.txt.
+import groovy.xml.XmlSlurper
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedArtifactResult
+import org.gradle.maven.MavenModule
+import org.gradle.maven.MavenPomArtifact
 
 allprojects {
   if (path != ":app") return
@@ -13,10 +17,26 @@ allprojects {
       componentFilter { it instanceof ModuleComponentIdentifier }
     }.artifacts
   }
+  // The library's POM, or the parent's that it inherits its licences from. Gradle
+  // fetches one that its cache lacks: it keeps what it read there, not the file.
+  def licensed
+  licensed = { group, name, version ->
+    def found = dependencies.createArtifactResolutionQuery().forModule(group, name, version)
+      .withArtifacts(MavenModule, MavenPomArtifact).execute().resolvedComponents
+      .collectMany { it.getArtifacts(MavenPomArtifact) }.find { it instanceof ResolvedArtifactResult }
+    if (!found) throw new GradleException("Gradle cannot get the POM of $group:$name:$version")
+    def pom = new XmlSlurper().parse(found.file)
+    if (!pom.licenses.license.isEmpty() || pom.parent.isEmpty()) return found.file
+    licensed(pom.parent.groupId.text(), pom.parent.artifactId.text(), pom.parent.version.text())
+  }
   def list = layout.buildDirectory.file("release-libraries.txt")
   tasks.register("releaseLibraries") {
     doLast {
-      def lines = archives.get().collect { "${it.id.componentIdentifier}\t${it.file}\n" }
+      // An npm package brings its archives and their licence itself.
+      def lines = archives.get().findAll { !it.file.path.contains("node_modules") }.collect {
+        def id = it.id.componentIdentifier
+        "$id\t${it.file}\t${licensed(id.group, id.module, id.version)}\n"
+      }
       list.get().asFile.with { parentFile.mkdirs(); text = lines.join() }
     }
   }

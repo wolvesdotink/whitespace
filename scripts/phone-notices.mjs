@@ -104,21 +104,10 @@ function licence(name = "a licence without a name") {
   return choices.some((choice) => MIT.test(choice)) ? "MIT" : plain;
 }
 
-/**
- * The licences that a library declares in its POM, or in the one that it
- * inherits from. `folder` is the library's version in Gradle's cache.
- */
-export function declared(folder) {
-  const [file] = fs.globSync("*/*.pom", { cwd: folder });
-  if (!file) return [];
-  const pom = read(join(folder, file)).replace(/<!--.*?-->/gs, "");
-  const value = (tag, text) => new RegExp(`<${tag}>\\s*(.*?)\\s*</${tag}>`, "s").exec(text)?.[1];
-  const names = [...pom.matchAll(/<license>.*?<\/license>/gs)].map(([text]) => value("name", text));
-  if (names.length > 0) return names.map(licence);
-  const parent = value("parent", pom);
-  if (!parent) return [];
-  const place = ["groupId", "artifactId", "version"].map((tag) => value(tag, parent));
-  return declared(join(folder, "../../..", ...place));
+/** The licences that a library declares in `pom`, the text of the POM that libraries.gradle found. */
+export function declared(pom) {
+  const licences = pom.replace(/<!--.*?-->/gs, "").matchAll(/<license>.*?<\/license>/gs);
+  return [...licences].map(([text]) => licence(/<name>\s*(.*?)\s*<\/name>/s.exec(text)?.[1]));
 }
 
 /** Unpacks into `dir` the texts of an archive for Android or Java. Jars inside it become folders. */
@@ -154,31 +143,29 @@ function android(list) {
       .trim()
       .split("\n")
       .map((line) => line.split("\t"));
-    const libraries = archives
-      .filter(([, file]) => !file.includes("node_modules"))
-      .flatMap(([id, file]) => {
-        const [, name, version] = /^(.+):([^:]+)$/.exec(id);
-        if (kept(name)) return known(name, version);
-        // Gradle can list a library twice.
-        const dir = fs.mkdtempSync(join(out, "library-"));
-        unpack(file, dir);
-        const files = noticesUnder(dir);
-        const licences = declared(dirname(dirname(file)));
-        const standard = licences.map((l) => (STANDARD.includes(l) ? standardText(l) : undefined));
-        const own = files
-          .filter((text) => OWN.test(relative(dir, dirname(text))))
-          .some((text) => /licen[cs]e|copying/i.test(basename(text)));
-        // A notice alone is no licence text: without one, `grouped` names the library.
-        const bare = !own && (standard.length === 0 || standard.includes(undefined));
-        const texts = own || bare ? [] : standard;
-        const parts = inGoogles(dir).map(([part, text]) => {
-          return { name, version: `${version} (${part})`, texts: [text] };
-        });
-        return [
-          { name, version, license: licences.join(", "), dir, files: bare ? [] : files, texts },
-          ...parts,
-        ];
+    const libraries = archives.flatMap(([id, file, pom]) => {
+      const [, name, version] = /^(.+):([^:]+)$/.exec(id);
+      if (kept(name)) return known(name, version);
+      // Gradle can list a library twice.
+      const dir = fs.mkdtempSync(join(out, "library-"));
+      unpack(file, dir);
+      const files = noticesUnder(dir);
+      const licences = declared(read(pom));
+      const standard = licences.map((l) => (STANDARD.includes(l) ? standardText(l) : undefined));
+      const own = files
+        .filter((text) => OWN.test(relative(dir, dirname(text))))
+        .some((text) => /licen[cs]e|copying/i.test(basename(text)));
+      // A notice alone is no licence text: without one, `grouped` names the library.
+      const bare = !own && (standard.length === 0 || standard.includes(undefined));
+      const texts = own || bare ? [] : standard;
+      const parts = inGoogles(dir).map(([part, text]) => {
+        return { name, version: `${version} (${part})`, texts: [text] };
       });
+      return [
+        { name, version, license: licences.join(", "), dir, files: bare ? [] : files, texts },
+        ...parts,
+      ];
+    });
     const catalogue = read(
       join(root, "apps/mobile/node_modules/react-native/gradle/libs.versions.toml"),
     );

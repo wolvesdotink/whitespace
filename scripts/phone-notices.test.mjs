@@ -58,31 +58,12 @@ test("an iPhone build has the pods whose code no npm package holds, each Swift p
   assert.deepEqual(found, ["hermes-engine", "glog", "SDWebImage"]);
 });
 
-test("a library declares the licences of its POM, or those of the POM it inherits from", () => {
-  const cache = fs.mkdtempSync(join(tmpdir(), "poms-"));
-  const library = (name, pom) => {
-    const folder = join(cache, "org.example", name, "1.0");
-    fs.mkdirSync(join(folder, "hash"), { recursive: true });
-    fs.writeFileSync(join(folder, "hash", `${name}-1.0.pom`), `<project>${pom}</project>`);
-    return folder;
-  };
-  const parent = (name) =>
-    `<parent><groupId>org.example</groupId><artifactId>${name}</artifactId><version>1.0</version></parent>`;
-  const licence = (name) => `<license><name>${name}</name></license>`;
-  try {
-    library("parent", licence("The Apache Software License, Version 2.0"));
-    const child = library("child", `${parent("parent")}<!-- ${licence("GPL")} -->`);
-    const both = library(
-      "both",
-      `${parent("parent")}${licence("The MIT License")}${licence("BSD")}`,
-    );
-    assert.deepEqual(declared(child), ["Apache-2.0"]);
-    assert.deepEqual(declared(both), ["MIT", "BSD"]);
-    assert.deepEqual(declared(library("none", "")), []);
-    const names = ["Apache License 1.1", "Apache-2.0 AND GPL-2.0", "MIT AND GPL-2.0"];
-    const all = `${[...names, "GPL OR MIT"].map(licence).join("")}<license></license>`;
-    assert.deepEqual(declared(library("all", all)), [...names, "MIT", "a licence without a name"]);
-  } finally {
-    fs.rmSync(cache, { recursive: true });
-  }
+test("a library declares the licences of its POM, each as exactly what it is", () => {
+  const licence = (name) => `<license>\n<name> ${name}\n</name></license>`;
+  const names = ["Apache License 1.1", "Apache-2.0 AND GPL-2.0", "MIT AND GPL-2.0", "BSD"];
+  const all = [...names, "GPL OR MIT", "The Apache License, Version 2.0"].map(licence).join("");
+  const pom = `<name>Library</name><!-- ${licence("Old")} --><licenses>${all}<license></license></licenses>`;
+  const others = ["MIT", "Apache-2.0", "a licence without a name"];
+  assert.deepEqual(declared(pom), [...names, ...others]);
+  assert.deepEqual(declared("<name>Library</name>"), []);
 });
