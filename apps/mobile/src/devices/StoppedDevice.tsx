@@ -32,7 +32,7 @@ export function StoppedDevice({
         testID="stopped-device"
         actions={
           <PillButton
-            variant="primary"
+            variant={stopped.kind === "paused" ? "outline" : "primary"}
             label={intl.formatMessage({ id: busy ? "account.signingOut" : "account.signOut" })}
             onPress={signOut}
             disabled={busy}

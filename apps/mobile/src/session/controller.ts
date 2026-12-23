@@ -709,9 +709,10 @@ export interface AccountApi {
   readReplacements(): Promise<Outcome<Replacements>>;
   /**
    * Signs another device out with the recovery phrase as the person typed
-   * it: for good, or while this device is new, for the time until it is not.
+   * it: for good, with `null`, or while this device is new paused until the
+   * time that this answers, and then for good.
    */
-  blockDevice(device: string, phrase: string): Promise<Outcome<null>>;
+  blockDevice(device: string, phrase: string): Promise<Outcome<number | null>>;
   /** What the person dismissed on this device (`devices/devices.ts`). */
   dismissedStorage(): AccountValue<readonly string[]>;
   /** What the hub can wake, and whether it wakes this device. */
@@ -2781,28 +2782,22 @@ export class SessionController {
           return { ok: false, problem: { kind: "unexpected" } };
         }
         const own = env.core.toHex(session.deviceKeyId);
-        const devices: Device[] = [];
-        let cursor: string | null = null;
-        do {
-          const query: { cursor?: string } = cursor === null ? {} : { cursor };
-          const answer = await hub.get("/identity/accounts/{account}/keys", {
-            path: { account },
-            query,
-          });
-          if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-          for (const listed of answer.data.devices) {
-            const { key_id, recorded_at, new_until, revocation_due_at, revoked_at } = listed;
-            devices.push({
-              id: key_id,
-              own: key_id === own,
-              signedInAt: recorded_at,
-              newUntil: new_until ?? null,
-              pausedUntil: revocation_due_at ?? null,
-              endedAt: revoked_at ?? null,
-            });
-          }
-          cursor = answer.data.next_cursor ?? null;
-        } while (cursor !== null);
+        const listed = await env.core.listDevices(hub, account, live);
+        if (!listed.ok) {
+          const problem: Problem =
+            listed.error === null ? { kind: "server" } : problemOf(listed.error, "signed");
+          return { ok: false, problem };
+        }
+        const devices = listed.devices.map(
+          (device): Device => ({
+            id: device.key_id,
+            own: device.key_id === own,
+            signedInAt: device.recorded_at,
+            newUntil: device.new_until ?? null,
+            pausedUntil: device.revocation_due_at ?? null,
+            endedAt: device.revoked_at ?? null,
+          }),
+        );
         const group = (device: Device) => (device.own ? 0 : device.endedAt === null ? 1 : 2);
         devices.sort((a, b) => group(a) - group(b) || b.signedInAt - a.signedInAt);
         return { ok: true, value: devices };
@@ -2829,7 +2824,7 @@ export class SessionController {
         if (!live() || !(await stored())) return { ok: false, problem: { kind: "unexpected" } };
         const options = { ...this.#options(env), device, phrase };
         const blocked = await env.core.blockDevice(crypto, options);
-        if (blocked.ok) return { ok: true, value: null };
+        if (blocked.ok) return { ok: true, value: "dueAt" in blocked ? blocked.dueAt : null };
         switch (blocked.step) {
           case "not_signed_in":
             return { ok: false, problem: { kind: "unexpected" } };

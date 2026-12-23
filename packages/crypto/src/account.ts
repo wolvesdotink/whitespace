@@ -417,10 +417,13 @@ async function findAccount(
     return { ok: false, step: "no_account" };
   }
   const { account } = found.data;
-  const keys = await client.get("/directory/hub-keys");
+  // A browser can keep an answer from before the words were replaced for 12 hours.
+  const cache = "reload";
+  const keys = await client.get("/directory/hub-keys", { cache });
   if (!keys.ok) return lookup(keys.error);
   const statement = await client.get("/directory/accounts/{account}/root-key", {
     path: { account },
+    cache,
   });
   if (!statement.ok) return lookup(statement.error);
 

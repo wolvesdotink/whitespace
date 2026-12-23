@@ -49,10 +49,13 @@ export function AccountNotices({
   const [here, setHere] = useState<readonly string[]>([]);
   const dismissed = [...here, ...(storage.read() ?? [])];
   const notices = noticesOf(all ?? [], replacements, dismissed);
-  const someone = someoneElse(replacements);
+  const someone = replacements === null ? null : someoneElse(replacements);
 
   const pausedUntil = all?.find(({ own }) => own)?.pausedUntil ?? null;
-  const ended = first.kind === "error" && first.problem.kind === "device_not_accepted";
+  // A look that failed says nothing, so it does not bring the app back.
+  const [ended, setEnded] = useState(false);
+  const refused = first.kind === "error" && first.problem.kind === "device_not_accepted";
+  if (refused !== ended && (refused || first.kind === "ready")) setEnded(refused);
   const loading = first.kind === "loading";
   const replaced = replacements !== null && replacements.endedAt !== null;
   useEffect(() => {
@@ -102,7 +105,7 @@ export function AccountNotices({
     };
   }, [api, devices, push, router, title, body]);
   // The list of devices says the same, with the way to block one.
-  const reminder = dismissed.includes(someone) && pathname !== DEVICES_PATH;
+  const reminder = someone !== null && dismissed.includes(someone) && pathname !== DEVICES_PATH;
   if (ended || pausedUntil !== null) return null;
   if (notices.length === 0 && !reminder && !offered) return null;
   const dismiss = (ids: readonly string[]) => {
@@ -129,7 +132,8 @@ export function AccountNotices({
               notice={notice}
               dismiss={() => dismiss(notice.ids)}
               wasSomeoneElse={() => {
-                dismiss([...notice.ids, someone]);
+                // Which words they have is not read yet, so the notice stays.
+                if (someone !== null) dismiss([...notice.ids, someone]);
                 const [device] = notice.ids;
                 const one = notice.kind === "signed_in" && notice.ids.length === 1;
                 router.navigate(one ? `${DEVICES_PATH}?block=${device}` : DEVICES_PATH);

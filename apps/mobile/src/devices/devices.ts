@@ -36,7 +36,8 @@ export type Replacements = { readonly kept: readonly number[]; readonly endedAt:
 export function blockableFrom(device: Device, own: Device | undefined): number | null {
   if (own === undefined || own.newUntil === null || device.newUntil === null) return null;
   const order = device.signedInAt - own.signedInAt;
-  return order < 0 || (order === 0 && device.id < own.id) ? own.newUntil : null;
+  // The one that signed in before also stops being new before.
+  return order < 0 || (order === 0 && device.id < own.id) ? device.newUntil : null;
 }
 
 /** How many devices the page shows before it offers more. */
@@ -83,15 +84,15 @@ export type AccountNotice = {
   readonly at: number;
 };
 
-/** The id that dismisses the notice of the block of `device`. */
-export const blockedId = (device: string) => `blocked:${device}`;
+/** The id that dismisses the notice of the block that signs `device` out at `until`. */
+export const blockedId = (device: string, until: number) => `blocked:${device}:${until}`;
 
 /**
  * The id that says a person answered "It was someone else", until the words
  * are replaced: that someone has the words of the last of `replacements`.
  */
-export const someoneElse = (replacements: Replacements | null) =>
-  `someone:${replacements?.kept.at(-1) ?? 0}`;
+export const someoneElse = (replacements: Replacements) =>
+  `someone:${replacements.kept.at(-1) ?? 0}`;
 
 /**
  * The notices that the account's `devices` and `replacements` give, without
@@ -110,7 +111,9 @@ export function noticesOf(
   const found = {
     replaced: (replacements?.kept ?? []).map((at) => ({ id: `replaced:${at}`, at })),
     blocked: others.flatMap(({ id, pausedUntil, endedAt }) =>
-      pausedUntil !== null && endedAt === null ? [{ id: blockedId(id), at: pausedUntil }] : [],
+      pausedUntil !== null && endedAt === null
+        ? [{ id: blockedId(id, pausedUntil), at: pausedUntil }]
+        : [],
     ),
     signed_in: others
       .filter(({ signedInAt }) => signedInAt >= since)

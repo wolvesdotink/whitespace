@@ -116,6 +116,7 @@ export {
   type BlockDeviceResult,
   blockDevice,
   type ListedDevice,
+  listDevices,
   type NotReady,
   type OwnReplacements,
   type PreparationResult,

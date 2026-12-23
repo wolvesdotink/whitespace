@@ -53,16 +53,16 @@ it.each<[string, Device[], string[], string[]]>([
       device("b", AT - 1, { pausedUntil: AT + DAY }),
       device("c", AT - 1, { pausedUntil: AT + DAY, endedAt: AT + DAY }),
     ],
-    ["blocked:a"],
-    ["blocked:b"],
+    [`blocked:a:${AT + DAY}`, `blocked:b:${AT}`],
+    [`blocked:b:${AT + DAY}`],
   ],
 ])("the notice of %s names the right keys", (_, devices, dismissed, ids) => {
   expect(noticesOf(devices, null, dismissed).flatMap((notice) => notice.ids)).toEqual(ids);
 });
 
 it.each<[string, Device, Partial<Device>, number | null]>([
-  ["a new one before it", device("b", AT - 1, { newUntil: AT + DAY }), { newUntil: 9 }, 9],
-  ["one of the same second", device("a", AT, { newUntil: AT + DAY }), { newUntil: 9 }, 9],
+  ["a new one before it", device("b", AT - 1, { newUntil: 8 }), { newUntil: 9 }, 8],
+  ["one of the same second", device("a", AT, { newUntil: 9 }), { newUntil: 9 }, 9],
   ["one after it", device("z", AT, { newUntil: AT + DAY }), { newUntil: 9 }, null],
   ["one that is not new", device("b", AT - 1), { newUntil: 9 }, null],
   ["one before it, once it is not new", device("b", AT - 1, { newUntil: AT + DAY }), {}, null],
@@ -128,6 +128,8 @@ it("someone else's device is blocked with the words, and the app says so until n
   await confirm();
   expect(await screen.findByText(/^Blocked, and signed out for good from/)).toBeOnTheScreen();
   expect(memory.requests).toContain("block a with the words");
+  // This device is not new, so it can also end the pause for good.
+  expect(screen.getByRole("button", { name: en["devices.block"] })).toBeOnTheScreen();
   // Neither the sign-in nor the own block shows as a notice.
   expect(screen.queryByTestId("account-notice")).toBeNull();
   await unmount();
@@ -141,6 +143,21 @@ it("someone else's device is blocked with the words, and the app says so until n
   expect(screen.queryByText(en["devices.reminder"])).toBeNull();
 });
 
+it("keeps a notice that the person answers before the replacements are read", async () => {
+  const memory = memoryApi({ devices: [own, device("a", AT + 1)] });
+  memory.world.replacements = { kept: [AT - DAY], endedAt: null };
+  memory.queue("readReplacements", refused({ kind: "unreachable" }));
+  const page = () => <AccountNotices api={memory.api} onStopped={onStopped} />;
+  await renderScreens(memory.api, { index: page, "signed-in-devices": page });
+  const answer = async () =>
+    fireEvent.press(await screen.findByRole("button", { name: en["devices.someoneElse"] }));
+  await answer();
+  await toFront();
+  await answer();
+  // The older replacement did not take the words from them.
+  expect(memory.api.dismissedStorage().read()).toEqual(["a", `someone:${AT - DAY}`]);
+});
+
 it("says that the words were replaced to a device they signed out", async () => {
   const replacements = { kept: [], endedAt: AT + DAY };
   const memory = memoryApi({ devices: [own], replacements });
@@ -150,6 +167,10 @@ it("says that the words were replaced to a device they signed out", async () => 
   await waitFor(() =>
     expect(onStopped).toHaveBeenLastCalledWith({ kind: "ended", replaced: true }),
   );
+  onStopped.mockClear();
+  memory.queue("readDevices", refused({ kind: "unreachable" }));
+  await toFront();
+  expect(onStopped).not.toHaveBeenCalledWith(null);
 });
 
 it("tells of a sign-in that the page does not show yet, and shows it with the rest", async () => {

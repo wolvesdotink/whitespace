@@ -36,8 +36,15 @@ export function pinServedRootKey(
   account: Uint8Array,
   answer: { readonly statement: string; readonly changes?: readonly string[] },
 ): UnixSeconds {
-  const changes = (answer.changes ?? []).map(fromBase64);
-  return viewer.pinRootKey(account, fromBase64(answer.statement), changes);
+  const decode = (text: string) => {
+    try {
+      return fromBase64(text);
+    } catch {
+      throw new CryptoError("malformed");
+    }
+  };
+  const changes = (answer.changes ?? []).map(decode);
+  return viewer.pinRootKey(account, decode(answer.statement), changes);
 }
 
 /**

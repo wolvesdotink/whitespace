@@ -436,6 +436,38 @@ function replacedBy(
     : "replaced_elsewhere";
 }
 
+/** The most pages one read of the devices takes: over 100000 devices, more than a thief adds in a year. */
+const devicePages = 100;
+
+/**
+ * Every page of the hub's list of the account's device keys (section 9.7),
+ * read by one of them. `error` is `null` if the list does not end, or if
+ * `live` says after a page that nobody waits for it any more.
+ */
+export async function listDevices(
+  client: ApiClient,
+  account: string,
+  live: () => boolean = () => true,
+): Promise<
+  | { readonly ok: true; readonly devices: readonly ListedDevice[] }
+  | { readonly ok: false; readonly error: ApiError | null }
+> {
+  const devices: ListedDevice[] = [];
+  let query: { cursor?: string } = {};
+  for (let page = 0; page < devicePages && live(); page += 1) {
+    const answer = await client.get("/identity/accounts/{account}/keys", {
+      path: { account },
+      query,
+    });
+    if (!answer.ok) return answer;
+    devices.push(...answer.data.devices);
+    const cursor = answer.data.next_cursor ?? null;
+    if (cursor === null) return { ok: true, devices };
+    query = { cursor };
+  }
+  return { ok: false, error: null };
+}
+
 interface Ready {
   readonly ok: true;
   readonly seen: Seen;
@@ -455,21 +487,13 @@ async function prepare(
   if (seen.changes.length >= maxChanges) return { ok: false, step: "too_many_changes" };
 
   const hub = signing(options, own.session);
-  const path = { account: own.info.account };
-  const devices: ListedDevice[] = [];
-  const cursors = new Set<string>();
-  let cursor: string | null | undefined;
-  do {
-    const query = cursor === undefined || cursor === null ? {} : { cursor };
-    const page = await hub.get("/identity/accounts/{account}/keys", { path, query });
-    if (!page.ok) return { ok: false, step: "read", error: page.error };
-    devices.push(...page.data.devices);
-    cursor = page.data.next_cursor;
-    // No hub ends a list like this, and the read would never end.
-    if (page.data.devices.length === 0 || cursors.has(cursor ?? "")) break;
-    cursors.add(cursor ?? "");
-  } while (cursor !== undefined && cursor !== null);
-
+  const listed = await listDevices(hub, own.info.account);
+  if (!listed.ok) {
+    return listed.error === null
+      ? { ok: false, step: "unverified", code: "over_limit" }
+      : { ok: false, step: "read", error: listed.error };
+  }
+  const { devices } = listed;
   const until = devices.find((d) => d.key_id === toHex(own.session.deviceKeyId))?.new_until;
   if (until !== undefined && until !== null) return { ok: false, step: "too_new", until };
   return { ok: true, seen, devices };

@@ -67,7 +67,15 @@ function DevicePanel({
       {endedAt !== null ? (
         <Text>{intl.formatMessage({ id: "devices.ended" }, { date: dateOf(endedAt) })}</Text>
       ) : pausedUntil !== null ? (
-        <Text>{intl.formatMessage({ id: "devices.blocked" }, { date: dateOf(pausedUntil) })}</Text>
+        <>
+          <Text>
+            {intl.formatMessage({ id: "devices.blocked" }, { date: dateOf(pausedUntil) })}
+          </Text>
+          {/* A device that is not new signs it out at once. */}
+          {own?.newUntil === null && !device.own && (
+            <Block device={device.id} api={api} asked={asked} />
+          )}
+        </>
       ) : device.own ? null : from !== null ? (
         <Text>{intl.formatMessage({ id: "devices.blockLater" }, { date: dateOf(from) })}</Text>
       ) : (
@@ -92,12 +100,16 @@ function Block({ device, api, asked }: { device: string; api: AccountApi; asked:
     setProblem(null);
     const answer = await api
       .blockDevice(device, phrase)
-      .catch((): Outcome<null> => ({ ok: false, problem: { kind: "unexpected" } }));
+      .catch((): Outcome<number | null> => ({ ok: false, problem: { kind: "unexpected" } }));
     setBusy(false);
     if (!answer.ok) return setProblem(answer.problem);
+    setPhrase("");
+    cancel();
     // The notice of a block is for the other devices.
     const dismissed = api.dismissedStorage();
-    dismissed.write([...(dismissed.read() ?? []), blockedId(device)]);
+    if (answer.value !== null) {
+      dismissed.write([...(dismissed.read() ?? []), blockedId(device, answer.value)]);
+    }
     void storesFor(api).devices.refresh();
   };
   if (!confirming) {

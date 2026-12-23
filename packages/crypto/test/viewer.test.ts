@@ -220,8 +220,11 @@ test("a replaced phrase signs nobody in", async () => {
   };
   const result = await signInWithPhrase(crypto, {
     baseUrl: "http://127.0.0.1",
-    fetch: async (url) =>
-      Response.json(served[/hub-keys|root-key|account-lookups/.exec(url)?.[0] ?? ""]),
+    // The browser's cache holds the statement from before the change.
+    fetch: async (url, { cache }) =>
+      url.endsWith("/root-key") && cache !== "reload"
+        ? Response.json({ statement: toBase64Url(f.rootKeyStatement), changes: [] })
+        : Response.json(served[/hub-keys|root-key|account-lookups/.exec(url)?.[0] ?? ""]),
     hubRootKey: f.hubRootKey,
     store: new MemorySecretStore(),
     clock: fixed,

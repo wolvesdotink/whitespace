@@ -1112,16 +1112,17 @@ export function memoryApi(
       requests.push("GET /identity/accounts/{account}/keys");
       return queued<Device[]>("readDevices") ?? { ok: true, value: [...state.devices] };
     },
-    readReplacements: async () => ({ ok: true, value: state.replacements }),
+    readReplacements: async () =>
+      queued<Replacements>("readReplacements") ?? { ok: true, value: state.replacements },
     // It pauses the device for a day, as a new device does.
     blockDevice: async (id, phrase) => {
       requests.push(`block ${id} with ${phrase}`);
-      const refused = queued<null>("blockDevice");
+      const refused = queued<number | null>("blockDevice");
       if (refused !== undefined) return refused;
       const until = state.time + 86_400;
       const blocked = (d: Device) => (d.id === id ? { ...d, pausedUntil: until } : d);
       state.devices = state.devices.map(blocked);
-      return { ok: true, value: null };
+      return { ok: true, value: until };
     },
     dismissedStorage: () => dismissed.of(OWN),
     // A hub that sends no push. The push tests bring their own.

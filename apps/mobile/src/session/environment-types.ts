@@ -35,6 +35,7 @@ export type CryptoCore = Pick<
   | "openRootKey"
   | "readReplacements"
   | "blockDevice"
+  | "listDevices"
   | "loadViewerState"
   | "pinServedRootKey"
   | "checkWithPins"
