@@ -1,5 +1,5 @@
 [Unit]
-Description=Tells the operator that a case waits for a moderator
+Description=Says that a case waits for a moderator, and rings while an order does
 After=postgresql.service network-online.target
 
 [Service]

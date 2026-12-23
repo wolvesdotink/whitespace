@@ -17,7 +17,7 @@ You need:
 - an **offline machine** with Linux on x86-64 and an encrypted disk. It holds every secret, and it never goes online;
 - the operator's **legal texts**, checked by a lawyer: [What the operator must write](legal-texts.md);
 - a **build machine** with Linux on x86-64, a checkout of this repository, Rust, Node 24, pnpm, gcc, make and OpenTofu (versions in [CONTRIBUTING.md](../CONTRIBUTING.md) and `infra/versions.tf`). Its C library must be no newer than the servers': Ubuntu 26.04 or 24.04 will do;
-- an address that takes a `POST` with a line of text and shows it to you, such as a webhook of your chat. The servers send it what is overdue and that a case waits for a moderator: the host's name and one sentence, never a person's data. It need not wake anybody;
+- an address that takes a `POST` with a line of text and shows it to you, such as a webhook of your chat. The servers send it what is overdue, that a case waits for a moderator and that an authority waits for an answer: the host's name and one sentence, never a person's data. It need not wake anybody;
 - a **mailbox for authorities** that nothing else uses, at a mail provider that offers IMAP, and for each person on call an address of the same kind that makes a phone ring at night: an order to remove terrorist content leaves one hour. "The mailbox for authorities" below sets both up.
 
 Commands start with the machine they run on in a comment.
@@ -157,7 +157,11 @@ Every minute the database server looks into the inbox of this mailbox, and calls
 | Within a minute, and after 10 minutes | The first person |
 | After 20, 40 and 60 minutes, then every hour | Everybody |
 
-**Whoever takes care of a mail moves it to another folder. That ends its calls, for everybody.** A mail that is only read goes on calling. If the first person cannot be reached, the next one is called at once. If the mailbox does not answer for ten minutes, the first person is called once, and `ALERT_URL` hears of it too.
+**Whoever takes care of a mail moves it to another folder. That ends its calls, for everybody.** A mail that is only read goes on calling.
+
+Once somebody entered the order in the admin app, the same calls go on for the order, from the next one in the table and up to four minutes later, until a moderator has decided all its cases. They too count from the arrival of the mail, as the moderator entered it. So whoever entered an order can move its mail at once.
+
+If the first person cannot be reached, the next one is called at once. If the mailbox does not answer for ten minutes, the first person is called once, and `ALERT_URL` hears of it too.
 
 1. Make the mailbox, such as `orders@example.org`, with a password that opens nothing else. Name it in the contact text and nowhere else, and report it: [Contact points](legal-texts.md#contact-points).
 2. Agree on one to five people and their order. Each needs the mailbox and the admin app at hand at night, with a staff key that may moderate, and an address that takes a `POST` with a line of text and rings the phone even when it is silent. The line holds numbers and no word of a mail.
@@ -265,7 +269,8 @@ You can go back a step at any time, for example to `nobody` while spam comes in.
 | At once | systemd starts a service again that failed |
 | Every minute at the latest | The database's log goes to the backups |
 | Every minute, day and night | The database server looks into the mailbox for authorities and calls the people on call while a mail lies in its inbox |
-| Every four minutes, day and night | The database server posts one line when a new case or complaint waits for a moderator: how many wait, and whether one was reported as against the law. Again when a waiting case is first reported so, and a day after the last alert if anything still waits. An alert that did not arrive is tried again |
+| Every four minutes, day and night | The database server calls the people on call while an order of an authority is entered and not decided |
+| Every four minutes, day and night | The database server posts one line when a new case or complaint waits for a moderator: how many wait, whether one was reported as against the law, and how many orders of authorities have no answer. Again when a waiting case is first reported so, when an order is decided and has no answer a day after its entry, and a day after the last alert if anything still waits. An alert that did not arrive is tried again |
 | Every five minutes | The database server keeps the hash of the staff log's newest entry in a file of root, and looks whether the log still says what it said at the last one. "When the staff log was changed" says what to do if not |
 | Every five minutes | `watch.sh` on each server looks whether its services and background steps run, whether the hub answers at its public address with something from the database, and, on the database server, whether a comment waits for its review or a video for its smaller versions for more than an hour, and whether the payments add up. A fault that is still there a minute later is posted once when it begins and once, with `over:` before it, when it ends. A line that did not arrive is tried again |
 | Every hour | New files go to the backups |
@@ -503,6 +508,7 @@ So reboot both servers once after step 6, and read `systemctl --failed` and the 
 - **The head of the staff log lies in a file of root on the database server**, and the server compares it by itself. No login to the database, the hub's and the superuser's included, can write there; whoever has root on that server can, as [the plan](PLAN.md) allows. The SHA-256 beside it covers every field, so a changed entry shows although its own hash was left alone. Not noticed are a change within five minutes of the entry, and one by somebody who owns the tables, knows this check and puts a view with the old entries in the log's place. The file goes with the server: a rebuilt one starts anew from the restored log. Rejected: a daily line to `ALERT_URL`, which somebody would have to compare by hand; a file on the hub, which holds the login that could change the log; the Storage Box, whose files both servers can overwrite; and a copy of the whole log, a second place with the ids of staff and accounts.
 - **The database server says that the payments do not add up**, with the words the payments module wrote. A line names an object at the provider and an amount, and no person. Rejected: a line that only says that something differs, which a second fault would not change.
 - **Calls for a mail of an authority go to addresses of their own**, `WAKE_URLS`, so that nobody takes one for a full disk. Rejected: `ALERT_URL` for both, which either wakes people for a disk or lets them sleep through an order.
+- **An order calls until it is decided, from the next call after its entry.** Whoever entered it is awake, and it can wait for somebody else: a forged mail takes a second moderator. An order that needs an answer stands in the daily alert instead: the content is dealt with, and nobody gets up for a letter. Rejected: a call at the entry; and calls for orders about terrorist content alone, since a moderator can enter the wrong kind.
 - **A mail calls until it is moved, not until it is read.** Rejected: the mark "read", which a phone sets when somebody touches the mail half asleep; and an acknowledgement at the server, one more thing to do and to protect.
 - **An alert is one line to an address you name.** Rejected: mail from the servers, which providers block and nobody notices when it stops.
 - **Invitations come from a command on the hub's server.** Whoever runs the hub has that access already. Rejected: a page in the admin app, which needs a role, log entries and a route that makes accounts possible, for something one person does a few times. It is the next step once somebody without access to the server invites people.

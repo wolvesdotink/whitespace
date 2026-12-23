@@ -186,7 +186,7 @@ on box rm /deaf
 # The alert, and how often it has arrived after another run. systemd refuses
 # a sixth start within ten seconds unless the count is reset.
 told() { on database sh -c 'systemctl reset-failed whitespace-cases; systemctl start whitespace-cases' && [ "$(on box grep -cx "database: waiting for a moderator: $1" /alerts)" = "$2" ]; }
-report='cases 1, complaints 0; reported as against the law: yes'
+report='cases 1, complaints 0; reported as against the law: yes; orders without an answer for a day: 0'
 told "$report" 1
 told "$report" 1
 on database touch -d '25 hours ago' /var/lib/whitespace-cases/told
@@ -194,7 +194,8 @@ told "$report" 2
 on database runuser -u postgres -- psql -qv ON_ERROR_STOP=1 whitespace <<<"SET search_path = moderation; UPDATE cases SET state = 'closed';
 INSERT INTO decisions SELECT case_id, 'no_action', NULL, NULL, NULL, 'x', 'report', false, 'platform', NULL, case_id, 0, false, false FROM cases;
 INSERT INTO complaints (complaint_id, case_id, party, received_at, explanation, state) SELECT case_id, case_id, 'author', 0, 'x', 'open' FROM cases"
-told 'cases 0, complaints 1; reported as against the law: no' 1
+report='cases 0, complaints 1; reported as against the law: no; orders without an answer for a day: 0'
+told "$report" 1
 say "a case and a complaint reach the operator, once each, again after a day, and again after a failed alert"
 # What a login could do that may switch the log's triggers off.
 staff_log() { on database runuser -u postgres -- psql -qv ON_ERROR_STOP=1 whitespace <<<"SET session_replication_role = replica; $1"; }
@@ -208,11 +209,13 @@ staff_log "UPDATE staff.log SET actor = NULL WHERE seq = 1"
 fits
 say "an entry of the staff log that was changed in the database is noticed"
 on database systemctl stop whitespace-orders.timer
-# Whether a look at the mailbox $1 minutes from now ends as $2 says, and the
-# first and the second person have then been called $3 and $4 times in all.
+# Whether a look at the mailbox, or at what $unit names, $1 minutes from now
+# ends as $2 says, and the first and the second person have then been called $3
+# and $4 times in all.
+unit=orders
 calls() {
   local ended=0 seen
-  on database sh -c "systemctl reset-failed whitespace-orders 2>/dev/null; systemctl set-environment NOW=$((began + $1 * 60)); systemctl start whitespace-orders" 2>/dev/null || ended=1
+  on database sh -c "systemctl reset-failed whitespace-$unit 2>/dev/null; systemctl set-environment NOW=$((began + $1 * 60)); systemctl start whitespace-$unit" 2>/dev/null || ended=1
   seen="$ended $(on box sh -c 'touch /alerts.first /alerts.second; echo $(wc -l </alerts.first) $(wc -l </alerts.second)')"
   [ "$seen" = "$2 $3 $4" ] || { echo "a look after $1 minutes: $seen, not $2 $3 $4" >&2; return 1; }
 }
@@ -259,8 +262,28 @@ seen database 'over: whitespace-orders failed or does not run' 1
 fails on database /opt/whitespace/check.sh
 on box grep -q 'lie in the folder Junk: 1. One can be an order' /alerts
 mail rm /box/mail/.Junk/cur/3:2,
-on database sh -c 'systemctl unset-environment NOW; systemctl start whitespace-orders.timer'
 say "who cannot be called is passed over; a mailbox that is away calls the first person after ten minutes; spam is counted"
+on database systemctl stop whitespace-cases.timer
+moderation() { on database runuser -u postgres -- psql -qv ON_ERROR_STOP=1 whitespace <<<"SET search_path = moderation; $1"; }
+moderation "UPDATE cases SET state = 'open';
+INSERT INTO orders (order_id, kind, authority, country, cross_border, reference, legal_basis, received_at, deadline_at, territory, redress, staff, entered_at)
+  SELECT case_id, 'terrorist', 'x', 'DE', false, 'x', 'x', $began, $began + 3600, 'x', 'x', case_id, $began + 720 FROM cases;
+INSERT INTO ordered SELECT order_id, '{}', order_id FROM orders"
+unit=cases
+calls 13 0 11 6
+calls 20 0 12 7
+calls 40 0 13 8
+on box tail -n 1 /alerts.second | grep -qx 'database: orders of authorities wait for a decision: 1, the oldest for 40 minutes, the newest for 40. An order about terrorist content leaves 60'
+moderation "UPDATE cases SET state = 'closed'"
+calls 60 0 13 8
+calls 1452 0 13 8
+told "${report%0}1" 1
+# No authority wrote it, so nobody waits for an answer.
+moderation "UPDATE decisions SET not_followed = 'not_an_order'"
+on database rm /var/lib/whitespace-cases/told
+told "$report" 2
+on database sh -c 'systemctl unset-environment NOW; systemctl start whitespace-orders.timer whitespace-cases.timer'
+say "an order that nobody decides calls from its entry on, and one without an answer is told after a day"
 waiting() { on database runuser -u postgres -- psql -qv ON_ERROR_STOP=1 whitespace <<<"UPDATE comments.comments SET position = NULL, published_at = NULL, received_at = received_at - 7200, $1"; }
 watch database
 waiting "state = 'waiting', failed_reviews = 1, review_after = 9999999999"

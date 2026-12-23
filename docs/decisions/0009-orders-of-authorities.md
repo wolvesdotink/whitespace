@@ -1,6 +1,6 @@
 # 0009: Orders of authorities, and who is woken
 
-Status: proposed, 2026-12-23. The decision that "Orders and suspicion of crimes" and "Illegal content" in [the plan](../PLAN.md) ask for. Applies to `crates/modules/moderation`, `bins/ws-api`, `apps/admin`, `apps/mobile` and `deploy/`. It builds on the copies of removed terrorist content (moderation migration 0029). Steps 1 and 3 of section 10 are built, and step 2 but for the late calls in `cases.sh`.
+Status: proposed, 2026-12-23. The decision that "Orders and suspicion of crimes" and "Illegal content" in [the plan](../PLAN.md) ask for. Applies to `crates/modules/moderation`, `bins/ws-api`, `apps/admin`, `apps/mobile` and `deploy/`. It builds on the copies of removed terrorist content (moderation migration 0029). Steps 1 to 3 of section 10 are built.
 
 Marks: **[R]** read in the linked source on 2026-12-23, **[code]** read in this repository at `7e8b5527`, **[?]** not checked. Everything else is a decision or follows from the marked facts. This is our reading of the law, not legal advice, and it assumes an operator in Germany. Section 11 is for a lawyer.
 
@@ -125,7 +125,7 @@ On that day the worker tells everybody by itself. Nobody has to remember it, and
 | 40 minutes | Everybody. This is the last call that helps: signing in, reading, entering and deciding take about 15 minutes [?] |
 | 60 minutes | Everybody, and then every hour |
 
-The same calls come for an order that is entered and not decided, counted from its receipt: `cases.sh` will know those (step 2). If the first person cannot be reached, the next one is rung at once. If the mailbox does not answer for ten minutes, the first person is rung, because then nobody would hear of an order.
+The same calls come from `cases.sh` for an order that is entered and not decided, counted from its receipt, beginning with the next one after its entry. It looks every four minutes. If the first person cannot be reached, the next one is rung at once. If the mailbox does not answer for ten minutes, the first person is rung, because then nobody would hear of an order.
 
 **If nobody reacts,** the hour is missed. The hub removes nothing by itself. Whoever wakes first acts at once and tells the authority the true times. Penalties take size, fault and precautions into account (Regulation 2021/784, article 18(2)) [R], so the staff log and the list are worth something. They are not an excuse.
 
@@ -215,7 +215,7 @@ Each is one change with its tests. The sizes are estimates. Before the hub opens
 | Step | What | Needs | Tested by | Lines |
 |---|---|---|---|---|
 | 1 | **The waking. Done.** `orders.sh` with its unit and timer, `WAKE_URLS`, the mailbox's password through `keys.sh pack`; `docs/deploy.md` with the list, the drill and the calls; `docs/legal-texts.md` with the two notifications of section 1 | A mailbox | `deploy/prove/run.sh` with a real IMAP server: the calls at each time, silence once the mail is moved, a mailbox that is away | 400 |
-| 2 | **Orders against content.** A migration with the next free number, `POST` and `GET /moderation/orders`, the place in the queue, the decision's rules, `order_enter` and `order_answer` in the staff log, the late calls in `cases.sh`. A silent order is refused until step 4 | `terror-kept` merged | Postgres, through the routes | 700 |
+| 2 | **Orders against content. Done.** A migration with the next free number, `POST` and `GET /moderation/orders`, the place in the queue, the decision's rules, `order_enter` and `order_answer` in the staff log, the late calls in `cases.sh`. A silent order is refused until step 4 | `terror-kept` merged | Postgres, through the routes; the calls in `deploy/prove/run.sh` | 700 |
 | 3 | The page "Orders" in the admin app: the form, the time left, the texts for the authority | 2 | Component tests; one path in the browser suite | 600 |
 | 4 | **Silence.** One question, "may this be told", in every read that names a removal to its author or a reporter; the end by the worker, with an event of its own, since the media module acts on the present one at once | 2 | One test that walks every such read, and fails for a new one that does not ask | 600 |
 | 5 | What the person reads: the order in the statement, in both languages; the order that falls | 2, 4 | Postgres; component tests | 450 |

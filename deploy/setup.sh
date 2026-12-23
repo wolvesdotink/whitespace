@@ -160,7 +160,7 @@ EOF
   # The private address exists only once the network is up.
   printf '[Unit]\nAfter=network-online.target\nWants=network-online.target\nRequiresMountsFor=/srv/whitespace\n' \
     >/etc/systemd/system/postgresql@.service.d/whitespace.conf
-  install -m 755 "$here"/{cases,orders,staff-log}.sh /opt/whitespace/
+  install -m 755 "$here"/{calls,cases,orders,staff-log}.sh /opt/whitespace/
   install -m 644 "$here"/files/whitespace-{database-backup,cases,orders,staff-log}.* /etc/systemd/system/
   systemctl daemon-reload
   if [ -n "${RESTORE:-}" ]; then
