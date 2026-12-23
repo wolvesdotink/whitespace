@@ -242,6 +242,22 @@ async fn fill(setup: &Setup) -> Filled {
         .send(setup.signed(&other, "POST", "/moderation/reports", &report.to_string()))
         .await;
     assert_status(&reply, StatusCode::CREATED);
+    // An order of an authority names its profile.
+    sqlx::query(
+        "WITH entered AS (
+             INSERT INTO moderation.orders
+                 (order_id, kind, authority, country, cross_border, reference, legal_basis,
+                  received_at, category, territory, redress, staff, entered_at)
+             SELECT id, 'content', 'Office', 'DE', false, 'AO-1', 'Law', 1, 'hate', 'DE', 'Court',
+                    id, 1 FROM (VALUES (decode(repeat('0a', 16), 'hex'))) AS v (id)
+             RETURNING order_id)
+         INSERT INTO moderation.ordered
+         SELECT order_id, jsonb_build_object('account', $1::text) FROM entered",
+    )
+    .bind(hex(gone.account.as_bytes()))
+    .execute(setup.state.pool())
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
     // A live story, and one the account deleted.
     let live_story = story(setup, &gone, "Out today.").await;
     let deleted_story = story(setup, &gone, "Taken down.").await;
@@ -708,6 +724,7 @@ async fn deletion_leaves_only_what_it_keeps(pool: PgPool, by_operator: bool) {
         "comments.commented_posts.post_id",
         "comments.commented_posts.post_account",
         "moderation.cases.author",
+        "moderation.ordered.named",
     ] {
         assert!(before.contains_key(place), "{place}: {before:#?}");
     }

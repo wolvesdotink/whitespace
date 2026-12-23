@@ -76,7 +76,7 @@ pub(crate) async fn statements(
                 d.automated, d.reach, d.ends_at,
                 d.staff, d.decided_at, d.delist_media, d.withheld, d.suspended_until, d.closed,
                 d.counted_removals, d.fields, d.withheld_fields, d.suspension_ended_at,
-                d.suspension_end_reasons, d.suspension_end_staff, d.terrorist,
+                d.suspension_end_reasons, d.suspension_end_staff, d.terrorist, d.not_followed,
                 (SELECT d.decided_at + $7 FROM moderation.preserved p
                  WHERE p.case_id = d.case_id
                    AND d.decided_at + $7 > extract(epoch FROM now())) AS kept_until
@@ -107,8 +107,8 @@ pub(crate) async fn statements(
             let decided = decided(row)?;
             let complaint = match decided.started_by {
                 StartedBy::Appeal => Complaint::NotAvailable,
-                StartedBy::Report if member.is_some() => Complaint::NotAvailable,
-                StartedBy::Report => complaint(lodged.get(case_id).cloned()),
+                StartedBy::Report | StartedBy::Order if member.is_some() => Complaint::NotAvailable,
+                StartedBy::Report | StartedBy::Order => complaint(lodged.get(case_id).cloned()),
             };
             Ok(Statement {
                 case_id: id16(case_id.clone())?,

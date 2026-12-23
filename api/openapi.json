@@ -7809,7 +7809,7 @@
           "moderation"
         ],
         "summary": "The open cases. Requires `moderate`.",
-        "description": "Cases with a report of child sexual abuse, of violence or a threat, or\nof self-harm come first, because a person's life or safety may depend on\nit. Within these and within the others, those with a report that says\n`illegal` come first, because a notice of illegal content must be handled\nin a timely way, then the rest, oldest first. Pass `next_cursor` as\n`cursor` for the next page, or `after_urgent` for the first page after\nthe urgent cases.",
+        "description": "Cases that an order of an authority names come first, the nearest deadline\nfirst. Then come those with a report of child sexual abuse, of violence or\na threat, or of self-harm, because a person's life or safety may depend on\nit. Within these and within the others, those with a report that says\n`illegal` come first, because a notice of illegal content must be handled\nin a timely way, then the rest, oldest first. Pass `next_cursor` as\n`cursor` for the next page, or `after_urgent` for the first page after\nthe ordered and the urgent cases.",
         "operationId": "list_cases",
         "parameters": [
           {
@@ -8171,7 +8171,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9591,6 +9591,190 @@
           }
         },
         "x-whitespace-limit-class": "post_read"
+      }
+    },
+    "/moderation/orders": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "The orders of authorities, the one entered last first. Requires\n`moderate`.",
+        "operationId": "list_orders",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of orders.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `moderate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      },
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Enter an order of an authority against content. Requires `moderate`.",
+        "description": "The hub cannot tell whether the order is real: the entry and who made it\nare in `GET /moderation/orders` and, as `order_enter`, in the staff log.\nContent that is shown to people opens a case, or the order joins the open\none, by the check of a report; nothing else about it is answered. An order\nchanges nothing by itself: a moderator decides each case. The same order\nagain gets the first.",
+        "operationId": "enter_order",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The same order was entered before: the first, unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderView"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The hub recorded the order now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body is not JSON of this shape, names an unknown kind or category, or content by no id, by more than one or by one that does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `moderate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`order_entered`: another order with this country, reference and time of receipt was entered before.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_order`: a member breaks a rule; `pointer` names it. At `/silent_until`: this version cannot keep silent towards the person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
       }
     },
     "/moderation/reports": {
@@ -23681,7 +23865,7 @@
             "items": {
               "$ref": "#/components/schemas/CaseSummary"
             },
-            "description": "Open cases, those with a report in an urgent category first; within\nthese and within the others, those with an `illegal` report first,\nthen oldest first. At most 50."
+            "description": "Open cases, those an order names first, by their deadline, then those\nwith a report in an urgent category; within these and within the\nothers, those with an `illegal` report first, then oldest first. At\nmost 50."
           },
           "next_cursor": {
             "type": [
@@ -24033,7 +24217,8 @@
           "opened_at",
           "report_count",
           "categories",
-          "illegal"
+          "illegal",
+          "ordered"
         ],
         "properties": {
           "case_id": {
@@ -24051,6 +24236,14 @@
             "$ref": "#/components/schemas/ContentRef",
             "description": "What the case names."
           },
+          "deadline_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "By when the first of these orders must be met, in seconds since the\nUnix epoch, or null without an order or a deadline."
+          },
           "illegal": {
             "type": "boolean",
             "description": "Whether a report of the case says `illegal`."
@@ -24060,6 +24253,10 @@
             "format": "int64",
             "description": "When the case opened, in seconds since the Unix epoch."
           },
+          "ordered": {
+            "type": "boolean",
+            "description": "Whether an order of an authority names the content."
+          },
           "report_count": {
             "type": "integer",
             "format": "int64",
@@ -24067,7 +24264,7 @@
           },
           "started_by": {
             "$ref": "#/components/schemas/StartedBy",
-            "description": "What started the case: `report` or `appeal`."
+            "description": "What started the case: `report`, `appeal` or `order`."
           }
         }
       },
@@ -24081,7 +24278,8 @@
           "state",
           "opened_at",
           "reports",
-          "complaints"
+          "complaints",
+          "orders"
         ],
         "properties": {
           "author_handle": {
@@ -24147,6 +24345,13 @@
             "format": "int64",
             "description": "When the case opened, in seconds since the Unix epoch."
           },
+          "orders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderView"
+            },
+            "description": "The orders of authorities that name the content, the one entered last\nfirst."
+          },
           "owner_removals": {
             "type": "integer",
             "format": "int64",
@@ -24172,7 +24377,7 @@
           },
           "started_by": {
             "$ref": "#/components/schemas/StartedBy",
-            "description": "What started the case: `report` or `appeal`."
+            "description": "What started the case: `report`, `appeal` or `order`."
           },
           "state": {
             "$ref": "#/components/schemas/CaseState",
@@ -25399,6 +25604,17 @@
               "null"
             ],
             "description": "For the ground `illegal`, the law; otherwise null."
+          },
+          "not_followed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotFollowed",
+                "description": "Why an order of an authority that names the content was not followed.\nAbsent for every other decision."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "outcome": {
             "$ref": "#/components/schemas/Outcome",
@@ -27114,6 +27330,55 @@
           }
         }
       },
+      "NamedContent": {
+        "type": "object",
+        "description": "What an order names: a post by `post_id`, a comment by `post_id` and\n`comment_id`, and with one member alone a story, a profile by the id of its\naccount, an organisation or a project.",
+        "properties": {
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account id, 32 lowercase hex digits. The deletion of the account\ntakes it off the orders entered until then."
+          },
+          "comment_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The comment id, 66 lowercase hex digits."
+          },
+          "organisation_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The organisation's id, 32 lowercase hex digits."
+          },
+          "post_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The post id, 66 lowercase hex digits."
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The project's id, 32 lowercase hex digits."
+          },
+          "story_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The story id, 66 lowercase hex digits."
+          }
+        },
+        "additionalProperties": false
+      },
       "NewAccount": {
         "type": "object",
         "description": "A reserved account id and the first device certificate for it.\n\nThe request is signed by the device key the certificate certifies, with\nthis account id in the signature.",
@@ -27313,6 +27578,17 @@
               "null"
             ],
             "description": "For the ground `illegal` only, and then required: the law the\ncontent breaks, 1 to 200 characters on one line."
+          },
+          "not_followed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotFollowed",
+                "description": "For `no_action` on content that an order of an authority names only,\nand then required: why the order is not followed."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "outcome": {
             "$ref": "#/components/schemas/Outcome",
@@ -27514,6 +27790,36 @@
           "explanation": {
             "type": "string",
             "description": "Why, in plain text: 1 to 2000 characters, not only white space, no\ncontrol characters but line feed and tab."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewOrder": {
+        "type": "object",
+        "description": "An order to enter.",
+        "required": [
+          "order",
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NamedContent"
+            },
+            "description": "The content it names, 1 to 50."
+          },
+          "order": {
+            "$ref": "#/components/schemas/Order",
+            "description": "The order."
+          },
+          "silent_until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Until when the authority forbids to tell the person. This version\ncannot keep silent and refuses it."
           }
         },
         "additionalProperties": false
@@ -27945,6 +28251,18 @@
           "automation_accuracy"
         ]
       },
+      "NotFollowed": {
+        "type": "string",
+        "description": "Why a moderator does not follow an order of an authority. All but\n`not_an_order` are for an authority to read.",
+        "enum": [
+          "gone",
+          "errors",
+          "unclear",
+          "impossible",
+          "owner",
+          "not_an_order"
+        ]
+      },
       "Notification": {
         "type": "object",
         "description": "One notification of the caller.",
@@ -28088,6 +28406,185 @@
               {
                 "$ref": "#/components/schemas/AccountStatus",
                 "description": "Whether money can arrive, or what is missing. `null`: no statement yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Order": {
+        "type": "object",
+        "description": "An order as the authority wrote it.",
+        "required": [
+          "kind",
+          "authority",
+          "country",
+          "cross_border",
+          "reference",
+          "legal_basis",
+          "received_at",
+          "territory",
+          "redress"
+        ],
+        "properties": {
+          "authority": {
+            "type": "string",
+            "description": "The office that ordered it, never an official's name: 1 to 200\ncharacters on one line."
+          },
+          "category": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportCategory",
+                "description": "For `content` only, and then required: what the order says is wrong."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "country": {
+            "type": "string",
+            "description": "The country of the authority, two capital letters (ISO 3166-1)."
+          },
+          "cross_border": {
+            "type": "boolean",
+            "description": "Whether that is another country than the operator's."
+          },
+          "deadline_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "By when it must be met, in seconds since the Unix epoch. For `content`\nwhat the order says, at most 366 days after `received_at`, or null for\nnone. For `terrorist` the hub sets one hour after `received_at`, and\nrefuses an entry that gives another time."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/OrderKind",
+            "description": "What it orders, and by which rules."
+          },
+          "legal_basis": {
+            "type": "string",
+            "description": "The law the order rests on, 1 to 200 characters on one line."
+          },
+          "received_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the mail arrived, in seconds since the Unix epoch, not in the\nfuture. An order entered again after the authority cleared it up has the\ntime of the new mail."
+          },
+          "redress": {
+            "type": "string",
+            "description": "How they can contest it with the authority or a court: 1 to 2000\ncharacters of plain text."
+          },
+          "reference": {
+            "type": "string",
+            "description": "The authority's own reference, 1 to 200 characters on one line. A\nfurther part of an order that names more than 50 pieces of content adds\nits number."
+          },
+          "territory": {
+            "type": "string",
+            "description": "Where the order holds, for the person whose content it is: 1 to 2000\ncharacters of plain text."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OrderKind": {
+        "type": "string",
+        "description": "What an order of an authority against content rests on.",
+        "enum": [
+          "terrorist",
+          "content"
+        ]
+      },
+      "OrderList": {
+        "type": "object",
+        "description": "A page of orders.",
+        "required": [
+          "orders"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          },
+          "orders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderView"
+            },
+            "description": "The orders, the one entered last first, at most 50."
+          }
+        }
+      },
+      "OrderView": {
+        "type": "object",
+        "description": "An order the hub holds.",
+        "required": [
+          "order_id",
+          "seq",
+          "staff",
+          "entered_at",
+          "order",
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderedContent"
+            },
+            "description": "The content it names."
+          },
+          "entered_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When, in seconds since the Unix epoch."
+          },
+          "order": {
+            "$ref": "#/components/schemas/Order",
+            "description": "The order."
+          },
+          "order_id": {
+            "type": "string",
+            "description": "The order id, 32 lowercase hex digits."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its number, in the order of entry."
+          },
+          "staff": {
+            "type": "string",
+            "description": "Who entered it: a staff id, 32 lowercase hex digits."
+          }
+        }
+      },
+      "OrderedContent": {
+        "type": "object",
+        "description": "Content an order names, and what the hub did with it.",
+        "required": [
+          "named"
+        ],
+        "properties": {
+          "case_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The case the order opened or joined, 32 lowercase hex digits, or null\nif nobody was shown the content when it was entered."
+          },
+          "named": {
+            "$ref": "#/components/schemas/NamedContent",
+            "description": "The content, as it was entered."
+          },
+          "not_followed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotFollowed",
+                "description": "Why a moderator did not follow the order here. Absent for content without\na case, of an open one and of a decision that removed it."
               },
               {
                 "type": "null"
@@ -31245,6 +31742,7 @@
           "transfers_suspend",
           "transfers_resume",
           "payment_close",
+          "order_enter",
           "transparency_publish"
         ]
       },
@@ -31253,7 +31751,8 @@
         "description": "What started a case.",
         "enum": [
           "report",
-          "appeal"
+          "appeal",
+          "order"
         ]
       },
       "Statement": {
@@ -31285,7 +31784,7 @@
           },
           "automated": {
             "type": "boolean",
-            "description": "Whether automated means decided, or found the content. Always\nfalse: a person reported it and a person decided."
+            "description": "Whether automated means decided, or found the content. Always\nfalse: a person or an authority named it and a person decided."
           },
           "case_id": {
             "type": "string",
@@ -31424,7 +31923,7 @@
           },
           "started_by": {
             "$ref": "#/components/schemas/StartedBy",
-            "description": "What started the case: `report`, a person's report, not the\nplatform's own check."
+            "description": "What started the case: `report`, a person's report, `order`, an order\nof an authority, or `appeal`, never the platform's own check."
           },
           "suspended_until": {
             "type": [
@@ -32363,7 +32862,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "When a complaint lifted it, in seconds since the Unix epoch, or null\nwhile it stands. Nothing of it holds or counts from then on."
+            "description": "When a complaint or a removal of the content lifted it, in seconds\nsince the Unix epoch, or null while it stands. Nothing of it holds or\ncounts from then on."
           },
           "measure": {
             "$ref": "#/components/schemas/UnfoundedMeasure",

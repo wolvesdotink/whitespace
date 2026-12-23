@@ -2395,11 +2395,13 @@ const NO_READ_OF_ANOTHERS_POST: &[&str] = &[
     "GET /moderation/reports",
     "GET /moderation/statements",
     "POST /moderation/open-reports/state",
-    // For moderators, about a case.
+    // For moderators, about a case or an order.
     "GET /moderation/cases",
     "GET /moderation/cases/{case_id}",
     "GET /moderation/cases/{case_id}/post",
     "GET /moderation/complaints",
+    "GET /moderation/orders",
+    "POST /moderation/orders",
 ];
 
 /// Whether `part` of the API description `doc` names a post, itself, as a

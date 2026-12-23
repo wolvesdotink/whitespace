@@ -30,7 +30,7 @@ use super::{
 };
 use crate::error::{Code, Failure};
 use crate::hex;
-use crate::store::{self, AFTER_URGENT, Decided, Earlier, PageOf};
+use crate::store::{self, AFTER_URGENT, Decided, Earlier, NO_DEADLINE, NO_ORDER, PageOf};
 
 fn decision_view(decided: Decided) -> DecisionView {
     let (outcome, ground, law, rule) = decided.decision.ruling.columns();
@@ -54,6 +54,7 @@ fn decision_view(decided: Decided) -> DecisionView {
         suspension_end: decided.suspension_end.map(|(end, _)| end),
         counted_removals: decided.counted_removals,
         account_closed,
+        not_followed: decided.decision.ruling.not_followed(),
         staff: hex(decided.staff.as_bytes()),
         decided_at: decided.decided_at,
     }
@@ -74,13 +75,14 @@ fn author_record(earlier: Earlier) -> AuthorRecord {
 
 /// The open cases. Requires `moderate`.
 ///
-/// Cases with a report of child sexual abuse, of violence or a threat, or
-/// of self-harm come first, because a person's life or safety may depend on
+/// Cases that an order of an authority names come first, the nearest deadline
+/// first. Then come those with a report of child sexual abuse, of violence or
+/// a threat, or of self-harm, because a person's life or safety may depend on
 /// it. Within these and within the others, those with a report that says
 /// `illegal` come first, because a notice of illegal content must be handled
 /// in a timely way, then the rest, oldest first. Pass `next_cursor` as
 /// `cursor` for the next page, or `after_urgent` for the first page after
-/// the urgent cases.
+/// the ordered and the urgent cases.
 #[utoipa::path(
     get,
     path = "/cases",
@@ -102,7 +104,9 @@ pub(super) async fn list_cases(
         .map(read_cursor)
         .transpose()?;
     let (page, open_count, urgent_count) = store::queue(state.pool(), after).await?;
-    let next_cursor = next_cursor(&page, |last| cursor((last.urgent, last.illegal, last.seq)));
+    let next_cursor = next_cursor(&page, |last| {
+        cursor((last.due, last.urgent, last.illegal, last.seq))
+    });
     let cases = page
         .iter()
         .map(|case| CaseSummary {
@@ -113,6 +117,8 @@ pub(super) async fn list_cases(
             report_count: case.reports,
             categories: case.categories.clone(),
             illegal: case.illegal,
+            ordered: case.due != NO_ORDER,
+            deadline_at: Some(case.due).filter(|due| *due < NO_DEADLINE),
         })
         .collect();
     Ok(Json(CaseList {
@@ -211,6 +217,7 @@ pub(super) async fn get_case(
             .iter()
             .map(|staff| hex(staff.as_bytes()))
             .collect(),
+        orders: case.orders,
     }))
 }
 
@@ -797,7 +804,7 @@ pub(super) async fn get_case_project(
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`case_not_found`: no case has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that cannot be published now (the post or an account is gone, the post is not public now, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and that no moderator ended early, decided the same way; the case stays open.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn decide_case(

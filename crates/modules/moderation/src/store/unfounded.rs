@@ -37,7 +37,7 @@ pub(super) fn unfounded(row: &PgRow) -> Result<Option<Unfounded>, Failure> {
 /// What counts for and against the reporter of each report of the case
 /// `case_id` that can be called unfounded: neither one in an urgent category,
 /// so that nobody hesitates to report a danger, nor one whose reporter has no
-/// account. Other cases count for as long as they can be contested. What a
+/// account, nor any once an order of an authority names the content. Other cases count for as long as they can be contested. What a
 /// complaint lifted counts no more. A warning counts against what was sent
 /// after it, in whole seconds.
 pub(super) async fn records(
@@ -56,6 +56,7 @@ pub(super) async fn records(
               ) e ON e.reporter = r.reporter AND e.case_id <> r.case_id
                      AND e.decided_at >= floor(extract(epoch FROM now()))::bigint - $2
          WHERE r.case_id = $1 AND r.reporter IS NOT NULL AND r.category <> ALL($3)
+           AND NOT EXISTS (SELECT FROM moderation.ordered n WHERE n.case_id = r.case_id)
          GROUP BY r.report_id",
     )
     .bind(&case_id[..])
@@ -129,7 +130,7 @@ pub(super) async fn mark(
             }
             None => {
                 "Only a report of this case that came with an account and in no urgent category \
-                 can be unfounded."
+                 can be unfounded, and none while an order of an authority names the content."
             }
         };
         return Err(Failure::invalid_decision("/unfounded", detail));
@@ -176,6 +177,32 @@ pub(super) async fn lift(
     .execute(conn)
     .await?;
     Ok(lifted.rows_affected() > 0)
+}
+
+/// Lifts what earlier decisions said of unfounded reports of the content that
+/// the case `case_id` removes now, and what followed: it had a ground after
+/// all. Content whose words changed since is other content. Locks the reports
+/// of all these cases at once, by report id.
+pub(super) async fn lift_of_removed(
+    conn: &mut PgConnection,
+    case_id: &[u8; 16],
+) -> Result<(), Failure> {
+    sqlx::query(
+        "WITH same AS (
+             SELECT r.report_id
+             FROM moderation.cases removed
+                  JOIN moderation.cases c USING (kind, content_id)
+                  JOIN moderation.reports r ON r.case_id = c.case_id
+             WHERE removed.case_id = $1 ORDER BY r.report_id FOR UPDATE OF r)
+         UPDATE moderation.reports
+         SET unfounded_lifted_at = floor(extract(epoch FROM now()))::bigint
+         WHERE report_id IN (SELECT report_id FROM same)
+           AND unfounded IS NOT NULL AND unfounded_lifted_at IS NULL",
+    )
+    .bind(&case_id[..])
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// Refuses a new report of `reporter` in `category` with `reports_set_aside`

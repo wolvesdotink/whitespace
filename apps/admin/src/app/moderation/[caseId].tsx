@@ -40,6 +40,7 @@ import {
 import { DecisionForm } from "../../moderation/DecisionForm";
 import { caseOutcomesFor } from "../../moderation/decision";
 import { delistedOf } from "../../moderation/images";
+import { CaseOrders } from "../../moderation/orders";
 import { useImageFrames } from "../../moderation/PostImages";
 import { useQueue } from "../../moderation/queue";
 import { SuspensionEndForm } from "../../moderation/SuspensionEndForm";
@@ -154,6 +155,8 @@ function CaseScreen({ caseId }: { caseId: string }) {
                     content={content}
                     startedBy={read.started_by}
                     reports={read.reports}
+                    orders={read.orders}
+                    me={step.me.staff}
                     record={read.author_record ?? null}
                     ownerRemovals={read.owner_removals ?? 0}
                     onDecided={(decision, unfounded) => {
@@ -360,6 +363,7 @@ function CaseBody({
           text={t("case.read_by_other", { staff: other.staff, read: when(intl, other.read_at) })}
         />
       )}
+      <CaseOrders orders={view.orders} open={!closed(view)} />
       {view.reports.length > 0 && (
         <Text variant="title" level={2}>
           {t("case.reports")}

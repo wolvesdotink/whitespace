@@ -38,6 +38,7 @@ import {
   type Closing,
   caseOutcomesFor,
   type Draft,
+  draftFor,
   EMPTY_DRAFT,
   endSentOf,
   FIELD_ERRORS,
@@ -45,6 +46,7 @@ import {
   type Format,
   type Ground,
   type NewDecision,
+  notFollowedFor,
   offeredFields,
   offeredSanctions,
   offersDelisting,
@@ -67,6 +69,7 @@ import {
   type Decision,
   decisionNotes,
   type Kind,
+  type OrderView,
   type PageWords,
   type ProfileField,
   type ProfileWords,
@@ -547,8 +550,13 @@ test.each<[string, ApiError, Sent<Field>]>([
     { kind: "field", field },
   ]),
   [
+    "invalid_decision at /not_followed, for an order that joined the case",
+    problem(422, "invalid_decision", "/not_followed"),
+    { kind: "refused", refusal: "decide.ordered_meanwhile", certain: true },
+  ],
+  [
     "invalid_decision at a pointer the form has no field for",
-    problem(422, "invalid_decision", "/outcome"),
+    problem(422, "invalid_decision", "/other"),
     { kind: "refused", refusal: "refusal.other" },
   ],
   ["case_not_found", problem(404, "case_not_found"), { kind: "refused", refusal: "refusal.other" }],
@@ -911,12 +919,52 @@ test.each([[true], [false]])(
 test.each<[string, string, string | null, readonly string[]]>([
   ["a report case", "report", "post", ["no_action", "removed"]],
   ["a report case of a comment", "report", "comment", ["no_action", "removed"]],
+  ["a case of an order", "order", "post", ["no_action", "removed"]],
   ["an appeal case of a comment", "appeal", "comment", ["appeal_upheld", "appeal_rejected"]],
   ["an appeal case of a non-comment kind", "appeal", "post", []],
   ["an unknown started_by", "future", "post", []],
   ["an unknown started_by with no kind", "future", null, []],
 ])("the outcomes offered for %s", (_, startedBy, kind, expected) => {
   expect(caseOutcomesFor(startedBy, kind)).toEqual(expected);
+});
+
+test("only who entered none of a case's orders can say that no authority ordered it", () => {
+  const by = (staff: string) => ({ staff }) as unknown as OrderView;
+  const five = ["gone", "errors", "unclear", "impossible", "owner"];
+  expect(notFollowedFor([by("a"), by("b")], "b")).toEqual(five);
+  expect(notFollowedFor([by("a"), by("b")], "c")).toEqual([...five, "not_an_order"]);
+});
+
+test("no action on an ordered case asks why, and the question and the case say it", () => {
+  const chosen = draft({ outcome: "no_action", ordered: true, reason: "A forged mail." });
+  const content: Shown = { kind: "post", read: null, seen: 0, played: 0 };
+  expect(bodyOf(chosen, content, NOW)).toEqual({ ok: false, fields: ["not_followed"] });
+  const checked = bodyOf({ ...chosen, notFollowed: "not_an_order" }, content, NOW);
+  const body = {
+    outcome: "no_action",
+    not_followed: "not_an_order",
+    explanation: "A forged mail.",
+  } as const;
+  expect(checked).toEqual({ ok: true, body });
+  expect(questionOf(t, body, "post", "")).toContain(
+    "The order is not followed: no authority ordered this.",
+  );
+  expect(
+    decisionNotes(t, decision(body), false, "post").map(([id, values]) => t(id, values)),
+  ).toEqual(["The order was not followed: no authority ordered this."]);
+});
+
+test("a case with orders starts with the last one's law and keeps terrorist content", () => {
+  const order = (kind: string, legal_basis: string) =>
+    ({ order: { kind, legal_basis } }) as unknown as OrderView;
+  const orders = [order("content", "Section 130"), order("terrorist", "Article 3")];
+  expect(draftFor(orders)).toEqual({
+    ...EMPTY_DRAFT,
+    ordered: true,
+    law: "Section 130",
+    terrorist: true,
+  });
+  expect(draftFor([])).toEqual(EMPTY_DRAFT);
 });
 
 const delists = draft({ ...illegal, delist: true });

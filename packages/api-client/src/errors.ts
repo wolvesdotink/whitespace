@@ -713,6 +713,8 @@ export const moderationProblemCodes = [
   "year_not_counted",
   "year_not_over",
   "reports_set_aside",
+  "invalid_order",
+  "order_entered",
 ] as const;
 
 /**

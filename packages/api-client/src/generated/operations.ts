@@ -749,6 +749,21 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/orders": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
   "/moderation/reports": {
     "get": {
       "signed": true,

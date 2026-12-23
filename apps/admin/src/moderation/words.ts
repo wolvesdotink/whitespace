@@ -21,6 +21,7 @@ export type CaseList = components["schemas"]["CaseList"];
 export type CaseView = components["schemas"]["CaseView"];
 export type Decision = components["schemas"]["DecisionView"];
 export type ContentRef = components["schemas"]["ContentRef"];
+export type OrderView = components["schemas"]["OrderView"];
 
 /** What a case names, of the kinds this version can show. */
 export type Kind = "post" | "comment" | "story" | "profile" | "organisation" | "project";
@@ -83,8 +84,9 @@ export function when(intl: IntlShape, seconds: number): string {
 }
 
 /**
- * What a row of the queue says: what the case names, when it opened, how
- * many reports, whether one says illegal, and every category they named.
+ * What a row of the queue says: whether an authority ordered it and by when,
+ * what the case names, when it opened, how many reports, whether one says
+ * illegal, and every category they named.
  */
 export function caseRow(intl: IntlShape, summary: CaseSummary): string {
   const startedBy: string = summary.started_by;
@@ -95,7 +97,7 @@ export function caseRow(intl: IntlShape, summary: CaseSummary): string {
       { opened: when(intl, summary.opened_at) },
     );
   }
-  if (startedBy !== "report") {
+  if (startedBy !== "report" && startedBy !== "order") {
     return intl.formatMessage(
       { id: "moderation.row_unknown" },
       { opened: when(intl, summary.opened_at) },
@@ -111,8 +113,28 @@ export function caseRow(intl: IntlShape, summary: CaseSummary): string {
     },
   );
   const t = (message: AdminMessageId) => intl.formatMessage({ id: message });
-  const categories = intl.formatList(summary.categories.map((name) => word(t, "category", name)));
-  return `${row} ${intl.formatMessage({ id: "moderation.row_categories" }, { categories })}`;
+  const parts = [row];
+  if (summary.ordered) {
+    const due = summary.deadline_at == null ? "none" : when(intl, summary.deadline_at);
+    parts.unshift(intl.formatMessage({ id: "moderation.row_ordered" }, { due }));
+  }
+  if (summary.categories.length > 0) {
+    const categories = intl.formatList(summary.categories.map((name) => word(t, "category", name)));
+    parts.push(intl.formatMessage({ id: "moderation.row_categories" }, { categories }));
+  }
+  return parts.join(" ");
+}
+
+/** How long is left until `deadline`, or how long it has passed, in whole minutes at `now`, all in Unix seconds. */
+export function timeLeft(intl: IntlShape, deadline: number, now: number): string {
+  const passed = now >= deadline;
+  const total = Math.floor(Math.abs(deadline - now) / 60);
+  const days = Math.floor(total / 1440);
+  const hours = Math.floor((total % 1440) / 60);
+  return intl.formatMessage(
+    { id: passed ? "order.time_passed" : "order.time_left" },
+    { days, hours, minutes: total % 60 },
+  );
 }
 
 /** Who else opened the case lately, or `null` when nobody did or the case holds nothing left to decide. */
@@ -128,7 +150,7 @@ export function otherReader(view: CaseView): components["schemas"]["OtherRead"] 
  * version has no word for.
  */
 export function wordFor(
-  prefix: "category" | "ground" | "outcome" | "reason",
+  prefix: "category" | "ground" | "not_followed" | "outcome" | "reason",
   value: string,
 ): AdminMessageId | null {
   const id = `${prefix}.${value}`;
@@ -138,7 +160,7 @@ export function wordFor(
 /** A closed-set value in words, or the value itself, shown as text, for one this version does not know. */
 export function word(
   t: (id: AdminMessageId) => string,
-  prefix: "category" | "ground" | "outcome" | "reason",
+  prefix: "category" | "ground" | "not_followed" | "outcome" | "reason",
   value: string,
 ): string {
   const id = wordFor(prefix, value);
@@ -447,7 +469,7 @@ export function reversedOf(view: CaseView): boolean {
 /**
  * What a decision did beyond what the moderator gave, on content of
  * `kind`: for no action, that a complaint reversed it with a removal
- * (`reversed`); for a removal, that it withholds the content, or that a
+ * (`reversed`), and why an order was not followed; for a removal, that it withholds the content, or that a
  * complaint reversed it, and that it orders its media delisted,
  * which a reversal leaves; or, for a removal of content already gone
  * (`withheld` false), that it withheld and delisted nothing, whatever it
@@ -461,9 +483,15 @@ export function decisionNotes(
   kind: Kind,
 ): readonly (readonly [AdminMessageId, Record<string, string | number>])[] {
   const outcome = outcomeOf(decision);
-  if (outcome === "no_action") return reversed ? [["case.reversed_no_action", { kind }]] : [];
-  if (outcome !== "removed") return [];
   const notes: [AdminMessageId, Record<string, string | number>][] = [];
+  if (outcome === "no_action") {
+    if (reversed) notes.push(["case.reversed_no_action", { kind }]);
+    const reason = decision.not_followed ?? null;
+    if (reason !== null)
+      notes.push(["case.not_followed", { reason: word(t, "not_followed", reason) }]);
+    return notes;
+  }
+  if (outcome !== "removed") return [];
   const basis = decision.account_closed ?? null;
   if (!decision.withheld) {
     notes.push(["case.not_withheld", { kind, delist: decision.delist_media ? "yes" : "no" }]);

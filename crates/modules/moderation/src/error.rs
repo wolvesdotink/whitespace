@@ -39,6 +39,8 @@ pub(crate) enum Code {
     YearNotCounted,
     YearNotOver,
     ReportsSetAside,
+    InvalidOrder,
+    OrderEntered,
 }
 
 impl Code {
@@ -74,6 +76,8 @@ impl Code {
             Self::YearNotCounted => "year_not_counted",
             Self::YearNotOver => "year_not_over",
             Self::ReportsSetAside => "reports_set_aside",
+            Self::InvalidOrder => "invalid_order",
+            Self::OrderEntered => "order_entered",
         }
     }
 
@@ -89,6 +93,7 @@ impl Code {
             Self::InvalidReport
             | Self::InvalidDecision
             | Self::InvalidComplaint
+            | Self::InvalidOrder
             | Self::ReversalNotBuilt => StatusCode::UNPROCESSABLE_ENTITY,
             Self::PostNotFound
             | Self::CommentNotFound
@@ -105,6 +110,7 @@ impl Code {
             Self::CaseClosed
             | Self::ComplaintDecided
             | Self::OwnDecision
+            | Self::OrderEntered
             | Self::CannotPublish
             | Self::NoPriorWarning
             | Self::NoRepeatedBreaches
@@ -152,6 +158,15 @@ impl Failure {
     pub(crate) const fn invalid(pointer: &'static str, detail: &'static str) -> Self {
         Self::Refused {
             code: Code::InvalidReport,
+            detail,
+            pointer: Some(pointer),
+        }
+    }
+
+    /// An `invalid_order` refusal about the body member `pointer`.
+    pub(crate) const fn invalid_order(pointer: &'static str, detail: &'static str) -> Self {
+        Self::Refused {
+            code: Code::InvalidOrder,
             detail,
             pointer: Some(pointer),
         }

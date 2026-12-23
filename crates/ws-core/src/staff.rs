@@ -285,6 +285,8 @@ pub enum StaffAction {
     TransfersResume,
     /// They noted that what the hub told staff of a payment is dealt with.
     PaymentClose,
+    /// A moderator entered an order of an authority against content.
+    OrderEnter,
     /// An owner published the transparency numbers of a finished year.
     TransparencyPublish,
 }
@@ -324,6 +326,7 @@ impl StaffAction {
         StaffAction::TransfersSuspend,
         StaffAction::TransfersResume,
         StaffAction::PaymentClose,
+        StaffAction::OrderEnter,
         StaffAction::TransparencyPublish,
     ];
 
@@ -362,6 +365,7 @@ impl StaffAction {
             StaffAction::TransfersSuspend => "transfers_suspend",
             StaffAction::TransfersResume => "transfers_resume",
             StaffAction::PaymentClose => "payment_close",
+            StaffAction::OrderEnter => "order_enter",
             StaffAction::TransparencyPublish => "transparency_publish",
         }
     }
@@ -376,6 +380,8 @@ pub enum StaffResource {
     Key(KeyId),
     /// A moderation case, by its 16-byte case id.
     Case([u8; 16]),
+    /// An order of an authority, by its 16-byte order id.
+    Order([u8; 16]),
     /// A server of the provider's project, by the provider's id as 8 bytes
     /// big endian.
     Server([u8; 8]),
@@ -392,13 +398,14 @@ pub enum StaffResource {
 }
 
 impl StaffResource {
-    /// The id's bytes: 16 for a staff id, a case id, an account id or a payment id, 32 for
-    /// a key id, 8 for a server, 2 for a year, 1 (a zero byte) for the ledger.
+    /// The id's bytes: 16 for a staff id, a case id, an order id, an account id
+    /// or a payment id, 32 for a key id, 8 for a server, 2 for a year, 1 (a zero
+    /// byte) for the ledger.
     pub fn as_bytes(&self) -> &[u8] {
         match self {
             StaffResource::Staff(staff) => staff.as_bytes(),
             StaffResource::Key(key) => key.as_bytes(),
-            StaffResource::Case(id) | StaffResource::Payment(id) => id,
+            StaffResource::Case(id) | StaffResource::Order(id) | StaffResource::Payment(id) => id,
             StaffResource::Server(server) => server,
             StaffResource::Ledger => &[0],
             StaffResource::Year(digits) => digits,
@@ -423,7 +430,8 @@ impl StaffAction {
             | StaffAction::TransparencyPublish
             | StaffAction::KeptExport
             | StaffAction::KeptExtend => Permission::ManageStaff,
-            StaffAction::CaseRead
+            StaffAction::OrderEnter
+            | StaffAction::CaseRead
             | StaffAction::CaseDecide
             | StaffAction::MediaDelist
             | StaffAction::AccountSuspend

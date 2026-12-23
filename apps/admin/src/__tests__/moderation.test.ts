@@ -16,6 +16,7 @@ import {
   plain,
   postNotice,
   postParts,
+  timeLeft,
 } from "../moderation/words";
 
 const intl = createIntl({ locale: "en", timeZone: "UTC", messages: ADMIN_MESSAGES.en });
@@ -38,6 +39,8 @@ function summary(
     report_count,
     categories: report_count === 3 ? ["child_sexual_abuse", "spam", "other"] : ["spam"],
     illegal,
+    ordered: false,
+    deadline_at: null,
   };
 }
 
@@ -88,6 +91,21 @@ test.each([
     "Of a kind this version cannot show. Opened Jan 1, 2026, 12:00 AM. 1 report. Reported as: spam.",
   ],
   [
+    "an order alone",
+    {
+      ...summary(0, false, "post", "order"),
+      categories: [],
+      ordered: true,
+      deadline_at: 1767229200,
+    },
+    "Order of an authority, to be met by Jan 1, 2026, 1:00 AM. Post. Opened Jan 1, 2026, 12:00 AM. 0 reports.",
+  ],
+  [
+    "a report and an order without a deadline",
+    { ...summary(1, false), ordered: true },
+    "Order of an authority, without a deadline. Post. Opened Jan 1, 2026, 12:00 AM. 1 report. Reported as: spam.",
+  ],
+  [
     "an appeal of a comment",
     summary(0, false, "comment", "appeal"),
     "Appeal: the comment's writer asks for a second look. Opened Jan 1, 2026, 12:00 AM.",
@@ -104,6 +122,16 @@ test.each([
   ],
 ])("the queue's row of a case with %s says what the queue knows", (_, row, expected) => {
   expect(caseRow(intl, row)).toBe(expected);
+});
+
+test.each([
+  [3600, "Time left: 1 hour 0 minutes."],
+  [119, "Time left: 1 minute."],
+  [2 * 86_400 + 60, "Time left: 2 days 1 minute."],
+  [0, "The time ran out 0 minutes ago. Decide now all the same."],
+  [-3660, "The time ran out 1 hour 1 minute ago. Decide now all the same."],
+])("%d seconds before its deadline an order says how much time is left", (seconds, expected) => {
+  expect(timeLeft(intl, 1767229200, 1767229200 - seconds)).toBe(expected);
 });
 
 const id = "9a3e8d7b41c2a6e0f1d2c3b4a5965f0c";

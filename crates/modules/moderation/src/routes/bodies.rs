@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use ws_core::{DerivationView, PageWords, ProfileField};
 
+use super::orders::OrderView;
 use crate::{
-    CaseState, Category, Closing, Complaint, ComplaintOutcome, ContentKind, Ground, Outcome, Party,
-    Reach, StartedBy, UnfoundedMeasure,
+    CaseState, Category, Closing, Complaint, ComplaintOutcome, ContentKind, Ground, NotFollowed,
+    Outcome, Party, Reach, StartedBy, UnfoundedMeasure,
 };
 
 /// A report of a post, of a comment under a post, of a story, of a profile,
@@ -153,7 +154,7 @@ pub struct CaseSummary {
     pub case_id: String,
     /// What the case names.
     pub content: ContentRef,
-    /// What started the case: `report` or `appeal`.
+    /// What started the case: `report`, `appeal` or `order`.
     pub started_by: StartedBy,
     /// When the case opened, in seconds since the Unix epoch.
     pub opened_at: i64,
@@ -165,14 +166,20 @@ pub struct CaseSummary {
     pub categories: Vec<Category>,
     /// Whether a report of the case says `illegal`.
     pub illegal: bool,
+    /// Whether an order of an authority names the content.
+    pub ordered: bool,
+    /// By when the first of these orders must be met, in seconds since the
+    /// Unix epoch, or null without an order or a deadline.
+    pub deadline_at: Option<i64>,
 }
 
 /// A page of the queue.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CaseList {
-    /// Open cases, those with a report in an urgent category first; within
-    /// these and within the others, those with an `illegal` report first,
-    /// then oldest first. At most 50.
+    /// Open cases, those an order names first, by their deadline, then those
+    /// with a report in an urgent category; within these and within the
+    /// others, those with an `illegal` report first, then oldest first. At
+    /// most 50.
     pub cases: Vec<CaseSummary>,
     /// How many cases are open, on every page of the queue together.
     pub open_count: i64,
@@ -236,8 +243,9 @@ pub struct Unfounded {
     /// For `set_aside`, until when the hub sets their reports aside, in
     /// seconds since the Unix epoch; otherwise null.
     pub until: Option<i64>,
-    /// When a complaint lifted it, in seconds since the Unix epoch, or null
-    /// while it stands. Nothing of it holds or counts from then on.
+    /// When a complaint or a removal of the content lifted it, in seconds
+    /// since the Unix epoch, or null while it stands. Nothing of it holds or
+    /// counts from then on.
     pub lifted_at: Option<i64>,
 }
 
@@ -523,7 +531,7 @@ pub struct CaseView {
     /// published it in its own name. No decision suspends or closes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_organisation: Option<String>,
-    /// What started the case: `report` or `appeal`.
+    /// What started the case: `report`, `appeal` or `order`.
     pub started_by: StartedBy,
     /// Where the case stands.
     pub state: CaseState,
@@ -556,6 +564,9 @@ pub struct CaseView {
     /// open complaint.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub complaints_left_to: Vec<String>,
+    /// The orders of authorities that name the content, the one entered last
+    /// first.
+    pub orders: Vec<OrderView>,
 }
 
 #[expect(
@@ -826,6 +837,10 @@ pub struct NewDecision {
     /// reporter, of the `measures` its `reporter_record` offers.
     #[serde(default)]
     pub unfounded: BTreeMap<String, UnfoundedMeasure>,
+    /// For `no_action` on content that an order of an authority names only,
+    /// and then required: why the order is not followed.
+    #[serde(default)]
+    pub not_followed: Option<NotFollowed>,
 }
 
 /// A decision as the hub holds it: what the moderator gave, and what the
@@ -889,6 +904,10 @@ pub struct DecisionView {
     /// reverses the decision, not until `ends_at`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_closed: Option<Closing>,
+    /// Why an order of an authority that names the content was not followed.
+    /// Absent for every other decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_followed: Option<NotFollowed>,
     /// The staff id of the moderator who decided, 32 lowercase hex digits.
     pub staff: String,
     /// When the hub recorded the decision, in seconds since the Unix
@@ -978,11 +997,11 @@ pub struct Statement {
     /// When the hub recorded the decision, in seconds since the Unix
     /// epoch.
     pub decided_at: i64,
-    /// What started the case: `report`, a person's report, not the
-    /// platform's own check.
+    /// What started the case: `report`, a person's report, `order`, an order
+    /// of an authority, or `appeal`, never the platform's own check.
     pub started_by: StartedBy,
     /// Whether automated means decided, or found the content. Always
-    /// false: a person reported it and a person decided.
+    /// false: a person or an authority named it and a person decided.
     pub automated: bool,
     /// Illegal or against the guideline, for a removal. Null for an
     /// appeal decision.

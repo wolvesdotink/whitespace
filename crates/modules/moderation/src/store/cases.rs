@@ -15,13 +15,14 @@ use ws_protocol::{AccountId, ContentId};
 use super::complaints::{ComplaintDecided, complaint_decided, left_to};
 use super::decisions::{Decided, account_ids, decision_of};
 use super::earlier::{Earlier, earlier};
+use super::orders::{Which, orders};
 use super::unfounded::{records, unfounded};
 use super::{
     Content, Named, PAGE, PageOf, PageSources, begin, case_content, content, content_columns, id16,
     started_by,
 };
 use crate::error::{Code, Failure};
-use crate::{CaseState, Category, Ground, Party, ReporterRecord, StartedBy, Unfounded};
+use crate::{CaseState, Category, Ground, OrderView, Party, ReporterRecord, StartedBy, Unfounded};
 
 /// A case as the queue lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,19 +34,29 @@ pub(crate) struct Queued {
     pub(crate) reports: i64,
     /// Each category its reports named once, the urgent ones first.
     pub(crate) categories: Vec<Category>,
+    /// The earliest deadline of the orders that name the content, or
+    /// [`NO_DEADLINE`] or [`NO_ORDER`].
+    pub(crate) due: i64,
     pub(crate) urgent: bool,
     pub(crate) illegal: bool,
     pub(crate) seq: i64,
 }
 
-/// A position in the queue: whether a report of the case names an urgent
-/// category, whether one says `illegal`, and its seq. The queue sorts by the
-/// first, urgent before the rest, then by the second, `illegal` before the
-/// rest, then by the third.
-pub(crate) type Position = (bool, bool, i64);
+/// When a case is due that only orders without a deadline name: after every
+/// deadline.
+pub(crate) const NO_DEADLINE: i64 = i64::MAX - 1;
 
-/// The position after every urgent case.
-pub(crate) const AFTER_URGENT: Position = (true, false, i64::MAX);
+/// When a case is due that no order names: after every order.
+pub(crate) const NO_ORDER: i64 = i64::MAX;
+
+/// A position in the queue: when the case is due, whether a report of it names
+/// an urgent category, whether one says `illegal`, and its seq. The queue sorts
+/// by the first, then by the second, urgent before the rest, then by the third,
+/// `illegal` before the rest, then by the fourth.
+pub(crate) type Position = (i64, bool, bool, i64);
+
+/// The position after every order and every urgent case.
+pub(crate) const AFTER_URGENT: Position = (NO_ORDER, true, false, i64::MAX);
 
 /// Up to [`PAGE`] open cases after `after`, in the queue's order, then how
 /// many cases are open and how many of them are urgent.
@@ -53,7 +64,7 @@ pub(crate) async fn queue(
     pool: &PgPool,
     after: Option<Position>,
 ) -> Result<(Vec<Queued>, i64, i64), Failure> {
-    let (urgent, illegal, seq) = after.unwrap_or((true, true, 0));
+    let (due, urgent, illegal, seq) = after.unwrap_or((0, true, true, 0));
     let categories = Category::ALL.iter().filter(|c| c.urgent());
     // One statement, so the totals and the page agree. The totals give one
     // row also when the page is empty. Only the rows of the page read all
@@ -61,6 +72,9 @@ pub(crate) async fn queue(
     let rows = sqlx::query(
         "WITH queue AS MATERIALIZED (
              SELECT c.case_id, c.seq,
+                    coalesce((SELECT min(coalesce(o.deadline_at, $6)) FROM moderation.ordered n
+                              JOIN moderation.orders o USING (order_id)
+                              WHERE n.case_id = c.case_id), $7) AS due,
                     EXISTS (SELECT FROM moderation.reports r
                             WHERE r.case_id = c.case_id AND r.category = ANY($1)) AS urgent,
                     EXISTS (SELECT FROM moderation.reports r
@@ -70,23 +84,26 @@ pub(crate) async fn queue(
          FROM (SELECT count(*) AS open_cases, count(*) FILTER (WHERE urgent) AS urgent_cases
                FROM queue) total
               LEFT JOIN (
-                  SELECT c.*, q.urgent, q.illegal, r.*
+                  SELECT c.*, q.due, q.urgent, q.illegal, r.*
                   FROM (SELECT * FROM queue
-                        WHERE (NOT urgent, NOT illegal, seq) > (NOT $2, NOT $3, $4)
-                        ORDER BY NOT urgent, NOT illegal, seq LIMIT $5) q
+                        WHERE (due, NOT urgent, NOT illegal, seq) > ($8, NOT $2, NOT $3, $4)
+                        ORDER BY due, NOT urgent, NOT illegal, seq LIMIT $5) q
                        JOIN moderation.cases c ON c.case_id = q.case_id
                        CROSS JOIN LATERAL (
                            SELECT count(*) AS reports,
                                   coalesce(array_agg(DISTINCT category ORDER BY category), '{}')
                                       AS categories
                            FROM moderation.reports WHERE case_id = c.case_id) r) page ON true
-         ORDER BY NOT urgent, NOT illegal, seq",
+         ORDER BY due, NOT urgent, NOT illegal, seq",
     )
     .bind(categories.map(|c| c.as_str()).collect::<Vec<_>>())
     .bind(urgent)
     .bind(illegal)
     .bind(seq)
     .bind(PAGE)
+    .bind(NO_DEADLINE)
+    .bind(NO_ORDER)
+    .bind(due)
     .fetch_all(pool)
     .await?;
     let total = rows
@@ -109,6 +126,7 @@ pub(crate) async fn queue(
                 opened_at: row.try_get("opened_at")?,
                 reports: row.try_get("reports")?,
                 categories,
+                due: row.try_get("due")?,
                 urgent: row.try_get("urgent")?,
                 illegal: row.try_get("illegal")?,
                 seq: row.try_get("seq")?,
@@ -146,8 +164,9 @@ pub(crate) struct Case {
     pub(crate) earlier: Option<Earlier>,
     /// The name of the author, if that is an organisation.
     pub(crate) author_organisation: Option<String>,
-    /// See [`removals_by_owners`]; 0 unless the case is an open one of a
-    /// report.
+    /// The orders that name the content.
+    pub(crate) orders: Vec<OrderView>,
+    /// See [`removals_by_owners`]; 0 for a closed case and an appeal.
     pub(crate) owner_removals: i64,
     /// Who decides the open complaints if the reader made the decision, see
     /// [`left_to`]. Empty if the reader may decide them.
@@ -255,6 +274,7 @@ pub(crate) async fn read_case(
         read_by_other: None,
         earlier: None,
         author_organisation: None,
+        orders: orders(&mut tx, Which::OfCase(&case_id)).await?,
         owner_removals: 0,
         complaints_left_to: Vec::new(),
     };
@@ -266,7 +286,7 @@ pub(crate) async fn read_case(
         let held = organisations.held_page(&mut tx, author.as_bytes());
         case.author_organisation = held.await?.map(|held| held.words.name);
     }
-    if case.state == CaseState::Open && case.started_by == StartedBy::Report {
+    if case.state == CaseState::Open && case.started_by != StartedBy::Appeal {
         let mut records = records(&mut tx, case_id).await?;
         for report in &mut case.reports {
             report.reporter = records.remove(&report.report_id);

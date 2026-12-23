@@ -29,6 +29,7 @@
 //! | Transaction | Locks |
 //! |---|---|
 //! | [`report`] | 1; 2 the reporter's account, if they have one, and the author of the post or the story, and for a comment its writer, or the profile's account; 3, shared, for a comment, a profile or an organisation; 5 the open case, by opening or finding it |
+//! | [`enter_order`] | for each piece of content 1, 2 the author, 3 and 5, all as [`report`] takes them; 9 |
 //! | [`appeal`] | 2 the writer; 3; 5 the appeal's case, by inserting it: an earlier one is read without a lock |
 //! | [`decide`] a report's case | for one that calls reports unfounded, among 6 their reporters' earlier ones of other cases that were; for a removal 1, 2 the organisation that published it and its owners, or 2 and 3, and 4 when it delists; 5; 6; 7 the author's open complaints, shared, and 8 when it suspends or closes; 9 |
 //! | [`decide`] an appeal's case | 5; for an upheld one 1, 2 the writer and the post's author, whether a block stands between them through [`ws_core::BlockCheck`], then what a pass of the review takes: the switch, 3, the position and the hub clock; for a rejected one 3; 9 |
@@ -40,6 +41,12 @@
 //! | [`publish_year`] | the year's row, by inserting it; 9 |
 //! | [`unlink`], one batch | 5, or 6, or 7, or rows of decisions, by case id |
 //! | [`clear_contacts`], one batch | 6 |
+//!
+//! An order alone takes locks 1, 2, 3 and 5 again for each piece it names, so
+//! it goes back in this order. A cycle is possible: an order holds the row of an
+//! organisation and wants the standing of its account for a post, while an owner
+//! who closes the organisation holds the standing and wants the row. Postgres
+//! then fails one of the two whole, and whoever sent it sends it again.
 //!
 //! # The author of a case after an account deletion
 //!
@@ -80,6 +87,7 @@ mod cases;
 mod complaints;
 mod decisions;
 mod earlier;
+mod orders;
 mod own;
 mod preserved;
 mod reports;
@@ -103,8 +111,9 @@ pub(crate) use accounts::{
 };
 pub(crate) use appeals::appeal;
 pub(crate) use cases::{
-    AFTER_URGENT, COMPLAINT_DAYS, Position, needed, queue, read_case, read_case_comment,
-    read_case_manifest, read_case_page, read_case_post, read_case_profile, read_case_story,
+    AFTER_URGENT, COMPLAINT_DAYS, NO_DEADLINE, NO_ORDER, Position, needed, queue, read_case,
+    read_case_comment, read_case_manifest, read_case_page, read_case_post, read_case_profile,
+    read_case_story,
 };
 pub(crate) use complaints::{
     ComplaintDecided, ComplaintRuling, Contested, Lodged, complain, complain_with_code,
@@ -112,6 +121,7 @@ pub(crate) use complaints::{
 };
 pub(crate) use decisions::{Basis, Decided, Decision, Restrictions, Ruling, Sanction, decide};
 pub(crate) use earlier::Earlier;
+pub(crate) use orders::{Which, enter_order, orders};
 pub(crate) use own::{
     OwnDecision, OwnReport, Statement, TimePosition, Verdict, own_reports, statements,
 };
@@ -391,13 +401,15 @@ macro_rules! content_columns {
 use content_columns;
 
 /// Opens a case about `content` as `case_id`, or finds the open one, and
-/// locks its row. Returns the id of the case that is open. `complaint_id`
-/// names the complaint whose reversal opens it. `sent_at` says when the author
-/// sent the content; a reversal takes it from the case it reverses.
+/// locks its row. Returns the id of the case that is open. `by` says what
+/// started one it opens, and `complaint_id` names the complaint whose reversal
+/// opens it. `sent_at` says when the author sent the content; a reversal takes
+/// it from the case it reverses.
 async fn open_case(
     conn: &mut PgConnection,
     case_id: [u8; 16],
     content: &Content,
+    by: StartedBy,
     complaint_id: Option<[u8; 16]>,
     sent_at: Option<i64>,
 ) -> Result<[u8; 16], Failure> {
@@ -415,12 +427,12 @@ async fn open_case(
     let open: Vec<u8> = sqlx::query_scalar(
         "INSERT INTO moderation.cases
              (case_id, kind, author, content_id, post_id, state, opened_at, complaint_id,
-              handle, display_name, bio, organisation, page, project, sent_at, goal)
+              handle, display_name, bio, organisation, page, project, sent_at, goal, started_by)
          VALUES ($1, $2, $3, $4, $5, $6, floor(extract(epoch FROM now()))::bigint, $7,
                  $8, $9, $10, $11, $12, $13,
                  coalesce($14, (SELECT w.sent_at FROM moderation.complaints k
                                 JOIN moderation.cases w USING (case_id)
-                                WHERE k.complaint_id = $7)), $15)
+                                WHERE k.complaint_id = $7)), $15, $16)
          ON CONFLICT (kind, content_id) WHERE state = 'open'
          DO UPDATE SET state = moderation.cases.state
          RETURNING case_id",
@@ -440,6 +452,7 @@ async fn open_case(
     .bind(project)
     .bind(sent_at)
     .bind(words.and_then(|words| words.goal.as_ref()))
+    .bind(by.as_str())
     .fetch_one(conn)
     .await?;
     id16(open)

@@ -1,6 +1,6 @@
 //! Reports of posts, comments, stories, profiles and organisations.
 
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories,
 };
@@ -12,7 +12,7 @@ use super::{
     open_case, random_id, received,
 };
 use crate::error::{Code, Failure};
-use crate::{Category, Ground};
+use crate::{Category, Ground, StartedBy};
 
 /// What a report names. It names a profile by its account and an organisation
 /// by its id: the hub reads the words the report is about.
@@ -72,105 +72,10 @@ pub(crate) async fn report(
             return Ok(Written::Existing(received(first)?));
         }
     }
-    let content = match report.named {
-        Reported::Post(post_id) => {
-            let reader = reporter.account();
-            let Some(author) = with.posts.lock_post(&mut tx, &post_id, reader).await? else {
-                return Err(post_not_found());
-            };
-            if lock_active(&mut tx, with.standing, reporter.account(), &[author]).await? {
-                return Err(post_not_found());
-            }
-            Content {
-                author: Some(author),
-                named: Named::Post(post_id),
-            }
-        }
-        Reported::Story(story_id) => {
-            let Some(author) = with.stories.lock_live(&mut tx, &story_id).await? else {
-                return Err(story_not_found());
-            };
-            if lock_active(&mut tx, with.standing, reporter.account(), &[author]).await? {
-                return Err(story_not_found());
-            }
-            Content {
-                author: Some(author),
-                named: Named::Story(story_id),
-            }
-        }
-        Reported::Profile(account) => {
-            if lock_active(&mut tx, with.standing, reporter.account(), &[account]).await? {
-                return Err(profile_not_found());
-            }
-            let Some(words) = with.profiles.lock_shown(&mut tx, &account).await? else {
-                return Err(profile_not_found());
-            };
-            Content {
-                author: Some(account),
-                named: Named::Profile(Some(words)),
-            }
-        }
-        Reported::Page(of, id) => {
-            lock_active(&mut tx, with.standing, reporter.account(), &[]).await?;
-            let words = with.pages.of(of).lock_shown(&mut tx, &id).await?;
-            let Some(words) = words else {
-                return Err(page_not_found(of));
-            };
-            Content {
-                author: None,
-                named: Named::Page { of, id, words },
-            }
-        }
-        Reported::Comment {
-            comment_id,
-            post_id,
-        } => {
-            // What a comment names never changes, so it is read before the
-            // locks; whether others still see it, again under them.
-            let comment = with
-                .comments
-                .published_comment(&mut tx, &comment_id, false)
-                .await?
-                .filter(|comment| comment.post_id == post_id)
-                .ok_or_else(comment_not_visible)?;
-            let post_author = with
-                .posts
-                .lock_post(&mut tx, &post_id, reporter.account())
-                .await?
-                .ok_or_else(comment_not_visible)?;
-            let others = [comment.writer, post_author];
-            if lock_active(&mut tx, with.standing, reporter.account(), &others).await? {
-                return Err(comment_not_visible());
-            }
-            // Under its row's lock, for which a removal and a deletion wait.
-            if with
-                .comments
-                .published_comment(&mut tx, &comment_id, true)
-                .await?
-                .is_none()
-            {
-                return Err(comment_not_visible());
-            }
-            Content {
-                author: Some(comment.writer),
-                named: Named::Comment {
-                    comment_id,
-                    post_id,
-                },
-            }
-        }
-    };
+    let (content, sent_at) = shown(&mut tx, with, reporter.account(), report.named).await?;
     let now = db_now(&mut tx).await?;
-    let sent_at = match (&content.named, &content.author) {
-        (Named::Post(id), _) => with.posts.sent_at(&mut tx, id).await?,
-        (Named::Comment { comment_id, .. }, _) => {
-            with.comments.sent_at(&mut tx, comment_id).await?
-        }
-        (Named::Story(id), _) => with.stories.sent_at(&mut tx, id).await?,
-        (Named::Profile(_), Some(account)) => with.profiles.sent_at(&mut tx, account).await?,
-        (Named::Profile(_), None) | (Named::Page { .. }, _) => None,
-    };
-    let case_id = open_case(&mut tx, random_id()?, &content, None, sent_at).await?;
+    let by = StartedBy::Report;
+    let case_id = open_case(&mut tx, random_id()?, &content, by, None, sent_at).await?;
     let (name, email) = report.contact.clone().unzip();
     let inserted: Option<(Vec<u8>, i64)> = sqlx::query_as(
         "INSERT INTO moderation.reports
@@ -210,6 +115,112 @@ pub(crate) async fn report(
     .fetch_one(&mut *tx)
     .await?;
     Ok(Written::Existing(received(first)?))
+}
+
+/// The content `named` names as people are shown it, and when its author sent
+/// it, with its row and its author's standing locked, or the refusal of
+/// content that nobody is shown. Refuses a deleted `reporter`.
+pub(super) async fn shown(
+    tx: &mut Transaction<'static, Postgres>,
+    with: Reporting<'_>,
+    reporter: Option<&AccountId>,
+    named: Reported,
+) -> Result<(Content, Option<i64>), Failure> {
+    let content = match named {
+        Reported::Post(post_id) => {
+            let Some(author) = with.posts.lock_post(tx, &post_id, reporter).await? else {
+                return Err(post_not_found());
+            };
+            if lock_active(tx, with.standing, reporter, &[author]).await? {
+                return Err(post_not_found());
+            }
+            Content {
+                author: Some(author),
+                named: Named::Post(post_id),
+            }
+        }
+        Reported::Story(story_id) => {
+            let Some(author) = with.stories.lock_live(tx, &story_id).await? else {
+                return Err(story_not_found());
+            };
+            if lock_active(tx, with.standing, reporter, &[author]).await? {
+                return Err(story_not_found());
+            }
+            Content {
+                author: Some(author),
+                named: Named::Story(story_id),
+            }
+        }
+        Reported::Profile(account) => {
+            if lock_active(tx, with.standing, reporter, &[account]).await? {
+                return Err(profile_not_found());
+            }
+            let Some(words) = with.profiles.lock_shown(tx, &account).await? else {
+                return Err(profile_not_found());
+            };
+            Content {
+                author: Some(account),
+                named: Named::Profile(Some(words)),
+            }
+        }
+        Reported::Page(of, id) => {
+            lock_active(tx, with.standing, reporter, &[]).await?;
+            let words = with.pages.of(of).lock_shown(tx, &id).await?;
+            let Some(words) = words else {
+                return Err(page_not_found(of));
+            };
+            Content {
+                author: None,
+                named: Named::Page { of, id, words },
+            }
+        }
+        Reported::Comment {
+            comment_id,
+            post_id,
+        } => {
+            // What a comment names never changes, so it is read before the
+            // locks; whether others still see it, again under them.
+            let comment = with
+                .comments
+                .published_comment(tx, &comment_id, false)
+                .await?
+                .filter(|comment| comment.post_id == post_id)
+                .ok_or_else(comment_not_visible)?;
+            let post_author = with
+                .posts
+                .lock_post(tx, &post_id, reporter)
+                .await?
+                .ok_or_else(comment_not_visible)?;
+            let others = [comment.writer, post_author];
+            if lock_active(tx, with.standing, reporter, &others).await? {
+                return Err(comment_not_visible());
+            }
+            // Under its row's lock, for which a removal and a deletion wait.
+            if with
+                .comments
+                .published_comment(tx, &comment_id, true)
+                .await?
+                .is_none()
+            {
+                return Err(comment_not_visible());
+            }
+            Content {
+                author: Some(comment.writer),
+                named: Named::Comment {
+                    comment_id,
+                    post_id,
+                },
+            }
+        }
+    };
+    let sent_at = match (&content.named, &content.author) {
+        (Named::Post(id), _) => with.posts.sent_at(tx, id).await?,
+        (Named::Comment { comment_id, .. }, _) => with.comments.sent_at(tx, comment_id).await?,
+        (Named::Story(id), _) => with.stories.sent_at(tx, id).await?,
+        (Named::Profile(_), Some(account)) => with.profiles.sent_at(tx, account).await?,
+        (Named::Profile(_), None) | (Named::Page { .. }, _) => None,
+    };
+    Ok((content, sent_at))
 }
 
 fn post_not_found() -> Failure {

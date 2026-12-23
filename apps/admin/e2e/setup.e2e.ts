@@ -895,7 +895,7 @@ test("a member decides a reported post and the complaints about it, reads the lo
   await expect(page.getByText("Reversed: the case's decision no longer applies.")).toBeVisible();
   await expect(page.getByText(en["case.reversed_no_action"])).toBeVisible();
   // It lifts what the decision said of the report, which the page reads again.
-  await expect(page.getByText(/manifestly unfounded\. A complaint lifted that on /)).toBeVisible();
+  await expect(page.getByText(/manifestly unfounded\. That was lifted on /)).toBeVisible();
   await expect(page.getByText(en["complaint.unfounded"])).toHaveCount(0);
   // The screen reads the post again, which the hub now withholds.
   await expect(page.getByText(postState("withheld"))).toBeVisible();
@@ -1271,6 +1271,89 @@ test("a moderator shows a reported video, plays it to the end, looks closer, and
   await expect(media).toHaveCount(0);
 
   expect(unsigned()).toEqual([`GET /directory/accounts/${author}/root-key`]);
+  expect(violations).toEqual([]);
+});
+
+test("a moderator enters an order of an authority and removes a post by it, and everybody sees who entered it", async ({
+  page,
+  admin,
+  shoot,
+}) => {
+  const { violations, unsigned } = await watch(page, admin);
+  const staffId = await signInMember(page, admin, ["moderator"]);
+  const { postId, caseId, author } = await admin.report("A post to order away.", notice);
+  const words = { handle: `moss${randomBytes(4).toString("hex")}`, display_name: "Moss", bio: "" };
+  const profiled = await admin.reportProfile(words);
+
+  await link(page, en["moderation.title"]).click();
+  await page.getByRole("link", { name: en["orders.title"] }).click();
+  await expect(heading(page, en["orders.title"])).toBeVisible();
+  await expect(page.getByText(en["orders.none"])).toBeVisible();
+  // An empty form says at each field what is missing, and sends nothing.
+  const submit = page.getByRole("button", { name: en["orders.submit"] });
+  await submit.click();
+  await expect(page.getByText(en["orders.error.links"])).toBeVisible();
+  await page.getByRole("button", { name: en["orders.kind_terrorist"] }).click();
+  const law = "Article 3 of Regulation (EU) 2021/784";
+  for (const [field, text] of [
+    ["authority", "Office of the Interior"],
+    ["country", "de"],
+    ["reference", "AO-17"],
+    ["legalBasis", law],
+    ["received", "2026-01-01 00:00"],
+    ["links", `https://example.org/post-comments/${postId}\nhttps://example.org/u/${words.handle}`],
+    ["territory", "All member states of the Union"],
+    ["redress", "An action before the administrative court"],
+  ] as const) {
+    await page.getByTestId(`order-${field}`).fill(text);
+  }
+  await checkStep(page, "order form", shoot);
+  await submit.click();
+  await expect(page.getByRole("alert")).toContainText("against 2 pieces of content?");
+  await page.getByRole("button", { name: en["orders.confirm"] }).click();
+  await expectAnnounced(page, "announcement", en["orders.done"]);
+  await expect(page.getByText(`by staff id ${staffId}.`)).toBeVisible();
+  await checkStep(page, "orders entered", shoot);
+
+  // Both reported cases are ordered now. The post's shows the order, and its removal keeps a copy.
+  await page.getByRole("link", { name: en["case.back"] }).click();
+  await page.getByRole("button", { name: en["moderation.reload"] }).click();
+  await expect(page.getByTestId(`case-${profiled.caseId}`)).toHaveAccessibleName(
+    /^Order of an authority, to be met by /,
+  );
+  await page.getByTestId(`case-${caseId}`).click();
+  await expect(page.getByTestId("post-text")).toHaveText("A post to order away.");
+  await expect(page.getByText(/^To be met by .+ The time ran out /)).toBeVisible();
+  await page.getByRole("button", { name: of("post", "decide.outcome_removed") }).click();
+  await page.getByRole("button", { name: en["decide.ground_illegal"] }).click();
+  await expect(page.getByRole("textbox", { name: of("post", "decide.law") })).toHaveValue(law);
+  await page
+    .getByRole("textbox", { name: of("post", "decide.explanation") })
+    .fill("An authority ordered it.");
+  await checkStep(page, "ordered case", shoot);
+  await page.getByRole("button", { name: en["decide.submit"] }).click();
+  await page.getByRole("button", { name: en["decide.confirm"] }).click();
+  await expectAnnounced(page, "announcement", en["decide.done"]);
+  await expect(page.getByText(en["case.terrorist"])).toBeVisible();
+
+  // The profile stays as it is, for a reason. Who entered the order cannot say that there was none.
+  await page.getByRole("link", { name: en["case.back"] }).click();
+  await page.getByTestId(`case-${profiled.caseId}`).click();
+  await page.getByRole("button", { name: en["decide.outcome_no_action"] }).click();
+  await expect(page.getByText(en["decide.not_followed_second"])).toBeVisible();
+  await expect(page.getByRole("button", { name: en["not_followed.not_an_order"] })).toHaveCount(0);
+  await page.getByRole("button", { name: en["not_followed.unclear"] }).click();
+  await page.getByRole("textbox", { name: en["decide.reason"] }).fill("It names no words.");
+  await checkStep(page, "order not followed", shoot);
+  await page.getByRole("button", { name: en["decide.submit"] }).click();
+  await page.getByRole("button", { name: en["decide.confirm"] }).click();
+  await expectAnnounced(page, "announcement", en["decide.done"]);
+  await expect(page.getByText(`${en["not_followed.unclear"]}.`)).toBeVisible();
+
+  expect(unsigned()).toEqual([
+    `GET /profiles/${words.handle}`,
+    `GET /directory/accounts/${author}/root-key`,
+  ]);
   expect(violations).toEqual([]);
 });
 

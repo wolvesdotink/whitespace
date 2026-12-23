@@ -95,24 +95,61 @@ The answer, 201 for a new report and 200 when the hub took a report with this `r
 
 ## 2. The queue
 
-`GET /moderation/cases`, with the optional query `cursor`, the `next_cursor` of the page before or the `after_urgent` of any page. Open cases, 50 a page: first the urgent ones, those with a report in the category `child_sexual_abuse`, `violence_or_threat` or `self_harm`; within these and within the others, those with an `illegal` report first, then oldest first:
+`GET /moderation/cases`, with the optional query `cursor`, the `next_cursor` of the page before or the `after_urgent` of any page. Open cases, 50 a page: first those that an order of an authority names (section 2.1), the nearest deadline first and those without one last among them; then the urgent ones, those with a report in the category `child_sexual_abuse`, `violence_or_threat` or `self_harm`; within these and within the others, those with an `illegal` report first, then oldest first:
 
 ```json
 {"cases": [{"case_id": "9a3e...0c",
             "content": {"kind": "post", "author": "5f0c...21", "post_id": "01a4...9e"},
             "started_by": "report",
             "opened_at": 1767225600, "report_count": 2,
-            "categories": ["violence_or_threat", "hate"], "illegal": true}],
- "open_count": 1, "urgent_count": 1, "after_urgent": "0100...ff", "next_cursor": null}
+            "categories": ["violence_or_threat", "hate"], "illegal": true,
+            "ordered": false, "deadline_at": null}],
+ "open_count": 1, "urgent_count": 1, "after_urgent": "7fff...ff", "next_cursor": null}
 ```
 
-`categories` names each category of the case's reports once, the urgent ones first; it is empty for an appeal. A client says that they are what reporters chose, not a finding. `open_count` and `urgent_count` count the whole queue, not the page. `after_urgent` is the cursor of the first page after the urgent cases, null while there are none.
+`categories` names each category of the case's reports once, the urgent ones first; it is empty for an appeal. A client says that they are what reporters chose, not a finding. `open_count` and `urgent_count` count the whole queue, not the page. `ordered` says whether an order names the content, and `deadline_at` by when the first such order must be met, in seconds since the Unix epoch, or null. `after_urgent` is the cursor of the first page after the ordered and the urgent cases, null while there are none.
 
 A case of a comment names the comment's writer as `author`, the post it stands under as `post_id`, and the comment as `comment_id`, which a case of a post does not have: `{"kind": "comment", "author": "6a1d...0f", "post_id": "01a4...9e", "comment_id": "01d6...0c"}`. The case does not copy the comment; staff read it at `GET /moderation/cases/{case_id}/comment` (section 3.1), and a post at `GET /moderation/cases/{case_id}/post` (section 3.4). A case of a story, of a profile and of an organisation name theirs as sections 3.2, 3.3 and 3.5 show.
 
 `author` is null once the hub deleted that account: the case stays, here and in section 3, and names nobody. A client shows that the account was deleted. A case of the page of an organisation never has an author. One of a post that an organisation published in its own name has the organisation's id there, and `author_organisation` in section 3 its name.
 
 `invalid_cursor` (400) refuses a cursor that does not parse, `malformed` (400) more than one.
+
+### 2.1 Orders of authorities
+
+`POST /moderation/orders`, signed by staff with `moderate`, enters an order against content as the authority's mail states it (article 9 of the Digital Services Act, article 3 of Regulation (EU) 2021/784):
+
+```json
+{"order": {"kind": "terrorist", "authority": "Bundeskriminalamt", "country": "DE",
+           "cross_border": false, "reference": "AO-17/2027",
+           "legal_basis": "Article 3 of Regulation (EU) 2021/784", "received_at": 1767225600,
+           "territory": "All member states of the Union",
+           "redress": "An action before the administrative court of Wiesbaden within a month"},
+ "content": [{"post_id": "01a4...9e"}, {"account": "5f0c...21"}]}
+```
+
+- `kind` is `terrorist` or `content`. `category`, one of section 1, is required for `content` and refused for `terrorist`.
+- `authority`, `reference` and `legal_basis` are 1 to 200 characters on one line, `territory` and `redress` 1 to 2000 characters of plain text for the person whose content it is. `authority` names the office, never an official. `country` is two capital letters, and `cross_border` says whether it is another than the operator's.
+- `received_at` is when the mail arrived, not in the future. `deadline_at` is what a `content` order says, after `received_at` and at most 366 days after it, or null. For `terrorist` the hub sets it to 3600 seconds after `received_at`.
+- `content` names 1 to 50 pieces, each by the members of a report (section 1). A repeated one counts once. Of an order that names more, each further part adds its number to `reference`.
+- `silent_until`, the time until which the authority forbids to tell the person, is refused: this version cannot keep silent.
+
+The hub answers 201 with the order, or 200 with the first when the same was entered before, by whomever, also where content without a case is shown again since:
+
+```json
+{"order_id": "77c1...0b", "seq": 4, "staff": "77b0...4d", "entered_at": 1767225900,
+ "order": {"kind": "terrorist", "deadline_at": 1767229200},
+ "content": [{"named": {"post_id": "01a4...9e"}, "case_id": "9a3e...0c"},
+             {"named": {"account": "5f0c...21"}, "case_id": null}]}
+```
+
+`order` has every member of the request. Content that the hub would take a report of has the case the order opened or joined; `case_id` is null for anything else, and the answer does not say why. Once the account of a named profile is deleted, `named` is `{}`, so the same order sent again is another one, refused with `order_entered`. The order decides nothing: a moderator decides each case (section 4), and `no_action` says why the order is not followed. `GET /moderation/orders`, with the optional query `cursor`, lists all orders, the one entered last first, 50 a page: `{"orders": [...], "next_cursor": null}`. Where a moderator did not follow the order, the piece has `not_followed` with the reason (section 4). The staff log has `order_enter` with the order id.
+
+| Code | Status | When |
+|---|---|---|
+| `malformed` | 400 | The body is not JSON of this shape, names an unknown kind or category, or a piece of content is named by no id, by more than one or by one that does not parse |
+| `order_entered` | 409 | Another order with this country, reference and time of receipt was entered before |
+| `invalid_order` | 422 | A member breaks a rule of the list above; `pointer` names it |
 
 ## 3. One case
 
@@ -127,7 +164,7 @@ A case of a comment names the comment's writer as `author`, the post it stands u
               "ground": "illegal", "explanation": "Calls for violence against a group.",
               "contact": {"name": "A. Reporter", "email": "reporter@example.org"},
               "without_account": false}],
- "decision": null, "complaints": [],
+ "decision": null, "complaints": [], "orders": [],
  "read_by_other": {"staff": "77b0...4d", "read_at": 1767225900},
  "author_record": {"removals": [{"ground": "guideline", "decided_at": 1764547200}],
                    "after_illegal": null, "after_suspension": null,
@@ -266,6 +303,7 @@ A case of a project names it as `{"kind": "project", "author": null, "project_id
 - `suspend_until` is sent with `removed` only: the decision also suspends the content's author until this time, in seconds since the Unix epoch, 1 to 184 days from now by the hub clock. Absent or null means no suspension. It is refused for a case of an organisation and of what one published in its own name.
 - `close_account` is sent with `removed` only, and never with `suspend_until`: the decision also closes the account of the content's author, without an end. Its value says what the closing rests on: `after_suspension`, an earlier decision suspended the account, or `grave`, with the ground `illegal` only, the moderator's word that the content is so grave that no warning is due. Absent or null means the account stays open. A case of an organisation, and of what one published in its own name, refuses it too: closing is for a person.
 - `unfounded` is sent with `no_action` only: which reports of the case are manifestly unfounded, by report id, `{"3f0c...a1": "warned"}`, with one of the `measures` of the report's `reporter_record` (section 4.3). Absent means none.
+- `not_followed` goes with `no_action` alone. It is required while an order of an authority names the content (section 2.1), and refused otherwise: `gone`, the content was gone before; `errors`, the order has errors; `unclear`, it does not say enough; `impossible`, it cannot be followed for a reason that is not ours; `owner`, an owner answers it; or `not_an_order`, no authority ordered this, since the mail was forged or the entry a mistake. Who entered one of the orders cannot say `not_an_order`: a second moderator does. One reason stands for every order that names the content.
 - `explanation` is required for every outcome, with the rule of a report's explanation: 1 to 2000 characters, not only white space, with no control character but line feed and tab. Its reader is the author of what a removal takes down, in the statement of reasons (section 6); a client says so to the moderator. With `no_action` only staff read it. No reporter does.
 
 The answer, 201 for a new decision and 200 when the same moderator sent this same decision of this case before (the first, unchanged):
@@ -279,7 +317,7 @@ The answer, 201 for a new decision and 200 when the same moderator sent this sam
  "staff": "7d21...e4", "decided_at": 1767229200}
 ```
 
-The hub adds what it knows without being told: `withheld`, whether the decision withheld the content, true for a removal of content the hub still held, also of content kept for the case after its author deleted it, and of a comment kept after its post was deleted, and false for no action, for a removal of a story that had ended and for one of content that was gone before the decision; `fields` and `withheld_fields`, only in a removal of a profile, the fields the moderator named and those of them the decision withheld, the latter absent when there is none; `started_by`, what started the case, `report` or `appeal`; `automated`, false, since a person decides; `reach`, `platform`, the decision holds everywhere; `ends_at`, null, the removal has no end; `suspended_until`, only in a decision that suspends, its `suspend_until`; `counted_removals`, only in one whose suspension rests on repeated breaches, how many earlier removals counted; `account_closed`, only in a decision that closes the account, its `close_account`; `staff`, the deciding moderator's staff id; `decided_at`, when the hub recorded it. The decision closes the case, which leaves the queue. A new report of the same content opens a new case. A removed post is no longer served from the answer on: the decision withholds it as it is recorded, a report of it is refused with `post_not_found`, and its author's deletion changes nothing. A decision with `delist_media` delists the post's media from the answer on, and the hub's provider stops serving the bytes shortly after (section 5). A removal with `withheld` false still decides the case, and withholds and delists nothing.
+The hub adds what it knows without being told: `withheld`, whether the decision withheld the content, true for a removal of content the hub still held, also of content kept for the case after its author deleted it, and of a comment kept after its post was deleted, and false for no action, for a removal of a story that had ended and for one of content that was gone before the decision; `fields` and `withheld_fields`, only in a removal of a profile, the fields the moderator named and those of them the decision withheld, the latter absent when there is none; `started_by`, what started the case, `report`, `appeal` or `order`; `automated`, false, since a person decides; `reach`, `platform`, the decision holds everywhere; `ends_at`, null, the removal has no end; `suspended_until`, only in a decision that suspends, its `suspend_until`; `counted_removals`, only in one whose suspension rests on repeated breaches, how many earlier removals counted; `account_closed`, only in a decision that closes the account, its `close_account`; `staff`, the deciding moderator's staff id; `decided_at`, when the hub recorded it. The decision closes the case, which leaves the queue. A new report of the same content opens a new case. A removed post is no longer served from the answer on: the decision withholds it as it is recorded, a report of it is refused with `post_not_found`, and its author's deletion changes nothing. A decision with `delist_media` delists the post's media from the answer on, and the hub's provider stops serving the bytes shortly after (section 5). A removal with `withheld` false still decides the case, and withholds and delists nothing.
 
 A decision with `suspend_until` suspends the author from the answer on. The hub refuses their signed requests that publish, comment, like, follow, upload or start a conversation, and those that change their profile, organisations or projects, with 403 `account_suspended`, whose member `until` is the end in seconds since the Unix epoch. They still read, delete what they published, choose who may read it, report, block, write in the conversations they are in, complain, manage their devices, export and delete the account. The same 403 refuses a commit that brings another account into a conversation, the fetch of another account's key packages, and, in an organisation or a project, the removal of another member and of an invitation that neither names them nor came from them, and every change for an organisation with the query `organisation`, apart from a complaint. What they published stays. The suspension ends by itself when the hub clock reaches `until`, or at once when their complaint reverses the decision (section 8.4) or a moderator ends it (section 4.2). On the ground `illegal` it rests on a warning: an earlier removal of the author's content on the ground `illegal` that withheld it, stands, and was decided at or before the opening of this case and before the author sent its content. Without that, and always on the ground `guideline`, it needs repeated breaches: at least two earlier removals that count. A removal of the author's content counts on either ground when it withheld it, stands, was decided at or before the opening of this case and within the last 184 days, and when its author sent the content after the decision of the removal that counted before it, so what was up before a warning counts with it. The content of the case itself must have been sent after the last removal that counts. For a profile the hub takes the last change by its owner, and a field whose words a case with an earlier removal or suspension, opened by a decision, already shows in the same field is older than that decision. A removal of a profile then needs one newer field among its `fields`. The hub compares whole seconds, and content of the same second is not newer. A removal with an open complaint stands. A decision suspends also when it withholds nothing because the author deleted the content first.
 
@@ -309,7 +347,7 @@ The page of a removed organisation is shown to nobody but its members, and to st
 | `no_repeated_breaches` | 409 | `suspend_until` on the ground `guideline` for an author without the two earlier removals described above. The case stays open, so the moderator can remove the content without a suspension |
 | `no_prior_warning` | 409 | `suspend_until` on the ground `illegal` for an author without the warning and without the repeated breaches described above. The case stays open, so the moderator can remove the content without a suspension |
 | `no_prior_suspension` | 409 | `close_account` with `after_suspension` for an author without the suspension described above. The case stays open |
-| `invalid_decision` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/fields`, `/ground`, `/law`, `/rule`, `/suspend_until` or `/close_account`, both also when the author's account is gone or the case is about an organisation or what one published, `/terrorist`, or `/delist_media`, which a case of a comment, a profile or an organisation refuses as true whatever its state, or `/unfounded`, for any other outcome, a report that has no `reporter_record` and a measure that is not in it. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report case's outcomes, and the reverse |
+| `invalid_decision` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/fields`, `/ground`, `/law`, `/rule`, `/suspend_until` or `/close_account`, both also when the author's account is gone or the case is about an organisation or what one published, `/terrorist`, `/delist_media`, which a case of a comment, a profile or an organisation refuses as true whatever its state, `/not_followed`, or `/unfounded`, for any other outcome, a report that has no `reporter_record` and a measure that is not in it. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report case's outcomes, and the reverse |
 
 Each decision writes an entry `case_decide` to the staff log, and one with `delist_media` that withheld the post an entry `media_delist`, one with `suspend_until` an entry `account_suspend`, one with `close_account` an entry `account_close`, or `account_close_grave` where it rests on `grave`, and one that withheld fields of a profile an entry `handle_remove`, `display_name_remove`, `bio_remove` or `goal_remove` for each, and one that sets reports aside an entry `reports_set_aside`, all naming the case; a repeated decision writes none. The route also answers the refusals of section 4 of [staff requests](staff.md); `not_staff` also when the signer lost `moderate` or was revoked before the decision's entry was written, and the decision is then not recorded.
 
@@ -329,9 +367,9 @@ A moderator who decides `no_action` can call a report manifestly unfounded: anyb
 - `warned`: the hub can set their reports aside. It takes an earlier report of theirs that was unfounded and counts.
 - `set_aside`: the hub refuses their reports with `reports_set_aside` (section 1) for 30 days. It takes a warning, or an earlier `set_aside`, that counts and was decided before they sent this report.
 
-A person decides each step: the numbers allow it and never cause it. A report in the category `child_sexual_abuse`, `violence_or_threat` or `self_harm` can never be called unfounded, and always goes through. Neither can a report without an account, whose sender the hub cannot tell from another. While their reports are set aside, a person does everything else as before, also complain and appeal.
+A person decides each step: the numbers allow it and never cause it. A report in the category `child_sexual_abuse`, `violence_or_threat` or `self_harm` can never be called unfounded, and always goes through. Neither can a report without an account, whose sender the hub cannot tell from another, nor any report of content that an order of an authority names (section 2.1), whatever `not_followed` says. While their reports are set aside, a person does everything else as before, also complain and appeal.
 
-The reporter reads it on their report (section 7) and contests it with a complaint about the decision (section 8). A complaint of a reporter that reverses the decision lifts it for every report of the case, and one decided as `unfounded_lifted` for the complainant alone, while the decision stands. What is lifted holds and counts no more; a later step that rested on it stands until its own complaint.
+The reporter reads it on their report (section 7) and contests it with a complaint about the decision (section 8). A complaint of a reporter that reverses the decision lifts it for every report of the case, and one decided as `unfounded_lifted` for the complainant alone, while the decision stands. A later removal of the same content, with the same words, lifts it too, for every earlier report of it. What is lifted holds and counts no more; a later step that rested on it stands until its own complaint.
 
 ## 5. Delisting a removed post's media
 
@@ -391,7 +429,7 @@ Which member answers which letter of article 17(3):
 |---|---|---|
 | (a) | The measure, its territorial scope and its duration | `outcome`, `withheld_nothing`, `media_delisted`, `kept_until`, `reach`, `ends_at`, `suspended_until`, `suspension_end`, `counted_removals`, `account_closed`; `content` names what it applies to and `decided_at` when |
 | (b) | The facts and circumstances, whether a notice or the platform's own investigation started it, and the notifier's identity where strictly necessary | `started_by`, `explanation`; the notifier is never named, see below |
-| (c) | The use of automated means, also to detect the content | `automated`; `started_by` `report` says a report, not the platform's own detection, started it |
+| (c) | The use of automated means, also to detect the content | `automated`; `started_by` `report` says a report, not the platform's own detection, started it, `order` that an authority ordered it |
 | (d) | For illegal content, the legal ground and why the content is illegal on it | `ground` `illegal`, `law`, `explanation` |
 | (e) | For the terms, the contractual ground and why the content breaks it | `ground` `guideline`, `rule`, `explanation` |
 | (f) | The redress: internal complaints, out-of-court dispute settlement, the courts | `complaint`, for the internal path only |
@@ -437,7 +475,7 @@ The reports of organisations are listed apart too, in `organisation_reports`, ea
 
 `replaced_by` is what holds in place of a decision of no action that a reporter's complaint reversed (section 8.4): `{"outcome": "removed", "ground": "illegal", "decided_at": 1767398400, "reversed_at": null}`, the removal of the post, on which ground and when, and `reversed_at` when the author's complaint reversed that removal in turn. It is null while the decision stands and for a reversed removal, which nothing replaces. A client that shows it MUST say that the post was removed in its place, on that ground and that day, and with `reversed_at` not null that this removal was reversed too and no longer applies. It MUST NOT say who complained, or that the reader's own complaint led to the removal unless the reader's `complaint` says `reversed`. A client that does not know the member still says something true: the decision was reversed and no longer applies.
 
-`unfounded` is there only when the decision called this report manifestly unfounded (section 4.3): `{"measure": "set_aside", "until": 1769817600, "lifted_at": null}`, `until` for `set_aside` alone and otherwise null, `lifted_at` when a complaint lifted it. A client MUST say what `measure` means and that it counts for 184 days from `decided_at`; for `set_aside` until when, which reports still go through and, once `until` has passed, that it is over; while `complaint` is `possible`, that a complaint about the decision contests it; and, with `lifted_at` not null, that it holds no more. The report of a person without an account never has it.
+`unfounded` is there only when the decision called this report manifestly unfounded (section 4.3): `{"measure": "set_aside", "until": 1769817600, "lifted_at": null}`, `until` for `set_aside` alone and otherwise null, `lifted_at` when a complaint or a removal lifted it. A client MUST say what `measure` means and that it counts for 184 days from `decided_at`; for `set_aside` until when, which reports still go through and, once `until` has passed, that it is over; while `complaint` is `possible`, that a complaint about the decision contests it; and, with `lifted_at` not null, that it holds no more. The report of a person without an account never has it.
 
 For a report on the ground `illegal`, a notice of article 16 of the Digital Services Act, this is the decision paragraph 5 asks the platform to tell the reporter, with `complaint` for the redress; `automated` answers paragraph 6, which asks for a word only where automated means were used. A report on the ground `guideline` gets the same. As for a statement, a client MUST show beside each decided report that the reporter can turn to a certified out-of-court dispute settlement body (article 21) and to the courts. When a moderator decides a case, the hub puts a notification of kind `report_decided` with the report id into the notifications of each reporter of the case whose report still names an account (`GET /notifications/mine`, `crates/modules/notifications/README.md`), whatever the decision. It says nothing of the outcome: the reporter reads it in this list. A reversal tells the reporters of the reversed decision nothing yet: they read `reversed_at` and `replaced_by` here.
 
