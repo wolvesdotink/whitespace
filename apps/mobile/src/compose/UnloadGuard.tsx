@@ -3,18 +3,14 @@ import { Platform } from "react-native";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { unfinished } from "../state/draft";
+import { unfinishedStory } from "../state/storyDraft";
 
 /**
- * Asks the browser to confirm before the tab closes or reloads while the
- * composer holds unfinished work (`unfinished` of the draft store): a
- * pending post, which lives in this tab's memory only (app README,
- * "Decisions"), so a closed tab can neither send it again nor give it up;
- * or the text or photos of a new post. Browsers show their own words, and
- * may skip the question. It renders nothing, and does nothing on the native
- * platforms.
+ * Asks the browser to confirm before the tab closes or reloads while `ask`
+ * holds, for a form whose text a reload would drop. Browsers show their own
+ * words, and may skip the question. It does nothing on the native platforms.
  */
-export function UnloadGuard({ api }: { api: AccountApi }) {
-  const ask = unfinished(useSnapshot(storesFor(api).draft));
+export function useUnloadGuard(ask: boolean): void {
   useEffect(() => {
     if (Platform.OS !== "web" || !ask) return;
     const confirm = (event: BeforeUnloadEvent) => {
@@ -23,5 +19,18 @@ export function UnloadGuard({ api }: { api: AccountApi }) {
     window.addEventListener("beforeunload", confirm);
     return () => window.removeEventListener("beforeunload", confirm);
   }, [ask]);
+}
+
+/**
+ * The guard for the drafts that outlive their screen, in this tab's memory
+ * only (app README, "Decisions"): the post (`unfinished`), whose pending
+ * state a closed tab can neither send again nor give up, and the story
+ * (`unfinishedStory`). It renders nothing.
+ */
+export function UnloadGuard({ api }: { api: AccountApi }) {
+  const { draft, storyDraft } = storesFor(api);
+  const post = unfinished(useSnapshot(draft));
+  const story = unfinishedStory(useSnapshot(storyDraft));
+  useUnloadGuard(post || story);
   return null;
 }

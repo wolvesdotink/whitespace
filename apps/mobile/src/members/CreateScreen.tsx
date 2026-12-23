@@ -4,6 +4,7 @@ import { type Href, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
+import { useUnloadGuard } from "../compose/UnloadGuard";
 import { isolate } from "../i18n/isolate";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
@@ -48,6 +49,7 @@ export function CreateScreen({
   const { announcer } = storesFor(api);
   const [creationKey] = useState(newCreationKey);
   const [typed, setTyped] = useState<Words>({ name: "", description: "" });
+  useUnloadGuard(typed.name !== "" || typed.description !== "");
   // The answer can arrive after the person went back, or after another
   // account took this one's place. Then it opens nothing.
   const open = useRef(false);

@@ -146,8 +146,9 @@ test("a person writes a text story, publishes it from the own profile, and delet
     .getByTestId("confirm")
     .getByRole("button", { name: text("stories.delete") })
     .click();
-  await expect(page.getByTestId("stories-none")).toBeVisible();
-  await expect(page.getByTestId("stories-start")).toBeFocused();
+  // The last story is gone, so the profile shows again and says so.
+  await expect(page.getByTestId("story-deleted")).toBeInViewport();
+  await expect(ownLink).toHaveCount(0);
   await expectAnnounced(page, "announcements", text("stories.deleted"));
 
   // After a reload the other account's page reads the hub again: no link.

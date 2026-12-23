@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { useUnloadGuard } from "../compose/UnloadGuard";
 import type { AccountApi, OwnProfile } from "../session/controller";
 import { messageOf, type Problem, type ProfileField } from "../session/problems";
 import { checkProfile, normalizeHandle } from "./rules";
@@ -60,6 +61,11 @@ export function ProfileForm({
   const [errors, setErrors] = useState<Errors>({});
   const [problem, setProblem] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(false);
+  useUnloadGuard(
+    handle !== (initial?.handle ?? "") ||
+      name !== (initial?.display_name ?? "") ||
+      bio !== (initial?.bio ?? ""),
+  );
 
   const say = (field: ProfileField) => {
     const error = errors[field];

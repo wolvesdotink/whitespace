@@ -4,7 +4,7 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { palettes } from "@whitespace/ui";
-import { Stack } from "expo-router";
+import { router, Stack } from "expo-router";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import type { ComponentType } from "react";
 import { AccessibilityInfo, AppState, Text } from "react-native";
@@ -375,12 +375,13 @@ it("stops its read when the person leaves", async () => {
   expect(memory.storySignals.map((signal) => signal.aborted)).toEqual([true]);
 });
 
-it("deletes the own story on screen after the question, keeps it when that fails, and shows the next", async () => {
+it("deletes the own story on screen after the question, keeps it when that fails, shows the next, and after the last one says so on the own profile", async () => {
   const memory = memoryApi(world());
   const mine = [FIRST, SECOND].map((one) => ({ ...one, account: OWN }));
   memory.world.stories.set(OWN, mine);
   memory.queue("deleteStory", refused({ kind: "unreachable" }));
-  await renderStories(memory, OWN);
+  // Opened by its address, the viewer has no screen to go back to.
+  await renderStories(memory, OWN, { profile: () => <OwnProfileScreen api={memory.api} /> });
   await fireEvent.press(await screen.findByRole("button", { name: en["stories.delete"] }));
   expect(screen.getByTestId("confirm-question")).toHaveTextContent(en["stories.deleteConfirm"]);
   expect(screen.queryByRole("button", { name: /^Report/ })).toBeNull();
@@ -389,20 +390,44 @@ it("deletes the own story on screen after the question, keeps it when that fails
   );
   expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
   expect(screen.getByText(textOf(FIRST))).toBeOnTheScreen();
+  const focused = jest.spyOn(AccessibilityInfo, "sendAccessibilityEvent").mockClear();
   await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
   expect(await screen.findByText(textOf(SECOND))).toBeOnTheScreen();
+  expect(focused).toHaveBeenCalledWith(expect.anything(), "focus");
   expect(screen.queryByText(textOf(FIRST))).toBeNull();
   expect(screen.getByTestId("announcements")).toHaveTextContent(en["stories.deleted"]);
   await fireEvent.press(screen.getByRole("button", { name: en["stories.delete"] }));
   await fireEvent.press(
     within(screen.getByTestId("confirm")).getByRole("button", { name: en["stories.delete"] }),
   );
-  expect(await screen.findByTestId("stories-none")).toHaveTextContent(
-    `${inSentence("Quill")} has no story right now. A story ends 24 hours after it is published.`,
-  );
+  expect(await screen.findByTestId("story-deleted")).toHaveTextContent(en["stories.deleted"]);
+  expect(screen).toHavePathname("/profile");
   expect(memory.count("DELETE /stories/")).toBe(3);
   expect(memory.world.stories.get(OWN)).toEqual([]);
 });
+
+it.each(["closed", "covered"])(
+  "leaves the screen the person went to alone when the last story is deleted after the viewer was %s",
+  async (how) => {
+    const memory = memoryApi(world());
+    const answer = deferred<Outcome<null>>();
+    memory.queue("deleteStory", answer.promise);
+    await renderStories(memory, OWN, {
+      profile: () => <Text>profile</Text>,
+    });
+    await fireEvent.press(await screen.findByRole("button", { name: en["stories.delete"] }));
+    await fireEvent.press(
+      within(screen.getByTestId("confirm")).getByRole("button", { name: en["stories.delete"] }),
+    );
+    if (how === "closed") {
+      await fireEvent.press(screen.getByRole("button", { name: en["stories.close"] }));
+    }
+    await act(() => router.push("/"));
+    await act(async () => answer.resolve({ ok: true, value: null }));
+    expect(screen.getByTestId("announcements")).toHaveTextContent(en["stories.deleted"]);
+    expect(screen).toHavePathname("/");
+  },
+);
 
 // --- Image stories ---
 

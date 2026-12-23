@@ -1,22 +1,28 @@
 // The composer with react-native-web in a DOM, for what only the web build
 // does: the browser's file picker, focus after a photo moves or leaves, and
-// the question before the tab closes while a post is on its way.
+// the question before the tab closes while a form holds unsent words.
 
 import { MESSAGES } from "@whitespace/i18n";
 import { ThemeProvider } from "@whitespace/ui";
 import { ExpoRoot } from "expo-router";
 import { getMockContext } from "expo-router/build/testing-library/mock-config";
-import { act, type ReactNode } from "react";
+import { act, type ReactElement, type ReactNode } from "react";
 import { IntlProvider } from "react-intl";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { CommentsScreen } from "../comments/CommentsScreen";
 import { ComposeScreen } from "../compose/ComposeScreen";
 import { UnloadGuard } from "../compose/UnloadGuard";
+import { NewOrganisationScreen } from "../organisations/NewOrganisationScreen";
+import { OrganisationScreen } from "../organisations/OrganisationScreen";
 import { cropFor } from "../photos/plan";
 import type { PhotoPrep } from "../photos/prepare";
 import { webPhotoEncoder, webPickPhotos } from "../photos/webPhotos";
+import { ProfileForm } from "../profile/ProfileForm";
+import { ReportScreen } from "../report/ReportScreen";
 import type { AccountApi, PhotoKit } from "../session/controller";
 import { endStores, storesFor } from "../state/accountStores";
-import { memoryApi, type PublishStep } from "../testing/memoryApi";
+import { StoryWriter } from "../stories/StoryWriter";
+import { memoryApi, OWN, type PublishStep, profileOf, textPost } from "../testing/memoryApi";
 import { PHONE } from "../testing/screens";
 
 // The package has no @types/react-dom, so this names the two calls it uses.
@@ -70,7 +76,10 @@ function quickKit(): PhotoKit {
   };
 }
 
-async function show(memory: ReturnType<typeof memoryApi>) {
+async function show(
+  memory: ReturnType<typeof memoryApi>,
+  screen = <ComposeScreen api={memory.api} />,
+) {
   shown = memory.api;
   process.env.EXPO_ROUTER_IMPORT_MODE = "sync";
   container = document.createElement("div");
@@ -81,7 +90,7 @@ async function show(memory: ReturnType<typeof memoryApi>) {
       <SafeAreaProvider initialMetrics={PHONE}>
         <IntlProvider locale="en" messages={en}>
           <ThemeProvider>
-            <ComposeScreen api={memory.api} />
+            {screen}
             <UnloadGuard api={memory.api} />
           </ThemeProvider>
         </IntlProvider>
@@ -293,18 +302,78 @@ describe("closing the tab", () => {
     return event.defaultPrevented;
   };
 
-  it("asks first while the draft holds text", async () => {
-    const memory = memoryApi();
-    await show(memory);
-    expect(unload()).toBe(false);
-    const field = document.querySelector<HTMLTextAreaElement>("textarea");
-    if (field === null) throw new Error("no field");
+  const fieldOf = (testID: string) => {
+    const field = document.querySelector<HTMLInputElement>(`[data-testid="${testID}"]`);
+    if (field === null) throw new Error(`no field ${testID}`);
+    return field;
+  };
+  const type = async (testID: string, words: string) => {
+    const field = fieldOf(testID);
     await act(async () => {
-      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
-      set?.call(field, "On its way");
+      const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")?.set;
+      set?.call(field, words);
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
+  };
+  const POST = `01${"0".repeat(63)}1`;
+  const PAGE = "0f".repeat(16);
+  const page = (api: AccountApi) => <OrganisationScreen api={api} id={PAGE} />;
+  const report = (api: AccountApi) => (
+    <ReportScreen api={api} subject={{ kind: "story", story: POST }} />
+  );
+  const stored = { ...profileOf(OWN, "quill", "Quill"), updated_at: 0, removed_fields: [] };
+  const words = { title: "Profile", submitLabel: "Save", onSaved: () => {} };
+  const profile = { initial: { ...stored, held_handles: [] }, withBio: true, ...words };
+  const world = () => ({
+    posts: new Map([[OWN, [textPost(POST, OWN, "My own post.", 1_800_000_100)]]]),
+    organisations: new Map([
+      [
+        PAGE,
+        {
+          name: "Studio North",
+          description: "",
+          members: [{ account: OWN, role: "owner" as const }],
+          invitations: [],
+        },
+      ],
+    ]),
+  });
+
+  it.each<[string, (api: AccountApi) => ReactElement, string, string | null]>([
+    ["a post", (api) => <ComposeScreen api={api} />, "compose-text", null],
+    ["a story", (api) => <StoryWriter api={api} />, "story-text", null],
+    ["the profile", (api) => <ProfileForm api={api} {...profile} />, "profile-name", null],
+    ["a new page", (api) => <NewOrganisationScreen api={api} />, "organisation-name", null],
+    ["a page's name", page, "organisation-name", en["organisation.changeWords"]],
+    ["a legal notice", page, "notice-entity", en["organisation.setNotice"]],
+    ["a website", page, "website-address", en["organisation.nameWebsite"]],
+    ["a report", report, "report-explanation", null],
+  ])("asks first while the form for %s holds a change", async (_, form, testID, open) => {
+    const memory = memoryApi(world());
+    await show(memory, form(memory.api));
+    if (open !== null) await press(await findButton(open));
+    const before = fieldOf(testID).value;
+    expect(unload()).toBe(false);
+    await type(testID, "On its way");
     expect(unload()).toBe(true);
+    await type(testID, before);
+    expect(unload()).toBe(false);
+  });
+
+  it("asks first while a comment is unsent, not once it was sent or over the words of an earlier one", async () => {
+    const text = "Earlier words.";
+    const earlier = { id: "k1", text, state: "rephrase", reason: "mockery", appeal: null } as const;
+    const ownComments = new Map([[POST, [earlier]]]);
+    const memory = memoryApi({ ...world(), ownComments });
+    await show(memory, <CommentsScreen api={memory.api} post={POST} author={OWN} />);
+    await press(await findButton(en["comments.rephrase"]));
+    expect(fieldOf("comment-text").value).toBe(text);
+    expect(unload()).toBe(false);
+    await type("comment-text", "Other words.");
+    expect(unload()).toBe(true);
+    await press(await findButton(en["comments.send"]));
+    expect(memory.count("PUT /comments/")).toBe(1);
+    expect(unload()).toBe(false);
   });
 
   it("asks first while the draft holds a photo", async () => {

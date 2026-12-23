@@ -1,6 +1,6 @@
 import { EmptyState, IconButton, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { CommentsLink } from "../comments/CommentsLink";
@@ -42,6 +42,12 @@ export function OwnProfileScreen({
   const focused = useIsFocused();
   const posts = useSnapshot(ownPosts);
   const start = useRef<FocusTarget>(null);
+  // Deleting the last story leads here. The announcement that says so shows
+  // until the next one, or until the person leaves this tab.
+  const said = useSnapshot(announcer);
+  const [left, setLeft] = useState<number>();
+  useFocusEffect(useCallback(() => () => setLeft(announcer.getSnapshot()?.id), [announcer]));
+  const storyDeleted = said?.message === "stories.deleted" && said.id !== left;
 
   // The header loads again each time the tab comes into view, so an edit,
   // a follow or an unfollow shows in the numbers at once. The posts load
@@ -277,14 +283,13 @@ export function OwnProfileScreen({
       images={{ store: images, active: focused }}
       startRef={start}
       header={
-        reminder === undefined ? (
-          header
-        ) : (
-          <View style={{ gap: theme.space.lg }}>
-            {reminder}
-            {header}
-          </View>
-        )
+        <View style={{ gap: theme.space.lg }}>
+          {storyDeleted && (
+            <Text testID="story-deleted">{intl.formatMessage({ id: "stories.deleted" })}</Text>
+          )}
+          {reminder}
+          {header}
+        </View>
       }
       items={items}
       rule={intl.formatMessage({ id: "timeline.rule.newestFirst" })}

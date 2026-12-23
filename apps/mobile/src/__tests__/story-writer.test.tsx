@@ -117,9 +117,10 @@ it.each<[string, Problem, boolean]>([
   },
 );
 
-it("sends nothing for an empty text or one over the limit", async () => {
+it("sends nothing for an empty text or one over the limit, and shows no frame for an empty one", async () => {
   const memory = await renderWriter();
   expect(publishButton(en["storyWriter.publish"])).toBeDisabled();
+  expect(screen.queryByTestId("story-preview")).toBeNull();
   await write("x".repeat(5001));
   expect(screen.getByText("1 character too many. Make the story shorter.")).toBeOnTheScreen();
   expect(publishButton(en["storyWriter.publish"])).toBeDisabled();
