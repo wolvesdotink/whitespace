@@ -9,8 +9,8 @@ use ws_core::Problem;
 /// HTTP API, which the protocol leaves open: `key_in_use`, `revoked`,
 /// `unknown_account`, `account_exists`, `terms_not_current`,
 /// `sign_up_closed`, `invitation_unknown`, `invitation_over`,
-/// `account_deleted`, `not_deleted`, `account_busy`, `export_in_progress`
-/// and `export_busy`.
+/// `account_deleted`, `not_deleted`, `account_busy`, `export_in_progress`,
+/// `export_busy`, `not_approved`, `voice_key_replaced` and `last_voice_key`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Code {
     /// `malformed`
@@ -91,11 +91,20 @@ pub enum Code {
     /// its directory key is not active and certified at the export's hub
     /// clock reading, so it cannot seal an export.
     ExportUnavailable,
+    /// `not_approved`: no owner of the organisation approved the voice key
+    /// that enrols, or the approval ended.
+    NotApproved,
+    /// `voice_key_replaced`: the voice key that an approval replaces is not
+    /// the current one.
+    VoiceKeyReplaced,
+    /// `last_voice_key`: the current voice key is not revoked while the
+    /// organisation is open.
+    LastVoiceKey,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 35] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -128,6 +137,9 @@ impl Code {
         Self::ExportInProgress,
         Self::ExportBusy,
         Self::ExportUnavailable,
+        Self::NotApproved,
+        Self::VoiceKeyReplaced,
+        Self::LastVoiceKey,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -165,6 +177,9 @@ impl Code {
             Self::ExportInProgress => "export_in_progress",
             Self::ExportBusy => "export_busy",
             Self::ExportUnavailable => "export_unavailable",
+            Self::NotApproved => "not_approved",
+            Self::VoiceKeyReplaced => "voice_key_replaced",
+            Self::LastVoiceKey => "last_voice_key",
         }
     }
 
@@ -239,9 +254,10 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
             Place::Content,
         )
         | (Code::DeviceTooNew | Code::DevicePaused, _) => StatusCode::FORBIDDEN,
-        (Code::SignUpClosed | Code::InvitationUnknown | Code::InvitationOver, _) => {
-            StatusCode::FORBIDDEN
-        }
+        (
+            Code::SignUpClosed | Code::InvitationUnknown | Code::InvitationOver | Code::NotApproved,
+            _,
+        ) => StatusCode::FORBIDDEN,
         (Code::NotYetValid | Code::Expired, Place::Content) => StatusCode::UNPROCESSABLE_ENTITY,
         (
             Code::BrokenChain
@@ -251,7 +267,9 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
             | Code::AccountExists
             | Code::TermsNotCurrent
             | Code::AccountBusy
-            | Code::ExportInProgress,
+            | Code::ExportInProgress
+            | Code::VoiceKeyReplaced
+            | Code::LastVoiceKey,
             _,
         ) => StatusCode::CONFLICT,
         (Code::UnknownAccount | Code::NotDeleted, _) => StatusCode::NOT_FOUND,

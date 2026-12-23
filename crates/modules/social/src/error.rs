@@ -24,7 +24,8 @@ pub enum Code {
     /// accounts as it may.
     FollowingLimitReached,
     /// `follow_not_allowed`: a block between the two accounts prevents the
-    /// follow. The detail does not say who blocked whom.
+    /// follow, or the other one is an organisation's. The detail does not say
+    /// which, nor who blocked whom.
     FollowNotAllowed,
     /// `account_deleted`: the hub deleted the caller's account or the
     /// account the caller wants to follow.

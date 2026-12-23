@@ -3,7 +3,7 @@
 //! locks of a follow and then of a like, see the module above.
 
 use sqlx::{PgConnection, PgPool};
-use ws_core::{AccountBlocked, AccountStanding};
+use ws_core::{AccountBlocked, AccountStanding, Standing};
 use ws_protocol::AccountId;
 
 use super::{
@@ -137,7 +137,7 @@ pub(crate) async fn block(
     env: &Env,
 ) -> Result<Block, Failure> {
     let mut tx = begin(pool).await?;
-    if lock_standing(&mut tx, standing, blocker, blocked, env).await? {
+    if lock_standing(&mut tx, standing, blocker, blocked, env).await? == Standing::Deleted {
         return Err(deleted());
     }
     let counts = lock_accounts(&mut tx, blocker, blocked, Lock::Insert, env)
@@ -222,7 +222,7 @@ pub(crate) async fn unblock(
     env: &Env,
 ) -> Result<bool, Failure> {
     let mut tx = begin(pool).await?;
-    if lock_standing(&mut tx, standing, blocker, blocked, env).await? {
+    if lock_standing(&mut tx, standing, blocker, blocked, env).await? == Standing::Deleted {
         tx.rollback().await?;
         return Ok(false);
     }

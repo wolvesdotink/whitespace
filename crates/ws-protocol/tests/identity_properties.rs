@@ -8,14 +8,15 @@ use std::sync::OnceLock;
 use proptest::prelude::*;
 use proptest::sample::Index;
 use support::*;
-use ws_crypto::{ContentHash, SigningKey};
+use ws_crypto::{ContentHash, DecapsulationKey, KemAlgorithm, SigningKey};
 use ws_protocol::{
     AccountId, Error, Extension, KeyId, StructureType, UnixTime,
     identity::{
         AccountDeletion, Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation,
-        DeviceState, HttpRequest, RequestNonce, RequestSignature, RootKeyChange,
+        DeviceState, HttpRequest, KeyShare, RequestNonce, RequestSignature, RootKeyChange,
         RootKeyChangeFields, SignOut, SignedAccountDeletion, SignedDeviceCertificate,
-        SignedDeviceRevocation, SignedMlsKeyCertificate, SignedRootKeyChange, SignedSignOut,
+        SignedDeviceRevocation, SignedMlsKeyCertificate, SignedReceivingKey, SignedRootKeyChange,
+        SignedSignOut,
     },
     post::KeyStatus,
 };
@@ -154,7 +155,14 @@ fn opens_as_anything(bytes: &[u8], account: &AccountId) -> bool {
     let out = SignedSignOut::from_bytes(bytes).and_then(|s| s.verify(device, account, now()));
     let deletion = SignedAccountDeletion::from_bytes(bytes)
         .and_then(|s| s.verify(root, account, &audience(), now()));
-    cert.is_ok() || mls_cert.is_ok() || rev.is_ok() || out.is_ok() || deletion.is_ok()
+    let receiving = SignedReceivingKey::from_bytes(bytes)
+        .and_then(|s| s.verify(device, account, KeyStatus::Active, now()));
+    receiving.is_ok()
+        || cert.is_ok()
+        || mls_cert.is_ok()
+        || rev.is_ok()
+        || out.is_ok()
+        || deletion.is_ok()
 }
 
 /// A query string built from characters that need every decoding rule.
@@ -301,10 +309,13 @@ proptest! {
             StructureType::SignOut,
             StructureType::AccountDeletion,
             StructureType::MlsKeyCertificate,
+            StructureType::ReceivingKey,
         ]),
     ) {
         let key = match structure {
-            StructureType::SignOut | StructureType::MlsKeyCertificate => cached("device"),
+            StructureType::SignOut
+            | StructureType::MlsKeyCertificate
+            | StructureType::ReceivingKey => cached("device"),
             _ => cached("root"),
         };
         let bytes = EnvelopeSpec::new(structure, payload.clone(), key).build();
@@ -334,6 +345,13 @@ proptest! {
             }
             StructureType::MlsKeyCertificate => {
                 if let Ok(v) = SignedMlsKeyCertificate::from_bytes(&bytes)
+                    .and_then(|s| s.verify(key.verifying_key(), &account, KeyStatus::Active, now()))
+                {
+                    prop_assert_eq!(v.contents().to_payload_bytes().unwrap(), payload);
+                }
+            }
+            StructureType::ReceivingKey => {
+                if let Ok(v) = SignedReceivingKey::from_bytes(&bytes)
                     .and_then(|s| s.verify(key.verifying_key(), &account, KeyStatus::Active, now()))
                 {
                     prop_assert_eq!(v.contents().to_payload_bytes().unwrap(), payload);
@@ -380,6 +398,22 @@ proptest! {
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
+
+    #[test]
+    fn a_key_share_resists_bit_flips(index in any::<Index>(), bit in 0u8..8) {
+        static SHARE: OnceLock<(DecapsulationKey, KeyShare)> = OnceLock::new();
+        let voice_key = cached("other-device");
+        let (recipient, share) = SHARE.get_or_init(|| {
+            let recipient = DecapsulationKey::from_random_seed(KemAlgorithm::MlKem1024, &[7; 64]);
+            let share = KeyShare::seal(account(), voice_key, recipient.encapsulation_key());
+            (recipient, share.unwrap())
+        });
+        let mut bytes = share.as_bytes().to_vec();
+        flip_bit(&mut bytes, index, bit);
+        let opened = KeyShare::from_bytes(&bytes)
+            .and_then(|s| s.open(&account(), voice_key.verifying_key(), recipient));
+        prop_assert!(opened.is_err());
+    }
 
     #[test]
     fn identity_envelopes_of_random_bytes_never_panic(

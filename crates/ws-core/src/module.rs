@@ -15,6 +15,7 @@ use crate::export::{AccountExport, ExportHeaderSigner};
 use crate::message_tagger::MessageTagger;
 use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
+use crate::organisations::ActsFor;
 use crate::push::{PushKind, PushProvider};
 use crate::reading::ReadingAccess;
 use crate::record_signer::{DerivationSigner, HubRecordSigner};
@@ -53,6 +54,7 @@ pub struct AppState {
     account_standing: Option<Arc<dyn AccountStanding>>,
     reading_access: Option<Arc<dyn ReadingAccess>>,
     account_suspension: Option<Arc<dyn AccountSuspension>>,
+    acts_for: Option<Arc<dyn ActsFor>>,
     account_exports: Arc<[Arc<dyn AccountExport>]>,
     export_signer: Option<Arc<dyn ExportHeaderSigner>>,
     record_signer: Option<Arc<dyn HubRecordSigner>>,
@@ -91,6 +93,7 @@ impl AppState {
             account_standing: None,
             reading_access: None,
             account_suspension: None,
+            acts_for: None,
             account_exports: Arc::new([]),
             export_signer: None,
             record_signer: None,
@@ -182,6 +185,13 @@ impl AppState {
     /// Sets what suspends accounts.
     pub fn with_account_suspension(mut self, suspension: impl AccountSuspension) -> Self {
         self.account_suspension = Some(Arc::new(suspension));
+        self
+    }
+
+    /// Sets who may act for an organisation. Without it, no organisation
+    /// gets a voice key.
+    pub fn with_acts_for(mut self, acts_for: impl ActsFor) -> Self {
+        self.acts_for = Some(Arc::new(acts_for));
         self
     }
 
@@ -370,6 +380,11 @@ impl AppState {
         self.account_suspension.as_deref()
     }
 
+    /// Who may act for an organisation, if set.
+    pub fn acts_for(&self) -> Option<&dyn ActsFor> {
+        self.acts_for.as_deref()
+    }
+
     /// The sections of the account export, in bundle order.
     pub fn account_exports(&self) -> &[Arc<dyn AccountExport>] {
         &self.account_exports
@@ -479,6 +494,7 @@ impl fmt::Debug for AppState {
             .field("account_standing", &self.account_standing.is_some())
             .field("reading_access", &self.reading_access.is_some())
             .field("account_suspension", &self.account_suspension.is_some())
+            .field("acts_for", &self.acts_for.is_some())
             .field("account_exports", &self.account_exports.len())
             .field("manifest_records", &self.manifest_records.is_some())
             .field("manifest_users", &self.manifest_users.is_some())

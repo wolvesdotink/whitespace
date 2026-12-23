@@ -218,7 +218,7 @@ Codes 32 to 47 are for this document. Version 1 defines codes 32 and 33, the sto
 
 The signed message, the parsing of the envelope and the order of its checks are those of storage section 6.2. The verifier knows that it expects type 32, 33 or 34 from what it does, never from the message. Signers SHOULD sign in the hedged mode of FIPS 204, and verifiers MUST accept both modes (storage section 6.3).
 
-A device key signs seven kinds of message: manifests, posts, stories, comments, sign-outs, MLS key certificates and requests. The hub media key signs three: derivations (storage section 9), publication records and comment records (comments section 7). Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
+A device key signs eight kinds of message: manifests, posts, stories, comments, sign-outs, MLS key certificates, receiving keys and requests. The hub media key signs three: derivations (storage section 9), publication records and comment records (comments section 7). Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
 
 ### 6.3 Payload rules
 

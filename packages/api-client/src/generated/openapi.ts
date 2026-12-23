@@ -616,6 +616,9 @@ export interface paths {
          *     requests. If the key already acts for this account, the request is a
          *     retry: the hub accepts it like any other request of the key, keeps the
          *     certificate it has, and answers 200 with it.
+         *
+         *     For the account of an organisation the device key is a voice key, which an
+         *     owner approved before (section 20.2). The first one creates the account.
          */
         post: operations["add_certificate"];
         delete?: never;
@@ -9007,7 +9010,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `unknown_account`: no account has this root key. */
+            /** @description `unknown_account`: no account of a person has this root key. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -9130,7 +9133,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The certificate is not signed by the account's root key (`wrong_signer`, `bad_signature`) or names another account (`wrong_account`). */
+            /** @description The certificate is not signed by the account's root key (`wrong_signer`, `bad_signature`) or names another account (`wrong_account`). `not_approved`: no owner of the organisation approved the voice key, or the approval ended. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -9142,7 +9145,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. */
+            /** @description `key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the root key of an organisation's first voice key has another account. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -15977,7 +15980,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `following_limit_reached`: the caller already follows 5,000 accounts. `follow_not_allowed`: a block between the two accounts prevents the follow. */
+            /** @description `following_limit_reached`: the caller already follows 5,000 accounts. `follow_not_allowed`: a block between the two accounts prevents the follow, or the account is an organisation's. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

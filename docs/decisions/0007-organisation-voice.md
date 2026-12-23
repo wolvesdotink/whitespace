@@ -1,10 +1,10 @@
 # 0007: How an organisation posts in its own voice
 
-Status: proposed, 2026-12-22. Applies to phase 4 of `docs/PLAN.md`: the identity, organisations, projects, posts, stories, media, comments, moderation, notifications and social modules, and the app. Nothing of it is built.
+Status: accepted, 2026-12-23. Applies to phase 4 of `docs/PLAN.md`: the identity, organisations, projects, posts, stories, media, comments, moderation, notifications and social modules, and the app. The owner put the whole plan into the first version. Section 5 says which steps are built.
 
 Claims about today's state carry a mark:
 
-- **[code]**: read in the source or the migrations at commit `d07c076b`. Nothing was run.
+- **[code]**: read in the source or the migrations at commit `d07c076b`. Nothing was run. What steps 1 and 2 stand on was read again on 2026-12-23 and corrected here.
 - **[text]**: read only in a README, a protocol document or the plan.
 - **[open]**: not checked. Someone must check it before the step that needs it.
 
@@ -34,7 +34,7 @@ A member's own post stays signed by the member. Which organisation and project i
 |---|---|---|---|
 | Former editor, honest hub | Refused at once | Refused at once | Refused at once |
 | Former editor working with a dishonest or stolen hub | Until their key is revoked, then only with a receipt time before the revocation | The same, until the voice key is rotated | No need for the editor: the hub can post alone |
-| Former owner | Knows the root key until it can be replaced (step 19). The hub's role check stops them until then | The same as A | Nothing left |
+| Former owner | Knows the root key until an organisation can replace it (step 19). The hub's role check stops them until then | The same as A | Nothing left |
 | Stolen device of an editor | Until the device is revoked or the role ends | The same. The thief may also copy the voice key, which then needs rotation | Until the device is revoked or the role ends |
 | Hub or stolen hub alone | Cannot sign. Can show a false root key to a reader without a pin | The same as A | Can post as every organisation |
 | What a reader verifies | The organisation's root key certified the signer | The same as A | That the hub says so |
@@ -58,7 +58,7 @@ B gives readers the same check as for a person, with the same code, and hides th
 
 **C was the closest.** I would change to C if either of these holds:
 
-- Members' devices cannot be trusted to keep or pass on a key. A second device signs in with the recovery phrase, which only a person who wrote it down has, and native builds have no account yet **[text]**. If that stays so at the start of phase 4, B would lose organisations their keys.
+- Members' devices cannot be trusted to keep or pass on a key. A second device signs in with the recovery phrase, which only a person who wrote it down has. If few people have a second device or their phrase, B would lose organisations their keys.
 - The owner decides that "readers can verify" may mean "the hub confirms".
 
 Also rejected:
@@ -74,20 +74,20 @@ Also rejected:
 | Voice key, ML-DSA-65 | Devices of owners, admins and editors | Posts, stories, media manifests, its own enrolment |
 | Receiving key, ML-KEM-1024 | Every device of a person who may hold a voice key | Nothing. Others encrypt to it |
 
-The voice key signs no other request, no sign-out, no comment and no MLS certificate. The hub refuses each of these for an organisation's account. Without that rule a former editor could sign the voice key out, and a former owner could delete the account through the routes that need only a signed body. Today the request verifier accepts any unrevoked device key of the account a request names, and the sign-out, revocation and deletion routes carry their signature in the body **[code]**.
+The voice key signs no other request, no sign-out, no comment and no MLS certificate. The hub refuses each of these for an organisation's account. Without that rule a former editor could sign the voice key out, and a former owner could delete the account through the routes that need only a signed body. For a person, only the sign-out needs nothing but a signed body. A revocation, a root key change and a deletion also need a request signed by a device key of the account **[code]**, and a former editor holds that key too. The hub therefore leaves voice keys out where it looks up who signed a request.
 
-Revoking a voice key therefore goes through a request signed by a current owner's own device, with the root-signed statement inside. Closing the organisation needs the owner's request alone, because an owner without the root key must be able to close it too. The statement goes along when the owner's device can sign one.
+Revoking a voice key therefore goes through a request signed by a current owner's own device, with the root-signed statement inside. Closing the organisation needs the owner's request alone, because an owner without the root key must be able to close it too. No root-signed statement goes along: the hub keeps no deletion statement of any account **[code]**, so nobody would read it.
 
 The voice key is an exception to identity section 6, which forbids exporting a device key **[text]**. It is a software key, encrypted at rest, and never lives in the Secure Enclave.
 
-Rejected: admins hold the root key too. A root key cannot be replaced yet, so it should have few copies.
+Rejected: admins hold the root key too. An organisation cannot replace its root key before step 19, so it should have few copies.
 
 ### Setting it up
 
 An organisation's id is 16 random bytes that the organisations module draws itself **[code]**. The account takes the same id.
 
 1. An owner's device makes the root key and the voice key.
-2. The owner's signed request asks the hub to reserve the organisation's id as an account with this root key. The identity module records its kind as organisation. There is no account kind today **[code]**. A reservation that expired leaves its id behind for good **[code]**, so the route takes an id again that has no account and no deleted account.
+2. The owner's signed request asks the hub to reserve the organisation's id as an account with this root key. The identity module takes the organisation's id again after a reservation that expired, and refuses only one that has an account or had one. An account is an organisation's if it has a current voice key.
 3. The voice key signs the ordinary enrolment request (identity section 10.8), which proves the owner's device holds it.
 
 A later voice key takes the same path: an owner's signed request approves its key id, then the key enrols.
@@ -125,7 +125,7 @@ Rejected:
 | A post was signed with the old key and arrives after the rotation | `wrong_signer`. The app signs it again with the new key |
 | One device loses the voice key | Another holder shares it again |
 | Every holder loses the voice key | An owner certifies a new one |
-| An owner leaves | The voice key rotates. The former owner still knows the root key until root rotation exists, and only the hub's role check stops them |
+| An owner leaves | The voice key rotates. The former owner still knows the root key until the organisation can replace it, and only the hub's role check stops them |
 | Every owner loses the root key | The voice goes on, but its key cannot change |
 | The last owner's account is deleted and an admin becomes owner | As in the row above, because the admin has no root key |
 
@@ -134,7 +134,7 @@ The order of a rotation is certify, share, revoke, so there is always one key th
 Two things follow:
 
 - Before the last holder of the root key leaves, steps down or deletes their account, the app asks them to make someone else an owner, and waits until that owner's device has confirmed the root key. The hub cannot enforce this: it knows roles, and not who holds the key.
-- Root key replacement comes in a later step. A planned change is signed by the old and the new root key, for which type code 20 is free **[text]**. After a loss, the organisation proves its website again, the hub records the new root key, and followers' apps show the change and ask before they accept it. Until then a pinned reader refuses a new root key (directory section 8.2).
+- Root key replacement comes in a later step. A planned change is signed by the old and the new root key, as a person's is (identity section 9.6, type code 20) **[code]**. An organisation's change also goes inside a current owner's request, and lists voice keys where a person's lists devices. After a loss, the organisation proves its website again, the hub records the new root key, and followers' apps show the change and ask before they accept it. Until then a pinned reader refuses a new root key (directory section 8.2).
 
 ### What a reader can still learn
 
@@ -159,7 +159,7 @@ No format that a reader verifies changes.
 | Document | Sections | Change |
 |---|---|---|
 | Identity | 3, 4, 6 | The organisation as an account, the voice key's holders, the exception for export |
-| | 7.3 | Codes for the receiving key and the share, from the free codes 23 to 31 |
+| | 7.3, 20 | Code 23 for the receiving key. The share is not signed, so it has a magic and no code |
 | | 9.2, 9.3, 9.5 | For an organisation: no sign-out. Revocation and deletion only inside a current owner's request |
 | | 10, 10.8 | An organisation's keys sign no request but their own enrolment, which needs an owner's approval |
 | | 12, 18 | What the hub records. Questions 2 and 3 |
@@ -285,8 +285,8 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 
 | Step | What | Needs | Lines |
 |---|---|---|---|
-| 1 | Protocol text. Types and test vectors for the receiving key and the share | | 600 |
-| 2 | Identity: account kind, the refusals for organisations, the trait that reserves, approves, revokes and ends. `AccountCount` counts people | 1 | 550 |
+| 1 | Protocol text. Types and test vectors for the receiving key and the share. **Built**: identity section 20 | | 600 |
+| 2 | Identity: account kind, the refusals for organisations, the trait that reserves, approves, revokes and ends. `AccountCount` counts people. **Built**: `OrganisationAccounts` in `ws-core`, which nothing calls before step 3 | 1 | 550 |
 | 3 | Organisations: owner routes for keys, `ActsFor`, closing ends the account | 2 | 550 |
 | 4 | Receiving keys and stored shares | 1, 3 | 500 |
 | 5 | Media: grants, manifests, usage and upload target for an organisation | 3 | 400 |
@@ -308,7 +308,29 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 
 If an app step grows past the limit, split it by screen.
 
-Step 15 also depends on the app's flow for a second device and on accounts in native builds. Neither exists yet **[text]**. They hold up step 18, and not the projects of step 16. The plan asks for a short legal check of the legal notice and the website check before phase 4.
+### Where an organisation's account is not a person
+
+Every module that asks for the standing of an account gets `Standing::Organisation`, which is neither `Active` nor `Deleted`. What demands an active account refuses an organisation. What only refuses a deleted one, such as the writes of posts, media, stories, comments and profiles, would take it, and is safe because no voice key signs a request. A step that lets a member act for an organisation there decides about each write.
+
+| Place | Since step 2 | Changes in |
+|---|---|---|
+| Requests, sign-out, revocation, root key change and deletion by a voice key | Refused, as from an unknown key or account | 19 for the root key change |
+| Sign-in with a recovery phrase | The lookup does not find an organisation's root key | |
+| Count of people, for costs and the operator | Left out | |
+| Shares of the costs of storage and usage | Left out. An organisation can store nothing yet | 5 |
+| Follow | Refused with `follow_not_allowed`. A follow of an id from before it had an account stays and brings nothing | 10, which removes such a follow or counts it |
+| Block | Allowed. A person may block an organisation | |
+| Notifications | None is stored | 6 |
+| Suspension and closing by a moderator | Refused. A case can take the organisation's page off, and not its account | 6 |
+| The author a moderation case names | None: `lock_author` names active accounts only | 6 |
+| Likes and comments under a post of an organisation | Accepted, as under a person's. There is no such post yet | 7 |
+| Invitations to a chat, an organisation or a project, and support with money | Refused | 13 for projects |
+| Export and deletion by the operator without a signature | Answered as for an unknown account | 20 for the export |
+| Root key and key standing in the directory | Shown. A reader needs them to verify a post | |
+
+Step 3 gives `OrganisationAccounts` a place in the `AppState`, implements `ActsFor`, and calls `lock_organisation` before every other lock, for several organisations in the order of their ids. It must also decide whether an owner's device that is new (identity section 9.7) may approve and revoke voice keys and close the organisation. Recommendation: it may not, as with a person's root key change and deletion.
+
+Step 15 also depends on the app's flow for a second device and on accounts in native builds. Both exist now **[text]**. The plan asks for a short legal check of the legal notice and the website check before phase 4.
 
 The plan also lets members draft posts together before verification. Drafts shared through the hub are not part of this design.
 

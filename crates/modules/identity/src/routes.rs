@@ -26,6 +26,7 @@ use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::invitations::{self, SignUp};
 use crate::readers;
+use crate::store::organisations;
 use crate::store::{self, Creation, Device, NewDevice, NewRevocationRecord, RevocationKind};
 use crate::terms::{self, TermsAcceptance};
 use crate::text;
@@ -616,7 +617,7 @@ async fn reserve(
         ),
         (
             status = 404,
-            description = "`unknown_account`: no account has this root key.",
+            description = "`unknown_account`: no account of a person has this root key.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -628,8 +629,9 @@ async fn find_account(
 ) -> Result<Json<FoundAccount>, Problem> {
     let request: AccountLookup = json(&body)?;
     let root_key = root_key_bytes(&request.root_key)?;
-    let account = store::account_of_root_key(state.pool(), &root_key)
+    let (account, _) = store::account_of_root_key(state.pool(), &root_key)
         .await?
+        .filter(|(_, person)| *person)
         .ok_or_else(|| {
             Failure::refuse(
                 Code::UnknownAccount,
@@ -943,6 +945,9 @@ async fn account_keys(
 /// requests. If the key already acts for this account, the request is a
 /// retry: the hub accepts it like any other request of the key, keeps the
 /// certificate it has, and answers 200 with it.
+///
+/// For the account of an organisation the device key is a voice key, which an
+/// owner approved before (section 20.2). The first one creates the account.
 #[utoipa::path(
     post,
     path = "/accounts/{account}/certificates",
@@ -980,7 +985,8 @@ async fn account_keys(
             status = 403,
             description = "The certificate is not signed by the account's root key \
                            (`wrong_signer`, `bad_signature`) or names another account \
-                           (`wrong_account`).",
+                           (`wrong_account`). `not_approved`: no owner of the organisation \
+                           approved the voice key, or the approval ended.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -999,7 +1005,8 @@ async fn account_keys(
         (
             status = 409,
             description = "`key_in_use`: the device key is certified for another account. \
-                           `revoked`: the device key was revoked.",
+                           `revoked`: the device key was revoked. `account_exists`: the root \
+                           key of an organisation's first voice key has another account.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -1031,7 +1038,10 @@ async fn enrol(
     let verifier = IdentityVerifier::of(state)?;
     let account = account_id(account)?;
     let signature = parse_signature(&signable.unverified())?;
-    let root_key = root_key_of(state, &account).await?;
+    let (root_key, organisation) = match organisations::enrolling(state.pool(), &account).await? {
+        Some((bytes, organisation)) => (stored_key(&bytes)?, organisation),
+        None => return Err(missing_account(state, &account).await),
+    };
     let request: NewCertificate = json(signable.body())?;
     let certificate = envelope(&request.certificate, "certificate")?;
     let verified = verify_certificate(&certificate, &root_key, &account, &shared.env)?;
@@ -1043,10 +1053,7 @@ async fn enrol(
     // a captured enrolment replayed within its signature's time window
     // would otherwise spend the budget again each time. A replay of a
     // recorded device costs nothing and gets `replayed` from `add_device`.
-    if store::device_key(state.pool(), &account, &key_id)
-        .await?
-        .is_none()
-    {
+    if !organisations::is_recorded(state.pool(), &account, &key_id).await? {
         signable
             .admit_account(account, key_id)
             .map_err(Failure::RateLimited)?;
@@ -1057,15 +1064,13 @@ async fn enrol(
         certificate: &certificate,
         issued_at: verified.contents().issued_at(),
     };
-    let (recorded, created) = store::add_device(
-        state.pool(),
-        &account,
-        root_key.as_bytes(),
-        &device,
-        &enrolment,
-        verifier.env(),
-    )
-    .await?;
+    let (pool, root_key, env) = (state.pool(), root_key.as_bytes(), verifier.env());
+    let (recorded, created) = if organisation {
+        let acts_for = state.acts_for();
+        organisations::enrol(pool, acts_for, &account, root_key, &device, &enrolment, env).await?
+    } else {
+        store::add_device(pool, &account, root_key, &device, &enrolment, env).await?
+    };
     Ok((created_or_ok(created), Json(device_view(&recorded))))
 }
 

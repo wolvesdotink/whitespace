@@ -334,6 +334,12 @@ impl Hub {
         self.restarted(self.state.clone().with_extension(sign_up))
     }
 
+    /// This hub after a restart with `acts_for`, which says who may act for an
+    /// organisation.
+    pub fn acting(&self, acts_for: impl ws_core::ActsFor) -> Self {
+        self.restarted(self.state.clone().with_acts_for(acts_for))
+    }
+
     fn restarted(&self, state: AppState) -> Self {
         let mut registry = ModuleRegistry::new();
         registry
