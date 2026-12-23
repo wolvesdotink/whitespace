@@ -22,6 +22,8 @@ cargo test --workspace --doc --locked
 
 CI runs the tests with [cargo-nextest](https://nexte.st), which runs the test binaries side by side. Install it with `cargo install cargo-nextest --locked`, or take the release that `.github/workflows/ci.yml` names. Without it, `cargo test --workspace --locked` runs the same tests, doc tests included, one binary after another. It takes longer, and its result is the same.
 
+`scripts/coverage.sh` fails when the tests of `ws-crypto` or `ws-protocol` run a smaller share of the crate's lines than the floor in the script; `--show` lists the lines that no test runs. It needs `rustup component add llvm-tools` once and no database. Rejected: `cargo llvm-cov`, one more download to pin that calls the same tools, and a coverage service, which would get the sources.
+
 JavaScript:
 
 ```sh

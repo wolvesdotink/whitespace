@@ -27,6 +27,7 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | Every route has a rate limit class, or the hub does not start | `route_classes` in `bins/ws-api/src/rate_limit.rs`, test `a_route_without_a_class_stops_the_start` in `bins/ws-api/tests/rate_limit.rs` |
 | No hand-written `unsafe`, except in `crates/ws-native`: the entry that Swift and Kotlin call, and the example that the tests load | `unsafe_code = "forbid"` in `Cargo.toml`, `"deny"` in `crates/ws-native/Cargo.toml` |
 | The native client core behaves as the WebAssembly one, and the generated bindings fit the library | CI job `client-e2e`: `pnpm --filter @whitespace/crypto test:native` |
+| The tests of `ws-crypto` and `ws-protocol` run at least the share of their lines that `scripts/coverage.sh` names | CI job `rust`: `scripts/coverage.sh` |
 | Licences, advisories, sources of dependencies | `deny.toml`, CI job `deny` |
 | Every npm package and crate that ships has a licence text, and the notices the apps show are the ones of what ships | `node scripts/notices.mjs --check`, CI job `js` |
 | Every library that Gradle or CocoaPods brings into a phone build has a licence text, and the phone app shows those of its own platform | `scripts/phone-notices.mjs`, CI workflows `android.yml`, `ios.yml`; which app holds which list: `scripts/notices.mjs --check` |

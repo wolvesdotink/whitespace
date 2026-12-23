@@ -143,6 +143,13 @@ jobs:
         run: cargo test -p ws-crypto --locked
         env:
           LIBCRUX_DISABLE_SIMD256: 1
+      # In this job because the crates these two depend on are built here
+      # already. The tools come with the pinned toolchain, whose manifest
+      # holds their checksum.
+      - name: Hold the test coverage of ws-crypto and ws-protocol
+        run: |
+          rustup component add llvm-tools
+          scripts/coverage.sh
 
   # ws-crypto, ws-protocol, ws-mls and ws-ffi run in the iOS, Android and
   # web apps.
