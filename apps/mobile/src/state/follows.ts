@@ -101,14 +101,17 @@ export class FollowStore {
     );
   }
 
-  /** Follows `account`, or stops following it. Ignored while a change runs. */
-  async change(account: string, on: boolean): Promise<void> {
+  /**
+   * Follows `account`, or stops following it, and resolves whether the hub
+   * took it. Ignored while a change runs.
+   */
+  async change(account: string, on: boolean): Promise<boolean> {
     const epoch = this.#epoch(account);
     const current = this.get(account);
-    if (current.kind !== "ready" || current.busy) return;
+    if (current.kind !== "ready" || current.busy) return false;
     this.#set(account, { ...current, busy: true, problem: null });
     const answer = await this.#api.setFollow(account, on);
-    if (this.#epoch(account) !== epoch) return;
+    if (this.#epoch(account) !== epoch) return false;
     if (answer.ok) {
       this.#set(account, { kind: "ready", on, busy: false, problem: null });
       for (const listener of this.#changes) listener(account, on);
@@ -116,6 +119,7 @@ export class FollowStore {
       this.#set(account, { ...current, busy: false, problem: answer.problem });
     }
     if (!this.#watchers.has(account)) this.#forget(account);
+    return answer.ok;
   }
 
   /** Sets the follow to false without a request, after a block ended it. */

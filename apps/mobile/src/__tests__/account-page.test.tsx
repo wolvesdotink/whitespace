@@ -109,14 +109,15 @@ describe("following", () => {
     const memory = memoryApi(world());
     await openPage(memory, "/u/noa");
     await fireEvent.press(await followButton());
-    expect(await screen.findByText(`You follow ${inSentence(RTL_NAME)}.`)).toBeOnTheScreen();
-    expect(screen.getByTestId("follow-line")).toHaveProp("aria-live", "polite");
-    expect(screen.getByTestId("follow-line")).toHaveTextContent(
+    // The button shows the result; the sentence is for screen readers alone.
+    const unfollow = await screen.findByRole("button", { name: en["follow.unfollow"] });
+    expect(screen.getByTestId("follow-control")).toHaveTextContent(en["follow.unfollow"]);
+    expect(screen.getByTestId("announcements")).toHaveTextContent(
       `You follow ${inSentence(RTL_NAME)}.`,
     );
-    await fireEvent.press(screen.getByRole("button", { name: en["follow.unfollow"] }));
+    await fireEvent.press(unfollow);
     expect(await followButton()).toBeOnTheScreen();
-    expect(screen.getByTestId("follow-line")).toHaveTextContent(
+    expect(screen.getByTestId("announcements")).toHaveTextContent(
       `You no longer follow ${inSentence(RTL_NAME)}.`,
     );
     expect(memory.requests.filter((r) => r.includes("/social/following/"))).toEqual([
@@ -183,7 +184,7 @@ describe("following", () => {
     await openPage(memory, "/u/noa");
     expect(await screen.findByText(en["problem.server"])).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
-    expect(await screen.findByText(`You follow ${inSentence(RTL_NAME)}.`)).toBeOnTheScreen();
+    expect(await screen.findByRole("button", { name: en["follow.unfollow"] })).toBeOnTheScreen();
   });
 
   it("puts the follow control in a bottom bar with targets of at least 44 pt", async () => {

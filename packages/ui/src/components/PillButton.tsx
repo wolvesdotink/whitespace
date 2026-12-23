@@ -1,7 +1,8 @@
-import type { ComponentRef, Ref } from "react";
+import { type ComponentRef, type Ref, useCallback } from "react";
 import { Platform, Pressable } from "react-native";
 import { useSurface } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
+import { webElement } from "../web";
 import { type LinkTarget, linkPressable } from "./link";
 import { Text } from "./Text";
 
@@ -30,7 +31,8 @@ type PillButtonCommon = {
   disabled?: boolean;
   /**
    * The `nativeID` of the text that says more about the button, read after
-   * its name on the web. Native platforms ignore it.
+   * its name on the web. Native platforms ignore it. With it, a button that
+   * is off still takes focus on the web, so that the reason is heard there.
    */
   describedBy?: string;
   testID?: string;
@@ -81,6 +83,17 @@ export function PillButton(props: PillButtonProps) {
   const primary = variant === "primary";
   const expanded = props.role === "link" ? undefined : props.expanded;
   const active = props.role === "link" ? undefined : props.active;
+  const explained = Platform.OS === "web" && disabled && describedBy !== undefined;
+  const hold = useCallback(
+    (view: ComponentRef<typeof Pressable> | null) => {
+      if (typeof ref === "function") ref(view);
+      else if (ref) ref.current = view;
+      // The browser focuses no button with this attribute. `aria-disabled`
+      // stays, and `Pressable` takes no press.
+      if (explained) webElement(view)?.removeAttribute("disabled");
+    },
+    [ref, explained],
+  );
   // As in `IconButton`: the button role allows `aria-pressed` on the web,
   // and React Native has no pressed state, so native gets selected.
   const toggleState =
@@ -91,7 +104,7 @@ export function PillButton(props: PillButtonProps) {
         : { "aria-selected": active };
   return (
     <Pressable
-      ref={ref}
+      ref={hold}
       testID={testID}
       {...(props.role === "link" ? linkPressable(props) : { role: "button" as const, onPress })}
       aria-label={name}
@@ -101,6 +114,7 @@ export function PillButton(props: PillButtonProps) {
         Platform.OS === "web" && { "aria-describedby": describedBy })}
       aria-disabled={disabled}
       disabled={disabled}
+      {...(explained && { tabIndex: 0 as const })}
       style={({ pressed }) => ({
         maxWidth: "100%",
         minHeight: theme.touch.min,

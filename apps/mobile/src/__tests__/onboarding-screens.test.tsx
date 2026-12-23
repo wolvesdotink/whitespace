@@ -222,8 +222,11 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
     );
     expect(screen.getByText(m["recovery.notKept"])).toBeOnTheScreen();
     expect(screen.getByRole("button", { name: m["recovery.written"] })).toBeDisabled();
+    const why = m["recovery.showFirst"].replace("{button}", m["recovery.show"]);
+    expect(screen.getByText(why)).toBeOnTheScreen();
     expect(read).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByRole("button", { name: m["recovery.show"] }));
+    expect(screen.queryByText(why)).toBeNull();
     expect(within(screen.getByTestId("recovery-words")).getAllByText(/^[a-z]+$/)).toHaveLength(24);
     await fireEvent.press(screen.getByRole("button", { name: m["recovery.written"] }));
     expect(screen.queryByText("zone")).toBeNull();

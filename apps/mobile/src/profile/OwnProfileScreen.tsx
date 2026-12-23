@@ -123,10 +123,20 @@ export function OwnProfileScreen({
             onPress={() => router.push("/new-story")}
           />
           <StoriesLink api={api} account={api.account} />
-          <ShareButton handle={handle} />
         </>
       )}
-      <View style={{ flexDirection: "row", marginStart: "auto" }}>
+      {/* The icons stay together, also where the pills leave them no room.
+          Sharing comes last, so that what it says stands under them all. */}
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          justifyContent: "flex-end",
+          maxWidth: "100%",
+          marginStart: "auto",
+        }}
+        testID="profile-icons"
+      >
         <IconButton
           icon="refresh"
           label={intl.formatMessage({ id: "ownProfile.refresh" })}
@@ -137,6 +147,7 @@ export function OwnProfileScreen({
           label={intl.formatMessage({ id: "ownProfile.account" })}
           onPress={() => router.push("/account")}
         />
+        {handle !== undefined && <ShareButton handle={handle} />}
       </View>
     </View>
   );
@@ -212,21 +223,23 @@ export function OwnProfileScreen({
               </View>
             )}
             {numbers.kind === "ready" ? (
-              <Text variant="label">
-                {intl.formatMessage(
-                  { id: "ownProfile.numbers" },
-                  {
-                    followedBy: numbers.value.follower_count,
-                    follows: numbers.value.following_count,
-                  },
-                )}
-              </Text>
+              <>
+                <Text variant="label">
+                  {intl.formatMessage(
+                    { id: "ownProfile.numbers" },
+                    {
+                      followedBy: numbers.value.follower_count,
+                      follows: numbers.value.following_count,
+                    },
+                  )}
+                </Text>
+                <Text variant="caption" tone="muted">
+                  {intl.formatMessage({ id: "ownProfile.numbersPrivate" })}
+                </Text>
+              </>
             ) : numbers.kind === "error" ? (
               <ProblemNotice problem={numbers.problem} />
             ) : null}
-            <Text variant="caption" tone="muted">
-              {intl.formatMessage({ id: "ownProfile.numbersPrivate" })}
-            </Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
               <PillButton
                 {...linkTo("/followers")}

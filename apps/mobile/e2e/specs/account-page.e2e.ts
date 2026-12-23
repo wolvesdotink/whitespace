@@ -118,7 +118,7 @@ test("following an account found on the Explore tab brings its posts into the fe
   await follow(page, author.profile);
   await expectAnnounced(
     page,
-    "follow-line",
+    "announcements",
     text("follow.youFollow", { name: isolated(author.profile.name) }),
   );
   await shoot(page, "account page followed");
@@ -161,7 +161,7 @@ test("following an account found on the Explore tab brings its posts into the fe
   await unfollow(page, author.profile);
   await expectAnnounced(
     page,
-    "follow-line",
+    "announcements",
     text("follow.youUnfollowed", { name: isolated(author.profile.name) }),
   );
   await page

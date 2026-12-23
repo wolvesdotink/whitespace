@@ -33,6 +33,10 @@ test("creating an account leads through recovery and the profile step to the tab
   await shoot(page, "home");
   await openProfile(page);
   await expectProfileHeader(page, profile);
+  // The icons stay in one row, also where the pills before them leave no room for all.
+  const icons = await page.getByTestId("profile-icons").getByRole("button").all();
+  const tops = await Promise.all(icons.map(async (icon) => (await icon.boundingBox())?.y));
+  expect(tops).toEqual(Array(3).fill(tops[0]));
   await shoot(page, "profile");
 
   const saved = await stored(page);

@@ -233,6 +233,7 @@ function VisitorPage({ api, profile }: { api: VisitorApi; profile: PublicProfile
 
 function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }) {
   const intl = useIntl();
+  const theme = useTheme();
   const { followStore, blockStore, images, likes } = storesFor(api);
   useEffect(() => blockStore.watch(profile.account), [blockStore, profile.account]);
   const readBlock = useCallback(
@@ -306,21 +307,26 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
         </>
       }
     >
-      {!blocked && <FollowControl store={followStore} account={profile.account} name={name} />}
-      <BlockControl
-        store={blockStore}
-        account={profile.account}
-        handle={profile.handle}
-        name={name}
-        api={api}
-      />
-      {!own && (
-        <ReportPageLink
-          href={reportProfileHref(profile.account)}
-          labels="reportProfile"
-          name={author}
+      {!blocked && <FollowControl api={api} account={profile.account} name={name} />}
+      {/* Together, so that neither stands alone on a row where they do not all fit. */}
+      <View
+        style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm, maxWidth: "100%" }}
+      >
+        <BlockControl
+          store={blockStore}
+          account={profile.account}
+          handle={profile.handle}
+          name={name}
+          api={api}
         />
-      )}
+        {!own && (
+          <ReportPageLink
+            href={reportProfileHref(profile.account)}
+            labels="reportProfile"
+            name={author}
+          />
+        )}
+      </View>
     </PostsPage>
   );
 }
