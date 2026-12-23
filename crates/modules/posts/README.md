@@ -12,7 +12,8 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 |---|---|---|---|
 | `PUT /posts/{post_id}` | yes | Publishes a post of the caller | 201 published, 200 published before, 400, 401, 403, 409, 413, 422, 503 |
 | `GET /posts/{post_id}` | no | The post and its record | 200, 400, 401, 404, 500, 503 |
-| `DELETE /posts/{post_id}` | yes | Deletes a post of the caller | 204, 400, 401, 404, 410, 413 |
+| `DELETE /posts/{post_id}` | yes | Deletes a post of the caller | 204, 400, 401, 403, 404, 410, 413 |
+| `GET /posts/{post_id}/publisher` | yes | Which member published a post of an organisation | 200, 400, 401, 404, 413 |
 | `GET /posts/by-account/{account}` | no | A creator's posts, newest first, in pages | 200, 400, 401, 500, 503 |
 | `GET /posts/explore` | no | A random sample of recent posts, in pages | 200, 400, 401, 500, 503 |
 | `GET /posts/feed` | yes | The caller's following feed, newest first, in pages | 200, 400, 401, 410, 413, 500, 503 |
@@ -46,9 +47,9 @@ Every refusal is a problem detail with a `code`. When one block is at fault, the
 | `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type` | 400 | The envelope or the post, as section 18 says |
 | `invalid_cursor` | 400 | A cursor or mark is malformed or of another kind |
 | `invalid_limit` | 400 | `limit` is not a whole number from 1 to 50 |
-| `wrong_signer` | 403 | The hub has no record of the post's key, the key acts for another account than the request, or its revocation is recorded at or before the receipt time. The same for the manifest's key, against the manifest's receipt time |
+| `wrong_signer` | 403 | The hub has no record of the post's key, the key is no device or voice key of the post's account, or its revocation is recorded at or before the receipt time. The same for the manifest's key, against the manifest's receipt time |
 | `bad_signature` | 403 | The post's or the manifest's signature does not verify |
-| `wrong_account` | 403 | The post names another account than the request, or the manifest another account than the post |
+| `wrong_account` | 403 | The post names another account than the request, which is no organisation the caller may publish for, or the manifest another account than the post |
 | `not_yet_valid` | 422 | The post's or the manifest's created at is more than 300 seconds after the hub clock |
 | `manifest_mismatch` | 409 | The hub holds no manifest of the id the post names: it never accepted one, or its account deleted it |
 | `expired` | 422 | The manifest's expiry, plus 300 seconds, has passed |
@@ -65,6 +66,7 @@ Every refusal is a problem detail with a `code`. When one block is at fault, the
 | `aspect_mismatch` | 422 | An image's pixel size does not match its block's aspect ratio (section 10.5), a video is shown at another size than its block states, or a poster does not have the shape of its video, with `block` |
 | `unsupported_ratio` | 422 | A video is narrower than 9:16 or wider than 16:9, with `block` |
 | `post_deleted` | 409 | The post id was deleted and is never published again |
+| `page_not_public` | 409 | The post names an organisation the caller may publish for, whose website is not verified, whose page a moderator removed, or none of whose owners has an open account |
 | `post_not_found` | 404 | No post the hub serves has this id, or, for a deletion, no post of the caller, or, for the author's read of a withheld post, no post of the caller that a moderation decision withholds |
 | `account_deleted` | 410 | The hub deleted the caller's account: a deletion of a post or the feed |
 | `hub_key_unusable` | 503 | `hub_key_unusable` covers signing or directory configuration failures and media keys the hub cannot supply for verification |
@@ -79,13 +81,31 @@ The checks run in the order of section 12.1. The first one that fails decides th
 1. The path, the query (none is taken) and the body.
 2. The path's post id against the content id of the envelope's raw bytes.
 3. The envelope layout.
-4. Steps 4 to 11 of section 11, with the hub's receipt times of the post and of its manifest, its records of both signing keys and the hub clock. The manifest comes last, at step 11, after `not_yet_valid` of the post.
-5. A deleted post id gets `post_deleted`. A published one gets 200 with the first record.
-6. Steps 3 to 6 of section 12.1: the publish rule for each block in order, then `too_long`, then `unused_media`, then the files of each block in order, see "The order of the checks".
+4. For a post that names another account than the request, whether it is an organisation the caller may publish for, its rate limit and its page, see "The voice of an organisation".
+5. Steps 4 to 11 of section 11, with the hub's receipt times of the post and of its manifest, its records of both signing keys and the hub clock. The manifest comes last, at step 11, after `not_yet_valid` of the post.
+6. A deleted post id gets `post_deleted`. A published one gets 200 with the first record.
+7. Steps 3 to 6 of section 12.1: the publish rule for each block in order, then `too_long`, then `unused_media`, then the files of each block in order, see "The order of the checks".
 
 Then the hub records the receipt time and the publication time, two readings of the hub clock, signs the publication record with the hub media key, and stores the envelope, the record, the publication request and the event, in one transaction.
 
-The checks of step 4 that need no time and the publish rule run before the hub locks the publication counter. Then the hub reads the receipt time, and waits for the counter. Under the counter it reads the publication time and repeats only the checks that need a time: the revocation against the receipt time, and `not_yet_valid` against the publication time, the hub's current time at that check. When the checks before the counter refuse a post, the hub runs all of step 4 with the clock instead, so a post with two faults gets the error the order above names first.
+The checks of step 5 that need no time and the publish rule run before the hub locks the publication counter. Then the hub reads the receipt time, and waits for the counter. Under the counter it reads the publication time and repeats only the checks that need a time: the revocation against the receipt time, and `not_yet_valid` against the publication time, the hub's current time at that check. When the checks before the counter refuse a post, the hub runs all of step 5 with the clock instead, so a post with two faults gets the error the order above names first.
+
+### The voice of an organisation
+
+A post that names an organisation as its account is signed with its voice key, and a member's own device signs the request ([decision 0007](../../../docs/decisions/0007-organisation-voice.md#posts)). For the module it is then the organisation's post in every respect: its lists, media, likes, comments, cases and events name the organisation alone.
+
+`ws_core::may_act` asks in the transaction that publishes whether the caller is at least an editor, and holds the role and the organisation's account until the commit. The page is asked in the same transaction and can stop being public just before the commit. What ended when the hub asks refuses the publication:
+
+| What ended | Answer |
+|---|---|
+| The role, the membership or the organisation | `wrong_account`, as for a stranger |
+| The page: the website is no longer verified, a moderator removed it, or none of the owners has an open account | `page_not_public`, for a new post |
+| The voice key, revoked | `wrong_signer`. A replaced key works until it is revoked |
+| The member's own account, suspended | 403 `account_suspended`, or 503 `busy` if it happens during the publication |
+
+`published_by` keeps the member. `GET /posts/{post_id}/publisher` gives it to owners and admins, and `PublishedPosts::published_by` lets the moderation module show members the statements about what they published themselves. No event, log line or other answer names them. Their export lists these posts as `voice_post`, and their erasure clears the column and the stored request. With the query `organisation`, an editor or above deletes a post of the organisation, and its owners, its admins and the member who published it read it once it is withheld.
+
+A publication spends the `post_write` budget of the member and of the organisation, so several members send no more than one. The cost: one editor can use up the organisation's budget alone, also with posts that the hub then refuses. A deletion spends the member's alone. Rejected: the organisation's as well, because a member who floods it would then keep the others from taking the posts down.
 
 ### The publication request
 
@@ -307,7 +327,7 @@ What the author's device can fetch of the post's images follows from the media m
 
 A post read whose snapshot begins after account deletion commits withholds the account's posts. The media module's handler removes the account's manifests on its own; a post whose manifest is gone before this module's handler runs is withheld too. A read already using an earlier snapshot can still finish delivery. A publication of the account is refused with `wrong_signer`, because its key is gone, and a deletion of one of its posts and its feed with `account_deleted`.
 
-The handler `posts.erase_account` removes every row of the account: its posts with their envelopes, publication records and publication requests, and its deleted post ids. It deletes in batches of 100 rows, each its own transaction, so it is idempotent and goes on after a crash with the rows that are left. It keeps the hub media keys, which belong to the hub, not to the account.
+The handler `posts.erase_account` removes every row of the account: its posts with their envelopes, publication records and publication requests, and its deleted post ids. It deletes in batches of 100 rows, each its own transaction, so it is idempotent and goes on after a crash with the rows that are left. It keeps the hub media keys, which belong to the hub, not to the account. A post the account published for an organisation stays without `published_by` and the stored request.
 
 Section 12.1 keeps a deleted post id so that the hub never publishes it again. After an account deletion that holds without the id: a publication needs an accepted request of the post's account, and the hub accepts no request of a deleted account again (identity section 9.5).
 
@@ -321,6 +341,7 @@ The module adds the section `posts` to the account export of the identity module
 |---|---|
 | `post` | `post_id`, `seq` (the hub's publication sequence number), `received_at`, `published_at`, `envelope` (as received), `signer_key_id`, `record` (the publication record envelope), `media_key_id` (the hub media key that signed the record), `request` |
 | `deleted_post` | `post_id`, `seq`, `received_at`, `published_at`, `request` without `body` |
+| `voice_post` | `post_id`, `organisation`, `published_at`: a post the account published in the name of an organisation, with nothing about what became of it |
 
 The export holds what the module holds, with one exception: a post kept for a case is a `deleted_post` like any other. To show it, or to say that something is left out, would tell the author that somebody reported them. The lawyer has to confirm that (`docs/legal-texts.md`).
 

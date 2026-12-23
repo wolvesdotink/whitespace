@@ -47,7 +47,7 @@ pub trait ActsFor: Any + Send + Sync + 'static {
     /// Locks the row of the organisation, shared. Every change of a role and
     /// every removal takes it exclusively, so the role does not end before
     /// the caller commits. Call it at `READ COMMITTED`, after the locks of
-    /// accounts and device keys, and before any reading of the hub clock.
+    /// accounts, and before any reading of the hub clock.
     fn acts_for<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -139,7 +139,7 @@ async fn acting(
             .with_code("malformed")
             .with_detail("The query names one organisation, by 32 lowercase hex digits.")
     })?;
-    match acts(state, conn, &caller, &organisation, role, others).await {
+    match may_act(state, conn, &caller, &organisation, role, others).await {
         Ok(true) => Ok(organisation),
         Ok(false) => Err(Problem::new(StatusCode::NOT_FOUND)
             .with_code("organisation_not_found")
@@ -168,6 +168,28 @@ pub async fn reading_account(
     acting(state, &mut tx, signed, role, &[]).await
 }
 
+/// As [`reading_account`] for every member, and whose posts of it alone the
+/// caller may read about: with a role below `role` those they published
+/// themselves.
+///
+/// # Errors
+///
+/// Those of [`reading_account`].
+pub async fn reading_member(
+    state: &AppState,
+    signed: &SignedRequest,
+    role: ActingRole,
+) -> Result<(AccountId, Option<AccountId>), Problem> {
+    let account = reading_account(state, signed, ActingRole::Member).await?;
+    match reading_account(state, signed, role).await {
+        Ok(_) => Ok((account, None)),
+        Err(problem) if problem.status() == StatusCode::NOT_FOUND => {
+            Ok((account, Some(signed.caller().account())))
+        }
+        Err(problem) => Err(problem),
+    }
+}
+
 fn failed(error: &LookupError) -> Problem {
     if let LookupError::Database(err) = error {
         error!(error = %loggable_database_error(err), "acting for an organisation: database error");
@@ -178,7 +200,14 @@ fn failed(error: &LookupError) -> Problem {
     Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-async fn acts(
+/// Whether `caller` holds at least `role` in `organisation`, which has an
+/// account of its own, for a route that learns the organisation from what the
+/// caller sent. Locks as [`acting_account_on`], and nothing for a stranger.
+///
+/// # Errors
+///
+/// [`LookupError`] when the database fails or the app has no organisations.
+pub async fn may_act(
     state: &AppState,
     conn: &mut PgConnection,
     caller: &AccountId,

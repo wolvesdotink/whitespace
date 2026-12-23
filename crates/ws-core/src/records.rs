@@ -792,6 +792,18 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         Box::pin(async { Ok(None) })
     }
 
+    /// Those of `post_ids` that `person` published in the voice of an
+    /// organisation, whatever became of them. Locks nothing. Only for that
+    /// person: nobody below an admin learns who published a post.
+    fn published_by<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _person: &'a AccountId,
+        _post_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<ContentId>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     /// The account of `post_id`, if the hub published it, did not delete
     /// it and does not withhold it for a moderation decision, or `None`.
     ///

@@ -304,9 +304,10 @@ pub enum Complaint {
     /// `POST /moderation/open-reports/complaint`. The hub takes it at any
     /// time.
     Possible,
-    /// The platform does not take a complaint about this decision: an
-    /// appeal's decision, which the appeal itself was the complaint
-    /// against the reviewer's verdict.
+    /// The platform does not take a complaint about this decision from the
+    /// reader: an appeal's decision, which the appeal itself was the complaint
+    /// against the reviewer's verdict, or one about a post that they published
+    /// for an organisation, whose owners and admins complain.
     NotAvailable,
     /// The hub received the reader's complaint, and no moderator has
     /// decided it yet.

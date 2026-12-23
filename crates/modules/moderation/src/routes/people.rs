@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::response::Response;
 use ws_core::{
-    ActingRole, AppState, Problem, SignedRequest, begin_write, contesting_account, reading_account,
+    ActingRole, AppState, Problem, SignedRequest, begin_write, contesting_account, reading_member,
 };
 use ws_protocol::ContentId;
 
@@ -17,7 +17,9 @@ use super::bodies::{
 use super::parse::{
     malformed, next_cursor, parse_complaint, parse_report, read_time_cursor, time_cursor,
 };
-use super::{PROBLEM, answer, comments, content_ref, pages, reporting, standing, words_view};
+use super::{
+    PROBLEM, answer, comments, content_ref, pages, posts, reporting, standing, words_view,
+};
 use crate::error::Failure;
 use crate::store::{self, Named, OwnDecision, PageOf, Person, Verdict};
 use crate::{Ground, Outcome, hex};
@@ -180,7 +182,9 @@ fn statement_view(statement: store::Statement) -> Statement {
 ///
 /// With `organisation` an owner or an admin of an organisation that has a voice
 /// key reads the statements about its page and what it published in its own
-/// name. Until it has one, its owners read those about its page among their own.
+/// name. Every other member reads there those about the posts they published
+/// themselves, and complains about none: the posts are the organisation's.
+/// Until it has a key, its owners read those about its page among their own.
 ///
 /// Each decision of a moderator that restricts content the caller wrote,
 /// newest first: today a removal that withheld a post, a comment, a story or
@@ -209,7 +213,7 @@ fn statement_view(statement: store::Statement) -> Statement {
         (status = 200, description = "A page of the statements, newest first.", body = StatementList),
         (status = 400, description = "`malformed`: more than one `cursor` or `organisation`, or one that is no id. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse.", body = Problem, content_type = PROBLEM),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = PROBLEM),
-        (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`organisation_not_found`: the caller is no member of an organisation with this id that has a voice key.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn list_statements(
@@ -217,9 +221,13 @@ pub(super) async fn list_statements(
     signed: SignedRequest,
 ) -> Result<Json<StatementList>, Failure> {
     let after = read_time_cursor(&signed)?;
-    let account = reading_account(&state, &signed, ActingRole::Admin).await?;
+    let (account, member) = reading_member(&state, &signed, ActingRole::Admin).await?;
+    let member = match &member {
+        Some(member) => Some((member, posts(&state)?)),
+        None => None,
+    };
     let (pages, standing) = (pages(&state)?, standing(&state)?);
-    let page = store::statements(state.pool(), pages, standing, &account, after).await?;
+    let page = store::statements(state.pool(), pages, standing, &account, member, after).await?;
     let next_cursor = next_cursor(&page, |last| {
         time_cursor((last.decided.decided_at, last.case_id))
     });

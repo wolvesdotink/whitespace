@@ -347,10 +347,16 @@ fn check_files(block: &Block, scans: &Scans) -> Result<(), Fault> {
 }
 
 /// The key ids whose standing a publication of a post signed by `signer`
-/// depends on, given the receipt of the manifest it names, in ascending
+/// depends on, given the receipt of the manifest it names, and for an
+/// organisation the key `asking` of the member who sent it, in ascending
 /// order, each once: the order in which the store locks them.
-pub(crate) fn signers(signer: KeyId, manifest: Option<&ManifestReceipt>) -> Vec<KeyId> {
+pub(crate) fn signers(
+    signer: KeyId,
+    manifest: Option<&ManifestReceipt>,
+    asking: Option<KeyId>,
+) -> Vec<KeyId> {
     let mut keys = vec![signer];
+    keys.extend(asking);
     keys.extend(
         manifest
             .filter(|receipt| !receipt.is_deleted())

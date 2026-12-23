@@ -178,6 +178,8 @@ Rejected alternative: edits that the hub applies to its own copy, outside the si
 
 The hub deletes a post when a device of the account asks for it in a signed request (identity section 10). The signed deletion request binds the target post id, in its path, query or body, all of which the signature covers. The hub acts on it only after the request passes the acceptance step of identity section 11, which refuses a replay and a request from a revoked key, and after it checks that the post's publication record names the account the request acts for. The request proves to the hub who asked. It is not a statement other parties can check, and the hub does not pass it on. Version 1 defines no deletion structure. The hub never publishes a deleted post id again (section 12.1).
 
+A post of an organisation (section 20 of the identity protocol) is deleted for the organisation by a member who is at least an editor when the hub deletes it. They sign the request with their own device key and name the organisation in its query. Who published the post has no further right to it: without that role they cannot delete it.
+
 A deletion statement that viewers and caches could verify would need:
 
 - a structure type and context of its own. Type code 35 and the context `whitespace/posts/v1/post-deletion` are reserved for it (section 6.2);
@@ -728,7 +730,7 @@ What the viewer may conclude is in sections 7 and 12.4. A post and its record ha
 
 The hub MUST require an identity section 10 signed publication request from the post's account that binds the exact post id, and MUST preserve the first publication time across retries and refuse republication of a deleted post id.
 
-A signed request binds the post id when its path, query or body carries the post id or the post envelope, since the signature of identity section 10.1 covers all three. Any device key of the account may sign it, not only the key that signed the post. The hub accepts it at the acceptance step of identity section 11, which refuses a replay and a request from a key revoked by then. For a collaboration, the creator's request may ask for publication at a later time: the hub records the post's receipt time when the envelope first arrives and the publication time when it publishes. A retry of a publication that the hub already performed gets the same record, and the hub keeps every deleted post id so that it never publishes one again. When the hub deletes the account (identity section 9.5), it may drop the account's deleted post ids with the rest of its data: it accepts no request of a deleted account, so none of these posts can be published again.
+A signed request binds the post id when its path, query or body carries the post id or the post envelope, since the signature of identity section 10.1 covers all three. Any device key of the account may sign it, not only the key that signed the post. A post that names an organisation as its account is signed with the organisation's voice key, which signs no request: a member asks for the publication with their own device key, and section 11 then runs with the organisation's account in place of the request's. The hub MUST check that the member is at least an editor of the organisation at the time it publishes. It answers everybody else `wrong_account`, before the checks below, so that the app of a member whose role ended does not take the answer for that of a replaced key. It publishes a new post only while the organisation's page is public, `page_not_public` otherwise. A viewer sees a post of the organisation, verifies it as any other, and is never told who published it. The hub accepts the request at the acceptance step of identity section 11, which refuses a replay and a request from a key revoked by then. For a collaboration, the creator's request may ask for publication at a later time: the hub records the post's receipt time when the envelope first arrives and the publication time when it publishes. A retry of a publication that the hub already performed gets the same record, and the hub keeps every deleted post id so that it never publishes one again. When the hub deletes the account (identity section 9.5), it may drop the account's deleted post ids with the rest of its data: it accepts no request of a deleted account, so none of these posts can be published again.
 
 Before it publishes a post, the hub MUST, in this order:
 
@@ -766,7 +768,7 @@ For each post it publishes, the hub records, outside the creator's signature:
 - the publication time: when it published the post, at or after the receipt time and at or after the manifest's receipt time, by the same clock. Feeds order by it, see section 12.3;
 - the publication record that states these three times, signed by the hub media key;
 - the exact envelope it published, and the manifest envelope;
-- the publication request that asked for the post;
+- the publication request that asked for the post, and for a post of an organisation the member who sent it. The hub names that member to the organisation's owners and admins alone, in no public answer, record or log. When the member's account is deleted, it removes both, and the post stays;
 - its delisting state, and whether the post was deleted;
 - the derivations and display hints of section 10.4;
 - for a collaboration deliverable, the record that names the post id (section 13).
@@ -993,6 +995,7 @@ The hub refuses a post that verified with these codes, in the `code` member of a
 
 | Code | Given by |
 |---|---|
+| `page_not_public` | the post names an organisation whose website is not verified, whose page a moderator removed, or none of whose owners has an open account |
 | `unsupported_block` | a block the hub cannot show, or one that names an original of an unknown media type |
 | `invalid_characters` | a text, title or alt text with a character the publish rule refuses (section 9.2) |
 | `not_normalized` | a text, title or alt text not in NFC |

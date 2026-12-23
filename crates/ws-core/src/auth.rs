@@ -420,6 +420,7 @@ pub struct SignedRequest {
     path: String,
     raw_query: String,
     signature: Option<HeaderValue>,
+    account_limit: Option<AccountLimit>,
 }
 
 impl SignedRequest {
@@ -474,6 +475,21 @@ impl SignedRequest {
         }
     }
 
+    /// Spends one request of the budget that `organisation` has for this route,
+    /// beside the caller's own, so that several members send no more in its
+    /// name than one. Call it only once the caller proved their role, or a
+    /// stranger could spend it.
+    ///
+    /// # Errors
+    ///
+    /// [`RateLimited`] when the organisation has no budget left.
+    pub fn admit_organisation(&self, organisation: AccountId) -> Result<(), RateLimited> {
+        match &self.account_limit {
+            Some(limit) => limit.admit(organisation, self.caller.key_id()),
+            None => Ok(()),
+        }
+    }
+
     /// The caller and the body.
     pub fn into_parts(self) -> (Caller, Bytes) {
         (self.caller, self.body)
@@ -521,7 +537,6 @@ impl FromRequest<AppState> for SignedRequest {
 #[derive(Clone)]
 pub struct UnspentSignedRequest {
     request: SignedRequest,
-    account_limit: Option<AccountLimit>,
 }
 
 impl UnspentSignedRequest {
@@ -537,7 +552,7 @@ impl UnspentSignedRequest {
     ///
     /// [`RateLimited`] when the account has no budget left.
     pub fn admit_account(&self) -> Result<(), RateLimited> {
-        match &self.account_limit {
+        match &self.request.account_limit {
             Some(limit) => limit.admit(self.request.caller.account(), self.request.caller.key_id()),
             None => Ok(()),
         }
@@ -553,7 +568,7 @@ impl UnspentSignedRequest {
     ///
     /// [`RateLimited`] when the account has no budget left.
     pub fn check_account(&self) -> Result<(), RateLimited> {
-        match &self.account_limit {
+        match &self.request.account_limit {
             Some(limit) => limit.check(self.request.caller.account(), self.request.caller.key_id()),
             None => Ok(()),
         }
@@ -598,8 +613,8 @@ impl FromRequest<AppState> for UnspentSignedRequest {
                 path: signable.path,
                 raw_query,
                 signature,
+                account_limit: signable.account_limit,
             },
-            account_limit: signable.account_limit,
         })
     }
 }

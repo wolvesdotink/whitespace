@@ -22,9 +22,10 @@
 //!
 //! | Route | Signed | What it does |
 //! |---|---|---|
-//! | `PUT /posts/{post_id}` | yes | Publishes a post of the caller |
+//! | `PUT /posts/{post_id}` | yes | Publishes a post of the caller, or of an organisation they are an editor of |
 //! | `GET /posts/{post_id}` | no | Reads a post and its record |
 //! | `DELETE /posts/{post_id}` | yes | Deletes a post of the caller |
+//! | `GET /posts/{post_id}/publisher` | yes | Who published a post of an organisation, for its owners and admins |
 //! | `GET /posts/by-account/{account}` | no | A creator's posts, in pages |
 //! | `GET /posts/explore` | no | A random sample of recent posts, in pages |
 //! | `GET /posts/feed` | yes | The caller's following feed, in pages |
@@ -303,6 +304,11 @@ impl Module for Posts {
                 "small explore samples",
                 include_str!("../migrations/0008_explore_small.sql"),
             ),
+            Migration::new(
+                9,
+                "posts in the voice of an organisation",
+                include_str!("../migrations/0009_voice.sql"),
+            ),
         ]
     }
 
@@ -392,6 +398,8 @@ fn lookup_error(failure: error::Failure) -> LookupError {
         // The lookups and the withholding read and write rows and sign
         // nothing.
         error::Failure::SignInRequired
+        | error::Failure::Problem(_)
+        | error::Failure::RateLimited(_)
         | error::Failure::Refused { .. }
         | error::Failure::HubKeyUnusable(_)
         | error::Failure::Busy => {
@@ -409,6 +417,19 @@ impl PublishedPosts for PostsRecords {
         let sent = sqlx::query_scalar("SELECT received_at FROM posts.posts WHERE post_id = $1");
         let id = post_id.to_bytes();
         Box::pin(async move { Ok(sent.bind(id.to_vec()).fetch_optional(conn).await?) })
+    }
+
+    fn published_by<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        person: &'a AccountId,
+        post_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<ContentId>> {
+        Box::pin(async move {
+            store::published_by(conn, person, post_ids)
+                .await
+                .map_err(lookup_error)
+        })
     }
 
     fn lock_post<'a>(

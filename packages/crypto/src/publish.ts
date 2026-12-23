@@ -696,7 +696,7 @@ class Stop {
  * no other copy was sent. For a later copy it depends on the code, by the
  * order of the hub's checks (posts module README, "Publishing"): a check
  * that refuses every copy of these bytes the same way, or that comes after
- * step 5 (a published post gets 200 there), proves it; a check that depends
+ * step 6 (a published post gets 200 there), proves it; a check that depends
  * on what changed since the first copy (a key revoked or signed out, a
  * manifest deleted, an expiry passed) does not.
  */
@@ -704,7 +704,7 @@ type PostStanding = "published" | "not_published" | "unknown";
 
 /** `PostStanding` of a refusal of a later copy, for each code of the posts module. */
 const postAnswers: Readonly<Record<PostProblemCode, PostStanding>> = Object.freeze({
-  // Steps 1 to 3 and the parts of step 4 that read only the bytes: every
+  // Steps 1 to 3 and the parts of step 5 that read only the bytes: every
   // copy gets the same answer.
   malformed: "not_published",
   over_limit: "not_published",
@@ -714,21 +714,23 @@ const postAnswers: Readonly<Record<PostProblemCode, PostStanding>> = Object.free
   wrong_structure_type: "not_published",
   post_id_mismatch: "not_published",
   bad_signature: "not_published",
-  wrong_account: "not_published",
   expiring_manifest: "not_published",
   unknown_source: "not_published",
   media_mismatch: "not_published",
   // The hub clock never goes back, so a created at too far ahead now was
   // too far ahead for every earlier copy.
   not_yet_valid: "not_published",
-  // Step 4, but it depends on records that change: a key revoked or signed
-  // out after the first copy, a manifest deleted after the post was.
+  // Steps 4 and 5, on records that change: a key revoked or signed
+  // out after the first copy, a manifest deleted after the post was, the
+  // role in an organisation or its page.
   wrong_signer: "unknown",
+  wrong_account: "unknown",
+  page_not_public: "unknown",
   manifest_mismatch: "unknown",
   expired: "unknown",
-  // Step 5.
+  // Step 6.
   post_deleted: "published",
-  // Step 6 comes after step 5, where a published post gets 200.
+  // Step 7 comes after step 6, where a published post gets 200.
   unsupported_block: "not_published",
   invalid_characters: "not_published",
   not_normalized: "not_published",

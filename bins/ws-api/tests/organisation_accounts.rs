@@ -11,17 +11,19 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use common::comments::{comment, comment_id, publish, review, send};
+use common::comments::{comment, comment_id, review, send};
 use common::devices::{Device, Setup, hex, manual_registry};
 use common::reports::{Site, id, removal, removed, reversed};
 use common::storage::{PROVIDER, TempDir, grant_body, manifest, upload};
-use common::{Reply, hub, lock_waiters, run_outbox};
+use common::{Reply, get, hub, lock_waiters, run_outbox};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use ws_api::config::{Limits, RateLimits};
+use ws_api::config::{ClassLimits, Limits, Quota, RateLimits};
 use ws_api::hosted::Hosted;
 use ws_api::metering::OutboxSink;
-use ws_core::{OrganisationAccounts, ProjectsOpen, UsageKind, VoicesOpen, begin_write, parse_hex};
+use ws_core::{
+    LimitClass, OrganisationAccounts, ProjectsOpen, UsageKind, VoicesOpen, begin_write, parse_hex,
+};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_fetch::{CheckedAddress, NodeObject, Trial};
 use ws_identity::{IdentityDirectory, ManualClock};
@@ -29,6 +31,7 @@ use ws_media::{NodeAccess, NodeFuture, Nodes};
 use ws_protocol::http::LeaseResult;
 use ws_protocol::identity::DeviceRevocation;
 use ws_protocol::limits::NEW_DEVICE_SECS;
+use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post, TextBlock};
 use ws_protocol::{
     AccountId, ConnectionStatement, ContentId, KeyId, MediaType, ProviderId, UnixTime,
     encode_connect_code,
@@ -101,7 +104,8 @@ async fn join(setup: &Setup, by: &Device, who: &Device, path: &str, role: &str) 
 
 /// Verifies the website of `org`, which opens its page.
 async fn verify(setup: &Setup, org: &Device) {
-    sqlx::query("INSERT INTO organisations.verified_websites VALUES ('https://example.org', $1)")
+    sqlx::query("INSERT INTO organisations.verified_websites VALUES ($1, $2)")
+        .bind(format!("https://{}.example.org", id(org)))
         .bind(&org.account.as_bytes()[..])
         .execute(setup.state.pool())
         .await
@@ -165,6 +169,17 @@ async fn no_organisation_of_a_hub_gets_a_voice_or_a_follower_yet(pool: PgPool) {
         not_acting(&setup.call(&owner, "GET", &list).await);
     }
     verify(&setup, &org).await;
+    let post = post_by(&setup, &org, &org, "Moss.");
+    refused(&put(&setup, &owner, &post).await, 403, "wrong_account");
+    let of_org = format!("organisation={}", id(&org));
+    let removed = post.0.replace("/posts/", "/posts/withheld/");
+    for (method, path) in [
+        ("DELETE", format!("{}?{of_org}", post.0)),
+        ("GET", format!("{}/publisher?{of_org}", post.0)),
+        ("GET", format!("{removed}?{of_org}")),
+    ] {
+        not_acting(&setup.call(&owner, method, &path).await);
+    }
     let refused = (StatusCode::NOT_FOUND, json!(false), Value::Null);
     assert_eq!(follow(&setup, &owner, &org).await, refused);
 }
@@ -239,6 +254,20 @@ async fn a_project_is_followed_once_it_is_public_and_until_it_goes(pool: PgPool)
     assert_eq!(ask(&stranger).await, hidden);
 }
 
+/// `org` with a new voice key, which `owner` approved. The old one is not
+/// revoked.
+async fn replaced(setup: &Setup, owner: &Device, org: &Device) -> Device {
+    let (next, enrolment) = setup.enrolment(org);
+    let body = json!({"key_id": hex(key_id(&next).as_bytes()),
+                      "replaces": hex(key_id(org).as_bytes())});
+    let approval = format!("{}/voice-key/approval", path(org));
+    let approved = tell(setup, owner, "PUT", &approval, &body).await;
+    assert_eq!(approved.status, StatusCode::OK, "{:?}", approved.body);
+    let enrolled = setup.send(enrolment).await;
+    assert_eq!(enrolled.status, StatusCode::CREATED, "{:?}", enrolled.body);
+    next
+}
+
 #[sqlx::test(migrations = false)]
 async fn an_owner_gives_an_organisation_a_voice_key_and_replaces_it(pool: PgPool) {
     let setup = with_voices(pool).await;
@@ -249,13 +278,7 @@ async fn an_owner_gives_an_organisation_a_voice_key_and_replaces_it(pool: PgPool
     let enrolled = setup.send(enrolment).await;
     assert_eq!(enrolled.status, StatusCode::CREATED, "{:?}", enrolled.body);
 
-    let (next, enrolment) = setup.enrolment(&org);
-    let body = json!({"key_id": hex(key_id(&next).as_bytes()),
-                      "replaces": hex(key_id(&org).as_bytes())});
-    let approval = format!("{}/voice-key/approval", path(&org));
-    ok(tell(&setup, &owner, "PUT", &approval, &body).await);
-    let enrolled = setup.send(enrolment).await;
-    assert_eq!(enrolled.status, StatusCode::CREATED, "{:?}", enrolled.body);
+    let next = replaced(&setup, &owner, &org).await;
     ok(revoke(&setup, &owner, &org).await);
     let last = revoke(&setup, &owner, &next).await;
     assert_eq!(
@@ -358,16 +381,26 @@ const NOTIFICATIONS: &str = "/notifications/mine";
 const STATEMENTS: &str = "/moderation/statements";
 const COMPLAINTS: &str = "/moderation/complaints";
 
+#[track_caller]
+fn refused(reply: &Reply, status: u16, code: &str) {
+    let problem = reply.assert_problem(StatusCode::from_u16(status).unwrap());
+    assert_eq!(problem["code"], code);
+}
+
+#[track_caller]
 fn not_acting(reply: &Reply) {
-    let problem = reply.assert_problem(StatusCode::NOT_FOUND);
-    assert_eq!(problem["code"], "organisation_not_found");
+    refused(reply, 404, "organisation_not_found");
 }
 
 /// A hub with a moderator whose organisations have a voice.
 async fn moderated(pool: PgPool) -> Site {
+    limited(pool, RateLimits::off()).await
+}
+
+async fn limited(pool: PgPool, rate: RateLimits) -> Site {
     let mut site = Site::start(pool).await;
     let limits = Limits {
-        rate: RateLimits::off(),
+        rate,
         ..Limits::default()
     };
     let state = site.setup.state.clone().with_extension(VoicesOpen);
@@ -375,28 +408,43 @@ async fn moderated(pool: PgPool) -> Site {
     site
 }
 
-/// A new organisation of the owner with an account of its own.
+/// A new organisation of the owner with an account of its own and a public page.
 async fn with_account(site: &Site) -> Device {
     let (org, enrolment) = organisation(&site.setup, &site.owner).await;
     let reserved = reserve(&site.setup, &site.owner, &org).await;
     assert_eq!(reserved.status, StatusCode::OK, "{:?}", reserved.body);
     let enrolled = site.setup.send(enrolment).await;
     assert_eq!(enrolled.status, StatusCode::CREATED, "{:?}", enrolled.body);
+    verify(&site.setup, &org).await;
     org
 }
 
+/// The path and the body that publish the text `text` in the name of `author`,
+/// signed with the key of `signer`.
+fn post_by(setup: &Setup, author: &Device, signer: &Device, text: &str) -> (String, String) {
+    let blocks = vec![Block::Text(TextBlock::new(text).unwrap())];
+    let post = Post::new(author.account, setup.now(), None, blocks).unwrap();
+    published(&post, signer)
+}
+
+fn published(post: &Post, signer: &Device) -> (String, String) {
+    let post = post.sign(&signer.key).unwrap();
+    let id = ContentId::of(post.as_bytes()).to_text();
+    let body = json!({"post": b64(post.as_bytes())}).to_string();
+    (format!("/posts/{id}"), body)
+}
+
+/// What the hub answers `by`, who asks it to publish `post`.
+async fn put(setup: &Setup, by: &Device, post: &(String, String)) -> Reply {
+    setup.send(setup.signed(by, "PUT", &post.0, &post.1)).await
+}
+
 /// A post that `by` published for `author`, an organisation or themself.
-/// Step 8 of decision 0007 builds the publishing: until then the test makes
-/// the post the organisation's.
 async fn post_of(setup: &Setup, by: &Device, author: &Device) -> String {
-    let post = publish(setup, by, &setup.now().as_secs().to_string()).await;
-    sqlx::query("UPDATE posts.posts SET account = $1 WHERE account = $2")
-        .bind(&author.account.as_bytes()[..])
-        .bind(&by.account.as_bytes()[..])
-        .execute(setup.state.pool())
-        .await
-        .unwrap();
-    post
+    let post = post_by(setup, author, author, "Moss.");
+    let reply = put(setup, by, &post).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    post.0.replace("/posts/", "")
 }
 
 /// The case of a post that `by` published for `org`, or for themself.
@@ -426,13 +474,16 @@ async fn a_decision_about_an_organisation_is_for_whoever_acts_for_it(pool: PgPoo
     let site = moderated(pool.clone()).await;
     let (setup, owner, reporter) = (&site.setup, &site.owner, &site.reporter);
     let (admin, editor) = (setup.device().await, setup.device().await);
+    let other = setup.device().await;
     let org = with_account(&site).await;
     join(setup, owner, &admin, &path(&org), "admin").await;
     join(setup, owner, &editor, &path(&org), "editor").await;
-    verify(setup, &org).await;
+    join(setup, owner, &other, &path(&org), "editor").await;
     assert_eq!(follow(setup, reporter, &org).await.0, StatusCode::CREATED);
 
-    let post = post_case(&site, &editor, Some(&org)).await;
+    let written = post_of(setup, &editor, &org).await;
+    let content = json!({"kind": "post", "author": id(&org), "post_id": written});
+    let post = site.case_of(json!({"post_id": written}), content).await;
     let read = case(&site, &post).await;
     assert_eq!(read["author_organisation"], "Moss Works");
     assert_eq!(read["author_record"], Value::Null);
@@ -440,8 +491,8 @@ async fn a_decision_about_an_organisation_is_for_whoever_acts_for_it(pool: PgPoo
     let mut grave = removed();
     grave["close_account"] = json!("after_suspension");
     let decision = format!("/moderation/cases/{post}/decision");
-    let (status, refused) = site.try_staff("POST", &decision, Some(grave)).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    let (status, answer) = site.try_staff("POST", &decision, Some(grave)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
     let named = json!({"organisation_id": id(&org)});
     let content = json!({"kind": "organisation", "author": null, "organisation_id": id(&org)});
     let page = site.case_of(named, content).await;
@@ -473,6 +524,23 @@ async fn a_decision_about_an_organisation_is_for_whoever_acts_for_it(pool: PgPoo
         }
     }
 
+    // Who published it reads why it is gone and the post, and nothing else.
+    let read = site.own(&editor, &of_org(STATEMENTS)).await;
+    assert_eq!(read["statements"][0]["case_id"], json!(post));
+    let state = &read["statements"][0]["complaint"]["state"];
+    assert_eq!(state, "not_available");
+    assert_eq!(read["organisation_statements"], json!([]));
+    let none = site.own(&other, &of_org(STATEMENTS)).await;
+    assert_eq!(none["statements"], json!([]));
+    let withheld = format!("/posts/withheld/{written}");
+    for by in [owner, &admin, &editor] {
+        let read = site.own(by, &of_org(&withheld)).await;
+        assert_eq!(read["case_id"], json!(post));
+    }
+    for (by, path) in [(&other, of_org(&withheld)), (&editor, withheld.clone())] {
+        refused(&setup.call(by, "GET", &path).await, 404, "post_not_found");
+    }
+
     // It has one complaint, whoever of them sends it.
     let complaint = json!({"case_id": post, "explanation": "It mocks nobody."});
     let complain = async |by, path: &str| site.send(by, "POST", path, &complaint).await;
@@ -480,7 +548,6 @@ async fn a_decision_about_an_organisation_is_for_whoever_acts_for_it(pool: PgPoo
     let own = own.assert_problem(StatusCode::NOT_FOUND);
     assert_eq!(own["code"], "decision_not_found");
     not_acting(&complain(&editor, &of_org(COMPLAINTS)).await);
-    not_acting(&setup.call(&editor, "GET", &of_org(STATEMENTS)).await);
     let first = complain(&admin, &of_org(COMPLAINTS)).await;
     assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.body);
     let again = complain(owner, &of_org(COMPLAINTS)).await;
@@ -515,7 +582,7 @@ async fn a_decision_about_an_organisation_is_for_whoever_acts_for_it(pool: PgPoo
     });
     not_acting(&left);
     for by in [&admin, reporter] {
-        for list in [NOTIFICATIONS, STATEMENTS] {
+        for list in [NOTIFICATIONS, STATEMENTS, &withheld] {
             not_acting(&setup.call(by, "GET", &of_org(list)).await);
         }
         not_acting(&complain(by, &of_org(COMPLAINTS)).await);
@@ -762,7 +829,7 @@ async fn an_organisation_keeps_what_its_editors_upload(pool: PgPool) {
     let leaving = join(setup, owner, &leaver, &path(&org), "editor").await;
     let member = setup.device().await;
     join(setup, owner, &member, &path(&org), "member").await;
-    let photo = common::images::png(300, 0x5a);
+    let photo = common::images::png(12_600, 0x5a);
     let size = u64::try_from(photo.len()).unwrap();
     let held = async |account: &Device| {
         let usage = hosted.media.storage().account_usage(account.account).await;
@@ -809,6 +876,12 @@ async fn an_organisation_keeps_what_its_editors_upload(pool: PgPool) {
         .call(&editor, "GET", &format!("{own}?account=1"))
         .await;
     other.assert_problem(StatusCode::BAD_REQUEST);
+
+    let photo_block = ImageBlock::new(ContentId::of(&photo), AspectRatio::Square, "Moss.");
+    let blocks = vec![Block::Image(photo_block.unwrap())];
+    let post = Post::new(org.account, setup.now(), Some(manifest_id), blocks).unwrap();
+    let post = put(setup, &editor, &published(&post, &org)).await;
+    assert_eq!(post.status, StatusCode::CREATED, "{:?}", post.body);
 
     not_acting(&setup.call(&editor, "GET", &of_org("/media/nodes")).await);
     let (second, body) = manifest(
@@ -1131,4 +1204,204 @@ async fn admins_block_for_the_organisation(pool: PgPool) {
     assert_eq!(lifted.status, StatusCode::NO_CONTENT, "{:?}", lifted.body);
     let liked = setup.call(stranger, "PUT", &like).await;
     assert_eq!(liked.status, StatusCode::OK, "{:?}", liked.body);
+}
+
+/// Whether `answer` names `bytes` anywhere, also inside what is encoded.
+fn names(answer: &Value, bytes: &[u8]) -> bool {
+    match answer {
+        Value::String(text) => {
+            let decoded = URL_SAFE_NO_PAD.decode(text).unwrap_or_default();
+            text.contains(&hex(bytes)) || decoded.windows(bytes.len()).any(|part| part == bytes)
+        }
+        Value::Array(items) => items.iter().any(|item| names(item, bytes)),
+        Value::Object(members) => members.values().any(|member| names(member, bytes)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => false,
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn editors_publish_as_the_organisation_and_only_its_admins_read_who_did(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let (admin, editor, member) = (
+        setup.device().await,
+        setup.device().await,
+        setup.device().await,
+    );
+    let org = with_account(&site).await;
+    for (who, role) in [(&admin, "admin"), (&editor, "editor"), (&member, "member")] {
+        join(setup, owner, who, &path(&org), role).await;
+    }
+    assert_eq!(follow(setup, stranger, &org).await.0, StatusCode::CREATED);
+
+    let post = post_by(setup, &org, &org, "Moss grows.");
+    for by in [&member, stranger] {
+        refused(&put(setup, by, &post).await, 403, "wrong_account");
+    }
+    let forged = post_by(setup, &org, &editor, "Signed by a member.");
+    refused(&put(setup, &editor, &forged).await, 403, "wrong_signer");
+    let first = put(setup, &editor, &post).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.body);
+    let again = put(setup, &admin, &post).await;
+    assert_eq!((again.status, again.json()), (StatusCode::OK, first.json()));
+
+    let list = format!("/posts/by-account/{}", id(&org));
+    for answer in [
+        setup.send(get(&post.0)).await.json(),
+        setup.send(get(&list)).await.json(),
+        site.own(stranger, "/posts/feed").await,
+    ] {
+        assert!(names(&answer, org.account.as_bytes()), "{answer}");
+        assert!(names(&answer, key_id(&org).as_bytes()), "{answer}");
+        assert!(!names(&answer, editor.account.as_bytes()), "{answer}");
+        assert!(!names(&answer, key_id(&editor).as_bytes()), "{answer}");
+    }
+    let publisher = |post: &str| format!("{post}/publisher?organisation={}", id(&org));
+    for by in [owner, &admin] {
+        let read = site.own(by, &publisher(&post.0)).await;
+        assert_eq!(read, json!({"published_by": id(&editor)}));
+    }
+    for by in [&editor, &member, stranger] {
+        not_acting(&setup.call(by, "GET", &publisher(&post.0)).await);
+    }
+    let theirs = format!("/posts/{}", post_of(setup, stranger, stranger).await);
+    let read = setup.call(owner, "GET", &publisher(&theirs)).await;
+    refused(&read, 404, "post_not_found");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_post_needs_the_role_the_page_and_the_key_when_it_is_published(pool: PgPool) {
+    let site = moderated(pool.clone()).await;
+    let (setup, owner) = (&site.setup, &site.owner);
+    let editor = setup.device().await;
+    let org = with_account(&site).await;
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    let change = async |sql: &'static str, who: &Device| {
+        let changed = sqlx::query(sql).bind(&who.account.as_bytes()[..]);
+        changed.execute(&pool).await.unwrap();
+    };
+    // `sql` commits for `who` while the editor's publication waits for it.
+    let meanwhile = async |sql: &'static str, who: &Device| {
+        let post = post_by(setup, &org, &org, "Moss.");
+        let mut other = begin_write(&pool).await.unwrap();
+        let accounts = IdentityDirectory::new();
+        let lock = accounts.lock_organisation(&mut other, &org.account);
+        lock.await.unwrap();
+        let (reply, ()) = tokio::join!(put(setup, &editor, &post), async {
+            lock_waiters(&pool, 1).await;
+            let changed = sqlx::query(sql).bind(&who.account.as_bytes()[..]);
+            changed.execute(&mut *other).await.unwrap();
+            other.commit().await.unwrap();
+        });
+        reply
+    };
+
+    let removed = "UPDATE organisations.organisations SET removed_by = ARRAY[id] WHERE id = $1";
+    let page = meanwhile(removed, &org).await;
+    refused(&page, 409, "page_not_public");
+    let shown = "UPDATE organisations.organisations SET removed_by = '{}' WHERE id = $1";
+    change(shown, &org).await;
+    let unverified = "DELETE FROM organisations.verified_websites WHERE organisation = $1";
+    change(unverified, &org).await;
+    let post = post_by(setup, &org, &org, "Moss.");
+    refused(&put(setup, &editor, &post).await, 409, "page_not_public");
+    verify(setup, &org).await;
+
+    let next = replaced(setup, owner, &org).await;
+    post_of(setup, &editor, &org).await;
+    let revoked = revoke(setup, owner, &org).await;
+    assert_eq!(revoked.status, StatusCode::OK, "{:?}", revoked.body);
+    let late = post_by(setup, &org, &org, "Moss.");
+    refused(&put(setup, &editor, &late).await, 403, "wrong_signer");
+    let post = post_of(setup, &editor, &next).await;
+
+    let suspended = "INSERT INTO identity.suspensions VALUES ($1, $1, 9000000000)";
+    refused(&meanwhile(suspended, &editor).await, 503, "busy");
+    let delete = format!("/posts/{post}?organisation={}", id(&org));
+    for reply in [
+        put(setup, &editor, &post_by(setup, &org, &next, "Moss.")).await,
+        setup.call(&editor, "DELETE", &delete).await,
+    ] {
+        refused(&reply, 403, "account_suspended");
+    }
+    change(
+        "DELETE FROM identity.suspensions WHERE account = $1",
+        &editor,
+    )
+    .await;
+    let left = "DELETE FROM organisations.members WHERE account = $1";
+    refused(&meanwhile(left, &editor).await, 403, "wrong_account");
+
+    // Who left deletes nothing, and who stays does, whoever published it.
+    not_acting(&setup.call(&editor, "DELETE", &delete).await);
+    let own = setup
+        .call(&editor, "DELETE", &format!("/posts/{post}"))
+        .await;
+    refused(&own, 404, "post_not_found");
+    let deleted = setup.call(owner, "DELETE", &delete).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{:?}", deleted.body);
+    let read = setup.send(get(&format!("/posts/{post}"))).await;
+    assert_eq!(read.status, StatusCode::NOT_FOUND);
+    let closed = setup.call(owner, "DELETE", &path(&org)).await;
+    assert_eq!(closed.status, StatusCode::NO_CONTENT, "{:?}", closed.body);
+    let late = post_by(setup, &org, &next, "Moss.");
+    refused(&put(setup, owner, &late).await, 403, "wrong_account");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_former_member_takes_their_name_and_leaves_the_post(pool: PgPool) {
+    let site = moderated(pool.clone()).await;
+    let (setup, owner) = (&site.setup, &site.owner);
+    let editor = setup.device().await;
+    let org = with_account(&site).await;
+    let membership = join(setup, owner, &editor, &path(&org), "editor").await;
+    let post = post_of(setup, &editor, &org).await;
+    let left = setup.call(owner, "DELETE", &membership).await;
+    assert_eq!(left.status, StatusCode::NO_CONTENT, "{:?}", left.body);
+
+    let bundle = site.export(&editor).await;
+    let entries: Vec<&str> = bundle.lines().filter(|line| line.contains(&post)).collect();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert!(entries[0].contains("voice_post"), "{entries:?}");
+    assert!(entries[0].contains(&id(&org)), "{entries:?}");
+    assert!(!entries[0].contains("envelope"), "{entries:?}");
+
+    site.delete_account(&editor).await;
+    site.run_outbox().await;
+    let read = setup.send(get(&format!("/posts/{post}"))).await;
+    assert_eq!(read.status, StatusCode::OK, "{:?}", read.body);
+    let publisher = format!("/posts/{post}/publisher?organisation={}", id(&org));
+    let read = site.own(owner, &publisher).await;
+    assert_eq!(read, json!({"published_by": null}));
+    let row = "SELECT to_jsonb(p)::text || coalesce(encode(request_signature, 'escape'), '')
+               FROM posts.posts p";
+    let row: String = sqlx::query_scalar(row).fetch_one(&pool).await.unwrap();
+    assert!(!row.contains(&id(&editor)), "{row}");
+    assert!(!row.contains(&hex(key_id(&editor).as_bytes())), "{row}");
+    assert!(row.contains(r#""request_signature": null"#), "{row}");
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_members_of_an_organisation_share_its_budget_of_posts(pool: PgPool) {
+    let two = ClassLimits {
+        client: None,
+        account: Some(Quota::new(2, 600).unwrap()),
+    };
+    let rate = RateLimits::off().with_class(LimitClass::PostWrite, two);
+    let site = limited(pool, rate).await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let editor = setup.device().await;
+    let org = with_account(&site).await;
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    let post = post_by(setup, &org, &org, "Moss.");
+    refused(&put(setup, stranger, &post).await, 403, "wrong_account");
+    post_of(setup, &editor, &org).await;
+    let last = post_of(setup, owner, &org).await;
+    let flood = put(setup, owner, &post).await;
+    refused(&flood, 429, "rate_limited");
+    assert!(flood.headers.contains_key("retry-after"));
+    // Nobody can keep the others from taking a post down.
+    let delete = format!("/posts/{last}?organisation={}", id(&org));
+    let deleted = setup.call(&editor, "DELETE", &delete).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{:?}", deleted.body);
 }

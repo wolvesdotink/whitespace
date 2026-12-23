@@ -1989,7 +1989,9 @@ export interface paths {
          *     organisation published.
          * @description With `organisation` an owner or an admin of an organisation that has a voice
          *     key reads the statements about its page and what it published in its own
-         *     name. Until it has one, its owners read those about its page among their own.
+         *     name. Every other member reads there those about the posts they published
+         *     themselves, and complains about none: the posts are the organisation's.
+         *     Until it has a key, its owners read those about its page among their own.
          *
          *     Each decision of a moderator that restricts content the caller wrote,
          *     newest first: today a removal that withheld a post, a comment, a story or
@@ -2891,6 +2893,9 @@ export interface paths {
          *     published, deleted or never existed, and a withheld post the hub may
          *     not serve for a reason of its keys or its manifest all get the same
          *     404. The read writes nothing.
+         *
+         *     With `organisation` its owners and admins read a post of the organisation,
+         *     and every other member one that they published themselves.
          */
         get: operations["get_withheld_post"];
         put?: never;
@@ -2928,7 +2933,10 @@ export interface paths {
          * Publish a post.
          * @description The body carries the post envelope the creator's device key signed. The
          *     request must be signed by a device key of the post's account, any one,
-         *     and binds the post id in its path. The hub runs the checks of section
+         *     and binds the post id in its path. A post can name an organisation as its
+         *     account, signed with its voice key: then the request is signed by a device
+         *     key of an editor, an admin or an owner of it. The answer to everybody else
+         *     is `wrong_account`, and no public read says who published it. The hub runs the checks of section
          *     12.1 of docs/protocol/posts.md in this order, and the first that fails
          *     decides the answer:
          *
@@ -2936,7 +2944,10 @@ export interface paths {
          *     2. The post id in the path against the content id of the envelope's
          *        raw bytes: `post_id_mismatch`.
          *     3. The envelope layout.
-         *     4. Steps 4 to 11 of section 11 with the hub's own receipt times for
+         *     4. For a post that names another account than the request: `wrong_account`
+         *        unless it is an organisation the caller may publish for, then the rate
+         *        limit its members share, and for a new post `page_not_public`.
+         *     5. Steps 4 to 11 of section 11 with the hub's own receipt times for
          *        the post and its manifest, its record of each signing key's
          *        standing and the hub clock: `wrong_signer`, `wrong_structure_type`,
          *        `unsupported_algorithm`, `bad_signature`, the payload's parse
@@ -2945,9 +2956,9 @@ export interface paths {
          *        the manifest's own signer, signature and account, `expired`,
          *        `expiring_manifest` for a story's manifest, `unknown_source` and
          *        `media_mismatch` for a block.
-         *     5. A post id that was deleted: `post_deleted`. One that was published:
+         *     6. A post id that was deleted: `post_deleted`. One that was published:
          *        200 with the first record, whose times never change.
-         *     6. The publish rule, in block order, with the block's index in
+         *     7. The publish rule, in block order, with the block's index in
          *        `block`: `unsupported_block` and the text rules for each block, then
          *        `too_long` for all text together, then `unused_media` for an
          *        original no block names, then for each block in order whether its
@@ -2972,8 +2983,32 @@ export interface paths {
          *     when the post was deleted before. The hub never publishes the post id
          *     again. A post id the hub never published, and a post of another
          *     account, get the same 404.
+         *
+         *     With `organisation` an editor, an admin or an owner deletes a post of the
+         *     organisation, whoever published it.
          */
         delete: operations["delete_post"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/{post_id}/publisher": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read who published a post of an organisation.
+         * @description Its owners and admins read which member published the post in its voice.
+         *     Nobody else does, the member included, and no other answer names them.
+         */
+        get: operations["get_publisher"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -7455,6 +7490,14 @@ export interface components {
              *     original record.
              */
             publication: string;
+        };
+        /** @description Who published a post of an organisation. */
+        PublisherView: {
+            /**
+             * @description The account id of the member, 32 lowercase hex digits, also once they
+             *     left the organisation. Null once they deleted their account.
+             */
+            published_by?: string | null;
         };
         /** @description What the hub can wake, and whether it wakes the caller's device. */
         PushSettings: {
@@ -13180,7 +13223,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key. */
+            /** @description `organisation_not_found`: the caller is no member of an organisation with this id that has a voice key. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -15887,7 +15930,10 @@ export interface operations {
     };
     get_withheld_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The id of the organisation whose post to read, 32 lowercase hex digits. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The post id, 66 lowercase hex digits. */
@@ -15903,7 +15949,7 @@ export interface operations {
                     "application/json": components["schemas"]["WithheldPostAnswer"];
                 };
             };
-            /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
+            /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query than `organisation`, or a body. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -15915,7 +15961,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: no post of the caller with this id is withheld by a moderation decision. */
+            /** @description `post_not_found`: no post of the caller with this id is withheld by a moderation decision. `organisation_not_found`: the caller is no member of an organisation with this id that has a voice key. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -16059,13 +16105,13 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `wrong_signer`: the hub has no record of the post's signing key, the key is not a device key of the request's account, its revocation is recorded at or before the receipt time, or a hub key certificate the hub retained names the key; the same for the manifest's signing key, against the time the hub received the manifest. `bad_signature`: the post's or the manifest's signature does not verify. `wrong_account`: the post names another account than the request, or the manifest another account than the post. */
+            /** @description `wrong_signer`: the hub has no record of the post's signing key, the key is no device or voice key of the post's account, its revocation is recorded at or before the receipt time, or a hub key certificate the hub retained names the key; the same for the manifest's signing key, against the time the hub received the manifest. `bad_signature`: the post's or the manifest's signature does not verify. `wrong_account`: the post names another account than the request, which is no organisation the caller may publish for, or the manifest another account than the post. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_deleted`: the post id was deleted and is never published again. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so. */
+            /** @description `post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names is not verified, a moderator removed its page, or none of its owners has an open account. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -16099,7 +16145,10 @@ export interface operations {
     };
     delete_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The id of the organisation whose post to delete, 32 lowercase hex digits. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The post id, 66 lowercase hex digits. */
@@ -16113,7 +16162,7 @@ export interface operations {
             204: {
                 content?: never;
             };
-            /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
+            /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query than `organisation`, or a body. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -16125,7 +16174,13 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: no post of the caller has this id. */
+            /** @description `account_suspended`: a suspended person deletes nothing for an organisation. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_not_found`: no post of the caller, or of the organisation, has this id. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -16144,6 +16199,59 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_publisher: {
+        parameters: {
+            query: {
+                /** @description The id of the organisation whose post it is, 32 lowercase hex digits. */
+                organisation: string;
+            };
+            header?: never;
+            path: {
+                /** @description The post id, 66 lowercase hex digits. */
+                post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Who published the post. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["PublisherView"];
+                };
+            };
+            /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, the query is not one `organisation`, or the request has a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_not_found`: the organisation has no post with this id. `organisation_not_found`: the caller is no admin or owner of an organisation with this id that has a voice key. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

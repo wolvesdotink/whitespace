@@ -27,9 +27,9 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AnsweredStanding, AppState, ContentCases, DerivationView, FollowGraph,
-    HubDirectory, ImageHints, KeyDirectory, LimitClass, ManifestRecords, Problem, Reader,
-    SignedRequest, limited, open_to_closed,
+    AccountStanding, ActingRole, AnsweredStanding, AppState, ContentCases, DerivationView,
+    FollowGraph, HubDirectory, ImageHints, KeyDirectory, LimitClass, ManifestRecords, Problem,
+    Reader, SignedRequest, limited, open_to_closed, reading_account, reading_member,
 };
 use ws_protocol::identity::CanonicalQuery;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
@@ -80,6 +80,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
             LimitClass::AccountRead,
             routes!(get_withheld_post),
         )))
+        .routes(limited(LimitClass::AccountRead, routes!(get_publisher)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
         .layer(Extension(Shared { env }))
@@ -638,7 +639,10 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
 ///
 /// The body carries the post envelope the creator's device key signed. The
 /// request must be signed by a device key of the post's account, any one,
-/// and binds the post id in its path. The hub runs the checks of section
+/// and binds the post id in its path. A post can name an organisation as its
+/// account, signed with its voice key: then the request is signed by a device
+/// key of an editor, an admin or an owner of it. The answer to everybody else
+/// is `wrong_account`, and no public read says who published it. The hub runs the checks of section
 /// 12.1 of docs/protocol/posts.md in this order, and the first that fails
 /// decides the answer:
 ///
@@ -646,7 +650,10 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
 /// 2. The post id in the path against the content id of the envelope's
 ///    raw bytes: `post_id_mismatch`.
 /// 3. The envelope layout.
-/// 4. Steps 4 to 11 of section 11 with the hub's own receipt times for
+/// 4. For a post that names another account than the request: `wrong_account`
+///    unless it is an organisation the caller may publish for, then the rate
+///    limit its members share, and for a new post `page_not_public`.
+/// 5. Steps 4 to 11 of section 11 with the hub's own receipt times for
 ///    the post and its manifest, its record of each signing key's
 ///    standing and the hub clock: `wrong_signer`, `wrong_structure_type`,
 ///    `unsupported_algorithm`, `bad_signature`, the payload's parse
@@ -655,9 +662,9 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
 ///    the manifest's own signer, signature and account, `expired`,
 ///    `expiring_manifest` for a story's manifest, `unknown_source` and
 ///    `media_mismatch` for a block.
-/// 5. A post id that was deleted: `post_deleted`. One that was published:
+/// 6. A post id that was deleted: `post_deleted`. One that was published:
 ///    200 with the first record, whose times never change.
-/// 6. The publish rule, in block order, with the block's index in
+/// 7. The publish rule, in block order, with the block's index in
 ///    `block`: `unsupported_block` and the text rules for each block, then
 ///    `too_long` for all text together, then `unused_media` for an
 ///    original no block names, then for each block in order whether its
@@ -706,12 +713,13 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
         (
             status = 403,
             description = "`wrong_signer`: the hub has no record of the post's signing key, the \
-                           key is not a device key of the request's account, its revocation is \
+                           key is no device or voice key of the post's account, its revocation is \
                            recorded at or before the receipt time, or a hub key certificate the \
                            hub retained names the key; the same for the manifest's signing key, \
                            against the time the hub received the manifest. `bad_signature`: the \
                            post's or the manifest's signature does not verify. `wrong_account`: \
-                           the post names another account than the request, or the manifest \
+                           the post names another account than the request, which is no \
+                           organisation the caller may publish for, or the manifest \
                            another account than the post.",
             body = Problem,
             content_type = "application/problem+json",
@@ -719,6 +727,9 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
         (
             status = 409,
             description = "`post_deleted`: the post id was deleted and is never published again. \
+                           `page_not_public`: the website of the organisation the post names is \
+                           not verified, a moderator removed its page, or none of its owners \
+                           has an open account. \
                            `manifest_mismatch`: the hub holds no manifest of the id the post \
                            names: it never accepted one, or its account deleted it. \
                            `media_not_scanned`: the hub has not finished with a file of the \
@@ -796,13 +807,12 @@ async fn put_post(
     }
     let post = SignedPost::from_bytes(&envelope).map_err(Failure::protocol)?;
     let outcome = store::publish(
-        state.pool(),
+        &state,
         directory(&state)?,
         hub(&state)?,
         records(&state)?,
         media_key(&state)?,
-        &signed.caller(),
-        &signed.signed_parts(),
+        &signed,
         &post,
         &shared.env,
     )
@@ -956,19 +966,25 @@ async fn answer(
 /// published, deleted or never existed, and a withheld post the hub may
 /// not serve for a reason of its keys or its manifest all get the same
 /// 404. The read writes nothing.
+///
+/// With `organisation` its owners and admins read a post of the organisation,
+/// and every other member one that they published themselves.
 #[utoipa::path(
     get,
     path = "/withheld/{post_id}",
     tag = "posts",
-    params(("post_id" = String, Path, description = "The post id, 66 lowercase hex digits.")),
+    params(
+        ("post_id" = String, Path, description = "The post id, 66 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "The id of the organisation whose post to read, 32 lowercase hex digits."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The post, its record, the directory answers that verify them and the case id.", body = WithheldPostAnswer),
         (
             status = 400,
             description = "`malformed`: the post id is not 66 lowercase hex digits with a known \
-                           hash algorithm, or the request has a query or a body. Or the \
-                           signature header does not parse.",
+                           hash algorithm, or the request has another query than \
+                           `organisation`, or a body. Or the signature header does not parse.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -981,7 +997,9 @@ async fn answer(
         (
             status = 404,
             description = "`post_not_found`: no post of the caller with this id is withheld by \
-                           a moderation decision.",
+                           a moderation decision. `organisation_not_found`: the caller \
+                           is no member of an organisation with this id that has a voice \
+                           key.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -1012,8 +1030,9 @@ async fn get_withheld_post(
     signed: SignedRequest,
 ) -> Result<Json<WithheldPostAnswer>, Failure> {
     let post_id = path_post_id(post_id)?;
-    pick(signed.query_pairs(), [])?;
+    pick(signed.query_pairs(), [b"organisation"])?;
     no_body(signed.body())?;
+    let whose = reading_member(&state, &signed, ActingRole::Admin).await?;
     let mut found = None;
     for _ in 0..READ_ATTEMPTS {
         let (served, case) = store::read_withheld(
@@ -1022,7 +1041,7 @@ async fn get_withheld_post(
             hub(&state)?,
             records(&state)?,
             standing(&state)?,
-            &signed.caller().account(),
+            whose,
             &post_id,
         )
         .await?
@@ -1044,6 +1063,82 @@ async fn get_withheld_post(
     }))
 }
 
+/// Who published a post of an organisation.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PublisherView {
+    /// The account id of the member, 32 lowercase hex digits, also once they
+    /// left the organisation. Null once they deleted their account.
+    pub published_by: Option<String>,
+}
+
+/// Read who published a post of an organisation.
+///
+/// Its owners and admins read which member published the post in its voice.
+/// Nobody else does, the member included, and no other answer names them.
+#[utoipa::path(
+    get,
+    path = "/{post_id}/publisher",
+    tag = "posts",
+    params(
+        ("post_id" = String, Path, description = "The post id, 66 lowercase hex digits."),
+        ("organisation" = String, Query, description = "The id of the organisation whose post it is, 32 lowercase hex digits."),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "Who published the post.", body = PublisherView),
+        (
+            status = 400,
+            description = "`malformed`: the post id is not 66 lowercase hex digits with a known \
+                           hash algorithm, the query is not one `organisation`, or the request \
+                           has a body. Or the signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`post_not_found`: the organisation has no post with this id. \
+                           `organisation_not_found`: the caller is no admin or owner of an \
+                           organisation with this id that has a voice key.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is larger than any body this module reads.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn get_publisher(
+    State(state): State<AppState>,
+    post_id: PathParam,
+    signed: SignedRequest,
+) -> Result<Json<PublisherView>, Failure> {
+    let post_id = path_post_id(post_id)?;
+    let [Some(_)] = pick(signed.query_pairs(), [b"organisation"])? else {
+        return Err(malformed("The query names the organisation."));
+    };
+    no_body(signed.body())?;
+    let organisation = reading_account(&state, &signed, ActingRole::Admin).await?;
+    let found = store::publisher(state.pool(), &organisation, &post_id).await?;
+    let person = found.ok_or_else(|| {
+        Failure::refuse(
+            Code::PostNotFound,
+            "The organisation has no post with this id.",
+        )
+    })?;
+    Ok(Json(PublisherView {
+        published_by: person.map(|person| text::hex(person.as_bytes())),
+    }))
+}
+
 /// Refuses a body on a signed route that takes none.
 fn no_body(body: &[u8]) -> Result<(), Failure> {
     if body.is_empty() {
@@ -1062,19 +1157,25 @@ fn no_body(body: &[u8]) -> Result<(), Failure> {
 /// when the post was deleted before. The hub never publishes the post id
 /// again. A post id the hub never published, and a post of another
 /// account, get the same 404.
+///
+/// With `organisation` an editor, an admin or an owner deletes a post of the
+/// organisation, whoever published it.
 #[utoipa::path(
     delete,
     path = "/{post_id}",
     tag = "posts",
-    params(("post_id" = String, Path, description = "The post id, 66 lowercase hex digits.")),
+    params(
+        ("post_id" = String, Path, description = "The post id, 66 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "The id of the organisation whose post to delete, 32 lowercase hex digits."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 204, description = "The post is deleted."),
         (
             status = 400,
             description = "`malformed`: the post id is not 66 lowercase hex digits with a known \
-                           hash algorithm, or the request has a query or a body. Or the \
-                           signature header does not parse.",
+                           hash algorithm, or the request has another query than \
+                           `organisation`, or a body. Or the signature header does not parse.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -1085,8 +1186,17 @@ fn no_body(body: &[u8]) -> Result<(), Failure> {
             content_type = "application/problem+json",
         ),
         (
+            status = 403,
+            description = "`account_suspended`: a suspended person deletes nothing for an \
+                           organisation.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 404,
-            description = "`post_not_found`: no post of the caller has this id.",
+            description = "`post_not_found`: no post of the caller, or of the organisation, has \
+                           this id. `organisation_not_found`: the caller is no editor, admin or \
+                           owner of an organisation with this id that has a voice key.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -1111,13 +1221,13 @@ async fn delete_post(
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
     let post_id = path_post_id(post_id)?;
-    pick(signed.query_pairs(), [])?;
+    pick(signed.query_pairs(), [b"organisation"])?;
     no_body(signed.body())?;
     store::delete(
-        state.pool(),
+        &state,
         standing(&state)?,
         cases(&state)?,
-        &signed.caller().account(),
+        &signed,
         &post_id,
         &shared.env,
     )

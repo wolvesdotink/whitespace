@@ -33,7 +33,12 @@
 //!    payload, read before its signature is checked: a forged id only
 //!    makes the publication lock another manifest, and the checks then
 //!    refuse it;
-//! 3. the shared lock on the post's signing key and the manifest's, in
+//! 3. for a post that names an organisation the caller may publish for, the
+//!    standing of the caller and of the organisation, then the organisation's
+//!    row, all shared, through [`ws_core::may_act`]: a role ends and an
+//!    organisation closes before the publication or after it. Then
+//!    the shared lock on the post's signing key and the manifest's, and for
+//!    an organisation on the key that asked, in
 //!    ascending key id order, through [`KeyDirectory::lock_device_key`],
 //!    which a revocation of either key waits for. An account deletion
 //!    locks its keys in the same order. The publication then uses
@@ -64,7 +69,8 @@
 //!   [`KeyDirectory::hub_clock`]. A new post that reaches the timed checks
 //!   takes the counter before reading the publication time, including when
 //!   those checks refuse it.
-//! - A deletion of a post takes the post id lock, then the shared lock on
+//! - A deletion of a post takes the post id lock, for an organisation what
+//!   step 3 takes before the keys, then the shared lock on
 //!   its account's standing through [`AccountStanding::lock_standing`],
 //!   which an account deletion waits for.
 //! - A withholding for a moderation decision ([`withhold`]) takes the
@@ -100,7 +106,8 @@
 //!
 //! So there is one order for every lock: reservation rows and post id
 //! locks, then the configuration row, then manifest locks, then account
-//! rows, then device key rows, then the counter, then the clock row, then the media key row and
+//! rows, then the row of an organisation, which nothing locks exclusively
+//! before the accounts it needs, then device key rows, then the counter, then the clock row, then the media key row and
 //! the outbox. Every transaction takes the locks it
 //! needs in that order and holds each until it commits. So a transaction
 //! waits only for a lock later in the order than every lock it holds. In
@@ -284,9 +291,10 @@
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, Caller, ContentCases, DeviceKeyRecord, FollowGraph, HeldManifest, HeldPost,
-    HubDirectory, ImageHints, KeyDirectory, ManifestReceipt, ManifestRecords, ManifestReleased,
-    ManifestUse, PostStanding, Reader, SignedParts, Standing, publish as publish_event,
+    AccountStanding, ActingRole, AppState, ContentCases, DeviceKeyRecord, FollowGraph,
+    HeldManifest, HeldPost, HubDirectory, ImageHints, KeyDirectory, ManifestReceipt,
+    ManifestRecords, ManifestReleased, ManifestUse, PostStanding, Reader, SignedRequest, Standing,
+    acting_account, may_act, publish as publish_event,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::post::{Publication, Receipts, SignedPost, SignedPublication};
@@ -507,13 +515,14 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
     .transpose()
 }
 
-/// Publishes `signed` for the account of `caller`, the device that signed
-/// the publication request, or returns the record of an earlier
+/// Publishes `post` for the account of the device that signed the publication
+/// request `signed`, or for the organisation it names, if [`voice_of`] lets
+/// the caller, or returns the record of an earlier
 /// publication of the same post id. Section 12.1, in its order:
 ///
 /// 1. Take the post id's lock, read what the store has for the id, lock
-///    the manifest the post names, shared, and read its receipt, then lock
-///    the standings of the post's signing key and the manifest's, and read
+///    the manifest the post names, shared, and read its receipt, then ask
+///    whose voice it is and lock the standings of the post's signing key and the manifest's, and read
 ///    what the scan found of the manifest's originals.
 /// 2. For a new post id, the checks that need no time
 ///    ([`check::untimed`], [`check::publishable`]).
@@ -526,7 +535,7 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
 ///    reading. Sign the record
 ///    with it: received at the receipt time and
 ///    published at the publication time. Store the envelope, the record,
-///    the publication request `request` and the event, take the next
+///    the publication request and the event, take the next
 ///    sequence number, and commit.
 ///
 /// A retry of a published or deleted post id, and a post the checks of
@@ -535,8 +544,8 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
 /// [`decide`], which runs every check with the time. A retry is checked
 /// with the receipt time recorded the first time.
 ///
-/// The stored request is the one the first publication carried: `request`
-/// as [`SignedParts`] gives it, the header value with the signature and
+/// The stored request is the one the first publication carried, as
+/// [`ws_core::SignedParts`] gives it, the header value with the signature and
 /// the signed fields of section 10.1 of `docs/protocol/identity.md`, the
 /// method, path and raw query, and the body with its BLAKE3 hash. With the
 /// hub's audience, which never travels, that is enough to verify the
@@ -547,22 +556,21 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
 /// content id and parsed the envelope before.
 #[expect(
     clippy::too_many_arguments,
-    reason = "one per collaborator: pool, records, manifests, keys, request, post"
+    reason = "one per collaborator: app, records, manifests, keys, request, post"
 )]
 pub(crate) async fn publish(
-    pool: &PgPool,
+    state: &AppState,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
     media_key: &dyn HubRecordSigner,
-    caller: &Caller,
-    request: &SignedParts<'_>,
+    asked: &SignedRequest,
     signed: &SignedPost,
     env: &Env,
 ) -> Result<Outcome, Failure> {
     let post_id = signed.content_id();
-    let account = caller.account();
-    let mut tx = begin(pool).await?;
+    let (caller, request) = (asked.caller(), asked.signed_parts());
+    let mut tx = begin(state.pool()).await?;
     lock_post(&mut tx, &post_id).await?;
     // The hub key configuration this process signs with must be the active
     // one, until the commit: another process may have started with other
@@ -590,12 +598,22 @@ pub(crate) async fn publish(
         receipt = None;
     }
     hook!(env, ManifestLocked);
+    let voice = voice_of(state, &mut tx, asked, signed, earlier.is_none()).await?;
+    let account = voice.unwrap_or(caller.account());
     // Each signing key's shared lock, in ascending order of key id, as an
-    // account deletion of the identity module takes them exclusively.
+    // account deletion of the identity module takes them exclusively. For an
+    // organisation also the key that asked: a suspension of the member waits
+    // for it, or refuses this publication.
+    let asking = voice.map(|_| caller.key_id());
     let mut standings = Vec::new();
-    for key in check::signers(signed.signer_key_id(), receipt.as_ref()) {
+    for key in check::signers(signed.signer_key_id(), receipt.as_ref(), asking) {
+        let person = if asking == Some(key) {
+            caller.account()
+        } else {
+            account
+        };
         let standing = directory
-            .lock_publishing_key(&mut tx, &account, &key)
+            .lock_publishing_key(&mut tx, &person, &key)
             .await?;
         // A device key that a retained hub key certificate also names is
         // left out by a verifier (section 10.3 of
@@ -749,8 +767,10 @@ pub(crate) async fn publish(
         "INSERT INTO posts.posts (post_id, account, received_at, published_at, seq, envelope,
                                   signer_key_id, record, media_key_id, request_key_id,
                                   request_signature, request_method, request_path,
-                                  request_query, request_body_hash, request_body, manifest_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+                                  request_query, request_body_hash, request_body, manifest_id,
+                                  published_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+                 $18)",
     )
     .bind(&post_id.to_bytes()[..])
     .bind(&account.as_bytes()[..])
@@ -769,11 +789,56 @@ pub(crate) async fn publish(
     .bind(&ContentHash::of(request.body).as_bytes()[..])
     .bind(request.body)
     .bind(post.contents().manifest().map(|id| id.to_bytes().to_vec()))
+    .bind(voice.map(|_| caller.account().as_bytes().to_vec()))
     .execute(&mut *tx)
     .await?;
     hook!(env, PublishRecorded);
     tx.commit().await?;
     Ok(Outcome::Published(record.as_bytes().to_vec()))
+}
+
+/// The organisation in whose voice `post` speaks, or `None` for a post that
+/// names the caller of `asked`. Refuses every other account with
+/// `wrong_account`, so that a stranger learns nothing, and a member that their
+/// role ended.
+///
+/// The role holds until the transaction ends. The organisation pays for the
+/// request from its own budget. A `new` post needs a page that is public when
+/// this asks: it may stop being so before the commit.
+async fn voice_of(
+    state: &AppState,
+    tx: &mut Transaction<'static, Postgres>,
+    asked: &SignedRequest,
+    post: &SignedPost,
+    new: bool,
+) -> Result<Option<AccountId>, Failure> {
+    let caller = asked.caller().account();
+    let named = post.unverified_account().ok();
+    let Some(organisation) = named.filter(|named| *named != caller) else {
+        return Ok(None);
+    };
+    if state.acts_for().is_none()
+        || !may_act(state, tx, &caller, &organisation, ActingRole::Editor, &[]).await?
+    {
+        return Err(Failure::refuse(
+            Code::WrongAccount,
+            "The caller publishes for no account but their own and their organisations'.",
+        ));
+    }
+    asked
+        .admit_organisation(organisation)
+        .map_err(Failure::RateLimited)?;
+    let mut public = !new;
+    for pages in state.pages() {
+        public = public || pages.lock_public(tx, &organisation).await?;
+    }
+    if !public {
+        return Err(Failure::refuse(
+            Code::PageNotPublic,
+            "An organisation publishes while its page is public.",
+        ));
+    }
+    Ok(Some(organisation))
 }
 
 /// What the scan found of the originals of the manifest in `media`, if the
@@ -888,7 +953,9 @@ fn account_deleted() -> Failure {
     Failure::refuse(Code::AccountDeleted, "The hub deleted this account.")
 }
 
-/// Deletes the post `post_id` of `account`. Returns whether this call
+/// Deletes the post `post_id` of the account that `signed` acts for
+/// ([`acting_account`]): the caller's, or that of an organisation they are at
+/// least an editor of. Returns whether this call
 /// deleted it: `false` if it was deleted before. Section 5.3: the request
 /// passed the acceptance step, and the post's publication record must
 /// name the account the request acts for, which the stored row does.
@@ -897,6 +964,7 @@ fn account_deleted() -> Failure {
 ///
 /// # Errors
 ///
+/// Those of [`acting_account`].
 /// `post_not_found` if the hub never published the post id, or published
 /// it for another account. The two answers are the same, so a deletion
 /// tells nobody whether another account's post exists.
@@ -909,15 +977,16 @@ fn account_deleted() -> Failure {
 /// once no case needs them.
 /// `account_deleted` if the hub deleted the account.
 pub(crate) async fn delete(
-    pool: &PgPool,
+    state: &AppState,
     standing: &dyn AccountStanding,
     cases: &dyn ContentCases,
-    account: &AccountId,
+    signed: &SignedRequest,
     post_id: &ContentId,
     env: &Env,
 ) -> Result<bool, Failure> {
-    let mut tx = begin(pool).await?;
+    let mut tx = begin(state.pool()).await?;
     lock_post(&mut tx, post_id).await?;
+    let account = &acting_account(state, &mut tx, signed, ActingRole::Editor).await?;
     let standings = standing
         .lock_standing(&mut tx, std::slice::from_ref(account))
         .await?;
@@ -1313,7 +1382,8 @@ pub(crate) async fn read(
     serve_one(tx, directory, hub, records, standing, Some(reader), found).await
 }
 
-/// The post `post_id` of `author` that a moderation decision withheld,
+/// The post `post_id` of `author` that a moderation decision withheld, with
+/// `published_by` only if that member published it,
 /// with the id of the case that withheld it, or `None` if `author` has no
 /// such post: never published, published and not withheld, deleted, of
 /// another account, or one the hub may not serve for any reason [`read`]
@@ -1324,16 +1394,18 @@ pub(crate) async fn read_withheld(
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
     standing: &dyn AccountStanding,
-    author: &AccountId,
+    (author, published_by): (AccountId, Option<AccountId>),
     post_id: &ContentId,
 ) -> Result<Option<(Served, [u8; 16])>, Failure> {
     let mut tx = begin_read(pool).await?;
     let case: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT withheld_by FROM posts.posts
-         WHERE post_id = $1 AND account = $2 AND withheld_by IS NOT NULL AND NOT kept",
+         WHERE post_id = $1 AND account = $2 AND withheld_by IS NOT NULL AND NOT kept
+           AND ($3::bytea IS NULL OR published_by = $3)",
     )
     .bind(&post_id.to_bytes()[..])
     .bind(&author.as_bytes()[..])
+    .bind(published_by.map(|person| person.as_bytes().to_vec()))
     .fetch_optional(&mut *tx)
     .await?;
     let Some(case) = case else {
@@ -1867,13 +1939,15 @@ pub(crate) const ERASE_BATCH: i64 = 100;
 
 /// Removes every row of `account`, which the hub deleted: its posts and
 /// its deleted post ids with everything stored with them, the publication
-/// records and requests included. Publishes nothing. Keeps the hub media
+/// records and requests included. What the account published in the voice of an
+/// organisation stays, without the account and the request that names it. Publishes nothing. Keeps the hub media
 /// keys, which belong to the hub.
 ///
 /// Works in batches of at most [`ERASE_BATCH`] rows, each its own
 /// transaction, first the posts that are not deleted, through
 /// `posts_by_account_seq`, then the deleted ones, through
-/// `posts_deleted_by_account_seq`. Each batch only deletes, so the handler
+/// `posts_deleted_by_account_seq`, last those of an organisation, through
+/// `posts_by_published_by`. Each batch only deletes, so the handler
 /// is idempotent, and after a crash the next delivery goes on with the
 /// rows that are left.
 ///
@@ -1889,6 +1963,13 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
              ORDER BY seq DESC LIMIT $2)",
         "DELETE FROM posts.posts WHERE post_id IN (
              SELECT post_id FROM posts.posts WHERE account = $1 AND deleted
+             ORDER BY seq LIMIT $2)",
+        "UPDATE posts.posts
+         SET published_by = NULL, request_key_id = NULL, request_signature = NULL,
+             request_method = NULL, request_path = NULL, request_query = NULL,
+             request_body_hash = NULL, request_body = NULL
+         WHERE post_id IN (
+             SELECT post_id FROM posts.posts WHERE published_by = $1
              ORDER BY seq LIMIT $2)",
     ] {
         loop {
@@ -1943,7 +2024,8 @@ pub(crate) struct ExportRow {
     pub(crate) published_at: u64,
     /// `None` for a deleted post.
     pub(crate) published: Option<Published>,
-    pub(crate) request: StoredRequest,
+    /// `None` once the member who published it for an organisation is erased.
+    pub(crate) request: Option<StoredRequest>,
 }
 
 type ExportDbRow = (
@@ -1955,12 +2037,12 @@ type ExportDbRow = (
     Option<Vec<u8>>,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
-    Vec<u8>,
-    Vec<u8>,
-    String,
-    String,
-    String,
-    Vec<u8>,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<Vec<u8>>,
     Option<Vec<u8>>,
 );
 
@@ -2037,22 +2119,102 @@ fn export_row(db: ExportDbRow) -> Result<ExportRow, Failure> {
         (None, None, None, None) => None,
         _ => return Err(Failure::Internal("a post with only part of its record")),
     };
+    // The table holds the whole request or none of it.
+    let request = (|| {
+        Some(StoredRequest {
+            key_id: key_id?,
+            signature: signature?,
+            method: method?,
+            path: path?,
+            query: query?,
+            body_hash: body_hash?,
+            body,
+        })
+    })();
     Ok(ExportRow {
         post_id: text::post_id_from_db(&post_id)?,
         seq: text::seq_from_db(seq)?,
         received_at: text::time_from_db(received_at)?,
         published_at: text::time_from_db(published_at)?,
         published,
-        request: StoredRequest {
-            key_id,
-            signature,
-            method,
-            path,
-            query,
-            body_hash,
-            body,
-        },
+        request,
     })
+}
+
+/// A post that a member published in the voice of an organisation, for that
+/// member's export.
+pub(crate) struct VoicePost {
+    pub(crate) seq: u64,
+    pub(crate) post_id: ContentId,
+    pub(crate) organisation: AccountId,
+    pub(crate) published_at: u64,
+}
+
+/// One page of what `person` published in the voice of an organisation, oldest
+/// first, after the number `after`. A deleted or removed post is among them,
+/// with nothing that tells it from the others.
+pub(crate) async fn voice_page(
+    conn: &mut PgConnection,
+    person: &AccountId,
+    after: u64,
+) -> Result<Vec<VoicePost>, Failure> {
+    let rows: Vec<(i64, Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT seq, post_id, account, published_at FROM posts.posts
+         WHERE published_by = $1 AND seq > $2 ORDER BY seq LIMIT $3",
+    )
+    .bind(&person.as_bytes()[..])
+    .bind(text::seq_to_db(after)?)
+    .bind(EXPORT_PAGE)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|(seq, post_id, account, published_at)| {
+            Ok(VoicePost {
+                seq: text::seq_from_db(seq)?,
+                post_id: text::post_id_from_db(&post_id)?,
+                organisation: text::account_from_db(&account)?,
+                published_at: text::time_from_db(published_at)?,
+            })
+        })
+        .collect()
+}
+
+/// Those of `post_ids` that `person` published in the voice of an organisation.
+pub(crate) async fn published_by(
+    conn: &mut PgConnection,
+    person: &AccountId,
+    post_ids: &[ContentId],
+) -> Result<Vec<ContentId>, Failure> {
+    let ids: Vec<Vec<u8>> = post_ids.iter().map(|id| id.to_bytes().to_vec()).collect();
+    let found: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT post_id FROM posts.posts WHERE post_id = ANY($1) AND published_by = $2",
+    )
+    .bind(ids)
+    .bind(&person.as_bytes()[..])
+    .fetch_all(&mut *conn)
+    .await?;
+    found.iter().map(|id| text::post_id_from_db(id)).collect()
+}
+
+/// Who published the post `post_id` of `organisation`, `None` inside once they
+/// deleted their account. `None` if the organisation has no such post, or
+/// deleted it.
+pub(crate) async fn publisher(
+    pool: &PgPool,
+    organisation: &AccountId,
+    post_id: &ContentId,
+) -> Result<Option<Option<AccountId>>, Failure> {
+    let found: Option<Option<Vec<u8>>> = sqlx::query_scalar(
+        "SELECT published_by FROM posts.posts
+         WHERE post_id = $1 AND account = $2 AND NOT deleted AND NOT kept",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .bind(&organisation.as_bytes()[..])
+    .fetch_optional(pool)
+    .await?;
+    found
+        .map(|person| person.map(|id| text::account_from_db(&id)).transpose())
+        .transpose()
 }
 
 /// [`EXPORT_PAGE`] as a length.
