@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use ws_core::PageKind;
 
 /// The body of `POST /projects`.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -123,6 +124,8 @@ pub struct ProjectInvitation {
     pub name: String,
     /// The invited account, 32 lowercase hex digits.
     pub account: String,
+    /// Whether the invited account is a `person` or an `organisation`.
+    pub kind: PageKind,
     /// The offered role.
     pub role: String,
     /// Who invited, or null when the hub deleted that account.
@@ -163,9 +166,11 @@ pub struct ProjectAcceptView {
 pub struct ProjectMemberEntry {
     /// The account, 32 lowercase hex digits.
     pub account: String,
+    /// Whether the member is a `person` or an `organisation`.
+    pub kind: PageKind,
     /// The role.
     pub role: String,
-    /// When the person joined, in seconds since the Unix epoch.
+    /// When the member joined, in seconds since the Unix epoch.
     pub joined_at: i64,
 }
 

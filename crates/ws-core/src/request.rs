@@ -39,6 +39,12 @@ pub fn no_query<C: RefusalCode>(signed: &SignedRequest) -> Result<(), Failure<C>
     query(signed.query_pairs(), []).map(|[]| ())
 }
 
+/// Refuses a query with any parameter but one `organisation`, for a route that
+/// acts through [`acting_account`](crate::acting_account).
+pub fn organisation_query<C: RefusalCode>(signed: &SignedRequest) -> Result<(), Failure<C>> {
+    query(signed.query_pairs(), [b"organisation"]).map(|[_]| ())
+}
+
 /// The value of each `allowed` parameter. Refuses any other, and one that
 /// is there twice.
 pub(crate) fn query<'a, C: RefusalCode, const N: usize>(

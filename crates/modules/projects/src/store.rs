@@ -2,7 +2,8 @@
 //!
 //! # Lock order
 //!
-//! 1. Account standings (shared, through `AccountStanding::lock_standing`).
+//! 1. Account standings (shared, through `AccountStanding::lock_standing`),
+//!    then the row of the organisation that acts (shared).
 //! 2. Project rows: `FOR UPDATE` in [`lock_for_member`], which archiving,
 //!    every change of a project's words or members and an invite go through,
 //!    and in both erasures, in ascending id order there. `FOR SHARE` in
@@ -12,14 +13,15 @@
 //!    constraint in an invite, through the delete in a removal and in
 //!    archiving.
 
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, Postgres, Transaction};
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, Caller, Event, OrganisationAccounts, Page, Position, ProjectAnnounced,
-    ProjectDeleted, ProjectPlaceOffered, begin_read_as, begin_write, begin_write_as, hex,
+    AppState, Event, Page, Position, ProjectAnnounced, ProjectDeleted, ProjectPlaceOffered,
+    begin_write, hex,
 };
 use ws_protocol::AccountId;
 
+use crate::acting::{Acting, public_organisations, standing};
 use crate::error::{Code, Failure};
 use crate::members::write_role;
 
@@ -35,6 +37,9 @@ const LOCK_CLASS: i32 = 0x7072_6f6a;
 
 /// The role integer for an admin.
 pub(crate) const ROLE_ADMIN: i16 = 1;
+
+/// The kind of a member that is an organisation. A person's is 0.
+pub(crate) const ORGANISATION: i16 = 1;
 
 /// The role integer for an owner.
 pub(crate) const ROLE_OWNER: i16 = 2;
@@ -168,20 +173,45 @@ pub(crate) fn below_admin() -> Failure {
     Failure::refuse(Code::Forbidden, "Only an admin or the owner may do this.")
 }
 
-/// The role of `account` in the project, and when they joined.
+/// One member of a project.
+#[derive(Debug, Clone)]
+pub(crate) struct Member {
+    pub(crate) account: AccountId,
+    /// 0 for a person, or [`ORGANISATION`].
+    pub(crate) kind: i16,
+    pub(crate) role: i16,
+    pub(crate) joined_at: OffsetDateTime,
+}
+
+/// The columns of a [`Member`], in its order.
+pub(crate) type MemberRow = ([u8; 16], i16, i16, OffsetDateTime);
+
+impl From<MemberRow> for Member {
+    fn from((account, kind, role, joined_at): MemberRow) -> Self {
+        Self {
+            account: AccountId::from_bytes(account),
+            kind,
+            role,
+            joined_at,
+        }
+    }
+}
+
+/// The membership of `account` in the project.
 pub(crate) async fn membership(
     conn: &mut PgConnection,
     project: &[u8; 16],
     account: &AccountId,
-) -> Result<Option<(i16, OffsetDateTime)>, Failure> {
-    Ok(sqlx::query_as(
-        "SELECT role, joined_at FROM projects.members
-         WHERE project = $1 AND member_kind = 0 AND member = $2",
+) -> Result<Option<Member>, Failure> {
+    let member: Option<MemberRow> = sqlx::query_as(
+        "SELECT member, member_kind, role, joined_at FROM projects.members
+         WHERE project = $1 AND member = $2",
     )
     .bind(&project[..])
     .bind(id(account))
     .fetch_optional(conn)
-    .await?)
+    .await?;
+    Ok(member.map(Member::from))
 }
 
 /// The caller's role, or the 404 that a project which does not exist gives
@@ -191,10 +221,8 @@ pub(crate) async fn require_member(
     project: &[u8; 16],
     caller: &AccountId,
 ) -> Result<i16, Failure> {
-    let (role, _) = membership(conn, project, caller)
-        .await?
-        .ok_or_else(not_a_member)?;
-    Ok(role)
+    let member = membership(conn, project, caller).await?;
+    Ok(member.ok_or_else(not_a_member)?.role)
 }
 
 /// A project that a member holds locked.
@@ -220,7 +248,7 @@ pub(crate) async fn lock_for_member(
         "SELECT p.name, p.archived_at IS NOT NULL FROM projects.projects p
          WHERE p.id = $1 AND EXISTS (
              SELECT 1 FROM projects.members m
-             WHERE m.project = p.id AND m.member_kind = 0 AND m.member = $2)
+             WHERE m.project = p.id AND m.member = $2)
          FOR UPDATE OF p",
     )
     .bind(&project[..])
@@ -231,10 +259,10 @@ pub(crate) async fn lock_for_member(
         return Ok(None);
     };
     let member = membership(conn, project, caller).await?;
-    Ok(member.map(|(role, _)| Locked {
+    Ok(member.map(|member| Locked {
         name,
         archived,
-        role,
+        role: member.role,
     }))
 }
 
@@ -261,14 +289,12 @@ pub(crate) async fn lock_to_change(
 /// The owner or an admin sets the name and the description, in this order in
 /// `new` and `replaced`, unless others than `replaced` stand.
 pub(crate) async fn set_words(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    caller: &AccountId,
+    acting: &Acting<'_>,
     project: &[u8; 16],
     new: (&str, &str),
     replaced: (&str, &str),
 ) -> Result<Project, Failure> {
-    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
+    let (mut tx, ref caller) = acting.begin_write().await?;
     let (_, role) = lock_to_change(&mut tx, project, caller)
         .await?
         .ok_or_else(not_a_member)?;
@@ -303,12 +329,10 @@ pub(crate) async fn set_words(
 /// which it holds locked. Returns whether the project is archived. Refuses
 /// every other member.
 async fn begin_as_owner(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    caller: &AccountId,
+    acting: &Acting<'_>,
     project: &[u8; 16],
-) -> Result<(Transaction<'static, Postgres>, bool), Failure> {
-    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
+) -> Result<(Transaction<'static, Postgres>, AccountId, bool), Failure> {
+    let (mut tx, ref caller) = acting.begin_write().await?;
     let locked = lock_for_member(&mut tx, project, caller)
         .await?
         .ok_or_else(not_a_member)?;
@@ -318,23 +342,16 @@ async fn begin_as_owner(
             "Only the owner may do this.",
         ));
     }
-    Ok((tx, locked.archived))
+    Ok((tx, *caller, locked.archived))
 }
 
 /// The owner announces that the project goes public [`NOTICE_DAYS`] from now,
 /// and every member is told, the owner too, whose stolen phone may have
 /// asked. A repeat changes nothing. Refuses a device that is new, and a
 /// project that is archived, also a public one.
-pub(crate) async fn publish(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    accounts: &dyn OrganisationAccounts,
-    signer: &Caller,
-    project: &[u8; 16],
-) -> Result<Project, Failure> {
-    let caller = &signer.account();
-    let (mut tx, is_archived) = begin_as_owner(pool, standing, caller, project).await?;
-    accounts.refuse_new_device(&mut tx, signer.key_id()).await?;
+pub(crate) async fn publish(acting: &Acting<'_>, project: &[u8; 16]) -> Result<Project, Failure> {
+    let (mut tx, ref caller, is_archived) = begin_as_owner(acting, project).await?;
+    acting.refuse_new_device(&mut tx).await?;
     if is_archived {
         return Err(archived());
     }
@@ -347,12 +364,11 @@ pub(crate) async fn publish(
     .execute(&mut *tx)
     .await?;
     if announced.rows_affected() > 0 {
-        let members: Vec<[u8; 16]> = sqlx::query_scalar(
-            "SELECT member FROM projects.members WHERE project = $1 AND member_kind = 0",
-        )
-        .bind(&project[..])
-        .fetch_all(&mut *tx)
-        .await?;
+        let members: Vec<[u8; 16]> =
+            sqlx::query_scalar("SELECT member FROM projects.members WHERE project = $1")
+                .bind(&project[..])
+                .fetch_all(&mut *tx)
+                .await?;
         announce(&mut tx, project, &members).await?;
     }
     let found = read(&mut tx, caller, project).await?;
@@ -364,13 +380,8 @@ pub(crate) async fn publish(
 /// nothing. A project that is public already stays so. A device that is new
 /// may: the owner who lost a phone must stop what it announced, and who calls
 /// off without right costs a new announcement.
-pub(crate) async fn call_off(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    caller: &AccountId,
-    project: &[u8; 16],
-) -> Result<Project, Failure> {
-    let (mut tx, _) = begin_as_owner(pool, standing, caller, project).await?;
+pub(crate) async fn call_off(acting: &Acting<'_>, project: &[u8; 16]) -> Result<Project, Failure> {
+    let (mut tx, ref caller, _) = begin_as_owner(acting, project).await?;
     sqlx::query(
         "UPDATE projects.projects SET public_at = NULL
          WHERE id = $1 AND public_at > clock_timestamp()",
@@ -393,15 +404,9 @@ pub(crate) async fn call_off(
 
 /// The owner archives the project, from no device that is new. A repeat
 /// changes nothing.
-pub(crate) async fn archive(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    accounts: &dyn OrganisationAccounts,
-    signer: &Caller,
-    project: &[u8; 16],
-) -> Result<(), Failure> {
-    let (mut tx, _) = begin_as_owner(pool, standing, &signer.account(), project).await?;
-    accounts.refuse_new_device(&mut tx, signer.key_id()).await?;
+pub(crate) async fn archive(acting: &Acting<'_>, project: &[u8; 16]) -> Result<(), Failure> {
+    let (mut tx, ..) = begin_as_owner(acting, project).await?;
+    acting.refuse_new_device(&mut tx).await?;
     write_archived(&mut tx, project).await?;
     tx.commit().await?;
     Ok(())
@@ -449,16 +454,15 @@ pub(crate) struct Project {
 ///
 /// The caller and the 16 bytes the client drew at random are the creation
 /// key. A repeat with it returns the existing project and compares nothing
-/// of the body, or refuses when the caller is no longer a member.
+/// of the body, or refuses when the caller is no longer a member. An
+/// organisation creates one while its page is public.
 pub(crate) async fn create(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    caller: &AccountId,
+    acting: &Acting<'_>,
     client_key: &[u8; 16],
     name: &str,
     description: &str,
 ) -> Result<(Project, bool), Failure> {
-    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
+    let (mut tx, ref caller) = acting.begin_write().await?;
 
     // Two creations by one account commit one after the other, so the
     // limit and the look for a repeat hold. The key is 4 bytes of the id.
@@ -485,14 +489,17 @@ pub(crate) async fn create(
             .ok_or_else(not_a_member);
     }
 
-    let owned: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM projects.members
-         WHERE member = $1 AND member_kind = 0 AND role = $2",
-    )
-    .bind(id(caller))
-    .bind(ROLE_OWNER)
-    .fetch_one(&mut *tx)
-    .await?;
+    let kind = acting.kind(caller);
+    if kind == ORGANISATION {
+        acting.refuse_unverified(&mut tx, caller).await?;
+    }
+
+    let owned: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM projects.members WHERE member = $1 AND role = $2")
+            .bind(id(caller))
+            .bind(ROLE_OWNER)
+            .fetch_one(&mut *tx)
+            .await?;
     if owned >= OWNER_LIMIT {
         return Err(Failure::refuse(
             Code::ProjectLimitReached,
@@ -522,9 +529,10 @@ pub(crate) async fn create(
     .await?;
     sqlx::query(
         "INSERT INTO projects.members (project, member_kind, member, role)
-         VALUES ($1, 0, $2, $3)",
+         VALUES ($1, $2, $3, $4)",
     )
     .bind(&project[..])
+    .bind(kind)
     .bind(id(caller))
     .bind(ROLE_OWNER)
     .execute(&mut *tx)
@@ -569,7 +577,7 @@ pub(crate) async fn read(
                 p.public_at, p.removed_by, p.archived_at, m.role
          FROM projects.projects p
          LEFT JOIN projects.members m
-             ON m.project = p.id AND m.member = $2 AND m.member_kind = 0
+             ON m.project = p.id AND m.member = $2
          WHERE p.id = $1 AND (m.member IS NOT NULL OR p.public_at <= now() AND p.removed_by = '{}')",
     )
     .bind(&project[..])
@@ -594,13 +602,8 @@ pub(crate) async fn read(
 }
 
 /// Reads one project for whom [`read`] shows it.
-pub(crate) async fn get(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    caller: &AccountId,
-    project: &[u8; 16],
-) -> Result<Project, Failure> {
-    let mut tx = begin_read_as::<Code>(pool, standing, caller).await?;
+pub(crate) async fn get(acting: &Acting<'_>, project: &[u8; 16]) -> Result<Project, Failure> {
+    let (mut tx, ref caller) = acting.begin_read().await?;
     read(&mut tx, caller, project)
         .await?
         .ok_or_else(not_a_member)
@@ -618,18 +621,16 @@ pub(crate) type Membership = (
 
 /// The projects the caller is a member of, newest membership first.
 pub(crate) async fn list(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    caller: &AccountId,
+    acting: &Acting<'_>,
     after: Option<Position>,
     limit: usize,
 ) -> Result<Page<Membership>, Failure> {
-    let mut tx = begin_read_as::<Code>(pool, standing, caller).await?;
+    let (mut tx, ref caller) = acting.begin_read().await?;
     let rows: Vec<Membership> = sqlx::query_as(
         "SELECT p.id, p.name, m.role, m.joined_at, p.archived_at
          FROM projects.members m
          JOIN projects.projects p ON p.id = m.project
-         WHERE m.member = $1 AND m.member_kind = 0
+         WHERE m.member = $1
            AND (m.joined_at, m.project)
                < (coalesce($2, 'infinity'), coalesce($3, ''::bytea))
          ORDER BY m.joined_at DESC, m.project DESC
@@ -651,26 +652,24 @@ pub(crate) async fn list(
 
 /// Removes the memberships of a deleted account. When a project has
 /// no members left, its rows go. When the owner goes and others remain,
-/// the longest-serving admin becomes the owner, one whose account is open
-/// before one whose account a moderator closed; with no admin the project is
-/// archived. In an archived project nobody follows the owner.
+/// the longest-serving admin becomes the owner, one who can act before a
+/// person whose account a moderator closed and an organisation whose page is
+/// not public; with no admin the project is archived. In an archived project
+/// nobody follows the owner.
 ///
 /// Works in batches, in `ORDER BY project` to avoid deadlocks with
 /// another concurrent erasure. Locks project rows `FOR UPDATE` before
 /// counting members. The account's creation keys go last.
 /// Idempotent: if the rows are gone, does nothing.
-pub(crate) async fn erase(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    account: &AccountId,
-) -> Result<(), Failure> {
+pub(crate) async fn erase(state: &AppState, account: &AccountId) -> Result<(), Failure> {
+    let (pool, standing) = (state.pool(), standing(state)?);
     let me = id(account);
     loop {
         let mut tx = begin_write(pool).await?;
 
         let projects: Vec<Vec<u8>> = sqlx::query_scalar(
             "SELECT project FROM projects.members
-             WHERE member = $1 AND member_kind = 0
+             WHERE member = $1
              ORDER BY project
              LIMIT $2",
         )
@@ -697,7 +696,7 @@ pub(crate) async fn erase(
         let owned: Vec<Vec<u8>> = sqlx::query_scalar(
             "WITH gone AS (
                  DELETE FROM projects.members
-                 WHERE member = $1 AND member_kind = 0 AND project = ANY($2)
+                 WHERE member = $1 AND project = ANY($2)
                  RETURNING project, role)
              SELECT gone.project FROM gone
              JOIN projects.projects p ON p.id = gone.project
@@ -709,19 +708,24 @@ pub(crate) async fn erase(
         .fetch_all(&mut *tx)
         .await?;
         for project_id in &owned {
-            let admins: Vec<[u8; 16]> = sqlx::query_scalar(
-                "SELECT member FROM projects.members
-                 WHERE project = $1 AND member_kind = 0 AND role = $2
+            let admins: Vec<([u8; 16], i16)> = sqlx::query_as(
+                "SELECT member, member_kind FROM projects.members
+                 WHERE project = $1 AND role = $2
                  ORDER BY joined_at, member",
             )
             .bind(project_id)
             .bind(ROLE_ADMIN)
             .fetch_all(&mut *tx)
             .await?;
-            let admins: Vec<AccountId> = admins.into_iter().map(AccountId::from_bytes).collect();
-            let hidden = standing.hidden(&mut tx, &admins).await?;
-            let open = admins.iter().find(|admin| !hidden.contains(admin));
-            if let Some(owner) = open.or(admins.first()) {
+            let account = |(member, _): &([u8; 16], i16)| AccountId::from_bytes(*member);
+            let accounts: Vec<AccountId> = admins.iter().map(account).collect();
+            let hidden = standing.hidden(&mut tx, &accounts).await?;
+            let public = public_organisations(state, &mut tx, &accounts).await?;
+            let acts = admins.iter().find(|admin| match admin.1 {
+                ORGANISATION => public.contains(&account(admin)),
+                _ => !hidden.contains(&account(admin)),
+            });
+            if let Some(owner) = &acts.or(admins.first()).map(account) {
                 write_role(&mut tx, project_id, owner, ROLE_OWNER).await?;
                 tell(&mut tx, project_id, id(owner), true).await?;
             } else {
@@ -753,7 +757,7 @@ pub(crate) async fn export_page(
         "SELECT p.id, p.name, m.role
          FROM projects.members m
          JOIN projects.projects p ON p.id = m.project
-         WHERE m.member = $1 AND m.member_kind = 0 AND p.id > $2
+         WHERE m.member = $1 AND p.id > $2
          ORDER BY p.id
          LIMIT $3",
     )

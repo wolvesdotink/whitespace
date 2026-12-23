@@ -1591,14 +1591,15 @@ async fn put_post_pages(
     params(
         ("post_id" = String, Path, description = "The post id, 66 lowercase hex digits."),
         ("page" = String, Path, description = "The id of the organisation or the project, 32 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "The id of an organisation that owns the project or is an admin of it, 32 lowercase hex digits. The caller is an owner or admin of the organisation, else 404 `organisation_not_found`."),
     ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 204, description = "The post is not on the page."),
         (
             status = 400,
-            description = "`malformed`: the path does not parse, or the request has a query or a \
-                           body. Or the signature header does not parse.",
+            description = "`malformed`: the path does not parse, or the request has a body or \
+                           another parameter than `organisation`. Or the signature header does not parse.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -1612,7 +1613,8 @@ async fn put_post_pages(
             status = 404,
             description = "`page_not_found`: the caller is neither owner nor admin of an \
                            organisation or a project with this id, or this hub has no pages \
-                           that take posts.",
+                           that take posts. `organisation_not_found`: the caller is no owner or \
+                           admin of an organisation with this id.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -1641,7 +1643,7 @@ async fn delete_post_page(
     });
     let (post_id, page) =
         ids.ok_or_else(|| malformed("The path names a post id and a page id, in hex."))?;
-    pick(signed.query_pairs(), [])?;
+    pick(signed.query_pairs(), [b"organisation"])?;
     no_body(signed.body())?;
     store::detach(&state, standing(&state)?, &signed, &post_id, &page).await?;
     Ok(StatusCode::NO_CONTENT)

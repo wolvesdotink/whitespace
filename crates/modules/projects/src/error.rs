@@ -58,6 +58,9 @@ pub enum Code {
     WordsChanged,
     /// `project_public`: the project is public already, and stays so.
     ProjectPublic,
+    /// `page_not_public`: the page of the organisation is not public, so it
+    /// neither owns nor joins a project.
+    PageNotPublic,
     /// `projects_closed`: no project of this hub goes public yet.
     ProjectsClosed,
 }
@@ -93,6 +96,7 @@ impl RefusalCode for Code {
             Self::ProjectArchived => "project_archived",
             Self::WordsChanged => "words_changed",
             Self::ProjectPublic => "project_public",
+            Self::PageNotPublic => "page_not_public",
             Self::ProjectsClosed => "projects_closed",
         }
     }
@@ -114,7 +118,8 @@ impl RefusalCode for Code {
             | Self::LastOwner
             | Self::ProjectArchived
             | Self::WordsChanged
-            | Self::ProjectPublic => StatusCode::CONFLICT,
+            | Self::ProjectPublic
+            | Self::PageNotPublic => StatusCode::CONFLICT,
             Self::NotFound | Self::InvitationNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
             Self::Forbidden | Self::ProjectsClosed => StatusCode::FORBIDDEN,

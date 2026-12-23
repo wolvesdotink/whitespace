@@ -15,8 +15,10 @@
 //!
 //! # Routes
 //!
-//! Every route is signed, and the account that acts is always the one
-//! that signed. Every answer carries `Cache-Control: no-store`.
+//! Every route is signed, and every answer carries `Cache-Control: no-store`.
+//! The account that acts is the one that signed, or the organisation that the
+//! parameter `organisation` names and that the signer is an owner or admin of.
+//! "The caller" is that account.
 //!
 //! | Route | What it does |
 //! |---|---|
@@ -31,7 +33,7 @@
 //! | `POST /projects/{id}/archive` | The owner archives the project |
 //! | `PUT /projects/{id}/publication` | The owner announces that the project goes public in 7 days |
 //! | `DELETE /projects/{id}/publication` | The owner calls that off before it is public |
-//! | `POST /projects/{id}/invitations` | The owner or an admin invites a person as contributor or admin |
+//! | `POST /projects/{id}/invitations` | The owner or an admin invites a person or an organisation as contributor or admin |
 //! | `GET /projects/{id}/invitations` | The open invitations, for the owner and admins, in pages |
 //! | `DELETE /projects/{id}/invitations/{invitation_id}` | The invited person declines, or the owner or an admin withdraws |
 //! | `POST /projects/{id}/invitations/{invitation_id}/accept` | The invited person becomes a member |
@@ -46,6 +48,12 @@
 //! anywhere. An invited person sees the project's name and id, the role, who
 //! invited and whether it is or goes public, and nothing more until they
 //! accept.
+//!
+//! # Organisations
+//!
+//! An organisation owns and joins projects through the people who act for it.
+//! It creates and joins one, and gets one handed over, while its page is
+//! public. The hub does not record which person acted.
 //!
 //! # Going public
 //!
@@ -79,12 +87,12 @@
 //!
 //! # Deleted accounts
 //!
-//! When an account is deleted, its memberships and the invitations it
-//! received go. The invitations it sent stay, with no inviter. A
+//! When an account is deleted, or an organisation closes, its memberships and
+//! the invitations it received go. The invitations it sent stay, with no inviter. A
 //! project with no member left goes. When the owner goes and others
-//! remain, the longest-serving admin becomes the owner, one whose account
-//! is open before one whose account a moderator closed; with no admin the
-//! project is archived.
+//! remain, the longest-serving admin becomes the owner, one who can act before
+//! a person whose account a moderator closed and an organisation whose page is
+//! not public; with no admin the project is archived.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -108,6 +116,7 @@
     )
 )]
 
+mod acting;
 mod error;
 mod export;
 mod invitations;
@@ -179,6 +188,11 @@ impl Module for Projects {
                 6,
                 "removals of the page",
                 include_str!("../migrations/0006_removed_by.sql"),
+            ),
+            Migration::new(
+                7,
+                "organisations as members",
+                include_str!("../migrations/0007_organisations.sql"),
             ),
         ]
     }

@@ -7,7 +7,7 @@ use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 use ws_core::{
     AccountStanding, ActingRole, AppState, BlockCheck, PageKind, PageStanding, Pages, ProjectsOpen,
-    Reader, SignedRequest, Standing,
+    Reader, SignedRequest, Standing, acting_account,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -273,10 +273,12 @@ pub(crate) async fn place(
 }
 
 /// Takes the post `post_id` off `page`, which the caller of `signed` owns or
-/// is an admin of, and changes nothing if it is not there. Off a private
-/// project it shows nowhere: only its author makes it public.
+/// is an admin of, and changes nothing if it is not there. So does the caller
+/// off a project of the organisation that they act for ([`acting_account`]).
+/// Off a private project it shows nowhere: only its author makes it public.
 ///
-/// Locks as [`place`], but the post's row last.
+/// Locks as [`place`], but the post's row last, and with the caller's standing
+/// that of the organisation they act for.
 ///
 /// # Errors
 ///
@@ -289,6 +291,8 @@ pub(crate) async fn detach(
     page: &AccountId,
 ) -> Result<(), Failure> {
     let mut tx = begin(state.pool()).await?;
+    lock_post(&mut tx, post_id).await?;
+    let member = acting_account(state, &mut tx, signed, ActingRole::Admin).await?;
     let caller = lock_for(&mut tx, standing, signed, post_id).await?;
     let mut manages = false;
     if let (Some(_), Some(roles)) = (open_pages(state, PageKind::Organisation), state.acts_for()) {
@@ -303,7 +307,7 @@ pub(crate) async fn detach(
         open_pages(state, PageKind::Project),
         state.project_places(),
     ) {
-        manages = projects.manages(&mut tx, &caller, page.as_bytes()).await?;
+        manages = projects.manages(&mut tx, &member, page.as_bytes()).await?;
         // Read under the lock: the project stays private until the commit.
         let known = standings(&mut tx, &[pages], &[*page]).await?;
         private = known.get(page) == Some(&PageStanding::Unverified);

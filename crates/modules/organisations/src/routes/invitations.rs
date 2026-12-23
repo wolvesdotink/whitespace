@@ -47,9 +47,9 @@ fn view(inv: invitations::Invitation) -> InvitationView {
             body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`. `device_too_new`: the owner signed in on \
+        (status = 403, description = "`forbidden`. `device_too_new`: the caller signed in on \
             this device less than 14 days ago, and \
-            invites nobody as owner.",
+            invites nobody as owner or admin.",
             body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.",
             body = Problem, content_type = "application/problem+json"),

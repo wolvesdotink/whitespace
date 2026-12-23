@@ -30,11 +30,13 @@ pub(crate) struct Known {
 /// invitation of an account that a block separates from `account`. No block
 /// is asked about for a comment: the comments module hides it when `account`
 /// blocks its writer, and it stays public under the writer's own block,
-/// which leaving it out would tell.
+/// which leaving it out would tell. Without `projects_too` it leaves out every
+/// project: those of an organisation are for whoever acts for it there.
 pub(crate) async fn ended(
     state: &AppState,
     conn: &mut PgConnection,
     account: &AccountId,
+    projects_too: bool,
     rows: &[Stored],
 ) -> Result<(Vec<i64>, Known), Failure> {
     let (mut posts, mut followers, mut inviting) = (Vec::new(), Vec::new(), Vec::new());
@@ -108,7 +110,7 @@ pub(crate) async fn ended(
                 .map(|(id, by)| (Subject::OrganisationInvited(id), by)),
         );
     }
-    if !projects.is_empty() {
+    if projects_too && !projects.is_empty() {
         let places = state.project_places().ok_or(UNWIRED)?;
         let places = places.project_places(conn, account, &projects).await?;
         stands.extend(places.into_iter().map(|(id, place)| match place {

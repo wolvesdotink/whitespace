@@ -4,17 +4,17 @@
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, BlockCheck, Caller, LookupError, LookupFuture, Page, Position, ProjectPlace,
-    ProjectPlaces, Standing, begin_read_as, begin_write, begin_write_as, begin_write_on, one_more,
-    without_blocked,
+    AccountStanding, BlockCheck, LookupError, LookupFuture, Page, Position, ProjectPlace,
+    ProjectPlaces, Standing, begin_write, one_more, without_blocked,
 };
 use ws_protocol::AccountId;
 
+use crate::acting::Acting;
 use crate::error::{Code, Failure};
 use crate::pages::role_of;
 use crate::store::{
-    ERASE_BATCH, EXPORT_PAGE, ROLE_ADMIN, ROLE_OWNER, announce, below_admin, id, lock_to_change,
-    membership, not_a_member, random_id, require_member, tell,
+    ERASE_BATCH, EXPORT_PAGE, Member, ORGANISATION, ROLE_ADMIN, ROLE_OWNER, announce, below_admin,
+    id, lock_to_change, membership, not_a_member, random_id, require_member, tell,
 };
 
 /// How many open invitations one project may hold at most.
@@ -32,6 +32,8 @@ pub(crate) struct Invitation {
     pub(crate) project: [u8; 16],
     pub(crate) project_name: String,
     pub(crate) account: [u8; 16],
+    /// 0 for a person, or [`ORGANISATION`](crate::store::ORGANISATION).
+    pub(crate) kind: i16,
     pub(crate) role: i16,
     /// `None` when the hub deleted the inviter's account.
     pub(crate) invited_by: Option<[u8; 16]>,
@@ -47,18 +49,20 @@ type Row = (
     String,
     [u8; 16],
     i16,
+    i16,
     Option<[u8; 16]>,
     OffsetDateTime,
     Option<OffsetDateTime>,
 );
 
 fn from_row(row: Row) -> Invitation {
-    let (id, project, project_name, account, role, invited_by, created_at, public_at) = row;
+    let (id, project, project_name, account, kind, role, invited_by, created_at, public_at) = row;
     Invitation {
         id,
         project,
         project_name,
         account,
+        kind,
         role,
         invited_by,
         created_at,
@@ -106,15 +110,12 @@ fn invitation_not_found() -> Failure {
 /// neutral refusal. The lock on the project makes the count of open
 /// invitations and the look for an existing one hold until the commit.
 pub(crate) async fn invite(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    blocks: &dyn BlockCheck,
-    caller: &AccountId,
+    acting: &Acting<'_>,
     project: &[u8; 16],
     target: &AccountId,
     role: i16,
 ) -> Result<(Invitation, bool), Failure> {
-    let (mut tx, target_standing) = begin_write_on::<Code>(pool, standing, caller, target).await?;
+    let (mut tx, ref caller, standing) = acting.begin_write_on(target).await?;
 
     let (project_name, caller_role) = lock_to_change(&mut tx, project, caller)
         .await?
@@ -139,7 +140,7 @@ pub(crate) async fn invite(
     }
 
     let open: Option<Row> = sqlx::query_as(
-        "SELECT i.id, i.project, p.name, i.account, i.role, i.invited_by, i.created_at, p.public_at
+        "SELECT i.id, i.project, p.name, i.account, i.account_kind, i.role, i.invited_by, i.created_at, p.public_at
          FROM projects.invitations i
          JOIN projects.projects p ON p.id = i.project
          WHERE i.project = $1 AND i.account = $2",
@@ -150,7 +151,12 @@ pub(crate) async fn invite(
     .await?;
     if let Some(row) = open {
         let mut invitation = from_row(row);
-        hide_deleted_inviters(&mut tx, standing, std::slice::from_mut(&mut invitation)).await?;
+        hide_deleted_inviters(
+            &mut tx,
+            acting.standing,
+            std::slice::from_mut(&mut invitation),
+        )
+        .await?;
         return Ok((invitation, false));
     }
 
@@ -166,21 +172,27 @@ pub(crate) async fn invite(
         ));
     }
 
-    if target_standing != Standing::Active
-        || blocks.blocked_between(&mut tx, caller, target).await?
-    {
+    let kind = i16::from(standing == Standing::Organisation);
+    let joins = match standing {
+        Standing::Active => true,
+        Standing::Organisation => acting.is_public(&mut tx, target).await?,
+        _ => false,
+    };
+    let blocks = acting.blocks()?;
+    if !joins || blocks.blocked_between(&mut tx, caller, target).await? {
         return Err(cannot_invite());
     }
 
     let inv_id = random_id()?;
     let (created_at, public_at) = sqlx::query_as(
-        "INSERT INTO projects.invitations (id, project, account, role, invited_by)
-         VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO projects.invitations (id, project, account, account_kind, role, invited_by)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING created_at, (SELECT public_at FROM projects.projects WHERE id = $2)",
     )
     .bind(&inv_id[..])
     .bind(&project[..])
     .bind(id(target))
+    .bind(kind)
     .bind(role)
     .bind(id(caller))
     .fetch_one(&mut *tx)
@@ -192,6 +204,7 @@ pub(crate) async fn invite(
         project: *project,
         project_name,
         account: *target.as_bytes(),
+        kind,
         role,
         invited_by: Some(*caller.as_bytes()),
         created_at,
@@ -216,14 +229,11 @@ pub(crate) struct Accepted {
 /// Whoever joins a project that is or goes public is told, since they may have
 /// read the invitation before that was announced.
 pub(crate) async fn accept(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    blocks: &dyn BlockCheck,
-    caller: &AccountId,
+    acting: &Acting<'_>,
     project: &[u8; 16],
     inv_id: &[u8; 16],
 ) -> Result<Accepted, Failure> {
-    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
+    let (mut tx, ref caller) = acting.begin_write().await?;
 
     // Only a member or an invited person takes the lock, or waits for it,
     // as in `lock_for_member`. An archived project has no invitations.
@@ -233,7 +243,7 @@ pub(crate) async fn accept(
              EXISTS (SELECT 1 FROM projects.invitations i
                      WHERE i.id = $3 AND i.project = p.id AND i.account = $2)
              OR EXISTS (SELECT 1 FROM projects.members m
-                        WHERE m.project = p.id AND m.member_kind = 0 AND m.member = $2))
+                        WHERE m.project = p.id AND m.member = $2))
          FOR SHARE OF p",
     )
     .bind(&project[..])
@@ -255,10 +265,16 @@ pub(crate) async fn accept(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some((role, invited_by)) = offer {
+        // First, so that the answer is the one for an invitation that is gone.
+        let blocks = acting.blocks()?;
         if let Some(by) = invited_by.map(AccountId::from_bytes)
             && blocks.blocked_between(&mut tx, caller, &by).await?
         {
             return Err(invitation_not_found());
+        }
+        let kind = acting.kind(caller);
+        if kind == ORGANISATION {
+            acting.refuse_unverified(&mut tx, caller).await?;
         }
         sqlx::query("DELETE FROM projects.invitations WHERE id = $1")
             .bind(&inv_id[..])
@@ -266,9 +282,10 @@ pub(crate) async fn accept(
             .await?;
         sqlx::query(
             "INSERT INTO projects.members (project, member_kind, member, role)
-             VALUES ($1, 0, $2, $3)",
+             VALUES ($1, $2, $3, $4)",
         )
         .bind(&project[..])
+        .bind(kind)
         .bind(id(caller))
         .bind(role)
         .execute(&mut *tx)
@@ -279,9 +296,10 @@ pub(crate) async fn accept(
     }
 
     // The membership this accept made, or an earlier one.
-    let (role, joined_at) = membership(&mut tx, project, caller)
-        .await?
-        .ok_or_else(invitation_not_found)?;
+    let member = membership(&mut tx, project, caller).await?;
+    let Member {
+        role, joined_at, ..
+    } = member.ok_or_else(invitation_not_found)?;
     tx.commit().await?;
     Ok(Accepted {
         project_name,
@@ -298,16 +316,16 @@ pub(crate) async fn accept(
 /// neither whether the invitation exists. A suspended caller withdraws only an
 /// invitation they sent.
 pub(crate) async fn remove(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    signer: &Caller,
+    acting: &Acting<'_>,
     project: &[u8; 16],
     inv_id: &[u8; 16],
 ) -> Result<(), Failure> {
-    let caller = &signer.account();
-    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
+    let (mut tx, ref caller) = acting.begin_write().await?;
     let member = membership(&mut tx, project, caller).await?;
-    if member.is_some_and(|(role, _)| role < ROLE_ADMIN) {
+    if member
+        .as_ref()
+        .is_some_and(|member| member.role < ROLE_ADMIN)
+    {
         return Err(below_admin());
     }
     let own: Option<bool> = sqlx::query_scalar(
@@ -322,7 +340,7 @@ pub(crate) async fn remove(
     .fetch_optional(&mut *tx)
     .await?;
     if own == Some(false) {
-        signer.refuse_suspended()?;
+        acting.signed.caller().refuse_suspended()?;
     }
     tx.commit().await?;
     Ok(())
@@ -338,20 +356,17 @@ const MAX_BATCH: i64 = 1024;
 /// it holds one invitation more than the page, or the rows end. So neither
 /// the length of a page nor its cursor tells that a row was left out.
 pub(crate) async fn mine(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    blocks: &dyn BlockCheck,
-    caller: &AccountId,
+    acting: &Acting<'_>,
     mut after: Option<Position>,
     limit: usize,
 ) -> Result<Page<Invitation>, Failure> {
-    let mut tx = begin_read_as::<Code>(pool, standing, caller).await?;
+    let (mut tx, ref caller) = acting.begin_read().await?;
     let mut batch = one_more(limit);
     let mut shown = Vec::new();
     let mut ended = false;
     while shown.len() <= limit && !ended {
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT i.id, i.project, p.name, i.account, i.role, i.invited_by, i.created_at, p.public_at
+            "SELECT i.id, i.project, p.name, i.account, i.account_kind, i.role, i.invited_by, i.created_at, p.public_at
              FROM projects.invitations i
              JOIN projects.projects p ON p.id = i.project
              WHERE i.account = $1
@@ -370,10 +385,10 @@ pub(crate) async fn mine(
         if let Some(last) = rows.last() {
             after = Some((last.created_at, last.id));
         }
-        shown.extend(without_blocked(&mut tx, blocks, caller, rows, inviter).await?);
+        shown.extend(without_blocked(&mut tx, acting.blocks()?, caller, rows, inviter).await?);
         batch = batch.saturating_mul(2).min(MAX_BATCH);
     }
-    hide_deleted_inviters(&mut tx, standing, &mut shown).await?;
+    hide_deleted_inviters(&mut tx, acting.standing, &mut shown).await?;
     Ok(Page::new(shown, limit, CURSOR_MINE, |inv| {
         (inv.created_at, inv.id)
     }))
@@ -404,7 +419,7 @@ impl ProjectPlaces for PlaceRecords {
             let member: Vec<([u8; 16], bool, Option<OffsetDateTime>)> = sqlx::query_as(
                 "SELECT m.project, m.role = $3, p.public_at
                  FROM projects.members m JOIN projects.projects p ON p.id = m.project
-                 WHERE m.member = $1 AND m.project = ANY($2) AND m.member_kind = 0",
+                 WHERE m.member = $1 AND m.project = ANY($2)",
             )
             .bind(id(account))
             .bind(&ids)
@@ -470,19 +485,17 @@ async fn holds(
 /// The open invitations of a project, newest first, for its owner and its
 /// admins.
 pub(crate) async fn of_project(
-    pool: &PgPool,
-    standing: &dyn AccountStanding,
-    caller: &AccountId,
+    acting: &Acting<'_>,
     project: &[u8; 16],
     after: Option<Position>,
     limit: usize,
 ) -> Result<Page<Invitation>, Failure> {
-    let mut tx = begin_read_as::<Code>(pool, standing, caller).await?;
+    let (mut tx, ref caller) = acting.begin_read().await?;
     if require_member(&mut tx, project, caller).await? < ROLE_ADMIN {
         return Err(below_admin());
     }
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT i.id, i.project, p.name, i.account, i.role, i.invited_by, i.created_at, p.public_at
+        "SELECT i.id, i.project, p.name, i.account, i.account_kind, i.role, i.invited_by, i.created_at, p.public_at
          FROM projects.invitations i
          JOIN projects.projects p ON p.id = i.project
          WHERE i.project = $1
@@ -497,7 +510,7 @@ pub(crate) async fn of_project(
     .fetch_all(&mut *tx)
     .await?;
     let mut items: Vec<Invitation> = rows.into_iter().map(from_row).collect();
-    hide_deleted_inviters(&mut tx, standing, &mut items).await?;
+    hide_deleted_inviters(&mut tx, acting.standing, &mut items).await?;
     Ok(Page::new(items, limit, CURSOR_PROJECT, |inv| {
         (inv.created_at, inv.id)
     }))
@@ -557,7 +570,7 @@ pub(crate) async fn export_page(
     after: Option<[u8; 16]>,
 ) -> Result<(Vec<Invitation>, Option<[u8; 16]>), Failure> {
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT i.id, i.project, p.name, i.account, i.role, i.invited_by, i.created_at, p.public_at
+        "SELECT i.id, i.project, p.name, i.account, i.account_kind, i.role, i.invited_by, i.created_at, p.public_at
          FROM projects.invitations i
          JOIN projects.projects p ON p.id = i.project
          WHERE i.account = $1 AND i.id > $2
