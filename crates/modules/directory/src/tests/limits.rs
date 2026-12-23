@@ -177,13 +177,13 @@ async fn a_post_read_signs_while_route_requests_take_every_route_permit(pool: Pg
     };
     signing.reached().await;
     // A second route request holds the other place.
-    let locked = gates.arm(Point::StandingsLocked);
+    let read = gates.arm(Point::StandingsRead);
     let second = {
         let site = site.clone();
         let path = standing_path(&routed.key_id());
         tokio::spawn(async move { site.get(&path).await })
     };
-    locked.reached().await;
+    read.reached().await;
 
     // Every place is taken: a third gets `busy`.
     for path in [
@@ -209,7 +209,7 @@ async fn a_post_read_signs_while_route_requests_take_every_route_permit(pool: Pg
         .unwrap_or_else(|_| panic!("the post read waited for a route request"));
     assert_eq!(answered.len(), 1);
 
-    locked.release();
+    read.release();
     signing.release();
     let list = list.await.unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(list.list("answers").len(), 3);
@@ -232,18 +232,18 @@ async fn a_route_request_waits_for_its_turn_in_a_short_queue(pool: PgPool) {
     let quill = site.account(1).await;
     let phone = site.device(&quill, 21).await;
 
-    let locked = gates.arm(Point::StandingsLocked);
+    let read = gates.arm(Point::StandingsRead);
     let first = {
         let site = site.clone();
         let path = standing_path(&phone.key_id());
         tokio::spawn(async move { site.get(&path).await })
     };
-    locked.reached().await;
+    read.reached().await;
     // Asked in this order. The place is given back only after the refusal.
     let (waited, ()) = tokio::join!(biased; site.get("/directory/hub-keys"), async {
         let refused = site.get("/directory/hub-keys").await;
         refused.assert_refused(StatusCode::SERVICE_UNAVAILABLE, "busy");
-        locked.release();
+        read.release();
     });
     assert_eq!(waited.status, StatusCode::OK, "{:#}", waited.body);
     let first = first.await.unwrap_or_else(|err| panic!("{err}"));

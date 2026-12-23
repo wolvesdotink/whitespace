@@ -231,15 +231,23 @@ fn from_db(value: i64) -> UnixTime {
     t(value.unsigned_abs())
 }
 
-type DeviceRow = (Vec<u8>, Vec<u8>, i64, Option<Vec<u8>>, Option<i64>);
+type DeviceRow = (Vec<u8>, Vec<u8>, Vec<u8>, i64, Option<Vec<u8>>, Option<i64>);
+
+fn key_of(bytes: &[u8]) -> KeyId {
+    KeyId::from_bytes(bytes.try_into().unwrap_or([0; 32]))
+}
+
+fn texts(ids: &[KeyId]) -> Vec<Vec<u8>> {
+    ids.iter().map(|id| id.as_bytes().to_vec()).collect()
+}
 
 fn account_of(bytes: &[u8]) -> AccountId {
     AccountId::from_bytes(bytes.try_into().unwrap_or([0; 16]))
 }
 
-fn recorded(row: DeviceRow) -> RecordedDevice {
-    let (account, certificate, certified_at, revocation, revoked_at) = row;
-    RecordedDevice {
+fn recorded(row: DeviceRow) -> (KeyId, RecordedDevice) {
+    let (key_id, account, certificate, certified_at, revocation, revoked_at) = row;
+    let device = RecordedDevice {
         account: account_of(&account),
         certificate,
         certified_at: from_db(certified_at),
@@ -249,7 +257,8 @@ fn recorded(row: DeviceRow) -> RecordedDevice {
                 envelope,
                 revoked_at: from_db(at),
             }),
-    }
+    };
+    (key_of(&key_id), device)
 }
 
 /// The stand-in for the identity module's records and clock, see the
@@ -263,8 +272,9 @@ impl KeyDirectory for TestIdentity {
         key_id: &'a KeyId,
     ) -> LookupFuture<'a, Option<DeviceKeyRecord>> {
         Box::pin(async move {
-            let device = self.lock_recorded_device(conn, key_id).await?;
-            Ok(device.map(|d| DeviceKeyRecord {
+            let keys = std::slice::from_ref(key_id);
+            let devices = self.lock_recorded_devices(conn, keys).await?;
+            Ok(devices.into_iter().next().map(|(_, d)| DeviceKeyRecord {
                 account: d.account,
                 key: Vec::new(),
                 revoked_at: d.revocation.map(|r| r.revoked_at),
@@ -323,34 +333,42 @@ impl KeyDirectory for TestIdentity {
 }
 
 impl KeyRecords for TestIdentity {
-    fn lock_recorded_device<'a>(
+    fn recorded_devices<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        key_id: &'a KeyId,
-    ) -> LookupFuture<'a, Option<RecordedDevice>> {
+        key_ids: &'a [KeyId],
+    ) -> LookupFuture<'a, Vec<(KeyId, RecordedDevice)>> {
         Box::pin(async move {
-            // The lock first, then the record in a statement of its own, so
-            // the record is read after the lock was granted.
-            let found: Option<i32> = sqlx::query_scalar(
-                "SELECT 1 FROM test_identity.devices
-                 WHERE key_id = $1 AND left_out IS NOT TRUE FOR SHARE",
+            let rows: Vec<DeviceRow> = sqlx::query_as(
+                "SELECT key_id, account, certificate, certified_at, revocation, revoked_at
+                 FROM test_identity.devices WHERE key_id = ANY($1) AND left_out IS NOT TRUE",
             )
-            .bind(&key_id.as_bytes()[..])
-            .fetch_optional(&mut *conn)
+            .bind(texts(key_ids))
+            .fetch_all(&mut *conn)
             .await
             .map_err(lookup)?;
-            if found.is_none() {
-                return Ok(None);
-            }
-            let row: DeviceRow = sqlx::query_as(
-                "SELECT account, certificate, certified_at, revocation, revoked_at
-                 FROM test_identity.devices WHERE key_id = $1",
+            Ok(rows.into_iter().map(recorded).collect())
+        })
+    }
+
+    fn lock_recorded_devices<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        key_ids: &'a [KeyId],
+    ) -> LookupFuture<'a, Vec<(KeyId, RecordedDevice)>> {
+        Box::pin(async move {
+            // The locks first, then the records in a statement of its own, so
+            // the records are read after the locks were granted.
+            let locked: Vec<Vec<u8>> = sqlx::query_scalar(
+                "SELECT key_id FROM test_identity.devices WHERE key_id = ANY($1)
+                 ORDER BY key_id FOR SHARE",
             )
-            .bind(&key_id.as_bytes()[..])
-            .fetch_one(&mut *conn)
+            .bind(texts(key_ids))
+            .fetch_all(&mut *conn)
             .await
             .map_err(lookup)?;
-            Ok(Some(recorded(row)))
+            let locked: Vec<KeyId> = locked.iter().map(|id| key_of(id)).collect();
+            self.recorded_devices(conn, &locked).await
         })
     }
 
@@ -377,11 +395,7 @@ impl KeyRecords for TestIdentity {
             .fetch_all(&mut *conn)
             .await
             .map_err(lookup)?;
-            Ok(Some(
-                ids.iter()
-                    .map(|id| KeyId::from_bytes(id[..].try_into().unwrap_or([0; 32])))
-                    .collect(),
-            ))
+            Ok(Some(ids.iter().map(|id| key_of(id)).collect()))
         })
     }
 
@@ -541,18 +555,14 @@ impl Site {
 
     // The stand-in.
 
-    /// Moves the system time to `at`. The next reading of the hub clock is
-    /// at least `at`. The tests never move it back.
+    /// Moves the system time to `at`, also back. A reading of the hub clock
+    /// is never below the stored one.
     pub async fn set_clock(&self, at: u64) {
-        let before: i64 = sqlx::query_scalar(
-            "UPDATE test_identity.system_time SET value = $1
-             RETURNING (SELECT value FROM test_identity.system_time)",
-        )
-        .bind(i64::try_from(at).unwrap_or(i64::MAX))
-        .fetch_one(&self.pool)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-        assert!(before.unsigned_abs() <= at, "the hub clock never goes back");
+        sqlx::query("UPDATE test_identity.system_time SET value = $1")
+            .bind(i64::try_from(at).unwrap_or(i64::MAX))
+            .execute(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
     }
 
     /// The hub clock, read and stored.

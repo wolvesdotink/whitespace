@@ -101,8 +101,9 @@
 //!   for R. The identity module never takes the counter, a post id lock or
 //!   the configuration row.
 //! - The directory module takes the configuration row shared in every
-//!   transaction, before device key rows, and exclusively at a start,
-//!   before the clock row. It never takes a post id lock or the counter.
+//!   transaction that locks or signs, before device key rows, and
+//!   exclusively at a start, before the clock row. It never takes a post id
+//!   lock or the counter.
 //!
 //! So there is one order for every lock: reservation rows and post id
 //! locks, then the configuration row, then manifest locks, then account

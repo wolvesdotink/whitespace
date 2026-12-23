@@ -367,12 +367,12 @@ async fn a_change_is_the_revocation_of_the_keys_it_ends_and_hides_those_it_leave
         (&revoked, Some((revocation, T0))),
         (&ended, Some((changes.swap_remove(0), T0 + 5))),
     ] {
-        let device = directory
-            .lock_recorded_device(&mut tx, &key_id(key))
+        let devices = directory
+            .lock_recorded_devices(&mut tx, &[key_id(key)])
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         assert_eq!(
-            device.and_then(|d| d.revocation),
+            devices.into_iter().find_map(|(_, d)| d.revocation),
             expected.map(|(envelope, at)| RecordedRevocation {
                 envelope,
                 revoked_at: UnixTime::from_secs(at),
@@ -385,8 +385,8 @@ async fn a_change_is_the_revocation_of_the_keys_it_ends_and_hides_those_it_leave
         (&revoked_and_left_out, false),
     ] {
         let key = key_id(key);
-        let recorded = directory.lock_recorded_device(&mut tx, &key).await;
-        assert_eq!(recorded.map(|d| d.is_some()).ok(), Some(shown));
+        let recorded = directory.lock_recorded_devices(&mut tx, &[key]).await;
+        assert_eq!(recorded.map(|d| d.len()).ok(), Some(usize::from(shown)));
         let locked = directory.lock_device_key(&mut tx, &key).await;
         assert_eq!(locked.map(|d| d.is_some()).ok(), Some(shown));
         let listed = directory.device_keys(&mut tx, &[key]).await;

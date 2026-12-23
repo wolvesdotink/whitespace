@@ -36,10 +36,9 @@ mod points {
     /// A named point in the code.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub(crate) enum Point {
-        /// A key standing lookup holds the shared locks on the device keys
-        /// it answers for and has read their records. It has read neither
-        /// the cached answers nor the hub clock.
-        StandingsLocked,
+        /// A key standing lookup has read the stored answers and the
+        /// records they must match. It holds no lock.
+        StandingsRead,
         /// A key standing lookup holds the shared locks on its keys and the
         /// signing locks of the keys whose answers it signs again, and has
         /// read the hub clock it signs with. It has signed nothing yet.
@@ -50,8 +49,8 @@ mod points {
         /// A key standing lookup stored the answers it signed and is about
         /// to commit. It holds every lock it took.
         StandingsStored,
-        /// A key standing lookup committed a chunk it signed, must go on,
-        /// and gave its signing permit back. It holds no lock and no permit.
+        /// A key standing lookup ended a transaction that signs, and gave
+        /// its signing permit back. It holds no lock and no permit.
         StandingsCommitted,
     }
 

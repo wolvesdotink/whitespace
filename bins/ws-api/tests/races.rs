@@ -111,20 +111,28 @@ impl HubDirectory for InterjectingHub {
 }
 
 /// The identity module's records, which run the interjection after the
-/// first enumeration of an account's keys, before the directory locks
-/// them.
+/// first enumeration of an account's keys, before the directory reads
+/// their records.
 struct InterjectingRecords {
     inner: IdentityDirectory,
     interjection: Interjection,
 }
 
 impl KeyRecords for InterjectingRecords {
-    fn lock_recorded_device<'a>(
+    fn recorded_devices<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        key_id: &'a KeyId,
-    ) -> LookupFuture<'a, Option<RecordedDevice>> {
-        self.inner.lock_recorded_device(conn, key_id)
+        key_ids: &'a [KeyId],
+    ) -> LookupFuture<'a, Vec<(KeyId, RecordedDevice)>> {
+        self.inner.recorded_devices(conn, key_ids)
+    }
+
+    fn lock_recorded_devices<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        key_ids: &'a [KeyId],
+    ) -> LookupFuture<'a, Vec<(KeyId, RecordedDevice)>> {
+        self.inner.lock_recorded_devices(conn, key_ids)
     }
 
     fn account_device_keys<'a>(
@@ -157,23 +165,31 @@ impl KeyRecords for InterjectingRecords {
 }
 
 /// The identity module's records, which run the interjection once the
-/// directory locked the first device key, while its transaction holds the
-/// configuration row and that key's row shared.
+/// directory locked the device keys it signs for, while its transaction
+/// holds the configuration row and the rows of those keys shared.
 struct LockedRecords {
     inner: IdentityDirectory,
     interjection: Interjection,
 }
 
 impl KeyRecords for LockedRecords {
-    fn lock_recorded_device<'a>(
+    fn recorded_devices<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        key_id: &'a KeyId,
-    ) -> LookupFuture<'a, Option<RecordedDevice>> {
+        key_ids: &'a [KeyId],
+    ) -> LookupFuture<'a, Vec<(KeyId, RecordedDevice)>> {
+        self.inner.recorded_devices(conn, key_ids)
+    }
+
+    fn lock_recorded_devices<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        key_ids: &'a [KeyId],
+    ) -> LookupFuture<'a, Vec<(KeyId, RecordedDevice)>> {
         Box::pin(async move {
-            let device = self.inner.lock_recorded_device(conn, key_id).await?;
+            let devices = self.inner.lock_recorded_devices(conn, key_ids).await?;
             self.interjection.run().await;
-            Ok(device)
+            Ok(devices)
         })
     }
 
@@ -375,7 +391,7 @@ async fn the_feed_reads_again_when_the_directory_withholds_a_post(pool: PgPool) 
 }
 
 #[sqlx::test(migrations = false)]
-async fn an_account_list_sees_an_enrollment_and_a_revocation_made_during_it(pool: PgPool) {
+async fn an_account_list_is_of_one_moment_and_the_next_shows_what_changed_during_it(pool: PgPool) {
     let at = ahead();
     let clock = Arc::new(ManualClock::new(at));
     let certificates = common::hub::certificates(at);
@@ -401,13 +417,11 @@ async fn an_account_list_sees_an_enrollment_and_a_revocation_made_during_it(pool
         hex(quill.account.as_bytes())
     );
 
-    // The answer for the first key is stored, so a lookup of the list as
-    // it was enumerated would sign nothing and end at once.
-    let reply = gated.send(get(&path)).await;
-    assert_eq!(common::hub::list(&reply.json()["answers"]).len(), 1);
+    let before = common::hub::list(&gated.send(get(&path)).await.json()["answers"]);
+    assert_eq!(before.len(), 1);
 
-    // The list is enumerated with one key. Before the directory locks it,
-    // the account enrolls a second key.
+    // The list is enumerated with one key. Before the directory reads its
+    // records, the account enrolls a second key and signs the first one out.
     let second = ws_crypto::SigningKey::generate(ws_crypto::SignatureAlgorithm::MlDsa65)
         .unwrap_or_else(|e| panic!("{e}"));
     let certificate = ws_protocol::identity::DeviceCertificate::new(
@@ -432,19 +446,18 @@ async fn an_account_list_sees_an_enrollment_and_a_revocation_made_during_it(pool
         ),
         &body,
     );
-    interjection.set(&plain.app, enrollment);
-    let reply = gated.send(get(&path)).await;
+    let (app, sign_out) = (plain.app.clone(), plain.sign_out(&quill));
+    interjection.set_action(move || async move {
+        for request in [enrollment, sign_out] {
+            let reply = send(&app, request).await;
+            assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+        }
+    });
+    let during = gated.send(get(&path)).await.json();
     assert!(interjection.is_spent());
-    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
-    // The list starts again and answers for both keys.
-    assert_eq!(common::hub::list(&reply.json()["answers"]).len(), 2);
-
-    // Now a revocation during the list.
-    interjection.set(&plain.app, plain.sign_out(&quill));
-    let reply = gated.send(get(&path)).await;
-    assert!(interjection.is_spent());
-    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
-    let answers = common::hub::list(&reply.json()["answers"]);
+    // Never the sign-out without the enrollment before it.
+    assert_eq!(common::hub::list(&during["answers"]), before);
+    let answers = common::hub::list(&gated.send(get(&path)).await.json()["answers"]);
     assert_eq!(answers.len(), 2);
     // A viewer resolves the revocation of the first key and the second
     // key active.
@@ -617,7 +630,7 @@ async fn deletion_waits_for(pool: &PgPool, table: &str, task: &tokio::task::Join
     }
 }
 
-/// A key standing lookup of an account holds the configuration row and
+/// A key standing lookup that signs holds the configuration row and
 /// the account's device key row shared. A deletion of the account takes
 /// the account row and then waits for the device key row. The lookup
 /// goes on, takes the clock row, which the deletion takes only after the
@@ -647,11 +660,6 @@ async fn a_deletion_waits_for_a_key_standing_lookup_and_neither_deadlocks(pool: 
     let quill = plain.device().await;
     let account = hex(quill.account.as_bytes());
     let path = format!("/directory/accounts/{account}/key-standings");
-    // The key's answer is stored, so the lookup below signs nothing and
-    // ends in the transaction that holds the locks.
-    let reply = gated.send(get(&path)).await;
-    assert_eq!(common::hub::list(&reply.json()["answers"]).len(), 1);
-
     // The hub accepted the request of the deletion, which takes the lock of
     // its device key, before the lookup starts.
     let deletion = plain.deletion(&quill);
@@ -682,10 +690,13 @@ async fn a_deletion_waits_for_a_key_standing_lookup_and_neither_deadlocks(pool: 
     }
     let reply = gated.send(get(&path)).await;
     assert!(interjection.is_spent());
-    // The lookup committed first: it answers for the key, which was still
-    // recorded when it locked it.
-    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
-    assert_eq!(common::hub::list(&reply.json()["answers"]).len(), 1);
+    // The lookup signed, committed and read what it answers, before or after
+    // the deletion committed.
+    assert!(
+        [StatusCode::OK, StatusCode::NOT_FOUND].contains(&reply.status),
+        "{:?}",
+        reply.body
+    );
     let task = started
         .lock()
         .unwrap_or_else(|e| e.into_inner())

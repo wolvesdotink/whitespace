@@ -184,18 +184,20 @@ pub trait KeyDirectory: Any + Send + Sync + 'static {
     /// for any lock. Like a stored reading, it is never before a reading
     /// that another transaction committed before this one was taken.
     ///
-    /// A caller that acts on the reading stores one at least as late with
-    /// [`hub_clock_at_least`](Self::hub_clock_at_least) in the same
-    /// transaction before it commits, so the hub clock never goes back
-    /// behind a time the caller recorded.
+    /// A caller that records or refuses something at the reading stores one
+    /// at least as late with
+    /// [`hub_clock_at_least`](Self::hub_clock_at_least) in the transaction
+    /// that does so, before it commits, so the hub clock never goes back
+    /// behind that time. A caller that only serves what was signed before
+    /// need not store one.
     fn peek_hub_clock<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, UnixTime>;
 
     /// Reads and stores the hub clock as [`hub_clock`](Self::hub_clock)
     /// does, with `floor` as the earliest reading: the result is the later
     /// of the two, and the stored value is at least the result. `floor` is
-    /// a reading of [`peek_hub_clock`](Self::peek_hub_clock) of the same
-    /// transaction. It locks and waits as [`hub_clock`](Self::hub_clock)
-    /// does.
+    /// a reading of this clock that the caller took, in this transaction or
+    /// in one before it. It locks and waits as
+    /// [`hub_clock`](Self::hub_clock) does.
     fn hub_clock_at_least<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -1512,21 +1514,31 @@ pub struct RecordedRootKey {
 /// connection, inside the caller's transaction. The hub clock that dates
 /// these records is [`KeyDirectory::hub_clock`].
 pub trait KeyRecords: Any + Send + Sync + 'static {
-    /// What the hub recorded for the device key `key_id`, or `None` if it
-    /// has no record of it or a root key change of its account left it out.
-    ///
-    /// Locks the key as [`KeyDirectory::lock_device_key`] does: against
-    /// the recording of a revocation until the caller's transaction ends,
-    /// waiting for one in progress, and without waiting for other shared
-    /// locks. Run it in a transaction at `READ COMMITTED`, before the caller
-    /// reads the hub clock, so that a revocation recorded after the caller
-    /// commits gets an R at or after every time the caller read from the
-    /// clock.
-    fn lock_recorded_device<'a>(
+    /// What the hub recorded for each device key of `key_ids`, all of one
+    /// moment, in no particular order. A key the hub has no record of, or
+    /// that a root key change of its account left out, is missing. Locks
+    /// nothing, so a revocation can commit after it.
+    fn recorded_devices<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        key_id: &'a KeyId,
-    ) -> LookupFuture<'a, Option<RecordedDevice>>;
+        key_ids: &'a [KeyId],
+    ) -> LookupFuture<'a, Vec<(KeyId, RecordedDevice)>>;
+
+    /// The records as [`recorded_devices`](Self::recorded_devices) reads
+    /// them, for a caller that signs what they say.
+    ///
+    /// Locks each key as [`KeyDirectory::lock_device_key`] does, in
+    /// ascending order of key id: against the recording of a revocation
+    /// until the caller's transaction ends, waiting for one in progress, and
+    /// without waiting for other shared locks. Run it in a transaction at
+    /// `READ COMMITTED`, before the caller reads the hub clock, so that a
+    /// revocation recorded after the caller commits gets an R at or after
+    /// every time the caller read from the clock.
+    fn lock_recorded_devices<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        key_ids: &'a [KeyId],
+    ) -> LookupFuture<'a, Vec<(KeyId, RecordedDevice)>>;
 
     /// The key ids of every device key the hub recorded for `account`,
     /// revoked ones and those a root key change left out included, in
@@ -1592,8 +1604,8 @@ pub trait ConnectedNodes: Any + Send + Sync + 'static {
 }
 
 /// What a key standing answer states about its device key, as the
-/// directory read it from the identity module's records under the key's
-/// lock in the transaction that served the answer.
+/// directory read it from the identity module's records in the transaction
+/// that served the answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnsweredStanding {
     /// The device key.

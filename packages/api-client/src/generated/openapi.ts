@@ -460,15 +460,14 @@ export interface paths {
          *     with its certificate exactly as the hub recorded it and, if a
          *     revocation, a sign-out or a root key change ended the key, that envelope
          *     with R, the first time the hub recorded one (section 7 of
-         *     docs/protocol/directory.md). The hub serves a stored answer younger
-         *     than 21600 seconds whose facts match the current records, and signs a
-         *     new one otherwise. A lookup whose shared lock is granted after a
-         *     revocation commits sees that revocation. The oldest answer and the
-         *     remaining signing window determine `max-age` at the final clock
-         *     reading. A key the hub has no record of gets 404 and no signed answer,
-         *     and so does one that a root key change of its account left out
-         *     (section 13), also if it was revoked before: a verifier treats that as
-         *     no answer (section 7.1).
+         *     docs/protocol/directory.md). The hub serves a stored answer younger than
+         *     21600 seconds whose facts match the current records, and signs a new one
+         *     otherwise. A lookup that starts after a revocation committed sees it.
+         *     The oldest answer and the remaining signing window determine `max-age`
+         *     at the final clock reading. A key the hub has no record of gets 404 and
+         *     no signed answer, and so does one that a root key change of its account
+         *     left out (section 13), also if it was revoked before: a verifier treats
+         *     that as no answer (section 7.1).
          */
         get: operations["key_standing"];
         put?: never;

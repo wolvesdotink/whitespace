@@ -9,7 +9,7 @@ use ws_core::KeyDirectory;
 use ws_protocol::identity::DeviceRevocation;
 use ws_protocol::post::KeyStatus;
 
-use super::common::{START, TestIdentity, hex, t, verify_standing};
+use super::common::{START, TestIdentity, WAIT_LIMIT, hex, t, verify_standing};
 use super::gated_site;
 use crate::hooks::Point;
 
@@ -65,11 +65,10 @@ async fn a_revocation_waits_for_a_lookup_and_gets_an_r_at_or_after_its_answer(po
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_lookup_that_waits_for_a_revocation_serves_it(pool: PgPool) {
+async fn a_lookup_that_signs_waits_for_a_revocation_and_serves_it(pool: PgPool) {
     let (site, gates) = gated_site(pool).await;
     let quill = site.account(1).await;
     let phone = site.device(&quill, 11).await;
-    let active = site.standing(&phone).await.bytes("answer");
 
     // A revocation holds the key's row and has read R, but has not
     // committed.
@@ -88,9 +87,7 @@ async fn a_lookup_that_waits_for_a_revocation_serves_it(pool: PgPool) {
         .await
         .unwrap_or_else(|err| panic!("{err}"));
 
-    // A lookup starts and waits for the row: it has read nothing yet.
-    let locked_before = gates.count(Point::StandingsLocked);
-    let locked = gates.arm(Point::StandingsLocked);
+    // A lookup that must sign waits for the row.
     let lookup = {
         let site = site.clone();
         let path = format!(
@@ -100,7 +97,7 @@ async fn a_lookup_that_waits_for_a_revocation_serves_it(pool: PgPool) {
         tokio::spawn(async move { site.get(&path).await.bytes("answer") })
     };
     site.wait_for_lock_waiters(1).await;
-    assert_eq!(gates.count(Point::StandingsLocked), locked_before);
+    assert_eq!(gates.count(Point::StandingsSigning), 0);
 
     let envelope = DeviceRevocation::new(quill.id, phone.key_id(), r)
         .sign(&quill.root)
@@ -116,14 +113,39 @@ async fn a_lookup_that_waits_for_a_revocation_serves_it(pool: PgPool) {
     .unwrap_or_else(|err| panic!("{err}"));
     tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
 
-    locked.reached().await;
-    locked.release();
     let served = lookup.await.unwrap_or_else(|err| panic!("{err}"));
-    assert_ne!(served, active);
     let verified = verify_standing(&site, &quill, &served, START)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(verified.status(), KeyStatus::RevokedAt(r));
+}
+
+/// A page whose answers are stored waits for nobody who writes about its
+/// keys, its configuration or the clock.
+#[sqlx::test(migrations = false)]
+async fn a_lookup_of_stored_answers_waits_for_no_lock(pool: PgPool) {
+    let (site, _gates) = gated_site(pool).await;
+    let quill = site.account(1).await;
+    let phone = site.device(&quill, 11).await;
+    let stored = site.standing(&phone).await.bytes("answer");
+    site.set_clock(START + 40).await;
+    let mut writer = site
+        .pool
+        .begin()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    sqlx::raw_sql(
+        "SELECT 1 FROM test_identity.devices FOR UPDATE;
+         SELECT 1 FROM test_identity.clock FOR UPDATE;
+         SELECT 1 FROM directory.configuration FOR UPDATE;",
+    )
+    .execute(&mut *writer)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let served = tokio::time::timeout(WAIT_LIMIT, site.standing(&phone))
+        .await
+        .unwrap_or_else(|_| panic!("the lookup waited for a lock"));
+    assert_eq!(served.bytes("answer"), stored);
 }
 
 #[sqlx::test(migrations = false)]
