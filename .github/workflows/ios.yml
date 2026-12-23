@@ -9,10 +9,11 @@ name: iOS
 # repository's jobs ran one at a time, and a job that waited 15 minutes for a
 # runner was dropped. So it runs only for a change that
 # can reach the native build: the app's and the packages' files outside their
-# sources, tests, messages and documents (app.json, each package.json, the
+# sources, tests and documents (app.json, each package.json, the
 # assets prebuild reads), the lockfile and this file. The Debug build below
-# skips the JavaScript bundle, so a change of TypeScript sources, tests,
-# messages or documents alone cannot change what this job compiles. The lists
+# skips the JavaScript bundle, so a change of TypeScript sources, tests or
+# documents alone cannot change what this job compiles. The app's messages can:
+# prebuild writes the texts that the phone itself shows. The lists
 # leave folders out, they do not name what is in: a new folder or file starts
 # the job until someone decides it cannot matter. A package that gains native
 # sources under its src folder must take that folder off the exclusions.
@@ -25,7 +26,7 @@ on:
       - packages/**
       - "!packages/*/src/**"
       - "!packages/*/test/**"
-      - "!packages/i18n/messages/**"
+      - "!packages/i18n/messages/admin/**"
       - "!**/*.md"
       - package.json
       - pnpm-lock.yaml
@@ -52,7 +53,7 @@ on:
       - packages/**
       - "!packages/*/src/**"
       - "!packages/*/test/**"
-      - "!packages/i18n/messages/**"
+      - "!packages/i18n/messages/admin/**"
       - "!**/*.md"
       - package.json
       - pnpm-lock.yaml

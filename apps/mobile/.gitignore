@@ -15,4 +15,4 @@ expo-env.d.ts
 # What scripts/build-native.sh builds.
 /modules/vault/ios/ws_native.xcframework/
 /modules/vault/android/src/main/jniLibs/
-/modules/vault/android/build/
+/modules/*/android/build/

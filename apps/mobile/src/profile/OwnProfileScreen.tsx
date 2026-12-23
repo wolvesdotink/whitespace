@@ -1,6 +1,6 @@
 import { EmptyState, IconButton, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
-import { type ReactNode, useCallback, useMemo, useRef } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { CommentsLink } from "../comments/CommentsLink";
@@ -16,7 +16,7 @@ import { messageOf } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { StoriesLink } from "../stories/StoriesLink";
 import { PostMenu } from "./PostMenu";
-import { useOwnProfile } from "./useOwnProfile";
+import { type Loaded, useOwnProfile } from "./useOwnProfile";
 
 /**
  * The profile tab of the signed-in account: the page header with what only
@@ -238,6 +238,16 @@ export function OwnProfileScreen({
     );
   }
 
+  // The public read of the posts leaves out a closed account's, also for the
+  // person. Only the signed read of the numbers says that it is closed.
+  const { numbers } = own;
+  const closed = saysClosed(numbers);
+  const unsure = numbers.kind === "loading" && posts.items.length === 0;
+  // What was read while it was closed holds no posts, so the next look at
+  // this tab reads them again, in case a complaint opened the account.
+  useEffect(() => {
+    if (saysClosed(numbers)) ownPosts.markStale();
+  }, [numbers, ownPosts]);
   return (
     <Timeline
       testID="own-timeline"
@@ -258,17 +268,36 @@ export function OwnProfileScreen({
       label={intl.formatMessage({ id: "timeline.label" })}
       readMore={intl.formatMessage({ id: "feed.readMore" })}
       showLess={intl.formatMessage({ id: "feed.showLess" })}
-      empty={{
-        title: intl.formatMessage({ id: "timeline.emptyTitle" }),
-        body: intl.formatMessage({ id: "timeline.emptyBody" }),
-        action: {
-          label: intl.formatMessage({ id: "timeline.emptyAction" }),
-          onPress: () => router.navigate("/create"),
-        },
-      }}
-      status={listStatus(posts, ownPosts, intl)}
+      empty={
+        closed
+          ? {
+              icon: "user",
+              title: intl.formatMessage({ id: "ownProfile.closedPosts" }),
+              action: {
+                label: intl.formatMessage({ id: "account.export" }),
+                onPress: () => router.push("/export-data"),
+              },
+            }
+          : {
+              title: intl.formatMessage({ id: "timeline.emptyTitle" }),
+              body: intl.formatMessage({ id: "timeline.emptyBody" }),
+              action: {
+                label: intl.formatMessage({ id: "timeline.emptyAction" }),
+                onPress: () => router.navigate("/create"),
+              },
+            }
+      }
+      status={
+        unsure
+          ? { kind: "loading", label: intl.formatMessage({ id: "timeline.loading" }) }
+          : listStatus(posts, ownPosts, intl)
+      }
       more={listMore(posts, ownPosts, intl)}
       refresh={{ refreshing: posts.refreshing, onRefresh: refresh }}
     />
   );
+}
+
+function saysClosed(numbers: Loaded<unknown>): boolean {
+  return numbers.kind === "error" && numbers.problem.kind === "account_closed";
 }

@@ -113,7 +113,7 @@ export type SessionEnvironment =
       readonly dismissed: DeviceValue<readonly string[]>;
       /** What the person chose about pushes on this device (`push/push.ts`). */
       readonly pushChoice: DeviceValue<string>;
-      /** How this device takes a push. Without it, as on the phones for now, it takes none. */
+      /** How this device takes a push. Without it, it takes none. */
       readonly push?: PushPlatform;
       readonly hub: HubConfig;
       /** The transport for every hub request, with a timeout. */

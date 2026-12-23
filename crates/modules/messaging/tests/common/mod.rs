@@ -43,6 +43,7 @@ pub struct Others(Arc<Mutex<World>>);
 #[derive(Default)]
 pub struct World {
     pub deleted: HashSet<AccountId>,
+    pub closed: HashSet<AccountId>,
     pub suspended: HashMap<AccountId, UnixTime>,
     pub devices: HashMap<KeyId, DeviceKeyRecord>,
     pub blocks: HashSet<(AccountId, AccountId)>,
@@ -84,7 +85,8 @@ impl RequestVerifier for Others {
             .find(|(id, _)| *signer == hex(id.as_bytes()))
             .map(|(id, record)| {
                 let until = world.suspended.get(&record.account).copied();
-                Caller::new(record.account, *id).with_suspension(until)
+                Caller::new(record.account, *id)
+                    .with_suspension(until.map(ws_core::Suspended::Until))
             })
             .ok_or_else(|| Problem::new(StatusCode::UNAUTHORIZED));
         Box::pin(ready(caller))
@@ -126,6 +128,16 @@ impl AccountStanding for Others {
         _: &'a [AccountId],
     ) -> LookupFuture<'a, Vec<AccountId>> {
         not_asked()
+    }
+
+    fn hidden<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        let world = self.world();
+        let hidden = |id: &&_| world.deleted.contains(id) || world.closed.contains(id);
+        answer(accounts.iter().filter(hidden).copied().collect())
     }
 }
 

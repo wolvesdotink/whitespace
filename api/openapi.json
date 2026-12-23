@@ -5077,7 +5077,7 @@
           "messaging"
         ],
         "summary": "Fetch key packages.",
-        "description": "Returns one key package per device of the target account that is not\nrevoked. A regular package is handed out once; the last-resort package\nonly when no regular one is left. A block in either direction, a\nmissing or deleted account, and an account with no packages all answer\nthe same empty list with 200.",
+        "description": "Returns one key package per device of the target account that is not\nrevoked. A regular package is handed out once; the last-resort package\nonly when no regular one is left. A block in either direction, a\nmissing, deleted or closed account, and an account with no packages all answer\nthe same empty list with 200.",
         "operationId": "fetch_key_packages",
         "parameters": [
           {
@@ -5792,7 +5792,7 @@
           "moderation"
         ],
         "summary": "Decide a case. Requires `moderate`.",
-        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname or bio is shown to its owner alone, with the handle in place of the\nname, and with a removed handle the whole profile is, until its owner saves\nanother value. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted.\n\nA removal of illegal content with `suspend_until` also suspends the\ncontent's author until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, and one\nof a profile `handle_remove`, `display_name_remove` or `bio_remove` for each\nfield it withheld. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
+        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname or bio is shown to its owner alone, with the handle in place of the\nname, and with a removed handle the whole profile is, until its owner saves\nanother value. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted.\n\nA removal of illegal content with `suspend_until` also suspends the\ncontent's author until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. A removal with `close_account`\ncloses the author's account instead: nobody is shown its profile, posts,\ncomments and stories, and the account only signs in, reads and contests its\ndecisions, exports its data and is deleted, until a complaint reverses the\ndecision, which shows everything again. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, one that closes an account\n`account_close` or, as grave, `account_close_grave`, and one\nof a profile `handle_remove`, `display_name_remove` or `bio_remove` for each\nfield it withheld. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
         "operationId": "decide_case",
         "parameters": [
           {
@@ -5877,7 +5877,7 @@
             }
           },
           "409": {
-            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open.",
+            "description": "`case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` for an author without an earlier removal of illegal content that stands and was decided at or before the opening of this case; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands and was decided at or before the opening of this case; the case stays open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5887,7 +5887,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's or a profile's case; `suspend_until` is sent on anything but a removal of illegal content, is not 1 to 184 days from now, or the author's account is gone; `close_account` is sent on anything but a removal of illegal content, beside `suspend_until`, or the author's account is gone. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6393,7 +6393,7 @@
           "moderation"
         ],
         "summary": "Decide a complaint. Requires `moderate`.",
-        "description": "The moderator decides whether the decision the complaint contests\nstands (`upheld`) or is reversed (`reversed`), and gives the reasons\nthe complainant reads. Reversing the author's complaint against a\nremoval serves the post again from the answer on, where it was served\nbefore; media the removal delisted stays delisted, and a post its\nauthor deleted while it was withheld is deleted instead. On a\ncomment's case it serves the comment again in its place, hidden if the\npost's author had hidden it, unless its writer deleted it meanwhile. A\nstory is served again until it ends, and one that ended is not. A profile\nis shown again unless its owner saved another or deleted it meanwhile.\nReversing a reporter's complaint against no action removes the content\nwith the `removal` it names, as a decision of a case\nremoves it: it decides the content's open case, or a new case closed\nat once, whose id the answer gives; the author or the writer reads its\nstatement of reasons and can complain about it. A later reversal of\nanother complaint against the same decision names no removal and makes\nnone. A reporter's complaint against a removal can only be upheld in\nthis version, as can one against no action while another case's\nremoval of the content stands or once the removal an earlier complaint\nmade was reversed. The contested\ncase and its decision stay as they are. Each decision writes an entry\n`complaint_decide` to the staff log, after the entries of the removal's\ndecision. The same moderator sending the same decision again gets the\nfirst, unchanged; any other decision of a decided complaint is refused.",
+        "description": "The moderator decides whether the decision the complaint contests\nstands (`upheld`) or is reversed (`reversed`), and gives the reasons\nthe complainant reads. Reversing the author's complaint against a\nremoval serves the post again from the answer on, where it was served\nbefore, and ends a suspension or closure of their account that the\ndecision made; media the removal delisted stays delisted, and a post its\nauthor deleted while it was withheld is deleted instead. On a\ncomment's case it serves the comment again in its place, hidden if the\npost's author had hidden it, unless its writer deleted it meanwhile. A\nstory is served again until it ends, and one that ended is not. A profile\nis shown again unless its owner saved another or deleted it meanwhile.\nReversing a reporter's complaint against no action removes the content\nwith the `removal` it names, as a decision of a case\nremoves it: it decides the content's open case, or a new case closed\nat once, whose id the answer gives; the author or the writer reads its\nstatement of reasons and can complain about it. A later reversal of\nanother complaint against the same decision names no removal and makes\nnone. A reporter's complaint against a removal can only be upheld in\nthis version, as can one against no action while another case's\nremoval of the content stands or once the removal an earlier complaint\nmade was reversed. The contested\ncase and its decision stay as they are. Each decision writes an entry\n`complaint_decide` to the staff log, after the entries of the removal's\ndecision. The same moderator sending the same decision again gets the\nfirst, unchanged; any other decision of a decided complaint is refused.",
         "operationId": "decide_complaint",
         "parameters": [
           {
@@ -6819,7 +6819,7 @@
             }
           },
           "404": {
-            "description": "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld.",
+            "description": "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. Content of an account a moderator's decision closed answers as content that is not there.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6873,7 +6873,7 @@
           "moderation"
         ],
         "summary": "The statements of reasons about the caller's own content.",
-        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment or a story,\none from the caller's profile, or one that suspended the caller until\n`suspended_until`, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words the case is about,\nand which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
+        "description": "Each decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment or a story,\none from the caller's profile, or one that suspended the caller until\n`suspended_until` or closed their account, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words the case is about,\nand which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
         "operationId": "list_statements",
         "parameters": [
           {
@@ -13320,7 +13320,7 @@
           "social"
         ],
         "summary": "Follow an account.",
-        "description": "The caller follows the account in the path. Idempotent: 201 when the\nfollow began, 200 when the caller already followed it. Any well-formed\naccount id can be followed, whether or not an account has it: this\nmodule cannot tell, and the answer is the same either way. A follow of\nan id that no account has does nothing until an account has it.\nAn account the hub deleted cannot be followed and gets 410\n`account_deleted`, which tells nothing that the hub's public deletion\nstatus does not.\n\nAn account follows at most 5,000 accounts. Following an account the\ncaller already follows succeeds at the limit too.",
+        "description": "The caller follows the account in the path. Idempotent: 201 when the\nfollow began, 200 when the caller already followed it. Any well-formed\naccount id can be followed, whether or not an account has it: this\nmodule cannot tell, and the answer is the same either way. A follow of\nan id that no account has does nothing until an account has it.\nAn account the hub deleted cannot be followed and gets 410\n`account_deleted`, which tells nothing that the hub's public deletion\nstatus does not. One a moderator's decision closed gets the same.\n\nAn account follows at most 5,000 accounts. Following an account the\ncaller already follows succeeds at the limit too.",
         "operationId": "put_following",
         "parameters": [
           {
@@ -13739,7 +13739,7 @@
             }
           },
           "404": {
-            "description": "`post_not_found`: the hub never published the post, deleted it, or deleted its account.",
+            "description": "`post_not_found`: the hub never published the post, deleted it, or deleted or closed its account.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15371,6 +15371,26 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "A moderator's decision closed the caller's account. Its statement of\nreasons is the one with this `case_id` at\n`GET /moderation/statements`.",
+            "required": [
+              "case_id",
+              "kind"
+            ],
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "description": "The case id, 32 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "account_closed"
+                ]
+              }
+            }
           }
         ],
         "description": "What a notification points to. `kind` names what happened, and the\nother members, which each kind names for itself, the ids to follow."
@@ -16081,6 +16101,14 @@
             "description": "The category."
           }
         }
+      },
+      "Closing": {
+        "type": "string",
+        "description": "What closing an author's account rests on.",
+        "enum": [
+          "after_suspension",
+          "grave"
+        ]
       },
       "CommentDirectory": {
         "type": "object",
@@ -16940,6 +16968,17 @@
           "decided_at"
         ],
         "properties": {
+          "account_closed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Closing",
+                "description": "What closing the account of the content's author rests on. Absent for a\ndecision that closes none. The account is closed until a complaint\nreverses the decision, not until `ends_at`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "automated": {
             "type": "boolean",
             "description": "Whether automated means decided. Always false: a person decides."
@@ -18518,6 +18557,17 @@
           "explanation"
         ],
         "properties": {
+          "close_account": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Closing",
+                "description": "For the ground `illegal` only, and not beside `suspend_until`: also\nclose the account of the content's author, which does not end by\nitself. `after_suspension` takes an earlier suspension of the author\nthat stands and was decided at or before the opening of this case.\n`grave` is the moderator's word that the content is so grave that no\nwarning is due, which the author reads. Absent or null means the\naccount stays open."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "delist_media": {
             "type": "boolean",
             "description": "For the ground `illegal` only: delist every object of the removed\npost's media, at once and for good. The hosted provider stops\nserving the bytes and never stores them again, also for every\nother post that holds the same bytes, of any account. Version 1\ncannot undo it. Absent means false."
@@ -19351,7 +19401,7 @@
       },
       "Outcome": {
         "type": "string",
-        "description": "What a moderator decided of the content. Suspending the author is a\npart of a removal. Closing accounts is a later change.",
+        "description": "What a moderator decided of the content. Suspending the author, or\nclosing their account, is a part of a removal.",
         "enum": [
           "no_action",
           "removed",
@@ -21116,6 +21166,8 @@
           "case_decide",
           "media_delist",
           "account_suspend",
+          "account_close",
+          "account_close_grave",
           "handle_remove",
           "display_name_remove",
           "bio_remove",
@@ -21148,6 +21200,17 @@
           "complaint"
         ],
         "properties": {
+          "account_closed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Closing",
+                "description": "What closing the account of the content's author rests on. Absent for a\ndecision that closes none. The account is closed until a complaint\nreverses the decision, not until `ends_at`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "automated": {
             "type": "boolean",
             "description": "Whether automated means decided, or found the content. Always\nfalse: a person reported it and a person decided."

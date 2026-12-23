@@ -3,6 +3,7 @@
 // retry. It runs against the account API in memory with a clock the test
 // moves, and each test checks what the hub and the provider received.
 
+import { ApiProblem } from "@whitespace/api-client";
 import { png } from "@whitespace/crypto/test-png";
 import type { MessageId } from "@whitespace/i18n";
 import type { PhotoPrep } from "../photos/prepare";
@@ -292,6 +293,9 @@ describe("an edit of a kept post", () => {
 });
 
 describe("before a sign-out", () => {
+  const none = { type: "about:blank", title: null, detail: null, instance: null, pointer: null };
+  const closed = { ...none, code: "account_closed", block: null, objects: null, until: null };
+  const CLOSED = new ApiProblem(403, closed, {}, new Headers());
   const unfinished = async () => {
     const context = setup();
     context.memory.publishSteps({ kind: "stored_then_lost" });
@@ -345,10 +349,13 @@ describe("before a sign-out", () => {
     expect(draft.getSnapshot()).toMatchObject({ text: "", publishing: { kind: "published" } });
   });
 
-  it("lets the sign-out go on when the hub no longer accepts the device", async () => {
+  it.each<[string, AbandonStep]>([
+    ["no longer accepts the device", { kind: "device_not_accepted" }],
+    ["closed the account", { kind: "retry", error: CLOSED }],
+  ])("lets the sign-out go on when the hub %s", async (_, step) => {
     const { memory, draft } = setup();
     memory.publishSteps({ kind: "refused", code: "unexpected", signed: true });
-    memory.abandonSteps({ kind: "device_not_accepted" });
+    memory.abandonSteps(step);
     draft.setText("Too late");
     await draft.publish(null);
     expect(await draft.beforeSignOut()).toEqual({ ok: true });

@@ -59,6 +59,7 @@ const SCREEN_PROBLEMS: Readonly<Record<string, Problem>> = {
   post_deleted: { kind: "post_deleted" },
   account_deleted: { kind: "account_deleted" },
   account_suspended: { kind: "account_suspended" },
+  account_closed: { kind: "account_closed" },
   account_not_served: { kind: "refused" },
   delisted: { kind: "refused" },
 };

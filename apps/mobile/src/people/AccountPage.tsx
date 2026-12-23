@@ -60,9 +60,11 @@ export function AccountPage({
     };
   }, [api, handle, account, attempt]);
 
+  // It would replace a screen that opened over this one meanwhile.
+  const front = useIsFocused();
   useEffect(() => {
-    if (state.kind === "own") router.replace("/profile");
-  }, [state.kind, router]);
+    if (front && state.kind === "own") router.replace("/profile");
+  }, [front, state.kind, router]);
 
   if (state.kind === "found") return <FoundPage api={api} profile={state.profile} />;
 

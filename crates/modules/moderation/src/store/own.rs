@@ -30,8 +30,8 @@ pub(crate) struct Statement {
 pub(crate) type TimePosition = (i64, [u8; 16]);
 
 /// Up to [`PAGE`] decisions that restrict `author` or content they wrote,
-/// after `after`, newest first: a removal that withheld it or suspended them,
-/// and each removal from a profile, also one that withheld nothing. A
+/// after `after`, newest first: a removal that withheld it, suspended them or closed
+/// their account, and each removal from a profile, also one that withheld nothing. A
 /// decision of no action restricts nothing, and a removal of other content
 /// that was gone before it restricted nothing the author had not removed
 /// themselves.
@@ -47,12 +47,12 @@ pub(crate) async fn statements(
         "SELECT c.kind, c.author, c.content_id, c.post_id, c.handle, c.display_name, c.bio,
                 d.case_id, d.outcome, d.ground, d.law, d.rule, d.explanation, d.started_by,
                 d.automated, d.reach, d.ends_at,
-                d.staff, d.decided_at, d.delist_media, d.withheld, d.suspended_until, d.fields,
-                d.withheld_fields
+                d.staff, d.decided_at, d.delist_media, d.withheld, d.suspended_until, d.closed,
+                d.fields, d.withheld_fields
          FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
          WHERE c.author = $1
-           AND (d.withheld OR d.suspended_until IS NOT NULL OR d.fields <> '{}'
-                OR c.started_by = 'appeal')
+           AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL
+                OR d.fields <> '{}' OR c.started_by = 'appeal')
            AND ($2::bigint IS NULL OR (d.decided_at, d.case_id) < ($2, $3))
          ORDER BY d.decided_at DESC, d.case_id DESC
          LIMIT $4",
