@@ -7,6 +7,7 @@ import {
   type ApiError,
   DEVICE_PAUSED,
   type OrganisationProblemCode,
+  type PaymentProblemCode,
   type ProjectProblemCode,
 } from "@whitespace/api-client";
 import type { PhraseFault, SignInResult } from "@whitespace/crypto";
@@ -144,6 +145,17 @@ const PAGE_MESSAGES = {
     Record<ProjectProblemCode | keyof typeof MEMBER_MESSAGES, MessageId>
   >,
 };
+
+/** The refusals of the payments module that a person can meet. */
+const PAYMENT_MESSAGES = {
+  payments_off: "money.receive.closed",
+  words_outdated: "money.error.words",
+  country_not_supported: "money.error.country",
+  country_fixed: "money.error.countryFixed",
+  provider_unavailable: "money.error.provider",
+} as const satisfies Partial<Record<PaymentProblemCode, MessageId>>;
+
+export type PaymentRefusal = keyof typeof PAYMENT_MESSAGES;
 
 /** What a page with members is. */
 export type PageKind = keyof typeof PAGE_MESSAGES;
@@ -374,6 +386,8 @@ export type Problem =
   | { readonly kind: "organisation"; readonly code: OrganisationRefusal }
   /** The same about a project. */
   | { readonly kind: "project"; readonly code: ProjectRefusal }
+  /** The hub refused a request about money. */
+  | { readonly kind: "payment"; readonly code: PaymentRefusal }
   /** Storage on this device failed. */
   | { readonly kind: "storage" }
   /** Anything else. The app has no better words for it. */
@@ -417,7 +431,7 @@ const FINAL_CREATION_REFUSALS: readonly { status: number; code: string }[] = [
  * - `story`: the publication of a story, `PUT /stories/{story_id}`, signed.
  * - `complaint`: a complaint, `POST /moderation/complaints`, signed.
  * - `report`: a report, `POST /moderation/reports`, signed.
- * - `organisation`, `project`: any request of that module, signed.
+ * - `organisation`, `project`, `payment`: any request of that module, signed.
  */
 export type ProblemContext =
   | "signed"
@@ -429,7 +443,8 @@ export type ProblemContext =
   | "complaint"
   | "report"
   | "organisation"
-  | "project";
+  | "project"
+  | "payment";
 
 function isFieldCode(code: string): code is FieldCode {
   return FIELD_CODES.some((known) => known === code);
@@ -468,6 +483,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (context === "organisation" && has(PAGE_MESSAGES.organisation, code)) {
         return { kind: "organisation", code };
       }
+      if (context === "payment" && has(PAYMENT_MESSAGES, code)) return { kind: "payment", code };
       if (error.status >= 500) return { kind: "server" };
       if (error.status === 429 && code === "rate_limited") {
         // The hub's limits refill within minutes. A wait of more than a
@@ -494,7 +510,8 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
           context === "complaint" ||
           context === "report" ||
           context === "organisation" ||
-          context === "project") &&
+          context === "project" ||
+          context === "payment") &&
         error.status === 401 &&
         code === "wrong_signer"
       ) {
@@ -815,6 +832,8 @@ export function messageOf(problem: Problem): {
       return { id: PAGE_MESSAGES.organisation[problem.code] };
     case "project":
       return { id: PAGE_MESSAGES.project[problem.code] };
+    case "payment":
+      return { id: PAYMENT_MESSAGES[problem.code] };
     case "storage":
       return { id: "problem.storage" };
     case "unexpected":

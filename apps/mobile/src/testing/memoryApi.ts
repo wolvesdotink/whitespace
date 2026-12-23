@@ -25,6 +25,7 @@ import {
   storedDismissed,
 } from "../devices/devices";
 import type { ImageRead, PostImage } from "../images/read";
+import type { MoneyApi, Receiving } from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import { NO_PUSH, storedPushChoice } from "../push/push";
 import { subjectOf } from "../reports/reports";
@@ -72,9 +73,13 @@ import { memoryStorage } from "./memoryStorage";
 
 export const OWN = "a".repeat(32);
 
+/** What a hub without a payment provider answers to every request about money. */
+const OFF = { kind: "payment", code: "payments_off" } as const;
+
 type Method = Exclude<
-  keyof AccountApi | PagesMethod,
+  keyof AccountApi | keyof MoneyApi | PagesMethod,
   | "account"
+  | "money"
   | "organisations"
   | "projects"
   | "photos"
@@ -420,6 +425,18 @@ export function memoryApi(
   const api: AccountApi = {
     organisations: memoryOrganisations(state.organisations, { own: OWN, requests, queued, page }),
     projects: memoryProjects(state.projects, { own: OWN, requests, queued, page }),
+    money: {
+      readReceiving: async () =>
+        (await queued<Receiving>("readReceiving")) ?? { ok: true, value: "closed" },
+      startReceiving: async (country) => {
+        requests.push(`POST /payments/onboarding ${country}`);
+        return (await queued<string>("startReceiving")) ?? { ok: false, problem: OFF };
+      },
+      continueReceiving: async () => {
+        requests.push("POST /payments/onboarding/link");
+        return (await queued<string>("continueReceiving")) ?? { ok: false, problem: OFF };
+      },
+    },
     account: OWN,
     readProfile: async () =>
       (await queued<OwnProfile | null>("readProfile")) ?? { ok: true, value: null },

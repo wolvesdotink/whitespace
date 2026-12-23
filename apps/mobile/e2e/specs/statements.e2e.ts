@@ -322,7 +322,7 @@ test("the account page marks a notification of a removal until the author opened
   const onAccount = recordHubRequests(page);
   await openAccount(page);
   await expect(link("notifications.linkNew")).toBeVisible();
-  expect(onAccount).toEqual([]);
+  expect(onAccount).not.toContainEqual(mine);
 
   const onPage = recordHubRequests(page);
   await link("notifications.linkNew").click();

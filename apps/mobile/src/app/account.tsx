@@ -8,6 +8,7 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
 import { DEVICES_PATH } from "../devices/devices";
 import { LegalLinks } from "../legal/LegalLinks";
+import { MoneyPanel } from "../money/ReceiveScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { ORGANISATIONS_PATH } from "../organisations/routes";
@@ -36,7 +37,7 @@ const MEMBERSHIPS = [
 
 /**
  * The account, in the order people come for something: what is new, the
- * devices and the words, who sees what, organisations and projects,
+ * devices and the words, who sees what, organisations and projects, money,
  * decisions and reports, the data, costs and the legal texts. Signing out
  * follows the identity protocol: the hub records the sign-out, then the
  * device deletes its key.
@@ -200,6 +201,7 @@ function SignedInDevice({
             />
           </Panel>
         ))}
+      {!needsOnboarding(state) && <MoneyPanel api={state.api} disabled={busy} />}
       <Panel gap="lg">
         <Text variant="title" level={2}>
           {intl.formatMessage({ id: "statements.accountTitle" })}
