@@ -6,12 +6,14 @@ import { loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
 import { act, screen, waitFor } from "expo-router/testing-library";
+import { Linking } from "react-native";
 import type { SessionChannel } from "../session/environment-types";
 import { createAccount, fillProfile, openAppAt, press } from "../testing/app";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
 import { confirmSignOut, putPhraseOff, typePhrase } from "../testing/phrase";
 import {
+  type EnvironmentExtras,
   environmentFor,
   memoryChannels,
   newDevice,
@@ -66,15 +68,21 @@ function open(
   hub = hubWithAuthor(),
   device = newDevice(),
   channel: SessionChannel = memoryChannels().open(),
+  extras: EnvironmentExtras = {},
 ) {
-  return openAppAt(url, environmentOf(hub, device, channel));
+  return openAppAt(url, environmentOf(hub, device, channel, extras));
 }
 
-const environmentOf = (hub: FakeHub, device: TestDevice, channel: SessionChannel) =>
+const environmentOf = (
+  hub: FakeHub,
+  device: TestDevice,
+  channel: SessionChannel,
+  extras: EnvironmentExtras = {},
+) =>
   environmentFor(
     device,
     { fetch: hub.fetch, hubRootKey: HUB_ROOT_KEY },
-    { now: () => SIGNED_AT * 1000, channel },
+    { now: () => SIGNED_AT * 1000, channel, ...extras },
   );
 
 it.each([
@@ -197,4 +205,54 @@ it("gives the reason instead of a visitor's page when another tab ends the sessi
   expect(await screen.findByTestId("welcome-ended")).toBeOnTheScreen();
   expect(screen.queryByTestId("visitor-line")).toBeNull();
   other.dispose();
+});
+
+it("keeps a link that reaches the running app while the 24 words are still to confirm", async () => {
+  Object.assign(process.env, { EXPO_PUBLIC_WEB_APP_URL: "https://app.example.org" });
+  const links = jest.spyOn(Linking, "addEventListener");
+  await open("/");
+  await press("button", en["welcome.create"]);
+  await screen.findByTestId("recovery");
+  await act(async () => {
+    for (const [, opened] of links.mock.calls) opened({ url: `https://app.example.org${PAGE}` });
+  });
+  await typePhrase(en);
+  await press("button", en["recovery.finish"]);
+  await fillProfile(en, "quill", "Quill");
+  expect(await screen.findByText(TEXT)).toBeOnTheScreen();
+  expect(screen).toHavePathname(PAGE);
+});
+
+describe("on a device with an account", () => {
+  /** Makes an account that kept its words, then starts the app again at `url`. */
+  async function reload(url: string, extras: EnvironmentExtras = {}) {
+    const hub = hubWithAuthor();
+    const device = newDevice();
+    const first = await open("/", hub, device);
+    await press("button", en["welcome.create"]);
+    await typePhrase(en);
+    await press("button", en["recovery.finish"]);
+    await fillProfile(en, "quill", "Quill");
+    await screen.findByText(en["feed.emptyTitle"]);
+    await first.unmount();
+    await open(url, hub, device, undefined, extras);
+  }
+
+  it.each([
+    ["/export-data", en["exportData.title"]],
+    ["/inbox", en["notifications.title"]],
+    ["/your-organisations", en["organisations.title"]],
+  ])("a reload of %s opens it again, with the way back to the account", async (url, title) => {
+    await reload(url);
+    expect(await screen.findByRole("heading", { name: title })).toBeOnTheScreen();
+    expect(screen).toHavePathname(url);
+    await press("button", en["common.back"]);
+    expect(await screen.findByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
+  });
+
+  it("a reload of the deletion lands on the home tab", async () => {
+    await reload("/delete-account");
+    expect(await screen.findByText(en["feed.emptyTitle"])).toBeOnTheScreen();
+    expect(screen).toHavePathname("/");
+  });
 });

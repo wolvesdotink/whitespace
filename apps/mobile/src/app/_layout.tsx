@@ -262,6 +262,7 @@ function Navigation() {
             onboarding={onboarding}
             signedIn={signedIn}
             withAccount={state.status === "signed_in"}
+            loading={status === "loading"}
             withPhrase={state.status === "signed_in" && state.phraseDue}
             empty={state.status === "none"}
             visitor={isVisitor(state)}
@@ -313,6 +314,7 @@ function Routes({
   onboarding,
   signedIn,
   withAccount,
+  loading,
   withPhrase,
   empty,
   visitor,
@@ -320,6 +322,7 @@ function Routes({
   onboarding: boolean;
   signedIn: boolean;
   withAccount: boolean;
+  loading: boolean;
   /** This device still has the recovery phrase to show. */
   withPhrase: boolean;
   /** This device holds no account, so one can sign in. */
@@ -449,8 +452,9 @@ function Routes({
       </Stack.Protected>
       {/* Any signed-in device can sign out, also during onboarding: a hub
           that no longer accepts the device's key stops the profile step.
-          The export and the deletion open from the same screen. */}
-      <Stack.Protected guard={withAccount}>
+          The screens below the account screen open there too. They stay open
+          while the session loads, so a reload keeps its place. */}
+      <Stack.Protected guard={withAccount || loading} redirectTo="welcome">
         <Stack.Screen
           name="account"
           options={{ title: intl.formatMessage({ id: "account.title" }) }}
@@ -479,6 +483,9 @@ function Routes({
           name="footprint"
           options={{ title: intl.formatMessage({ id: "footprint.title" }) }}
         />
+      </Stack.Protected>
+      {/* Closed while the session loads, so no link lands somebody here. */}
+      <Stack.Protected guard={withAccount}>
         <Stack.Screen
           name="delete-account"
           options={{ title: intl.formatMessage({ id: "deleteAccount.title" }) }}
