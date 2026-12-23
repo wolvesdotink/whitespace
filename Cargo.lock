@@ -5259,6 +5259,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ws-transcode-http"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "ws-video"
 version = "0.1.0"
 dependencies = [

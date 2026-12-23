@@ -1,6 +1,6 @@
 # 0008: The service that converts videos
 
-Status: proposed, 2026-12-23. The decision document that step 19 of [0004](0004-video-and-audio.md) asks for. Applies to `crates/ws-video`, `crates/modules/media`, a new crate and a new program, `deploy/` and `infra/`. Step 2 is built.
+Status: proposed, 2026-12-23. The decision document that step 19 of [0004](0004-video-and-audio.md) asks for. Applies to `crates/ws-video`, `crates/modules/media`, a new crate and a new program, `deploy/` and `infra/`. Steps 2 and 3 are built.
 
 Marks: **[M]** measured for this document, **[R]** read in the linked source on 2026-12-23, **[?]** not checked. Everything else is a decision or follows from the marked facts.
 
@@ -97,19 +97,20 @@ One thing helps every operator and costs nothing: step 5 of 0004 should ask the 
 
 0004 sketched jobs with an id whose state the hub asks for, and an object fetched at a time. This document replaces both: the connection is the job, and the hub alone knows which jobs there are.
 
-1. The hub opens a connection to a server's private address, port 8090, and sends `POST /jobs` over HTTP/1.1. The body is one line of JSON and then the original. The line names the original's size, the renditions (width, height, average and highest rate) and the times of the cuts. It names no account, post or content id.
+1. The hub opens a connection to a server's private address, port 8090, and sends `POST /jobs` over HTTP/1.1. The body is one line of JSON and then the original. The line names the original's size, the renditions (width, height, average and highest rate) and the times of the cuts. It names no account, post or content id. The hub holds the original back until step 2.
 2. systemd starts a process for this connection (`Accept=yes`). It answers `200` once it has read the line, before it reads the video.
-3. The answer is a row of frames, each a kind and a length: `working`, sent every 10 seconds; `rendition` with its number and its MP4; `failed` with one code of a closed set; `done`.
+3. The answer is a row of frames, each a kind and a length: `working`, sent every 10 seconds; `rendition` with its number and its MP4, in the order asked for; `failed` with one code of a closed set; `done`.
 4. The connection ends, and with it the process and its files.
 
 What happens when something goes wrong:
 
 | Case | What the hub does | Counts as a try |
 |---|---|---|
-| No connection, or closed before the `200` (systemd drops it when all places are taken) | Tries the next server, then again after 30 seconds | No |
-| No frame for 30 seconds, a broken connection, `failed`, or a file the checks refuse | Closes, and tries again after 1, then 10 minutes | Yes |
+| No connection, or no `200` within 10 seconds: closed before it (systemd drops it when all places are taken), or another status, as from a service of another version | Tries the next server, then again after 30 seconds | No |
+| No byte for 30 seconds, a broken connection, a rendition larger than its highest rate allows, `failed`, or a file the checks refuse | Closes, and tries again after 1, then 10 minutes | Yes |
 | Longer than 2 minutes and ten times the video's length | The same | Yes |
 | Three tries | Stops for good and logs it. The original stays the only rendition | |
+| The hub cannot read the original or write a rendition | Tries again after 30 seconds | No |
 | The hub restarts | The job is lost, and begins anew after a minute | Yes |
 
 Rejected:
@@ -185,7 +186,7 @@ Each is one change of at most about 500 lines with its tests. The sizes are esti
 |---|---|---|---|---|
 | 1 | **Two trials**, results in this document. The three players change between an original and renditions made by hand. The two Rust decoders read the test set of 0004, in step with ffmpeg | The players of 0004, step 15; a phone of each kind | It is the test | 150 |
 | 2 | **Done:** `repackage_with` and `cuts` in [`ws-video`](../../crates/ws-video/README.md). Pictures of one file with the sound of another, at given cuts and with the original's start; the checks of section 3; a multivariant playlist of several renditions | Nothing | Small files made with ffmpeg once, as the present ones | 500 |
-| 3 | `crates/ws-transcode-http`: the line of the request, the frames, the hub's client with its time limits. In `HOSTILE_CRATES` | Nothing | A double on 127.0.0.1 that sends good, cut off, late and endless answers | 450 |
+| 3 | **Done:** [`crates/ws-transcode-http`](../../crates/ws-transcode-http/README.md). The line of the request, the frames, the hub's client with its time limits. In `HOSTILE_CRATES` | Nothing | A double on 127.0.0.1 that sends good, cut off, late and endless answers | 450 |
 | 4 | `bins/ws-transcode`: one job from standard input to output, the check that there is no network, `clean_copy` of what ffmpeg wrote | 2, 3 | A script in the place of ffmpeg that copies a fixture, hangs, or writes too much | 450 |
 | 5 | The build of ffmpeg and x264 from pinned sources, in CI and `release.sh`, one real conversion there that passes the checks of step 2, the source beside the archive, and a weekly CI job that fails when a fixed version is out | 4 | It is the test | 250 |
 | 6 | Media module: the table, the question for the next video, the claim, the tries; deletion and export | Nothing | Postgres, as the scan's jobs | 450 |

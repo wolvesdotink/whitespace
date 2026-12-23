@@ -1,0 +1,28 @@
+[package]
+name = "ws-transcode-http"
+description = "What the Whitespace hub and the service that converts videos say to each other, and the hub's side of it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The HTTP client of ws-reviewer-http, in the same versions: one connection
+# per job over plain HTTP/1.1.
+bytes = "1.12.2"
+futures-util.workspace = true
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true
