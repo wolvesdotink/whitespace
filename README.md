@@ -560,7 +560,7 @@ The identity module in `crates/modules/identity` is the hub's half of [docs/prot
 | `GET /identity/receiving-keys` | a device key of an owner or admin of the organisation in the query | The devices that can receive its voice key |
 | `GET /identity/voice-key` | a device key of an owner of the organisation in the query | The current voice key |
 
-For a person who lost their keys, `ws-api --export-account` and `ws-api --delete-account` do the same on the server; `ws-api --help` shows the arguments, and [docs/deploy.md](docs/deploy.md#when-somebody-who-cannot-sign-in-asks) what to check first.
+For a person who lost their keys, `ws-api --export-account` and `ws-api --delete-account` do the same on the server; `ws-api --help` shows the arguments, and [docs/deploy.md](docs/deploy.md#when-somebody-who-cannot-sign-in-asks) what to check first. `--export-kept` and `--extend-kept` are for [an authority or a court that asks for removed terrorist content](docs/deploy.md#when-an-authority-asks-for-removed-terrorist-content).
 
 [docs/data-export-and-deletion.md](docs/data-export-and-deletion.md) says what an export holds, what a deletion removes and what stays. A deletion removes the account's media records too, and the hub's own storage provider stops serving the account's objects at once and removes their bytes at its next sweep, unless another account holds the same bytes.
 

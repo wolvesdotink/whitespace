@@ -4,14 +4,15 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
     AccountStanding, AccountSuspended, AccountSuspension, BlockCheck, CommentRemoved,
-    MediaDelisting, OrganisationRemoved, PostRemoved, ProfileField, ProfileRemoved, ProjectRemoved,
-    PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories, ReportDecided,
-    StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource, Standing,
-    StoryRemoved,
+    ManifestRecords, MediaDelisting, OrganisationRemoved, PostRemoved, ProfileField,
+    ProfileRemoved, ProjectRemoved, PublishedComments, PublishedPosts, PublishedProfiles,
+    PublishedStories, ReportDecided, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
+    StaffResource, Standing, StoryRemoved,
 };
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::earlier::{Footing, earlier, names};
+use super::preserved::preserve;
 use super::suspension::ended;
 use super::{
     Content, Named, PageOf, PageSources, Written, author, begin, case_content, id16, started_by,
@@ -38,6 +39,9 @@ pub(crate) enum Basis {
         law: String,
         /// Whether every object of the post's manifest is delisted.
         delist_media: bool,
+        /// Whether it is terrorist content, which the hub then keeps
+        /// ([`preserve`]).
+        terrorist: bool,
     },
     /// The ground `guideline`, with the rule the content breaks.
     Guideline(Category),
@@ -81,6 +85,20 @@ impl Ruling {
             Self::Removed(
                 Basis::Illegal {
                     delist_media: true,
+                    ..
+                },
+                _
+            )
+        )
+    }
+
+    /// Whether the decision removes the content as terrorist content.
+    pub(crate) fn terrorist(&self) -> bool {
+        matches!(
+            self,
+            Self::Removed(
+                Basis::Illegal {
+                    terrorist: true,
                     ..
                 },
                 _
@@ -173,7 +191,7 @@ pub(super) async fn decision_of(
         "SELECT outcome, ground, law, rule, explanation, started_by, automated, reach, ends_at,
                 staff, decided_at, delist_media, withheld, suspended_until, closed, fields,
                 withheld_fields, counted_removals, suspension_ended_at, suspension_end_reasons,
-                suspension_end_staff
+                suspension_end_staff, terrorist
          FROM moderation.decisions WHERE case_id = $1",
     )
     .bind(&case_id[..])
@@ -195,6 +213,7 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
         .transpose()?;
     let law: Option<String> = row.try_get("law")?;
     let delist_media = row.try_get("delist_media")?;
+    let terrorist = row.try_get("terrorist")?;
     let closed = row
         .try_get::<Option<&str>, _>("closed")?
         .map(|closed| Closing::parse(closed).ok_or_else(inconsistent))
@@ -206,9 +225,14 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
     let ruling = match (Outcome::parse(row.try_get("outcome")?), ground, law, rule) {
         (Some(Outcome::NoAction), None, None, None) => Ruling::NoAction,
         (Some(Outcome::Removed), Some(Ground::Illegal), Some(law), None) => {
-            Ruling::Removed(Basis::Illegal { law, delist_media }, sanction)
+            let basis = Basis::Illegal {
+                law,
+                delist_media,
+                terrorist,
+            };
+            Ruling::Removed(basis, sanction)
         }
-        _ if delist_media => return Err(inconsistent()),
+        _ if delist_media || terrorist => return Err(inconsistent()),
         (Some(Outcome::Removed), Some(Ground::Guideline), None, Some(rule)) => {
             Ruling::Removed(Basis::Guideline(rule), sanction)
         }
@@ -269,6 +293,8 @@ pub(crate) struct Restrictions<'a> {
     pub(crate) stories: &'a dyn PublishedStories,
     pub(crate) profiles: &'a dyn PublishedProfiles,
     pub(crate) pages: PageSources<'a>,
+    /// For what a removal as terrorist content keeps, and nothing else.
+    pub(crate) manifests: Option<&'a dyn ManifestRecords>,
     pub(crate) delisting: &'a dyn MediaDelisting,
     pub(crate) standing: &'a dyn AccountStanding,
     pub(crate) blocks: &'a dyn BlockCheck,
@@ -785,7 +811,8 @@ pub(super) fn refuse_fields(
 /// [`CommentRemoved`] or [`ProfileRemoved`] for one that withheld a comment
 /// or a profile whose author the case still names, [`OrganisationRemoved`] or
 /// [`ProjectRemoved`] for each account it tells of a page it withheld,
-/// and [`ReportDecided`] for each report that still names its reporter.
+/// and [`ReportDecided`] for each report that still names its reporter. Keeps
+/// what a removal as terrorist content removes, see [`preserve`].
 /// Returns when the hub recorded it: the latest of the database's clock, the
 /// hub clock, by which the modules time posts, comments and stories, and the
 /// last change of the author's profile, which has a clock of its own. So
@@ -816,10 +843,10 @@ pub(super) async fn record_decision(
         "INSERT INTO moderation.decisions
              (case_id, outcome, ground, law, rule, explanation, started_by, automated, reach,
               staff, decided_at, delist_media, withheld, suspended_until, fields,
-              withheld_fields, closed, owners)
+              withheld_fields, closed, owners, terrorist)
          VALUES ($1, $2, $3, $4, $5, $6, $7, false, $8, $9,
                  greatest($16, $17, floor(extract(epoch FROM now()))::bigint), $10, $11, $12,
-                 $13, $14, $15, $18)
+                 $13, $14, $15, $18, $19)
          RETURNING decided_at",
     )
     .bind(&case_id[..])
@@ -840,8 +867,12 @@ pub(super) async fn record_decision(
     .bind(i64::try_from(hub_clock).map_err(|_| Failure::Internal("the hub clock is no time"))?)
     .bind(profile_at)
     .bind(account_ids(&withheld.owners))
+    .bind(decision.ruling.terrorist())
     .fetch_one(&mut **tx)
     .await?;
+    if decision.ruling.terrorist() {
+        preserve(tx, with, case_id, content, decided_at).await?;
+    }
     // The author as the locked row names them: an account deletion may have
     // taken them off since `content` was read.
     let stored: Option<Vec<u8>> = sqlx::query_scalar(

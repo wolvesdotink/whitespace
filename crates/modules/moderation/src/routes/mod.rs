@@ -180,6 +180,7 @@ fn restrictions(state: &AppState) -> Result<store::Restrictions<'_>, Failure> {
         stories: stories(state)?,
         profiles: profiles(state)?,
         pages: pages(state)?,
+        manifests: state.manifest_records(),
         delisting: wired(state.media_delisting(), "the app has no delist list")?,
         standing: standing(state)?,
         blocks: wired(state.block_check(), "the app has no block check")?,

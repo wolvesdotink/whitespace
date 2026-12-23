@@ -81,6 +81,7 @@ mod complaints;
 mod decisions;
 mod earlier;
 mod own;
+mod preserved;
 mod reports;
 mod reversal;
 mod suspension;
@@ -113,6 +114,7 @@ pub(crate) use earlier::Earlier;
 pub(crate) use own::{
     OwnDecision, OwnReport, Statement, TimePosition, Verdict, own_reports, statements,
 };
+pub(crate) use preserved::{clear_preserved, export_preserved};
 pub(crate) use reports::{Report, Reported, Reporting, report};
 pub(crate) use suspension::end_suspension;
 pub(crate) use transparency::{numbers, publish_year, published};

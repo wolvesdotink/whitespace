@@ -7,6 +7,7 @@ use sqlx::{PgPool, Row};
 use ws_core::{AccountStanding, PublishedPosts, PublishedStories};
 use ws_protocol::{AccountId, ContentId};
 
+use super::cases::COMPLAINT_SECS;
 use super::complaints::{ComplaintDecided, Lodged, complaint_decided};
 use super::decisions::{Decided, decided};
 use super::{
@@ -27,6 +28,8 @@ pub(crate) struct Statement {
     pub(crate) complaint: Complaint,
     /// When a moderator reversed the decision on a complaint, if one did.
     pub(crate) reversed_at: Option<i64>,
+    /// The first end of what the hub keeps of terrorist content, until then.
+    pub(crate) kept_until: Option<i64>,
 }
 
 /// A position in a list that runs newest first: a time and an id, the
@@ -41,7 +44,8 @@ pub(crate) type TimePosition = (i64, [u8; 16]);
 /// a profile, also one that withheld nothing. A decision of no action
 /// restricts nothing, and a removal of other content
 /// that was gone before it restricted nothing the author had not removed
-/// themselves.
+/// themselves. One as terrorist content is listed all the same, since the hub
+/// may keep a copy of what it still held.
 /// With `member`, who published some of the organisation `author`'s posts and
 /// stories, only the decisions about those, none of which they can complain
 /// about.
@@ -71,11 +75,14 @@ pub(crate) async fn statements(
                 d.automated, d.reach, d.ends_at,
                 d.staff, d.decided_at, d.delist_media, d.withheld, d.suspended_until, d.closed,
                 d.counted_removals, d.fields, d.withheld_fields, d.suspension_ended_at,
-                d.suspension_end_reasons, d.suspension_end_staff
+                d.suspension_end_reasons, d.suspension_end_staff, d.terrorist,
+                (SELECT d.decided_at + $7 FROM moderation.preserved p
+                 WHERE p.case_id = d.case_id
+                   AND d.decided_at + $7 > extract(epoch FROM now())) AS kept_until
          FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
          WHERE (c.author = $1 OR c.organisation = ANY($5) OR c.project = ANY($5))
            AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL
-                OR d.fields <> '{}' OR c.started_by = 'appeal')
+                OR d.fields <> '{}' OR d.terrorist OR c.started_by = 'appeal')
            AND ($2::bigint IS NULL OR (d.decided_at, d.case_id) < ($2, $3))
            AND ($6::bytea[] IS NULL OR c.content_id = ANY($6))
          ORDER BY d.decided_at DESC, d.case_id DESC
@@ -87,6 +94,7 @@ pub(crate) async fn statements(
     .bind(PAGE)
     .bind(pages)
     .bind(theirs)
+    .bind(COMPLAINT_SECS)
     .fetch_all(pool)
     .await?;
     let case_ids = case_ids(&rows)?;
@@ -108,6 +116,7 @@ pub(crate) async fn statements(
                 decided,
                 complaint,
                 reversed_at: reversed.get(case_id).copied(),
+                kept_until: row.try_get("kept_until")?,
             })
         })
         .collect()

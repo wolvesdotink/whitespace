@@ -96,6 +96,10 @@ pub fn handler_state(pool: PgPool) -> AppState {
             ws_identity::IdentityDirectory::new(),
         ))
         .with_content_cases(ws_moderation::Cases)
+        .with_media_delisting(ws_media::Delister(ws_stories::ChainedManifestUsers::new(
+            ws_posts::PostsManifests,
+            ws_identity::IdentityDirectory::new(),
+        )))
 }
 
 /// The posts module's published posts, which asks the pages of organisations

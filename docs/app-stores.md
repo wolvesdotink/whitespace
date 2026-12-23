@@ -179,6 +179,7 @@ What stays:
 - The id of your account with the time of the deletion, and the ids of your devices' keys, without your account: for good.
 - Your handle, linked to no account: 30 days. After that somebody else can take it.
 - Reports, complaints and decisions, without your account, but with what was written in them: [how long]. The name and email address in a report of illegal content go 184 days after the last decision about it.
+- A copy of what we removed as terrorist content, with the id of your account and your handle: 184 days after the decision, or longer if an authority or a court asks for it. Nobody else gets to see it.
 - Backups from before the deletion, encrypted: at most 22 days.
 ```
 
@@ -201,6 +202,7 @@ Was bleibt:
 - Die Kennung deines Kontos mit dem Zeitpunkt der Löschung und, ohne dein Konto, die Kennungen der Schlüssel deiner Geräte: für immer.
 - Dein Handle, mit keinem Konto verbunden: 30 Tage. Danach kann ihn jemand anderes nehmen.
 - Meldungen, Beschwerden und Entscheidungen, ohne dein Konto, aber mit dem, was darin geschrieben steht: [wie lange]. Name und E-Mail-Adresse in einer Meldung rechtswidriger Inhalte gehen 184 Tage nach der letzten Entscheidung darüber.
+- Eine Kopie von dem, was wir als terroristischen Inhalt entfernt haben, mit der Kennung deines Kontos und deinem Handle: 184 Tage nach der Entscheidung, oder länger, wenn eine Behörde oder ein Gericht das verlangt. Sonst bekommt sie niemand zu sehen.
 - Sicherungen von vor der Löschung, verschlüsselt: höchstens 22 Tage.
 ```
 

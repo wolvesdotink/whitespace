@@ -51,7 +51,7 @@ pub fn config(dir: &TempDir) -> HostedConfig {
         grant_key: GrantKey::from_seed(&GRANT_SEED),
         retired_grant_key: None,
         limits: ws_media::Limits::default(),
-        sweep_interval: std::time::Duration::from_secs(60),
+        sweep_interval: std::time::Duration::from_secs(1),
         meter_interval: std::time::Duration::from_secs(3600),
         meter_lock_timeout: ws_api::config::DEFAULT_METER_LOCK_TIMEOUT,
         meter_read_timeout: ws_storage::DEFAULT_METER_READ_TIMEOUT,

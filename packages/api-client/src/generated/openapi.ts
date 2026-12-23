@@ -5538,6 +5538,8 @@ export interface components {
              */
             suspended_until?: number | null;
             suspension_end?: components["schemas"]["SuspensionEnd"] | null;
+            /** @description Whether the moderator removed it as terrorist content. */
+            terrorist: boolean;
             /**
              * @description Whether the decision withheld the content: true for a removal of
              *     content the hub still held, false for no action, for a removal of
@@ -6568,6 +6570,14 @@ export interface components {
              *     Absent or null means no suspension.
              */
             suspend_until?: number | null;
+            /**
+             * @description For the ground `illegal` only: it is terrorist content (article 2(7) of
+             *     Regulation (EU) 2021/784). The hub then keeps what it removes for 184
+             *     days, for nobody but an authority or a court, also when the author
+             *     deletes it or their account, until a complaint reverses the decision.
+             *     Absent means false.
+             */
+            terrorist?: boolean;
         };
         /** @description The body of `POST /costs/entries`. */
         NewEntries: {
@@ -6720,6 +6730,11 @@ export interface components {
              */
             law?: string | null;
             rule?: components["schemas"]["ReportCategory"] | null;
+            /**
+             * @description For the ground `illegal` only: it is terrorist content, as in a case's
+             *     removal. Absent means false.
+             */
+            terrorist?: boolean;
         };
         /**
          * @description A report of a post, of a comment under a post, of a story, of a profile,
@@ -8487,7 +8502,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "transparency_publish";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "transparency_publish";
         /**
          * @description What started a case.
          * @enum {string}
@@ -8541,6 +8556,14 @@ export interface components {
             explanation: string;
             ground?: components["schemas"]["Ground"] | null;
             /**
+             * Format: int64
+             * @description Until when the hub keeps a copy of what it removed as terrorist
+             *     content, or longer if an authority or a court asks for it, in seconds
+             *     since the Unix epoch. Never says whether one asked. Absent after that
+             *     time and when it keeps none, also once a complaint reversed the decision.
+             */
+            kept_until?: number | null;
+            /**
              * @description For the ground `illegal`, the law the content breaks; otherwise
              *     null.
              */
@@ -8589,11 +8612,22 @@ export interface components {
             suspended_until?: number | null;
             suspension_end?: components["schemas"]["SuspensionEnd"] | null;
             /**
+             * @description Whether the content was removed as terrorist content, a kind of illegal
+             *     content. Absent when it was not.
+             */
+            terrorist?: boolean;
+            /**
              * @description For a profile only: the fields whose words the decision removed.
              *     Absent when it removed none, because the profile said other words in
              *     each of them by then.
              */
             withheld_fields?: components["schemas"]["ProfileField"][];
+            /**
+             * @description Whether the removal withheld nothing, because the content was gone, a
+             *     story had ended or the profile said other words by then. Absent when
+             *     it withheld something.
+             */
+            withheld_nothing?: boolean;
         };
         /** @description What a person states before they can receive money. */
         StatementInput: {

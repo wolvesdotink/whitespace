@@ -87,6 +87,7 @@ export interface Draft {
   readonly law: string;
   readonly rule: Rule | null;
   readonly delist: boolean;
+  readonly terrorist: boolean;
   /** Whether the author is suspended as well, for `days` as typed, or their account closed, which rests on `closing`. */
   readonly sanction: "suspend" | "close" | null;
   readonly days: string;
@@ -103,6 +104,7 @@ export const EMPTY_DRAFT: Draft = {
   law: "",
   rule: null,
   delist: false,
+  terrorist: false,
   sanction: null,
   days: "",
   closing: null,
@@ -265,11 +267,14 @@ function takesNothing(content: Shown): boolean {
 /**
  * Whether nobody but staff reads the words of the decision `draft` holds on
  * `content`: those of no action, and those of a removal that takes nothing
- * down and leaves the author's account alone. Reporters never read them.
+ * down and leaves the author's account alone, unless it removes a post, a
+ * comment or a story as terrorist content. Reporters never read them.
  */
 export function staysInternal(draft: Draft, content: Shown): boolean {
   if (draft.outcome === "no_action") return true;
-  return draft.outcome === "removed" && draft.sanction === null && takesNothing(content);
+  if (draft.outcome !== "removed" || draft.sanction !== null) return false;
+  const byAuthor = ["post", "comment", "story"].includes(content.kind);
+  return takesNothing(content) && !(byAuthor && draft.ground === "illegal" && draft.terrorist);
 }
 
 /**
@@ -365,9 +370,13 @@ export function bodyOf(
   const close = sanction === "close" && closing !== null ? { close_account: closing } : {};
   if (ground === "illegal") {
     const delist = offersDelisting(content) ? { delist_media: draft.delist } : {};
+    const marked = draft.terrorist ? { terrorist: true } : {};
     return {
       ok: true,
-      body: { outcome, ...named, ground, law, ...delist, ...suspend, ...close, explanation },
+      body: {
+        ...{ outcome, ...named, ground, law, ...delist, ...marked, ...suspend, ...close },
+        explanation,
+      },
     };
   }
   return {
@@ -423,7 +432,8 @@ export function questionOf(t: Format, body: NewDecision, kind: Kind, days: strin
     body.suspend_until == null
       ? ""
       : ` ${t("decide.question_suspend", { kind, days: Number(days), until: body.suspend_until * 1000 })}`;
-  return `${decision}${parts}${suspension}${closing} ${t("decide.question_once")}`;
+  const kept = body.terrorist === true ? ` ${t("decide.question_terrorist")}` : "";
+  return `${decision}${kept}${parts}${suspension}${closing} ${t("decide.question_once")}`;
 }
 
 /** What the hub's answer means for a form that sends once, whose fields are `F`. */

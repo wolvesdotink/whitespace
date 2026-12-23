@@ -449,7 +449,7 @@ export function reversedOf(view: CaseView): boolean {
  * complaint reversed it, and that it orders its media delisted,
  * which a reversal leaves; or, for a removal of content already gone
  * (`withheld` false), that it withheld and delisted nothing, whatever it
- * chose. Last, until when it suspended the author, or that it closed their
+ * chose. Then that it is terrorist content. Last, until when it suspended the author, or that it closed their
  * account and why, and that a reversal or a moderator ended that.
  */
 export function decisionNotes(
@@ -471,6 +471,7 @@ export function decisionNotes(
     notes.push([reversed ? "case.reversed" : "case.withheld", { kind, ...hidden, closed }]);
     if (decision.delist_media) notes.push(["case.delist_media", { kind }]);
   }
+  if (decision.terrorist) notes.push(["case.terrorist", {}]);
   const kept = decision.fields?.filter((field) => !decision.withheld_fields?.includes(field)) ?? [];
   if (kept.length > 0) notes.push(["case.fields_kept", fieldValues(t, kept)]);
   if (decision.suspended_until != null) {

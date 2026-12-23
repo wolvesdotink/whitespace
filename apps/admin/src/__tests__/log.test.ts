@@ -150,6 +150,18 @@ test.each([
     `Mitglied ${A} hat das Konto ${R} auf dem Server gelöscht.`,
   ],
   [
+    "kept_export",
+    A,
+    `Member ${A} opened on the server what case ${R} keeps of terrorist content.`,
+    `Mitglied ${A} hat auf dem Server geöffnet, was der Fall ${R} von einem terroristischen Inhalt aufbewahrt.`,
+  ],
+  [
+    "kept_extend",
+    A,
+    `Member ${A} set a later end on the server for what case ${R} keeps of terrorist content.`,
+    `Mitglied ${A} hat auf dem Server verlängert, wie lange der Fall ${R} einen terroristischen Inhalt aufbewahrt.`,
+  ],
+  [
     "payment_refund",
     A,
     `Member ${A} asked for a refund of payment ${R}.`,

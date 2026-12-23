@@ -15,8 +15,9 @@ use crate::store::{self, Named, PageOf};
 /// Writes the account's own reports, by report id, then its own
 /// complaints, by complaint id, each with what the account wrote, then
 /// its appeals, by case id, each with its decision, then the words of its
-/// profile in each case decided with a removal, by case id. The format is in the
-/// crate README.
+/// profile in each case decided with a removal, by case id, then until when the
+/// hub keeps a copy of what it removed as terrorist content, by case id. The
+/// format is in the crate README.
 pub(crate) struct ReportsExport;
 
 fn export_error(failure: Failure) -> ExportError {
@@ -161,6 +162,22 @@ async fn write(
                 "decided_at": decided_at,
             });
             sink.record("removed_profile", &data).await?;
+        }
+        match page.last() {
+            Some(row) if i64::try_from(page.len()) == Ok(store::BATCH) => {
+                after.clone_from(&row.0);
+            }
+            _ => break,
+        }
+    }
+    let mut after = Vec::new();
+    loop {
+        let page = store::export_preserved(conn, account, &after)
+            .await
+            .map_err(export_error)?;
+        for (case_id, kind, until) in &page {
+            let data = json!({"case_id": crate::hex(case_id), "kind": kind, "kept_until": until});
+            sink.record("kept_removal", &data).await?;
         }
         match page.last() {
             Some(row) if i64::try_from(page.len()) == Ok(store::BATCH) => {

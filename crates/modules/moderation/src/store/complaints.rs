@@ -10,6 +10,7 @@ use ws_protocol::AccountId;
 use super::decisions::{
     Decision, Restrictions, decision_of, log_decision, refuse_delisting, refuse_fields,
 };
+use super::preserved::release;
 use super::reversal::{Removed, Reversal, remove_on_reversal};
 use super::{
     Content, PAGE, PageSources, Person, Written, begin, content, content_columns, db_now, id16,
@@ -89,7 +90,7 @@ pub(crate) async fn complain(
                  FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
                  WHERE d.case_id = $1 AND (c.author = $2 OR c.organisation = ANY($3) OR c.project = ANY($3))
                    AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL
-                        OR d.fields <> '{}')",
+                        OR d.fields <> '{}' OR d.terrorist)",
             )
             .bind(&case_id[..])
             .bind(&complainant.as_bytes()[..])
@@ -256,7 +257,7 @@ const ATTEMPTS: usize = 3;
 /// Decides the complaint `complaint_id` for `caller`, on one transaction:
 /// for a reversal of the author's complaint lifts the case's withholding
 /// of the content and its suspension or closure of the author's account through
-/// `with`; for a
+/// `with`, and ends what the removal kept; for a
 /// reversal of a
 /// reporter's complaint against no action removes the
 /// content as a case's decision does (see
@@ -361,6 +362,7 @@ async fn decide_complaint_once(
         // The suspension comes below, after the complaint's row.
         (ComplaintOutcome::Reversed, Party::Author, _, None) => {
             with.lift(&mut tx, &content, case_id).await?;
+            release(&mut tx, with.delisting, case_id).await?;
             None
         }
         (ComplaintOutcome::Upheld, _, _, Some(_))

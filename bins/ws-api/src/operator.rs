@@ -2,24 +2,27 @@
 //! are lost: export it to a file, or delete it. `ws-api --export-account`
 //! and `ws-api --delete-account` call these; no route does. Both use the
 //! account's own export and deletion, and write who asked for it to the
-//! staff log. The guide is in `docs/deploy.md`.
+//! staff log. `--export-kept` and `--extend-kept` hand out what a removal as
+//! terrorist content keeps and keep it longer, for an authority or a court,
+//! with the same entry. The guide is in `docs/deploy.md`.
 
 use std::fmt;
-use std::fs::OpenOptions;
+use std::fs::{DirBuilder, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
+use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 use ws_core::{
-    AppState, Problem, StaffAction, StaffId, StaffLogEntry, StaffResource, day_of, format_day, hex,
-    loggable_database_error, parse_hex,
+    AppState, Problem, StaffAction, StaffId, StaffLogEntry, StaffResource, day_of, day_start,
+    format_day, hex, loggable_database_error, parse_day, parse_hex,
 };
 use ws_identity::operator as identity;
 use ws_profiles::Holder;
 use ws_profiles::fields::Handle;
 use ws_protocol::identity::Audience;
-use ws_protocol::{AccountId, UnixTime};
+use ws_protocol::{AccountId, ContentId, UnixTime};
 
 /// Who runs a command, as they say themselves, and why.
 #[derive(Debug, Clone)]
@@ -53,9 +56,8 @@ impl Order {
         &self,
         conn: &mut PgConnection,
         action: StaffAction,
-        subject: &Subject,
+        resource: StaffResource,
     ) -> Result<(), String> {
-        let resource = StaffResource::Account(subject.account);
         let entry = StaffLogEntry { action, resource };
         let seq = ws_staff::log_on_server(conn, self.owner, entry)
             .await
@@ -79,6 +81,10 @@ pub struct Subject {
 }
 
 impl Subject {
+    fn resource(&self) -> StaffResource {
+        StaffResource::Account(self.account)
+    }
+
     /// Finds the account by its id or by the handle it has now.
     ///
     /// # Errors
@@ -163,7 +169,7 @@ pub async fn export(
     let written = async {
         let mut tx = pool.begin().await.map_err(database)?;
         order
-            .log(&mut tx, StaffAction::AccountExport, subject)
+            .log(&mut tx, StaffAction::AccountExport, subject.resource())
             .await?;
         tx.commit().await.map_err(database)?;
         let state = AppState::new(pool.clone())
@@ -199,7 +205,118 @@ pub async fn delete(pool: &PgPool, subject: &Subject, order: &Order) -> Result<(
         .map_err(say)?
         .ok_or("the account is gone already")?;
     order
-        .log(&mut tx, StaffAction::AccountDelete, subject)
+        .log(&mut tx, StaffAction::AccountDelete, subject.resource())
+        .await?;
+    tx.commit().await.map_err(database)
+}
+
+fn case_id(text: &str) -> Result<[u8; 16], String> {
+    parse_hex(text.as_bytes()).ok_or_else(|| "a case id is 32 lowercase hex digits".to_owned())
+}
+
+/// Writes what the case `case` keeps of a removal as terrorist content into
+/// the new directory `to`, which only the user who runs the command can read:
+/// `removal.json` with the words and the signed records, and each file of its
+/// media that the hub holds in its storage directory `storage`, named by its
+/// content id. The log entry commits first, as for [`export`].
+///
+/// # Errors
+///
+/// What went wrong, for the operator, also if `to` exists. With a damaged or
+/// missing file the rest is written, and `removal.json` says `error` of it.
+pub async fn export_kept(
+    pool: &PgPool,
+    storage: Option<&Path>,
+    case: &str,
+    order: &Order,
+    to: &Path,
+) -> Result<(), String> {
+    let file = |err: std::io::Error| format!("cannot write {}: {err}", to.display());
+    let case = case_id(case)?;
+    let kept = ws_moderation::preserved::read(pool, case).await;
+    let (mut removal, until) = kept.map_err(database)?.ok_or("the case keeps nothing")?;
+    let objects = ws_media::preserved(pool, case).await.map_err(database)?;
+    if storage.is_none() && !objects.is_empty() {
+        return Err("the case keeps media, and WS_STORAGE_DIR does not say where".to_owned());
+    }
+    let mut tx = pool.begin().await.map_err(database)?;
+    let resource = StaffResource::Case(case);
+    order
+        .log(&mut tx, StaffAction::KeptExport, resource)
+        .await?;
+    DirBuilder::new().mode(0o700).create(to).map_err(file)?;
+    tx.commit().await.map_err(database)?;
+    let mut media = Vec::new();
+    let mut failed = 0_usize;
+    for object in objects {
+        let id = object.content_id;
+        let copied = match storage {
+            Some(root) => copy_object(pool, root, id, to).await,
+            None => Ok(false),
+        };
+        failed += usize::from(copied.is_err());
+        media.push(json!({
+            "content_id": id.to_text(),
+            "preview_of": object.preview_of.map(|id| id.to_text()),
+            "held": copied == Ok(true),
+            "error": copied.err(),
+        }));
+    }
+    removal["kept_until"] = until.into();
+    removal["media"] = media.into();
+    std::fs::write(to.join("removal.json"), format!("{removal:#}")).map_err(file)?;
+    if failed > 0 {
+        return Err(format!(
+            "{failed} files of the media are not in {}: removal.json there says why, and holds \
+             everything else",
+            to.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Copies the file of the object `id` from the storage directory `root` into
+/// `to`. Returns false if the hub holds none.
+async fn copy_object(pool: &PgPool, root: &Path, id: ContentId, to: &Path) -> Result<bool, String> {
+    let held = ws_storage::object_file(pool, root, id).await;
+    let Some(path) = held.map_err(|err| err.to_string())? else {
+        return Ok(false);
+    };
+    let bytes = std::fs::read(&path).map_err(|err| format!("the file is not readable: {err}"))?;
+    if ContentId::of(&bytes) != id {
+        return Err("the file is damaged".to_owned());
+    }
+    let copied = std::fs::write(to.join(id.to_text()), bytes);
+    copied.map_err(|err| format!("the copy is not written: {err}"))?;
+    Ok(true)
+}
+
+/// Keeps what the case `case` keeps until the end of the UTC day `until`, at
+/// most a year from now, in one transaction with the log entry.
+///
+/// # Errors
+///
+/// What went wrong, for the operator. Then nothing changed.
+pub async fn extend_kept(
+    pool: &PgPool,
+    case: &str,
+    order: &Order,
+    until: &str,
+) -> Result<(), String> {
+    let case = case_id(case)?;
+    let day = parse_day(until).ok_or("--until takes a day, YYYY-MM-DD")?;
+    let end = i64::try_from(day_start(day).as_secs()).unwrap_or(i64::MAX);
+    let mut tx = pool.begin().await.map_err(database)?;
+    let extended = ws_moderation::preserved::extend(&mut tx, case, end.saturating_add(86_400));
+    if !extended.await.map_err(database)? {
+        return Err(
+            "the case keeps nothing, or already until then, or the day is more than a year away"
+                .to_owned(),
+        );
+    }
+    let resource = StaffResource::Case(case);
+    order
+        .log(&mut tx, StaffAction::KeptExtend, resource)
         .await?;
     tx.commit().await.map_err(database)
 }

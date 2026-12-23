@@ -6,7 +6,7 @@ mod common;
 use axum::http::StatusCode;
 use common::Reply;
 use common::devices::{Device, hex, request};
-use common::reports::{Site, removal, removed, text};
+use common::reports::{Site, removal, removed, terrorist, text};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::parse_hex;
@@ -348,8 +348,8 @@ async fn a_reporters_complaint_removes_the_page_and_tells_its_owner(pool: PgPool
     let about = json!({"kind": "organisation_removed", "case_id": reversed["removal_case_id"]});
     assert_eq!(site.told(&site.owner).await, [about]);
 
-    // A removal of an organisation that closed withholds nothing, and holds
-    // the website of the reported page.
+    // A removal of an organisation that closed withholds and keeps nothing,
+    // and holds the website of the reported page.
     site.reverse(
         &site.owner,
         json!({"case_id": reversed["removal_case_id"]}),
@@ -361,9 +361,10 @@ async fn a_reporters_complaint_removes_the_page_and_tells_its_owner(pool: PgPool
     let closed = site.setup.call(&site.owner, "DELETE", &path).await;
     assert_eq!(closed.status, StatusCode::NO_CONTENT, "{:?}", closed.body);
     assert_eq!(
-        site.decide(&case_id, removed()).await["withheld"],
+        site.decide(&case_id, terrorist()).await["withheld"],
         json!(false)
     );
+    assert!(!site.keeps(&case_id).await);
     let held: Vec<String> = sqlx::query_scalar("SELECT website FROM organisations.held_websites")
         .fetch_all(site.setup.state.pool())
         .await

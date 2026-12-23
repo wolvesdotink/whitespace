@@ -44,7 +44,7 @@ async fn a_decision_closes_its_case_once_withholds_the_post_and_logs(pool: PgPoo
         decided,
         json!({"outcome": "removed", "ground": "illegal",
                "law": "Section 130 of the Criminal Code", "rule": null, "delist_media": true,
-               "withheld": true, "explanation": "The post calls for violence against a group.",
+               "terrorist": false, "withheld": true, "explanation": "The post calls for violence against a group.",
                "started_by": "report", "automated": false, "reach": "platform",
                "ends_at": null, "staff": hex(&MODERATOR), "decided_at": decided_at})
     );
@@ -271,6 +271,13 @@ async fn a_decision_that_breaks_a_rule_is_refused_and_its_edges_pass(pool: PgPoo
             invalid,
             Some("invalid_decision"),
             Some("/delist_media"),
+        ),
+        (
+            "guideline that is terrorist content",
+            with(json!({"ground": "guideline", "law": null, "rule": "hate", "terrorist": true})),
+            invalid,
+            Some("invalid_decision"),
+            Some("/terrorist"),
         ),
         (
             "a field of a post",

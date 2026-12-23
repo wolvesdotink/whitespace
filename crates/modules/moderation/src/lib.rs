@@ -97,6 +97,7 @@
 
 mod error;
 mod export;
+pub mod preserved;
 mod routes;
 mod store;
 mod transparency;
@@ -442,8 +443,9 @@ impl Default for ContactRetention {
 
 /// One round of the task: clears the name and email address of the reports
 /// whose [`ContactRetention`] is over, and returns how many. Also forgets who
-/// owned an organisation at a removal that can no longer be contested. The worker runs
-/// it every hour.
+/// owned an organisation at a removal that can no longer be contested, and lets
+/// what a removal of terrorist content kept go once its time is over. The worker
+/// runs it every hour.
 ///
 /// # Errors
 ///
@@ -454,6 +456,10 @@ pub async fn clear_contacts_now(state: &AppState) -> Result<u64, String> {
         .copied()
         .unwrap_or_default();
     store::clear_owners(state.pool())
+        .await
+        .map_err(|failure| error::loggable(&failure))?;
+    let delisting = state.media_delisting().ok_or("no delist list is wired")?;
+    store::clear_preserved(state.pool(), delisting)
         .await
         .map_err(|failure| error::loggable(&failure))?;
     store::clear_contacts(state.pool(), i64::from(keep.days).saturating_mul(86_400))
@@ -628,6 +634,11 @@ impl Module for Moderation {
                 28,
                 "published transparency numbers",
                 include_str!("../migrations/0028_transparency.sql"),
+            ),
+            Migration::new(
+                29,
+                "kept terrorist content",
+                include_str!("../migrations/0029_preserved.sql"),
             ),
         ]
     }
