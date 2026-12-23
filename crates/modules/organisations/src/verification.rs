@@ -346,6 +346,11 @@ pub(crate) async fn check(
 
     let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
     lock_for_owner(&mut tx, org, caller).await?;
+    // Waits for a removal under way, which writes this table, and holds off a
+    // new one: the website may have no row yet that both would lock.
+    sqlx::query("LOCK TABLE organisations.held_websites IN SHARE MODE")
+        .execute(&mut *tx)
+        .await?;
     // Each code belongs to one website, so the code says which was checked.
     // The website may be verified for another organisation, which loses it:
     // the file shows who controls the website now.
@@ -366,12 +371,13 @@ pub(crate) async fn check(
             "The website or the legal notice changed during the check. Check again.",
         ));
     }
-    // After the website's row is locked, for which a removal of the page it
-    // was verified for waits, or which waits for that removal. Only whoever
-    // proved the website gets here, so a stranger who names it learns nothing.
+    // Only whoever proved the website gets here, so a stranger who names it
+    // learns nothing.
     let held: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT FROM organisations.held_websites w
-                        JOIN organisations.organisations o USING (website) WHERE o.id = $1)",
+                        JOIN organisations.organisations o
+                        ON w.website = replace(o.website, '://www.', '://')
+                        WHERE o.id = $1)",
     )
     .bind(&org[..])
     .fetch_one(&mut *tx)

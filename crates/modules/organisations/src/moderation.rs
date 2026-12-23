@@ -104,7 +104,8 @@ impl PublishedOrganisations for OrganisationRecords {
                 "WITH now AS (SELECT website FROM organisations.verified_websites
                               WHERE organisation = $1 FOR UPDATE)
                  INSERT INTO organisations.held_websites (website, case_id)
-                 SELECT website, $2 FROM now UNION SELECT $3, $2 WHERE $3 IS NOT NULL
+                 SELECT replace(website, '://www.', '://'), $2
+                 FROM (SELECT website FROM now UNION SELECT $3) w WHERE website IS NOT NULL
                  ON CONFLICT DO NOTHING",
             )
             .bind(&organisation[..])

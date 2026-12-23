@@ -302,18 +302,40 @@ async fn a_removed_page_holds_its_website_until_the_removal_is_reversed(pool: Pg
         site.set_website(9, &new, "https://example.com").await;
     }
 
-    // A page that changed its website since the report holds both.
+    // A page that changed its website since the report holds both, with and
+    // without `www.`.
     let old = verified(&site, &web, 7).await;
     let id = parse_hex::<16>(old.as_bytes()).unwrap();
     let mut conn = site.pool.acquire().await.unwrap();
-    let removal = records.withhold(&mut conn, &id, Some("https://example.net"), [7; 16]);
+    let removal = records.withhold(&mut conn, &id, Some("https://www.example.net"), [7; 16]);
     removal.await.unwrap();
-    for host in ["example.org", "example.net"] {
+    for host in ["www.example.org", "example.net"] {
         let code = code(&site, 9, &new, &format!("https://{host}")).await;
         web.serve(host, Ok((200, &code)));
         let reply = check(&site, 9, &new).await;
         reply.assert_refused(StatusCode::CONFLICT, "website_held");
     }
+}
+
+#[sqlx::test]
+async fn a_check_waits_for_a_removal_under_way(pool: PgPool) {
+    let (site, web) = Web::start(pool).await;
+    let new = site.org_of(9).await;
+    site.set_notice(9, &new).await;
+    let code = code(&site, 9, &new, "https://example.org").await;
+    web.serve("example.org", Ok((200, &code)));
+
+    // The reported organisation is gone, so no row stands for the website.
+    let mut tx = site.pool.begin().await.unwrap();
+    OrganisationRecords(Box::new(TestStanding))
+        .withhold(&mut tx, &[1; 16], Some("https://example.org"), [1; 16])
+        .await
+        .unwrap();
+    let (reply, ()) = tokio::join!(check(&site, 9, &new), async {
+        site.until_waiting(1).await;
+        tx.commit().await.unwrap();
+    });
+    reply.assert_refused(StatusCode::CONFLICT, "website_held");
 }
 
 /// The mark speaks of the website alone, which a new name leaves as it was.
