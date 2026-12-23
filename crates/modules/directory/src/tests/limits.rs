@@ -4,6 +4,7 @@
 //! comes from gates and lock waits, never from sleeps.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use sqlx::PgPool;
@@ -149,11 +150,13 @@ async fn a_discarded_signature_counts_against_the_budget(pool: PgPool) {
 
 /// Route requests hold every route signing permit and every place, and a
 /// post read that needs a new answer still signs at once with a permit of
-/// its own. A third route request gets `busy` before it reads anything.
+/// its own. A third route request gets `busy` once its wait, here none, is
+/// over.
 #[sqlx::test(migrations = false)]
 async fn a_post_read_signs_while_route_requests_take_every_route_permit(pool: PgPool) {
     let limits = Limits {
         route_lookups: 2,
+        route_wait: Duration::ZERO,
         route_signing: 1,
         post_signing: 1,
         ..Limits::default()
@@ -182,13 +185,15 @@ async fn a_post_read_signs_while_route_requests_take_every_route_permit(pool: Pg
     };
     locked.reached().await;
 
-    // Every place is taken: a third gets `busy` at once.
+    // Every place is taken: a third gets `busy`.
     for path in [
         "/directory/hub-keys".to_owned(),
         standing_path(&posted.key_id()),
         list_path(&ink),
     ] {
-        let busy = site.get(&path).await;
+        let busy = tokio::time::timeout(WAIT_LIMIT, site.get(&path))
+            .await
+            .unwrap_or_else(|_| panic!("{path} waits past its time"));
         busy.assert_refused(StatusCode::SERVICE_UNAVAILABLE, "busy");
         assert_eq!(
             busy.headers
@@ -211,6 +216,38 @@ async fn a_post_read_signs_while_route_requests_take_every_route_permit(pool: Pg
     let second = second.await.unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(second.status, StatusCode::OK, "{:#}", second.body);
     assert_eq!(site.stored_standings().await, 5);
+}
+
+/// With every place taken, one route request waits for its turn and then
+/// answers. One more than may wait gets `busy` while the first still waits.
+#[sqlx::test(migrations = false)]
+async fn a_route_request_waits_for_its_turn_in_a_short_queue(pool: PgPool) {
+    let limits = Limits {
+        route_lookups: 1,
+        route_waiting: 1,
+        route_wait: WAIT_LIMIT,
+        ..Limits::default()
+    };
+    let (site, gates) = gated_site_with_limits(pool, limits).await;
+    let quill = site.account(1).await;
+    let phone = site.device(&quill, 21).await;
+
+    let locked = gates.arm(Point::StandingsLocked);
+    let first = {
+        let site = site.clone();
+        let path = standing_path(&phone.key_id());
+        tokio::spawn(async move { site.get(&path).await })
+    };
+    locked.reached().await;
+    // Asked in this order. The place is given back only after the refusal.
+    let (waited, ()) = tokio::join!(biased; site.get("/directory/hub-keys"), async {
+        let refused = site.get("/directory/hub-keys").await;
+        refused.assert_refused(StatusCode::SERVICE_UNAVAILABLE, "busy");
+        locked.release();
+    });
+    assert_eq!(waited.status, StatusCode::OK, "{:#}", waited.body);
+    let first = first.await.unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(first.status, StatusCode::OK, "{:#}", first.body);
 }
 
 /// Two batches of answers for post reads overlap in one key, and each

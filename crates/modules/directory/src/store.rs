@@ -109,9 +109,10 @@
 //! # Locking
 //!
 //! A route request first takes an admission permit of the process
-//! (`ROUTE_LOOKUPS` of them), without waiting: a request that finds none
-//! answers 503 `busy` before it reads anything. Lookups for post reads
-//! take no admission permit.
+//! (`ROUTE_LOOKUPS` of them), before it reads anything. At most
+//! [`ROUTE_WAITING`] requests wait for one, each at most [`ROUTE_WAIT`],
+//! and every other one answers 503 `busy`. Lookups for post reads take no
+//! admission permit.
 //!
 //! A key standing lookup for a set of device keys takes, in this order:
 //!
@@ -276,6 +277,7 @@
 //! the same bytes.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tokio::sync::{Semaphore, SemaphorePermit};
@@ -307,9 +309,18 @@ pub const SIGN_CHUNK: usize = 32;
 /// The most signatures one key standing lookup makes before it answers
 /// 503 `busy`.
 pub const MAX_SIGNED_PER_REQUEST: usize = 256;
-/// The most directory route requests of one process that run at once. One
-/// more gets 503 `busy` at once, before it reads anything.
+/// The most directory route requests of one process that run at once. More
+/// wait for their turn, see [`ROUTE_WAITING`].
 pub const ROUTE_LOOKUPS: usize = 4;
+/// The most directory route requests of one process that wait for their
+/// turn. One more gets 503 `busy` at once. A waiting request holds its
+/// connection and nothing of the database. 64 take three readers who each
+/// ask for the 20 authors of a page at the same moment.
+pub const ROUTE_WAITING: usize = 64;
+/// How long a directory route request waits for its turn before it gets
+/// 503 `busy`: four lookups at a time reach the end of a full queue within it if
+/// one takes at most 125 ms.
+pub const ROUTE_WAIT: Duration = Duration::from_secs(2);
 /// The most signing transactions of directory route requests that run at
 /// once in one process.
 pub const ROUTE_SIGNING_PERMITS: usize = 2;
@@ -335,6 +346,8 @@ pub(crate) struct Limits {
     pub(crate) sign_chunk: usize,
     pub(crate) max_signed: usize,
     pub(crate) route_lookups: usize,
+    pub(crate) route_waiting: usize,
+    pub(crate) route_wait: Duration,
     pub(crate) route_signing: usize,
     pub(crate) post_signing: usize,
 }
@@ -345,6 +358,8 @@ impl Default for Limits {
             sign_chunk: SIGN_CHUNK,
             max_signed: MAX_SIGNED_PER_REQUEST,
             route_lookups: ROUTE_LOOKUPS,
+            route_waiting: ROUTE_WAITING,
+            route_wait: ROUTE_WAIT,
             route_signing: ROUTE_SIGNING_PERMITS,
             post_signing: POST_SIGNING_PERMITS,
         }

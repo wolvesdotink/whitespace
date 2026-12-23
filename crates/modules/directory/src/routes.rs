@@ -257,7 +257,7 @@ async fn kept_an_hour<V: Serialize>(
 ) -> Result<Response, Failure> {
     no_query(query)?;
     let directory = SignedDirectory::of(state)?;
-    let _admitted = directory.admit()?;
+    let _admitted = directory.admit().await?;
     store::check_active(&directory.context(state, Class::Route)?).await?;
     let cache = cached(HUB_KEYS_MAX_AGE_SECS);
     Ok((
@@ -340,7 +340,7 @@ async fn key_standing(
         .ok_or_else(|| malformed("A key id is 64 lowercase hex digits."))?;
     no_query(&query)?;
     let directory = SignedDirectory::of(&state)?;
-    let _admitted = directory.admit()?;
+    let _admitted = directory.admit().await?;
     let served = store::key_standings(
         &directory.context(&state, Class::Route)?,
         Keys::Listed(&[key_id]),
@@ -426,7 +426,7 @@ async fn account_key_standings(
         .ok_or_else(|| malformed("An account id is 32 lowercase hex digits."))?;
     no_query(&query)?;
     let directory = SignedDirectory::of(&state)?;
-    let _admitted = directory.admit()?;
+    let _admitted = directory.admit().await?;
     let served = store::key_standings(
         &directory.context(&state, Class::Route)?,
         Keys::Account(&account),
@@ -502,7 +502,7 @@ async fn root_key(
         .ok_or_else(|| malformed("An account id is 32 lowercase hex digits."))?;
     no_query(&query)?;
     let directory = SignedDirectory::of(&state)?;
-    let _admitted = directory.admit()?;
+    let _admitted = directory.admit().await?;
     let (served, changes) =
         store::root_key_statement(&directory.context(&state, Class::Route)?, &account)
             .await?
@@ -576,7 +576,7 @@ async fn provider(
         .ok_or_else(|| malformed("A provider id is 64 lowercase hex digits."))?;
     no_query(&query)?;
     let directory = SignedDirectory::of(&state)?;
-    let _admitted = directory.admit()?;
+    let _admitted = directory.admit().await?;
     let cx = directory.context(&state, Class::Route)?;
     let Some(setting) = directory.provider(&provider_id) else {
         // The provider settings are part of the configuration: a process

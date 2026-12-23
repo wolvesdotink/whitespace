@@ -2,7 +2,7 @@
 // a comment sent, published and read back verified by another account; a
 // comment served again shown once; an abort answered; a tampered answer
 // refused; a deletion; and a comment sent back, read and replaced on
-// another device of its writer.
+// another device of its writer; and a page of many writers read whole.
 
 import { type ApiClient, createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
@@ -210,6 +210,50 @@ test("a comment is published and another account reads it back verified, and not
     comments: [],
     failed: 0,
   });
+});
+
+test("a page of 20 comments of 20 writers shows them all to readers who come at once", async () => {
+  const hub = await startHub({ env: { WS_TEST_HUB_REVIEWER: "pass" } });
+  const postId = await postOf(hub);
+  const send = async () => {
+    const writer = await newAccount(hub);
+    const comment = sign(writer, postId, "Me too.");
+    expect(await sendComment({ client: writer.client, comment })).toMatchObject({ ok: true });
+    return comment.commentIdText;
+  };
+  const sent = await Promise.all(Array.from({ length: 20 }, send));
+  const plain = createApiClient({ baseUrl: hub.url });
+  let tries = 0;
+  while (true) {
+    const list = await plain.get("/comments/by-post/{post_id}", { path: { post_id: postId } });
+    if (list.ok && list.data.comments.length === sent.length) break;
+    if (++tries > 100) throw new Error("the comments were not published");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  const read = async () => {
+    let open = 0;
+    let most = 0;
+    const client = createApiClient({
+      baseUrl: hub.url,
+      fetch: async (input, init) => {
+        if (!String(input).includes("/root-key")) return globalThis.fetch(input, init);
+        most = Math.max(most, ++open);
+        return globalThis.fetch(input, init).finally(() => open--);
+      },
+    });
+    const page = await readPostComments({
+      client,
+      viewer: crypto.createViewerState(hub.rootKey),
+      postId,
+    });
+    if (!page.ok) throw new Error(page.error.message);
+    expect(page.failedIds).toEqual([]);
+    expect(page.comments.map((c) => c.comment.commentIdText).sort()).toEqual([...sent].sort());
+    // Fewer than the hub looks up at once, so a reader leaves room for another.
+    expect(most).toBeLessThan(4);
+  };
+  await Promise.all([read(), read()]);
 });
 
 test("a comment sent back shows with its reason on another device of its writer, which replaces it", async () => {
