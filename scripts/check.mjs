@@ -73,11 +73,10 @@ for (const path of markdown) {
 // support included. Tests cast on purpose to feed wrong types, so they are
 // not counted. A place hidden with a biome-ignore comment still counts.
 const ASSERTIONS_BASELINE = "scripts/baseline/type-assertions.json";
+// Not through pnpm: after a pull it may install first, and prints that to stdout.
 const biome = spawnSync(
-  "pnpm",
+  "node_modules/.bin/biome",
   [
-    "exec",
-    "biome",
     "lint",
     "--only=nursery/noUnsafeTypeAssertion",
     "--reporter=json",
