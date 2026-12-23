@@ -8,6 +8,7 @@ import { type FocusTarget, focus } from "../components/focus";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { useLatest } from "../page/LikeControl";
 import { listMore, listStatus } from "../page/lists";
 import { BylineView, Timeline } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
@@ -238,7 +239,7 @@ export function CommentsScreen({
   const intl = useIntl();
   const theme = useTheme();
   const leave = useLeave();
-  const { announcer, images, blockStore } = storesFor(api);
+  const { announcer, images, likes, blockStore } = storesFor(api);
   const [stop] = useState(() => new AbortController());
   useEffect(() => () => stop.abort(), [stop]);
   const own = useOwnComments(api, post, stop.signal);
@@ -274,6 +275,17 @@ export function CommentsScreen({
   useEffect(() => {
     if (focused) void list.load();
   }, [focused, list]);
+  // A like can learn that the post is gone. The list then says so in its place.
+  const inView = useLatest(focused);
+  useEffect(
+    () =>
+      likes.onGone((id) => {
+        if (id !== post) return;
+        if (inView.current) focus(start.current);
+        void list.refresh();
+      }),
+    [likes, list, post, inView],
+  );
 
   const mode = useCommentMode(
     api,
@@ -408,7 +420,7 @@ export function CommentsScreen({
         testID="comments-timeline"
         header={
           <View style={{ gap: theme.space.lg }}>
-            {above !== undefined && !gone && <PostAbove above={above} images={images} />}
+            {above !== undefined && !gone && <PostAbove above={above} images={images} api={api} />}
             <Text variant="title" role="heading">
               {title}
             </Text>
@@ -451,7 +463,7 @@ export function CommentsScreen({
           </View>
         }
         startRef={start}
-        items={items}
+        items={gone ? [] : items}
         rule={intl.formatMessage({ id: "comments.rule" })}
         label={title}
         readMore={intl.formatMessage({ id: "feed.readMore" })}

@@ -8,7 +8,12 @@ import {
   useTheme,
   webElement,
 } from "@whitespace/ui";
-import { ThemeProvider as NavigationThemeProvider, Stack, usePathname } from "expo-router";
+import {
+  type ErrorBoundaryProps,
+  ThemeProvider as NavigationThemeProvider,
+  Stack,
+  usePathname,
+} from "expo-router";
 import { useLocale } from "expo-router/react-navigation";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
@@ -29,6 +34,7 @@ import {
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
 import { Announcements } from "../components/Announcements";
+import { RootError } from "../components/DrawingError";
 import { UnloadGuard } from "../compose/UnloadGuard";
 import { COSTS_PATH } from "../costs/routes";
 import { AccountNotices } from "../devices/AccountNotices";
@@ -102,6 +108,12 @@ const STACK_OPTIONS = { headerShown: false } as const;
 /** Every screen of the stack names the browser tab while it is on screen. */
 function titledScreen({ options, children }: { options: { title?: string }; children: ReactNode }) {
   return <DocumentTitle title={options.title}>{children}</DocumentTitle>;
+}
+
+/** The router shows this in place of the root layout after a drawing error in it or below. */
+export function ErrorBoundary(props: ErrorBoundaryProps) {
+  useEffect(hideLaunchScreen, []);
+  return <RootError {...props} />;
 }
 
 export default function RootLayout() {
@@ -435,6 +447,10 @@ function Routes({
         <Stack.Screen
           name="edit-profile"
           options={{ title: intl.formatMessage({ id: "editProfile.title" }) }}
+        />
+        <Stack.Screen
+          name="new-recovery-words"
+          options={{ title: intl.formatMessage({ id: "replace.title" }) }}
         />
         <Stack.Screen
           name="report/[post]"

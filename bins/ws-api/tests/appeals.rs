@@ -9,6 +9,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::comments::{comment, comment_id, publish, send};
 use common::devices::{Device, Setup, hex, request};
+use common::notifications::{a_minute_later, told};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{CommentReviewer, ReviewFuture, ReviewInput, ReviewReason, Verdict};
@@ -377,6 +378,65 @@ async fn appeal_rejected_leaves_the_comment_and_a_second_appeal_answers_the_firs
     assert_eq!(f.own_view(&h).await["appeal"], "rejected");
     assert_eq!(f.read("/moderation/cases").await["cases"], json!([]));
     f.check_statement(&cid, "appeal_rejected").await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_writer_hears_what_the_review_kept_back_and_what_an_appeal_decided(pool: PgPool) {
+    let f = fixture(pool).await;
+    let (s, writer) = (&f.setup, &f.writer);
+    let passed = comment(writer, &f.post, "A fine walk.");
+    send(s, writer, &passed).await;
+    common::comments::review(s).await;
+    assert_eq!(told(s, writer, 0).await, [], "a published comment");
+
+    let sent_back = comment(writer, &f.post, "You should rethink your life.");
+    send(s, writer, &sent_back).await;
+    review_with(s, RephrasingReviewer).await;
+    let [upheld, rejected] = [
+        held(s, writer, &f.post).await,
+        held(s, writer, &publish(s, writer, "My own.").await).await,
+    ];
+    let shown = told(s, writer, 0).await;
+    let kinds = |shown: &[(i64, Value)]| -> Vec<Value> {
+        shown
+            .iter()
+            .map(|(_, about)| about["kind"].clone())
+            .collect()
+    };
+    assert_eq!(kinds(&shown), ["comment_not_published"; 3]);
+    let about = json!({"kind": "comment_not_published", "post_id": f.post});
+    assert_eq!(shown.iter().filter(|(_, a)| *a == about).count(), 2);
+    let path = format!("/comments/{}", comment_id(&sent_back));
+    s.call(writer, "DELETE", &path).await;
+    assert_eq!(told(s, writer, 0).await.len(), 2, "a deleted comment");
+
+    a_minute_later(s).await;
+    for (id, outcome) in [(&upheld, "appeal_upheld"), (&rejected, "appeal_rejected")] {
+        let case = case_id(&appeal(s, writer, id).await.1);
+        assert_eq!(told(s, writer, 3).await.len(), usize::from(*id == rejected));
+        let body = json!({"outcome": outcome, "explanation": "I read it."});
+        assert_eq!(
+            decide(&f, f.by_mod(), &case, body).await.0,
+            StatusCode::CREATED
+        );
+    }
+    let decided = told(s, writer, 3).await;
+    assert_eq!(kinds(&decided), ["appeal_decided"; 2]);
+    assert_eq!(decided[1].1["post_id"], json!(f.post));
+    assert_eq!(told(s, writer, 0).await, decided, "one entry for a comment");
+
+    // The outbox says neither where the comment stands nor what became of it.
+    let events: Vec<Value> = sqlx::query_scalar(
+        "SELECT payload FROM ws_core.events WHERE topic = 'comments.comment_decided'
+         ORDER BY occurred_at",
+    )
+    .fetch_all(s.state.pool())
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(events.len(), 5);
+    let account = hex(writer.account.as_bytes());
+    let event = json!({"comment_id": rejected, "writer": account});
+    assert_eq!(events.last(), Some(&event));
 }
 
 #[sqlx::test(migrations = false)]

@@ -143,7 +143,7 @@ interface Seen {
 
 /**
  * Reads what a person needs to see before they replace the phrase: steps 1
- * and 4 of section 6.5. It signs and changes nothing, except that it takes
+ * and 3 of section 6.5. It signs and changes nothing, except that it takes
  * over a root key that the directory shows as the account's new one.
  */
 export async function prepareReplacement(
@@ -441,7 +441,8 @@ const devicePages = 100;
 
 /**
  * Every page of the hub's list of the account's device keys (section 9.7),
- * read by one of them. `error` is `null` if the list does not end, or if
+ * read by one of them, with the versions of the hub's terms if the account
+ * accepted none of them. `error` is `null` if the list does not end, or if
  * `live` says after a page that nobody waits for it any more.
  */
 export async function listDevices(
@@ -449,7 +450,11 @@ export async function listDevices(
   account: string,
   live: () => boolean = () => true,
 ): Promise<
-  | { readonly ok: true; readonly devices: readonly ListedDevice[] }
+  | {
+      readonly ok: true;
+      readonly devices: readonly ListedDevice[];
+      readonly changedTerms: readonly string[];
+    }
   | { readonly ok: false; readonly error: ApiError | null }
 > {
   const devices: ListedDevice[] = [];
@@ -462,7 +467,7 @@ export async function listDevices(
     if (!answer.ok) return answer;
     devices.push(...answer.data.devices);
     const cursor = answer.data.next_cursor ?? null;
-    if (cursor === null) return { ok: true, devices };
+    if (cursor === null) return { ok: true, devices, changedTerms: answer.data.changed_terms };
     query = { cursor };
   }
   return { ok: false, error: null };

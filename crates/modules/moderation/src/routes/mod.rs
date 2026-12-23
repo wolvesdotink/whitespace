@@ -85,10 +85,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             LimitClass::AccountRead,
             routes!(people::list_statements),
         )))
-        .routes(limited(
+        .routes(open_to_closed(limited(
             LimitClass::AccountRead,
             routes!(people::list_own_reports),
-        ))
+        )))
         .routes(open_to_closed(limited(
             LimitClass::Report,
             routes!(people::post_complaint),

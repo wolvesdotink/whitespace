@@ -36,10 +36,17 @@ function renderTable(spec: JsonObject, name = "operationTable"): string {
   ].join("\n");
 }
 
-/** The spec at `url` and the types openapi-typescript renders from it. */
+/** What openapi-typescript writes into each response: any header, of any type. */
+const anyHeaders = /^ *headers: \{\n *\[name: string\]: unknown;\n *\};\n/gm;
+
+/**
+ * The spec at `url` and the types openapi-typescript renders from it, without
+ * `anyHeaders`: nothing reads them, and with them Biome stops at its limit of
+ * 200,000 types.
+ */
 async function read(url: URL): Promise<{ spec: JsonObject; types: string }> {
   const spec = forApps(JSON.parse(readFileSync(url, "utf8")) as JsonObject);
-  return { spec, types: astToString(await openapiTS(spec as never)) };
+  return { spec, types: astToString(await openapiTS(spec as never)).replace(anyHeaders, "") };
 }
 
 /** File names under src/generated, mapped to their content. */

@@ -1,5 +1,9 @@
 {
   "loading": "Loading.",
+  "error.body": "Something in the app failed, so it cannot show this page. \"Load again\" opens the overview.",
+  "error.again": "Load again",
+  "error.contact": "Contact points",
+  "error.no_contact": "The contact points did not load. Check your connection and try again.",
   "unavailable.title": "The admin app cannot start here",
   "unavailable.no_hub": "This build names no hub it can use. Build it again with the hub's address and root key.",
   "unavailable.failed": "This browser could not open the admin app's storage or its client core. Reload the page to try again.",

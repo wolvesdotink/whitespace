@@ -79,18 +79,19 @@ it("reads every page of the account's devices, those that act first", async () =
   });
   const pages = [
     { devices: [key("a", 1), key("b", 2, 9)], next_cursor: "b" },
-    { devices: [key("c", 3)], next_cursor: null },
+    { devices: [key("c", 3)], next_cursor: null, changed_terms: ["v2"] },
   ];
   hub.queue(
     "GET /identity/accounts/{account}/keys",
     ...pages.map((body) => ({ status: 200, body })),
   );
   const read = await state.api.readDevices();
-  expect(read.ok && read.value.map(({ id, endedAt }) => [id, endedAt])).toEqual([
+  expect(read.ok && read.value.devices.map(({ id, endedAt }) => [id, endedAt])).toEqual([
     ["c", null],
     ["a", null],
     ["b", 9],
   ]);
+  expect(read.ok && read.value.changedTerms).toEqual(["v2"]);
   const asked = hub.requests.filter(({ path }) => path.endsWith("/keys"));
   expect(asked.map(({ query }) => query)).toEqual([undefined, "cursor=b"]);
 });
@@ -101,6 +102,26 @@ it("ends the read of a list of devices that does not end", async () => {
   const pages = Array.from({ length: 101 }, () => ({ status: 200, body }));
   hub.queue("GET /identity/accounts/{account}/keys", ...pages);
   expect(await state.api.readDevices()).toEqual({ ok: false, problem: { kind: "server" } });
+});
+
+it("does not say that the old words count while it cannot read what became of a change", async () => {
+  let broken = false;
+  const fails = () => Promise.reject(new Error("the store failed"));
+  const { state } = await signedInDevice({
+    loadCore: async () => ({
+      ...core,
+      readAccountRecord: (store) => (broken ? fails() : core.readAccountRecord(store)),
+      replacePhrase: () => {
+        broken = true;
+        return fails();
+      },
+    }),
+  });
+  const { replacement } = state.api;
+  const change = { old: "old", fresh: "new", keep: [] };
+  expect(await replacement.replace(change)).toMatchObject({ kind: "waiting" });
+  // `null` would say that no change is stored.
+  expect(await replacement.resume()).toMatchObject({ kind: "problem" });
 });
 
 describe("deleting the account", () => {

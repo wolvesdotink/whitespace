@@ -125,7 +125,7 @@ What converges, each tested in `src/tests/media.rs`:
 - A deletion of the manifest while a publication holds its lock: the deletion waits, then finds the post and is refused with `manifest_in_use`. A publication that waits for a deletion finds no envelope and gets `manifest_mismatch`.
 - A revocation of the manifest's signing key: as for the post's key, with the manifest's receipt time. A revocation that waits for a publication reads R after it; if R equals the manifest's receipt time, the post was published and the hub withholds it from then on, otherwise it stays served. A publication that waits for a revocation at or before the manifest's receipt time is refused with `wrong_signer`.
 
-A manifest that a post names is not deleted. The media module asks this module, through `ManifestUsers` of ws-core, whether a post the hub keeps names the manifest, under the manifest's exclusive lock, and refuses the deletion with 409 `manifest_in_use`. The account deletes the post first. A deleted post keeps no manifest id, so the manifest can go after it.
+A manifest that a post names is not deleted. The media module asks this module, through `ManifestUsers` of ws-core, whether a post the hub keeps names the manifest, under the manifest's exclusive lock, and refuses the deletion with 409 `manifest_in_use`. The account deletes the post first. A deleted post keeps no manifest id, and `media.manifest_released`, in the deletion's transaction, tells the media module to delete the manifest.
 
 ### Pixel size and display hints
 
@@ -267,6 +267,7 @@ These are the choices of the first version. The project owner may change any of 
 |---|---|
 | `posts.post_published` | `{"post_id": "…", "account": "…"}` |
 | `posts.post_deleted` | `{"post_id": "…", "account": "…"}` |
+| `media.manifest_released`, when a deleted post named a manifest | `{"manifest_id": "…", "account": "…"}` |
 
 A retry, a second deletion, and a refused or failed request publish nothing. The module subscribes to two events, `identity.account_deleted` and `moderation.post_removed` (see "Withheld by a moderation decision"), and its handlers publish nothing. `PostDeleted` is defined in ws-core, so that the social module can subscribe to it and remove the post's likes without depending on this crate. An account deletion publishes no `posts.post_deleted` for the account's posts: the social module removes the likes of a deleted account's posts in its own handler of `identity.account_deleted`.
 

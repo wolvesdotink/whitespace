@@ -13,7 +13,10 @@ on:
       - packages/**
       - "!packages/*/src/**"
       - "!packages/*/test/**"
-      - "!packages/i18n/messages/admin/**"
+      - "!packages/*/scripts/**"
+      - "!packages/i18n/messages/**"
+      # The last pattern that matches a file decides, so this follows the line above.
+      - packages/i18n/messages/phone/**
       - "!**/*.md"
       - package.json
       - pnpm-lock.yaml
@@ -40,7 +43,10 @@ on:
       - packages/**
       - "!packages/*/src/**"
       - "!packages/*/test/**"
-      - "!packages/i18n/messages/admin/**"
+      - "!packages/*/scripts/**"
+      - "!packages/i18n/messages/**"
+      # The last pattern that matches a file decides, so this follows the line above.
+      - packages/i18n/messages/phone/**
       - "!**/*.md"
       - package.json
       - pnpm-lock.yaml

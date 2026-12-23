@@ -207,6 +207,9 @@ async fn a_report_answers_alike_for_every_organisation_without_a_public_page(poo
         done.unwrap();
         assert_eq!(site.shown(&org).await, shown);
         if !shown {
+            let mut changing = site.setup.state.pool().begin().await.unwrap();
+            let lock = sqlx::query("SELECT 1 FROM organisations.organisations FOR UPDATE");
+            lock.execute(&mut *changing).await.unwrap();
             let refused = site.setup.send(send()).await;
             assert_eq!(refused.assert_problem(StatusCode::NOT_FOUND), unknown);
         }

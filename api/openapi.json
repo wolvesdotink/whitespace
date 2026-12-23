@@ -7315,7 +7315,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications.",
-        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `account_suspended`, `account_closed`,\n`post_commented`, `followed` and `organisation_invited`. The last three\nare left out while the comments, the follow or the invitation do not\nstand, a follow and an invitation also while a block stands between the\ncaller and the other account. Pass `cursor` from the last page for the\nnext. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
+        "description": "Newest first, 50 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `account_suspended`, `account_closed`,\n`comment_not_published`, `appeal_decided`, `post_commented`, `followed`\nand `organisation_invited`. The last five are left out while the\ncomments, the follow or the invitation do not stand, a follow and an\ninvitation also while a block stands between the\ncaller and the other account. Pass `cursor` from the last page for the\nnext. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -16115,6 +16115,66 @@
           },
           {
             "type": "object",
+            "description": "The review sent one of the caller's comments back, held it or could\nnot review it. The comment is the one of this post at\n`GET /comments/mine`, with its reason.",
+            "required": [
+              "post_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "comment_not_published"
+                ]
+              },
+              "post_id": {
+                "type": "string",
+                "description": "The post id, 66 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A moderator decided the caller's appeal for one of their comments\nunder this post, whatever the outcome.",
+            "required": [
+              "post_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "appeal_decided"
+                ]
+              },
+              "post_id": {
+                "type": "string",
+                "description": "The post id, 66 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "In the account export alone, in place of the two before: the comment,\nwhose post and state the export's section `comments` holds, unless the\ncomment went with its post.",
+            "required": [
+              "comment_id",
+              "kind"
+            ],
+            "properties": {
+              "comment_id": {
+                "type": "string",
+                "description": "The comment id, 66 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "comment_decided"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "Another account follows the caller.",
             "required": [
               "account",
@@ -16233,9 +16293,17 @@
         "type": "object",
         "description": "One page of the device keys of an account that no root key change ended.\n\nThe hub does not sign it. Whoever needs a certificate or a revocation\nreads the key standing answer of that one key from the directory.",
         "required": [
-          "devices"
+          "devices",
+          "changed_terms"
         ],
         "properties": {
+          "changed_terms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The versions of the terms the hub serves now, one for each language,\nif the account accepted none of them, and else empty."
+          },
           "devices": {
             "type": "array",
             "items": {

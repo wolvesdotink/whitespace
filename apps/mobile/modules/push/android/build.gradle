@@ -8,7 +8,7 @@ plugins {
 group = 'ink.wolves.whitespace'
 version = '0.0.0'
 
-def words = new JsonSlurper().parse(file("../../../../../packages/i18n/messages/en.json"))
+def words = new JsonSlurper().parse(file("../../../../../packages/i18n/messages/phone/en.json"))
 // The google-services.json of the Firebase project, in base64. Without it the
 // app builds and runs, and says that it cannot be notified.
 def firebase = providers.environmentVariable("WS_FIREBASE_CONFIG").getOrElse("")

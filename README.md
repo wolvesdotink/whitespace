@@ -189,15 +189,15 @@ We use [FormatJS](https://formatjs.github.io/) through `react-intl`:
 
 - It implements the ICU message format in full, so translators write plural rules, numbers and dates per language.
 - It runs on React Native and the web on top of the standard `Intl` API. It needs no Node polyfills. On iOS and Android the app adds a plural rules polyfill only when Hermes lacks a complete `Intl.PluralRules`.
-- Message ids are typed. `packages/i18n` registers the keys of `messages/en.json` with react-intl, so a typo in an id fails `pnpm typecheck`.
+- Message ids are typed. `packages/i18n` registers the keys of the English files with react-intl, so a typo in an id fails `pnpm typecheck`.
 - It is actively maintained. It adds about 15 KB gzipped to the bundle, and the native plural rules polyfill about 10 KB more.
 
-Messages live in `packages/i18n/messages/<locale>.json`, one file per locale. The design system in `packages/ui` holds no text: screens pass it strings that are already translated.
+Messages live in `packages/i18n/messages/<locale>.json`, one file per locale. The few that the phone itself shows, such as the text of a push while the app is closed, live in `packages/i18n/messages/phone/<locale>.json`: the native projects are built from them, so a change there starts the Android and iOS builds, and a change of any other message does not. `@whitespace/i18n` puts both together, and a key stands in one of them. Rejected: one file per locale for all, which started both builds for every new sentence. The design system in `packages/ui` holds no text: screens pass it strings that are already translated.
 
 ### Add a string
 
 1. Add the key and English text to `packages/i18n/messages/en.json`. Use dotted keys grouped by screen, such as `home.title`.
-2. Add the same key with its translation to every other file in `packages/i18n/messages/`.
+2. Add the same key with its translation to every other `packages/i18n/messages/<locale>.json`.
 3. Read it in a component with `useIntl().formatMessage({ id: "home.title" })`. Pass values for placeholders as the second argument.
 
 Use ICU syntax for anything that changes with a number: `{count, plural, one {# post} other {# posts}}`. Never build sentences by joining strings in code.
@@ -208,7 +208,7 @@ The tests fail when the message files do not have the same keys, when a message 
 
 ### Add a language
 
-1. Add `packages/i18n/messages/<code>.json` with every key translated. Ship a language only when it is fully translated.
+1. Add `packages/i18n/messages/<code>.json` and `packages/i18n/messages/phone/<code>.json` with every key translated. Ship a language only when it is fully translated.
 2. Add the code to `SUPPORTED_LOCALES` and `MESSAGES` in `packages/i18n/src/index.ts`.
 3. Import its plural rules in `apps/mobile/src/i18n/intl-polyfills.native.ts`.
 4. Add the code to `supportedLocales` for iOS and Android in the `expo-localization` plugin in `apps/mobile/app.json`.
@@ -317,7 +317,7 @@ Both processes read their settings from environment variables:
 
 ### Changing the franking key
 
-Put the old key into `WS_HUB_RETIRED_FRANKING_KEYS`, beside those already there, a new one into `WS_HUB_FRANKING_KEY`, and start the hub again.
+Put the old key into `WS_HUB_RETIRED_FRANKING_KEYS`, beside those already there, a new one into `WS_HUB_FRANKING_KEY`, and start the hub again. On servers that `deploy/` set up, [the commands in docs/deploy.md](docs/deploy.md#change-the-franking-key) do it.
 
 With several API processes that restart one after the other, do it in two rounds, or a process that has not restarted yet refuses the tags of one that has:
 
@@ -361,7 +361,7 @@ The hosted storage routes under `/hosted-storage` are mounted outside these laye
 Whatever an account chose about who may read it, the hub and the app ask that nothing published here is used to train AI models. This asks and does not enforce: a program that ignores it reads whatever is open. What keeps content from programs without an account is the setting [who may read what an account publishes](crates/modules/identity/README.md#who-may-read-what-an-account-publishes). Search engines stay allowed: no rule names one, and there is no `User-agent: *`.
 
 - `/robots.txt`, one file for both, `apps/mobile/public/robots.txt`, in the form of [RFC 9309](https://www.rfc-editor.org/rfc/rfc9309). A crawler reads it on each host, so the hub answers it too.
-- A reservation of text and data mining, as [article 4(3) of Directive (EU) 2019/790](https://eur-lex.europa.eu/eli/dir/2019/790/oj) provides for: the header `tdm-reservation: 1` on every answer of the API, and the same in a `meta` element of the app's page. The form is the [TDM Reservation Protocol](https://w3c-cg.github.io/tdm-reservation-protocol/spec/) of a W3C community group. The routes under `/hosted-storage` and the storage nodes of other people do not send it.
+- A reservation of text and data mining, as [article 4(3) of Directive (EU) 2019/790](https://eur-lex.europa.eu/eli/dir/2019/790/oj) provides for: the header `tdm-reservation: 1` on every answer of the API and on every photo and other object that the hub's storage or a node run with `ws-node` serves, and the same in a `meta` element of the app's page. The form is the [TDM Reservation Protocol](https://w3c-cg.github.io/tdm-reservation-protocol/spec/) of a W3C community group. A storage node with other software may leave it out: the storage protocol does not ask for it.
 
 The names in `robots.txt`, each from the page that says it is about training, and for `CCBot` from a paper that says so, read in December 2026:
 
@@ -729,7 +729,7 @@ No route tells anyone but a moderator that a post or a comment was reported, by 
 
 ## Notifications
 
-The notifications module in `crates/modules/notifications` keeps, for each account, a list of things that happened which the account should know of, in the Postgres schema `notifications`. One kind says that a moderator's decision removed one of the account's posts and points to the case, whose statement of reasons the author reads at `GET /moderation/statements`; the other says that a moderator decided the case of one of the account's reports and points to the report, whose decision the reporter reads at `GET /moderation/reports`. Three kinds say what other accounts did: others commented under a post, one notification for a post however many comments it gets, somebody follows the account, and an organisation invited it. The list leaves them out once that no longer stands.
+The notifications module in `crates/modules/notifications` keeps, for each account, a list of things that happened which the account should know of, in the Postgres schema `notifications`. One kind says that a moderator's decision removed one of the account's posts and points to the case, whose statement of reasons the author reads at `GET /moderation/statements`; the other says that a moderator decided the case of one of the account's reports and points to the report, whose decision the reporter reads at `GET /moderation/reports`. Three kinds say what other accounts did: others commented under a post, one notification for a post however many comments it gets, somebody follows the account, and an organisation invited it. Two say what became of a comment of the account: the review did not publish it, or a moderator decided the appeal. The list leaves these out once that no longer stands.
 
 | Route | Signed | Does |
 |---|---|---|
@@ -738,7 +738,7 @@ The notifications module in `crates/modules/notifications` keeps, for each accou
 | `PUT /notifications/push` | yes | Register where the hub wakes the device that signed |
 | `DELETE /notifications/push` | yes | Turn that off |
 
-A notification holds no content of its own, only what it points to. The hub keeps the newest 500 decisions about an account and the newest 15 of each kind that other accounts cause, and keeps no record of what a person has read. When a device is added to an account or paused, the hub wakes the account's other devices by a push that carries nothing, so its owner can notice a sign-in that was not theirs, and it wakes a revoked device a last time. `crates/modules/notifications/README.md` lists each decision and why.
+A notification holds no content of its own, only what it points to. The hub keeps the newest 500 decisions about an account and the newest 12 of each kind that other accounts cause, the newest 12 about the account's own comments, and keeps no record of what a person has read. When a device is added to an account or paused, the hub wakes the account's other devices by a push that carries nothing, so its owner can notice a sign-in that was not theirs, and it wakes a revoked device a last time. `crates/modules/notifications/README.md` lists each decision and why.
 
 ## Organisations
 

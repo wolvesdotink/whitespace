@@ -21,8 +21,9 @@
 //! [`ws_core::FollowGraph`], the signed directory answers it serves
 //! through [`ws_core::HubDirectory`], and the media manifests through
 //! [`ws_core::ManifestRecords`]. It depends on no other module crate,
-//! reads no other module's tables, publishes no events and keeps nothing
-//! about who read a story. The moderation module withholds a story and
+//! reads no other module's tables, publishes
+//! `media.manifest_released` when an image story is deleted, and keeps
+//! nothing about who read a story. The moderation module withholds a story and
 //! reads one a case names through [`ws_core::PublishedStories`], and the
 //! task asks it through [`ws_core::StoryCases`] which ended stories a case
 //! still needs. The README holds the routes, the refusals and

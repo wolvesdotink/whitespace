@@ -526,6 +526,24 @@ async fn a_closed_account_gets_no_money_until_the_closing_is_reversed(pool: PgPo
         session(&hub.give(ADA, &small(id)).await);
         assert_eq!(hub.state(id).await, "open", "{id}");
     }
+
+    // A repeat gets its session between a step's claim and its result, which
+    // is then not about that session.
+    hub.provider.fail_next(Fault::NotBegun);
+    hub.give(ADA, &small(5)).await;
+    sqlx::raw_sql(
+        "UPDATE payments.support SET next_try = 0 WHERE checkout_id IS NULL;
+         CREATE FUNCTION repeat() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+             UPDATE payments.support SET next_try = NULL, checkout_id = 'new'
+             WHERE payment = NEW.payment; RETURN NULL; END $$;
+         CREATE TRIGGER repeat AFTER UPDATE ON payments.support FOR EACH ROW
+             WHEN (OLD.next_try = 0) EXECUTE FUNCTION repeat()",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    hub.work(40 * 60).await;
+    assert_eq!(hub.state(5).await, "open");
 }
 
 #[sqlx::test(migrations = false)]

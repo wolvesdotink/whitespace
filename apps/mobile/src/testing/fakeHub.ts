@@ -379,6 +379,7 @@ export function fakeHub(
             },
           ],
           next_cursor: null,
+          changed_terms: [],
         });
       case "GET /costs/usage":
         return answer(200, { days: [], next_before: null });

@@ -125,6 +125,18 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     "notifications.postCommented",
     [`/post-comments/${POST}?author=${OWN}`],
   ],
+  [
+    "a comment that was not published",
+    { kind: "comment_not_published", post_id: POST },
+    "notifications.commentNotPublished",
+    [`/post-comments/${POST}`],
+  ],
+  [
+    "a decided appeal",
+    { kind: "appeal_decided", post_id: POST },
+    "notifications.appealDecided",
+    [`/post-comments/${POST}`, "/decisions"],
+  ],
   ["a follower", { kind: "followed", account: ADA }, "notifications.followed", []],
   [
     "an invitation",

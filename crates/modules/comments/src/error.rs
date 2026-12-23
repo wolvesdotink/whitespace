@@ -280,6 +280,16 @@ impl From<sqlx::Error> for Failure {
     }
 }
 
+/// From [`ws_core::publish`].
+impl From<ws_core::Error> for Failure {
+    fn from(error: ws_core::Error) -> Self {
+        match error {
+            ws_core::Error::Database(err) => Self::Database(err),
+            _ => Self::Internal("an event could not be published"),
+        }
+    }
+}
+
 impl From<LookupError> for Failure {
     fn from(error: LookupError) -> Self {
         match error {
