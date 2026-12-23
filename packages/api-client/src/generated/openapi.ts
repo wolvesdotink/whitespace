@@ -2504,16 +2504,18 @@ export interface paths {
         /**
          * Explore: a random sample of recent posts.
          * @description A random sample of posts published in the last 24 hours, the same for
-         *     everyone who asks in the same hour. Each account contributes at most
-         *     three posts, its newest. The hub draws the sample once per period at
-         *     random, and nobody can know the order before the period is drawn. The
+         *     everyone who asks in the same period, an hour at most. While
+         *     those are fewer than 100 posts, the sample holds up to the newest 100 of any
+         *     age, and a new period begins within a minute of a publication. Each
+         *     account contributes at most three posts, its newest. The hub draws the
+         *     sample once per period at random, and nobody can know the order before
+         *     the period is drawn. The
          *     answer names the rule in `rule`. Nothing about the caller decides the
          *     order: the request is not signed and the hub learns nothing about who
          *     looked.
          *
-         *     A cursor from the current period continues where it left off. A
-         *     cursor from an earlier period starts the new period from the
-         *     beginning.
+         *     A cursor continues in the sample it came from until the hour ends. A
+         *     cursor from an earlier hour starts the current sample from the beginning.
          */
         get: operations["get_explore"];
         put?: never;
@@ -13690,7 +13692,7 @@ export interface operations {
     get_explore: {
         parameters: {
             query?: {
-                /** @description A place in the sample, as the `next_cursor` of the page before gives it. Without it, the first page. A cursor from an earlier period starts the new period from the beginning. */
+                /** @description A place in the sample, as the `next_cursor` of the page before gives it. Without it, the first page. A cursor from an earlier hour starts the current sample from the beginning. */
                 cursor?: string;
                 /** @description How many posts a page holds at most: 1 to 50, by default 20. */
                 limit?: number;

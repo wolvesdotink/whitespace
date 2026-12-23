@@ -194,11 +194,13 @@ A post whose signing key was revoked at or before its receipt time reads as `pos
 
 ## Explore
 
-A random sample of recent posts, the same for every caller in the same hour. The first request of an hour draws it: from the posts of the 24 hours before the hour began, not deleted and not withheld, the three newest of each account, in the order of BLAKE3(seed, post id), and of those the first 500 whose account the hub did not delete. The seed is 32 random bytes, dropped after the draw, so nobody can know an order before it is drawn or choose a post's place in it. Nothing about the caller and no count decides anything: the request is not signed, and the hub stores nothing about who looked.
+A random sample of recent posts, the same for every caller at one time. The first request of an hour draws it: from the posts of the last 24 hours, not deleted and not withheld, the three newest of each account, in the order of BLAKE3(seed, post id), and of those the first 500 whose account the hub did not delete. The seed is 32 random bytes, dropped after the draw, so nobody can know an order before it is drawn or choose a post's place in it. Nothing about the caller and no count decides anything: the request is not signed, and the hub stores nothing about who looked.
 
-The draw is stored, and a page reads the stored order with the checks of every public read, so a post that is deleted, withheld or signed by a revoked key leaves the sample at once. Nothing takes its place until the next draw. The draw itself leaves out deleted and withheld posts, but not those of a revoked key: such a post still uses one of its account's three places. A walk within one hour shows each post once.
+If the 24 hours give fewer than 100 posts, the sample is small. It then holds the newest 100 posts of any age that are among the three newest of their account, or all there are, in the same random order. A small sample is drawn again within the hour by the first request that finds it from an earlier minute and the publication counter moved since. So a hub that has posts always shows some, a new post appears after a minute at most, and asking more often draws nothing. Each draw takes a new seed. Somebody could publish until a draw places them well, but cannot know a place beforehand, and the next draw ends it. Once the 24 hours give 100 posts, a sample holds until the hour ends.
 
-A draw reads all posts of the day: 0.65 seconds and 60 MB with 500,000 posts, once an hour, while the other requests for Explore wait. A hub with many more draws in the worker, which is a later change.
+The draw is stored, and a page reads the stored order with the checks of every public read, so a post that is deleted, withheld or signed by a revoked key leaves the sample at once. Nothing takes its place until the next draw. The draw itself leaves out deleted and withheld posts, but not those of a revoked key: such a post still uses one of its account's three places. A cursor goes on in the draw it came from until the hour ends, so a walk within one hour shows each post once, also past a new draw. The hub keeps the draws of this hour and the last.
+
+A draw reads all posts of the day: 0.65 seconds and 60 MB with 500,000 posts, once an hour, while the other requests for Explore wait. A hub with many more draws in the worker, which is a later change. A small draw also walks back through `posts_by_published_at` until it has its 100 posts: 3 ms among 500,000 posts of 100,000 accounts. Where 100 cannot be had it reads every post: 0.36 seconds for 330,000 posts of 33 accounts, once a minute at most.
 
 The constants of `src/ordering.rs`:
 
@@ -206,6 +208,8 @@ The constants of `src/ordering.rs`:
 |---|---|---|
 | `EXPLORE_WINDOW_SECS` | 86400 | 24 hours: recent enough for fresh content, wide enough for variety |
 | `EXPLORE_PERIOD_SECS` | 3600 | 1 hour: long enough that a walk finishes, short enough that the sample stays fresh |
+| `EXPLORE_ENOUGH` | 100 | Five full pages: fewer posts in the window make a small sample |
+| `EXPLORE_REDRAW_SECS` | 60 | A new post appears soon, and strangers who ask on purpose cause one draw a minute at most |
 | `EXPLORE_MAX_SAMPLE` | 500 | About 25 full pages of 20, more than a person scrolls in an hour |
 | `EXPLORE_POSTS_PER_ACCOUNT` | 3 | Prevents one prolific account from crowding the sample |
 
@@ -256,9 +260,11 @@ These are the choices of the first version. The project owner may change any of 
 | The author's deletion of a withheld post, or of one a case needs | Kept and marked, and deleted when a reversal lifts the withholding or no case needs it | Ignoring it, which would let a reversal bring back a post its author deleted. Deleting it at once, which would take the object of the decision away from a complaint and from the moderator who decides it |
 | The author's view of a withheld post | `GET /posts/withheld/{post_id}`, signed, answering only the post's author and only for a post a moderation decision withholds, with the case id | The public read answering the author with the post: a cache or a proxy between hub and client could then hold a withheld post under the address everyone asks, and one route would answer two ways by who signed. A list of the caller's withheld posts: the statements of reasons already list them by post id |
 | Counts | None in any answer. `new_posts` counts posts of the page only | A creator's list is public and can be walked, so the number of public posts is not secret |
-| Explore: per-account limit | At most 3 newest posts per account in the window | Exactly 1: too restrictive for an account with varied content in the window |
-| Explore: drawn once per period | The hub draws the sample once per period with a random seed and stores it. A request reads stored rows by position | Per request from a public seed: a poster can pick their place, and every request sorts a day's posts. A seed keyed by a hub secret without a stored sample: keeps the per-request cost and the sliding walk |
-| Explore: cursor of an earlier period | Starts the new period from the beginning | Refusing with a code: the user gets an error for no good reason |
+| Explore: per-account limit | At most the 3 newest posts of an account | Exactly 1: too restrictive for an account with varied content in the window |
+| Explore: drawn once per period | The hub draws the sample once per period, an hour or less, with a random seed and stores it. A request reads stored rows by position | Per request from a public seed: a poster can pick their place, and every request sorts a day's posts. A seed keyed by a hub secret without a stored sample: keeps the per-request cost and the sliding walk |
+| Explore: a hub with few posts | Below 100 posts in the window, the newest 100 of any age, drawn again after a minute if something was published | A longer window for every hub: a quiet hub still runs empty, and a busy one reads more. Putting new posts into a drawn sample: a walk would miss or repeat posts. Keeping the seed for the hour, so that the order stays: whoever reads it knows where a post will land |
+| Explore: end of the window | The moment of the draw | The start of the hour: a young hub would show its first posts after up to an hour |
+| Explore: cursor of an earlier hour | Starts the current sample from the beginning | Refusing with a code: the user gets an error for no good reason |
 | Explore: rate limit class | `post_read`, like the other unsigned reads | A class of its own: the cost of a page is a few rows by primary key |
 
 ## Events
@@ -334,7 +340,7 @@ A post's envelope names its manifest. The manifest itself is in the media module
 - `bins/ws-api/tests/viewer.rs`: a viewer that starts with the hub root key and pins the account's root key from the root key statement verifies a served post with `DirectoryState::verify_published_post`, before and after a revocation.
 
 - `src/ordering.rs` (unit tests): the explore order depends on the seed and the post ids only.
-- `tests/explore.rs` and `src/tests/deletion.rs`: one sample for an hour, also with two first requests at once; a full sample with posts of its window only and three per account; walks past deleted, withheld and revoked posts; an account erased during the draw.
+- `tests/explore.rs` and `src/tests/deletion.rs`: one sample for an hour, also with two first requests at once; a full sample with posts of its window only; a small one that reaches back and is drawn again; three posts per account; walks past deleted, withheld and revoked posts and a new draw; an account erased during the draw.
 
 The tests here use stand-ins for the verifier, the key directory, the follow graph and the signing directory, in `tests/common`.
 

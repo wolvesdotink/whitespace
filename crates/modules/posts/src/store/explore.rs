@@ -14,44 +14,91 @@ use crate::env::Env;
 use crate::error::Failure;
 use crate::hooks::hook;
 use crate::ordering::{
-    EXPLORE_MAX_SAMPLE, EXPLORE_PERIOD_SECS, EXPLORE_POSTS_PER_ACCOUNT, EXPLORE_WINDOW_SECS,
-    OrderingInput, PostAttributes, Rule, explore_period,
+    EXPLORE_ENOUGH, EXPLORE_MAX_SAMPLE, EXPLORE_PERIOD_SECS, EXPLORE_POSTS_PER_ACCOUNT,
+    EXPLORE_REDRAW_SECS, EXPLORE_WINDOW_SECS, OrderingInput, PostAttributes, Rule, explore_hour,
+    explore_period,
 };
 use crate::text;
 
 /// The first key of the advisory lock of a draw, "expl" in ASCII. The
-/// second is the period, so the first requests of one period draw once.
+/// second is the hour, so requests that find a draw due at once draw once.
 const EXPLORE_LOCK_CLASS: i32 = 0x6578_706c;
 
-/// The candidates of a draw: from the posts published in `[$1, $2)`, the
-/// newest `$3` of each account.
-const CANDIDATES_SQL: &str = "SELECT p.post_id, p.account, p.seq, p.published_at
+/// The candidates of a draw: from the posts published at `$1` or later, the
+/// newest `$2` of each account.
+const WINDOW_SQL: &str = "SELECT p.post_id, p.account, p.seq, p.published_at
      FROM (
          SELECT q.post_id, q.account, q.seq, q.published_at,
                 ROW_NUMBER() OVER (PARTITION BY q.account ORDER BY q.seq DESC) AS rn
          FROM posts.posts q
-         WHERE q.published_at >= $1 AND q.published_at < $2
-             AND NOT q.deleted AND q.withheld_by IS NULL
+         WHERE q.published_at >= $1 AND NOT q.deleted AND q.withheld_by IS NULL
      ) p
-     WHERE p.rn <= $3";
+     WHERE p.rn <= $2";
+
+/// The candidates of a small sample: the newest `$1` posts of any age that
+/// are among the newest `$2` of their account. It walks back by publication
+/// time and stops at the last one it needs. Postgres looks the oldest place
+/// of an account up once and keeps it, so an account with many posts costs
+/// one read of each. On a busy window it is slower than [`WINDOW_SQL`].
+const NEWEST_SQL: &str = "SELECT p.post_id, p.account, p.seq, p.published_at
+     FROM posts.posts p
+     LEFT JOIN LATERAL (
+         SELECT n.seq FROM posts.posts n
+         WHERE n.account = p.account AND NOT n.deleted AND n.withheld_by IS NULL
+         ORDER BY n.seq DESC OFFSET $2 - 1 LIMIT 1
+     ) oldest ON true
+     WHERE NOT p.deleted AND p.withheld_by IS NULL AND p.seq >= COALESCE(oldest.seq, 0)
+     ORDER BY p.published_at DESC, p.seq DESC
+     LIMIT $1";
+
+/// The latest period of the hour that starts with the period `$1`, unless a
+/// draw is due in the period `$2`: its sample is small, it is of an earlier
+/// minute, and the hub published a post since.
+const CURRENT_SQL: &str = "SELECT d.period
+     FROM (SELECT period, small_at FROM posts.explore_draws
+           WHERE period >= $1 ORDER BY period DESC LIMIT 1) d
+     WHERE d.period >= $2 OR d.small_at IS NULL
+         OR d.small_at = (SELECT value FROM posts.publication_counter)";
 
 fn period_to_db(period: u64) -> Result<i64, Failure> {
     i64::try_from(period).map_err(|_| Failure::Internal("the explore period does not fit in i64"))
 }
 
-async fn is_drawn(conn: &mut PgConnection, period: i64) -> Result<bool, Failure> {
-    Ok(
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM posts.explore_draws WHERE period = $1)")
-            .bind(period)
-            .fetch_one(conn)
-            .await?,
-    )
+async fn current(conn: &mut PgConnection, now: i64, hour: i64) -> Result<Option<u64>, Failure> {
+    let period: Option<i64> = sqlx::query_scalar(CURRENT_SQL)
+        .bind(hour)
+        .bind(now)
+        .fetch_optional(conn)
+        .await?;
+    Ok(period.map(i64::unsigned_abs))
 }
 
-/// Draws the explore sample of the current period unless it is drawn, and
-/// returns the period. Only a request that finds no draw takes the
-/// period's lock. It then looks again, draws, and deletes the periods
-/// before the last one.
+async fn candidates(
+    conn: &mut PgConnection,
+    sql: &'static str,
+    first: i64,
+) -> Result<Vec<PostAttributes>, Failure> {
+    let found: Vec<(Vec<u8>, Vec<u8>, i64, i64)> = sqlx::query_as(sql)
+        .bind(first)
+        .bind(i64::from(EXPLORE_POSTS_PER_ACCOUNT))
+        .fetch_all(conn)
+        .await?;
+    found
+        .into_iter()
+        .map(|(post_id, account, seq, published_at)| {
+            Ok(PostAttributes {
+                post_id: text::post_id_from_db(&post_id)?,
+                account: text::account_from_db(&account)?,
+                published_at: UnixTime::from_secs(text::time_from_db(published_at)?),
+                seq: text::seq_from_db(seq)?,
+            })
+        })
+        .collect()
+}
+
+/// Draws the explore sample if a draw is due, and returns the current
+/// period. Only a request that finds a draw due takes the hour's lock. It
+/// then looks again, draws, and deletes the periods before the last hour.
 pub(crate) async fn draw_explore(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
@@ -62,41 +109,35 @@ pub(crate) async fn draw_explore(
     let now = directory.peek_hub_clock(&mut tx).await?;
     let period = explore_period(now.as_secs());
     let period_db = period_to_db(period)?;
-    let drawn = is_drawn(&mut tx, period_db).await?;
+    let hour = period_to_db(explore_hour(period))?;
+    let drawn = current(&mut tx, period_db, hour).await?;
     tx.commit().await?;
-    if drawn {
-        return Ok(period);
+    if let Some(drawn) = drawn {
+        return Ok(drawn);
     }
 
     let mut tx = begin(pool).await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
         .bind(EXPLORE_LOCK_CLASS)
-        .bind(i32::try_from(period & 0x7FFF_FFFF).unwrap_or(0))
+        .bind(i32::try_from(hour & 0x7FFF_FFFF).unwrap_or(0))
         .execute(&mut *tx)
         .await?;
-    if is_drawn(&mut tx, period_db).await? {
+    if let Some(drawn) = current(&mut tx, period_db, hour).await? {
         tx.commit().await?;
-        return Ok(period);
+        return Ok(drawn);
     }
 
-    let until = period.saturating_mul(EXPLORE_PERIOD_SECS);
-    let candidates: Vec<(Vec<u8>, Vec<u8>, i64, i64)> = sqlx::query_as(CANDIDATES_SQL)
-        .bind(text::time_to_db(until.saturating_sub(EXPLORE_WINDOW_SECS))?)
-        .bind(text::time_to_db(until)?)
-        .bind(i64::from(EXPLORE_POSTS_PER_ACCOUNT))
-        .fetch_all(&mut *tx)
+    // Read before the posts: a publication that commits between the two is
+    // drawn once more, and never missed.
+    let published: i64 = sqlx::query_scalar("SELECT value FROM posts.publication_counter")
+        .fetch_one(&mut *tx)
         .await?;
-    let posts: Vec<PostAttributes> = candidates
-        .into_iter()
-        .map(|(post_id, account, seq, published_at)| {
-            Ok(PostAttributes {
-                post_id: text::post_id_from_db(&post_id)?,
-                account: text::account_from_db(&account)?,
-                published_at: UnixTime::from_secs(text::time_from_db(published_at)?),
-                seq: text::seq_from_db(seq)?,
-            })
-        })
-        .collect::<Result<_, Failure>>()?;
+    let from = text::time_to_db(now.as_secs().saturating_sub(EXPLORE_WINDOW_SECS))?;
+    let mut posts = candidates(&mut tx, WINDOW_SQL, from).await?;
+    let small = posts.len() < usize::try_from(EXPLORE_ENOUGH).unwrap_or(usize::MAX);
+    if small {
+        posts = candidates(&mut tx, NEWEST_SQL, i64::from(EXPLORE_ENOUGH)).await?;
+    }
 
     // Used once and dropped: the seed is not stored, logged or served.
     let seed: [u8; 32] =
@@ -130,8 +171,9 @@ pub(crate) async fn draw_explore(
     chosen.truncate(most);
 
     hook!(env, ExploreChosen);
-    sqlx::query("INSERT INTO posts.explore_draws (period) VALUES ($1)")
+    sqlx::query("INSERT INTO posts.explore_draws (period, small_at) VALUES ($1, $2)")
         .bind(period_db)
+        .bind(small.then_some(published))
         .execute(&mut *tx)
         .await?;
     // An erasure may have removed a chosen post since, or hold its row
@@ -150,7 +192,9 @@ pub(crate) async fn draw_explore(
     .execute(&mut *tx)
     .await?;
     sqlx::query("DELETE FROM posts.explore_draws WHERE period < $1")
-        .bind(period_db.saturating_sub(1))
+        .bind(period_to_db(explore_hour(
+            period.saturating_sub(EXPLORE_PERIOD_SECS / EXPLORE_REDRAW_SECS),
+        ))?)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;

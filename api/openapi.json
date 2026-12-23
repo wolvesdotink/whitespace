@@ -10601,13 +10601,13 @@
           "posts"
         ],
         "summary": "Explore: a random sample of recent posts.",
-        "description": "A random sample of posts published in the last 24 hours, the same for\neveryone who asks in the same hour. Each account contributes at most\nthree posts, its newest. The hub draws the sample once per period at\nrandom, and nobody can know the order before the period is drawn. The\nanswer names the rule in `rule`. Nothing about the caller decides the\norder: the request is not signed and the hub learns nothing about who\nlooked.\n\nA cursor from the current period continues where it left off. A\ncursor from an earlier period starts the new period from the\nbeginning.",
+        "description": "A random sample of posts published in the last 24 hours, the same for\neveryone who asks in the same period, an hour at most. While\nthose are fewer than 100 posts, the sample holds up to the newest 100 of any\nage, and a new period begins within a minute of a publication. Each\naccount contributes at most three posts, its newest. The hub draws the\nsample once per period at random, and nobody can know the order before\nthe period is drawn. The\nanswer names the rule in `rule`. Nothing about the caller decides the\norder: the request is not signed and the hub learns nothing about who\nlooked.\n\nA cursor continues in the sample it came from until the hour ends. A\ncursor from an earlier hour starts the current sample from the beginning.",
         "operationId": "get_explore",
         "parameters": [
           {
             "name": "cursor",
             "in": "query",
-            "description": "A place in the sample, as the `next_cursor` of the page before gives it. Without it, the first page. A cursor from an earlier period starts the new period from the beginning.",
+            "description": "A place in the sample, as the `next_cursor` of the page before gives it. Without it, the first page. A cursor from an earlier hour starts the current sample from the beginning.",
             "required": false,
             "schema": {
               "type": "string"

@@ -297,6 +297,11 @@ impl Module for Posts {
                 "posts kept for a case",
                 include_str!("../migrations/0007_kept.sql"),
             ),
+            Migration::new(
+                8,
+                "small explore samples",
+                include_str!("../migrations/0008_explore_small.sql"),
+            ),
         ]
     }
 

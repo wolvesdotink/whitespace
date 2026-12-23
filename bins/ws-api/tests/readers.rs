@@ -81,9 +81,6 @@ impl Site {
             assert_eq!(put.status, StatusCode::CREATED, "{:?}", put.body);
             people.push(device);
         }
-        // The explore sample is drawn from the hours before this one.
-        let past = "received_at = received_at - 7200, published_at = published_at - 7200";
-        run(pool, &format!("UPDATE posts.posts SET {past}")).await;
         Self {
             setup,
             people,

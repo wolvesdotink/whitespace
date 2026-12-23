@@ -30,9 +30,6 @@ test("following an account found on the Explore tab brings its posts into the fe
   shoot,
 }) => {
   const author = await secondAccount(newContext, newProfile("Ada Author"));
-  await writePost(author.page, "A post from before the follow.");
-  const account = await hubAccountOf(stack.hubUrl, author.profile.handle);
-  const postIds = await hubPostIds(stack.hubUrl, account);
   await signedInAccount(page);
   await openFeed(page);
   await expect(page.getByRole("button", { name: text("feed.emptyAction") })).toBeVisible();
@@ -41,12 +38,16 @@ test("following an account found on the Explore tab brings its posts into the fe
   await expect(
     page.getByRole("heading", { name: text("explore.heading"), exact: true }),
   ).toBeVisible();
-  // The sample is empty, or holds posts of an earlier hour when this run crosses
-  // the hour: either shows that the first read of the sample has answered.
+  // The sample holds posts, or is empty if a draw of this minute came before
+  // the first of them: either shows that its first read has answered.
   await expect(
     page.getByText(text("explore.empty")).or(page.getByRole("article")).first(),
   ).toBeVisible();
   await walkScreen(page, "explore");
+  // Published once Explore was read, so nothing of the author is known yet.
+  await writePost(author.page, "A post from before the follow.");
+  const account = await hubAccountOf(stack.hubUrl, author.profile.handle);
+  const postIds = await hubPostIds(stack.hubUrl, account);
   // Typing sends nothing; searching then opening the result sends the reads it shows.
   const sent = recordHubRequests(page);
   await page.getByTestId("search-field").fill(`@${author.profile.handle}`);
