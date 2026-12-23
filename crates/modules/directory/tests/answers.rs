@@ -6,9 +6,10 @@ mod common;
 
 use std::collections::BTreeSet;
 
+use axum::http::StatusCode;
 use common::*;
 use sqlx::PgPool;
-use ws_core::SignedAnswers;
+use ws_core::{LookupError, SignedAnswers};
 use ws_protocol::KeyId;
 use ws_protocol::directory::{HubKeyRole, HubKeyState, HubKeyring};
 
@@ -129,4 +130,39 @@ async fn answers_leave_out_a_device_key_that_is_also_a_hub_key(pool: PgPool) {
     assert!(alone.standings.is_empty());
     assert!(alone.key_standings.is_empty());
     assert!(alone.hub_key_certificates.is_empty());
+}
+
+/// The refusal of a hub key whose certificates ran out stands when the
+/// system clock steps back.
+#[sqlx::test(migrations = false)]
+async fn a_hub_key_that_ran_out_stays_refused_after_the_clock_steps_back(pool: PgPool) {
+    let mut certificates = hub_certificates(200);
+    certificates.pop();
+    certificates.push(certificate(
+        &MEDIA_SEED,
+        HubKeyRole::Media,
+        START,
+        START + 100,
+        HubKeyState::Active,
+    ));
+    let site = Site::build(pool, certificates, Vec::new(), |d| d).await;
+    let quill = site.account(1).await;
+    let device = site.device(&quill, 11).await;
+    let phone = device.key_id();
+    answers(&site, &[phone], &[media_key_id()]).await;
+    let hub = site
+        .state
+        .hub_directory()
+        .unwrap_or_else(|| panic!("no hub directory"));
+    for at in [START + 100, START] {
+        site.set_clock(at).await;
+        let refused = hub.answers(&site.state, &[phone], &[media_key_id()]).await;
+        assert!(matches!(refused, Err(LookupError::HubKeyUnusable(_))));
+    }
+    // The same for the key that signed the stored answer itself.
+    for at in [START + 200, START] {
+        site.set_clock(at).await;
+        let refused = site.standing(&device).await;
+        assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
+    }
 }

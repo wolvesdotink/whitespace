@@ -76,14 +76,15 @@
 //!
 //! # Concurrency
 //!
-//! A stored answer is served only after the serving transaction compared
-//! it with the identity module's records, under the shared lock on each
-//! device key that a revocation waits for. A lookup whose shared lock is
-//! granted after a revocation commits sees that revocation. A lookup that
-//! held the lock first can finish sending its earlier answer after the
-//! revocation commits. An answer signed while a revocation waits carries
-//! an answered at at or before R. The store's module docs give the lock
-//! order, the configuration fence and the work limits.
+//! A stored answer is served only after the serving transaction compared it
+//! with the identity module's records. A key standing lookup reads both in
+//! one snapshot, and takes the shared lock on a device key, which a
+//! revocation waits for, only to sign. A lookup that starts after a
+//! revocation committed sees it. A lookup that read first can finish
+//! sending its earlier answer after the revocation commits. An answer
+//! signed while a revocation waits carries an answered at at or before R.
+//! The store's module docs give the lock order, the configuration fence and
+//! the work limits.
 //!
 //! # Tests
 //!

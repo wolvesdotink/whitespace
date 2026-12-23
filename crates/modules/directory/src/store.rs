@@ -16,8 +16,7 @@
 //!    media module's record of a connected node, read in that transaction;
 //! 2. the directory key the process signs with signed it;
 //! 3. it is younger than [`REFRESH_AGE_SECS`](crate::fresh::REFRESH_AGE_SECS)
-//!    at the final hub clock reading of the transaction, the one it
-//!    stores before it commits;
+//!    at the final hub clock reading of the transaction;
 //! 4. the hub may sign with that directory key at every reading the
 //!    transaction took ([`HubKeys::check_signing`]).
 //!
@@ -27,28 +26,32 @@
 //! answers in chunks and return 503 `busy` if it reaches its work limit.
 //! Committed answers remain available to subsequent requests while they
 //! are fresh. A lookup compares the cached facts with the current identity
-//! records or provider settings. Key standing lookups hold the device
-//! key's shared lock.
+//! records or provider settings.
 //!
 //! # The hub clock
 //!
-//! Every transaction here that reads the hub clock stores its final
-//! reading with [`KeyDirectory::hub_clock_at_least`] before it commits,
-//! also one that refuses because the directory key's window closed, and
-//! keeps the largest reading it took: a later peek never lowers it. So a
-//! decision taken at a reading, that an answer is too old or that the
-//! window closed, is never undone by a system clock that steps back: the
-//! stored clock is at least that reading from then on. Answers carry a
-//! reading taken before the final one, and are checked again at the final
-//! one, after they were signed, so a signing that takes long never serves
-//! an answer that is too old or signed after the window closed.
+//! Every transaction here that signs, or refuses because the directory
+//! key's window closed, stores its final reading of the hub clock with
+//! [`KeyDirectory::hub_clock_at_least`] before it commits, and keeps the
+//! largest reading it took: a later peek never lowers it. So a new answer
+//! and a refusal are never undone by a system clock that steps back: the
+//! stored clock is at least their reading from then on. A key standing
+//! lookup stores nothing while it only reads, and nothing if nothing is
+//! left to sign once it holds the locks: that a stored answer may be
+//! served, or that none may and the lookup answers `busy`, decides nothing
+//! for later. Whatever it signs or refuses starts from its reading. Answers
+//! carry a reading taken before the final one, and are checked again at the
+//! final one, after they were signed, so a signing that takes long never
+//! serves an answer that is too old or signed after the window closed.
 //!
 //! # Isolation
 //!
-//! Every transaction runs at `READ COMMITTED`, set explicitly by
-//! [`begin`]. After a statement waited for a lock, the next statement must
-//! see what the lock holder committed: a revocation, an enrollment, or an
-//! answer another request signed.
+//! Every transaction that locks or writes runs at `READ COMMITTED`, set
+//! explicitly by [`begin`]. After a statement waited for a lock, the next
+//! statement must see what the lock holder committed: a revocation, or an
+//! answer another request signed. The read of a key standing lookup waits
+//! for no lock and runs at `REPEATABLE READ READ ONLY`: everything it reads
+//! is of one moment.
 //!
 //! # Configuration
 //!
@@ -89,21 +92,22 @@
 //! [`begin`] or [`check_fingerprint`], and refuses with `hub_key_unusable`
 //! unless it names this process's fingerprint. That covers every directory
 //! route, the hub key certificate list and the check for an unknown
-//! provider included, and the answers the posts module asks for. The posts
+//! provider included, and the answers the posts module asks for. Only the
+//! read of a key standing lookup checks the row in its snapshot instead of
+//! locking it: it signs nothing, and what it serves is what it would have
+//! served just before a start that activates at the same time. The posts
 //! module takes the same row shared in every publication transaction,
 //! through `HubDirectory::check_configuration`. Processes with the same
 //! working keys, provider settings and loaded certificate set have the
 //! same fingerprint and can serve together. A successful activation with
 //! any other working key, provider setting or certificate set, a renewal
-//! included, changes the active fingerprint. Each fenced operation checks
-//! the active fingerprint while holding the configuration row shared. A
-//! matching process can serve, and a mismatch at that check returns 503
-//! `hub_key_unusable`. A response based on a transaction that completed
-//! before cutover can arrive after cutover. A later start that configures
-//! a superseded key for that role refuses. When the refusal commits, the
-//! stored hub clock is at least as late as the reading that decided it.
-//! The retained certificates can still make the active configuration
-//! unusable.
+//! included, changes the active fingerprint. A matching process can serve,
+//! and a mismatch at that check returns 503 `hub_key_unusable`. A response
+//! based on a transaction that completed before cutover can arrive after
+//! cutover. A later start that configures a superseded key for that role
+//! refuses. When the refusal commits, the stored hub clock is at least as
+//! late as the reading that decided it. The retained certificates can still
+//! make the active configuration unusable.
 //! Provider settings follow the last successful start.
 //!
 //! # Locking
@@ -114,48 +118,41 @@
 //! and every other one answers 503 `busy`. Lookups for post reads take no
 //! admission permit.
 //!
-//! A key standing lookup for a set of device keys takes, in this order:
+//! A key standing lookup for a set of device keys first reads, in one
+//! snapshot and without a lock ([`read_standings`]): the configuration, the
+//! account's key ids if it asks for an account, the records of the keys,
+//! the stored answers and the hub clock. If every key has an answer to
+//! serve, it serves them, and wrote nothing. A key that a root key change
+//! left out has no record here, whatever is stored for it.
+//!
+//! Otherwise it signs for at most [`SIGN_CHUNK`] keys without one
+//! ([`sign_standings`]) and reads again. Every transaction that signs is
+//! progress that a cancelled request keeps. It takes, in this order:
 //!
 //! 0. a signing permit of its class ([`Context::permits`]: route requests
-//!    and post reads have separate permits), only when it must sign, and
-//!    before any lock of the database: a lookup that finds an answer to
-//!    sign without a permit rolls back, waits for a permit and starts
-//!    again. It gives the permit back when a signing transaction commits,
-//!    and queues for it again before the next one;
+//!    and post reads have separate permits), before any lock of the
+//!    database. It gives the permit back when the transaction ends, and
+//!    queues for it again before the next one;
 //! 1. the row of `configuration`, `FOR SHARE`;
-//! 2. the shared lock on each key's row in the identity module, through
-//!    [`KeyRecords::lock_recorded_device`], in ascending order of key id,
-//!    each held until the commit. The recording of a revocation takes the
-//!    same row exclusively before it reads the hub clock for R, and a root
-//!    key change takes the row of every device key of the account that way,
-//!    in ascending order of key id. A key that a change left out has no
-//!    record here, whatever is stored for it;
-//! 3. no lock: it reads the stored answers, keyed by key id, and peeks at
-//!    the hub clock with [`KeyDirectory::peek_hub_clock`], which takes no
-//!    lock and waits for none;
-//! 4. only if an answer must be signed again: the signing locks of at most
-//!    [`SIGN_CHUNK`] such keys, transaction-scoped advisory locks of class
-//!    [`STANDING_LOCK_CLASS`], in ascending order of the lock's key. Then
-//!    it reads the stored answers and peeks at the clock again, since
-//!    another lookup may have signed while it waited, and signs what is
-//!    still stale, holding no clock lock, after it read the root key and
-//!    the root key changes of each account it signs for, without a lock,
-//!    and checked the records as a verifier would ([`root_key_chains`],
-//!    [`sign_standing`]);
-//! 5. the hub clock row, through [`KeyDirectory::hub_clock_at_least`],
+//! 2. the shared lock on the row of each key it signs for in the identity
+//!    module, through [`KeyRecords::lock_recorded_devices`], in ascending
+//!    order of key id, each held until the commit. The recording of a
+//!    revocation takes the same row exclusively before it reads the hub
+//!    clock for R, and a root key change takes the row of every device key
+//!    of the account that way, in ascending order of key id;
+//! 3. the signing locks of these keys, transaction-scoped advisory locks
+//!    of class [`STANDING_LOCK_CLASS`], in ascending order of the lock's
+//!    key. Then it reads the stored answers again, since another lookup may
+//!    have signed while it waited, and peeks at the clock with
+//!    [`KeyDirectory::peek_hub_clock`], which takes no lock. It signs what
+//!    is still stale, after it read the root key and the root key changes
+//!    of each account it signs for, without a lock, and checked the records
+//!    as a verifier would ([`root_key_chains`], [`sign_standing`]);
+//! 4. the hub clock row, through [`KeyDirectory::hub_clock_at_least`],
 //!    which locks the row until the commit when it moves the stored clock
 //!    forward;
-//! 6. the rows of `key_standings` it writes, which only a holder of the
+//! 5. the rows of `key_standings` it writes, which only a holder of the
 //!    key's signing lock writes.
-//!
-//! Then it checks every answer of the lookup at the stored reading. If one
-//! is stale and its signing lock is not held, it commits what it signed
-//! and starts again, so it never takes a signing lock out of order and
-//! every committed transaction is progress that a cancelled request keeps.
-//! A lookup of the keys of an account reads the account's key ids before
-//! step 2 and again after it, and starts again if they changed: then the
-//! keys it locked, the revocations it read and the account's key ids are
-//! the state at one moment, the second reading.
 //!
 //! A root key statement takes a permit if it must sign, the configuration
 //! row, the account's row in the identity module shared, through
@@ -226,18 +223,19 @@
 //!
 //! # The work of a lookup
 //!
-//! A lookup can make at most 256 signatures
-//! ([`MAX_SIGNED_PER_REQUEST`]), including at most 32 per transaction
-//! ([`SIGN_CHUNK`]). Once it spends the budget, it returns 503 `busy` if it
-//! finds an answer that still needs signing. Every signature counts, also
-//! one that a later check discards. A lookup of any kind starts at most 16
-//! transactions before it answers `busy`, so one can answer `busy` without storing anything when
-//! the account's keys or the answers keep changing under it. A process
-//! runs at most [`ROUTE_SIGNING_PERMITS`] signing transactions of route
-//! requests and [`POST_SIGNING_PERMITS`] of post reads at once. The
-//! protocol sets no limit on the device keys of an account, so an account
-//! with many keys can take several requests to answer in full the first
-//! time, and one afterwards while its answers are fresh.
+//! A lookup can make at most 256 signatures ([`MAX_SIGNED_PER_REQUEST`]),
+//! including at most 32 per transaction ([`SIGN_CHUNK`]). Once it spends
+//! the budget, it returns 503 `busy` if it finds an answer that still needs
+//! signing. Every signature counts, also one that a later check discards. A
+//! lookup of any kind takes at most 16 rounds before it answers `busy`,
+//! each one read and, for a key standing lookup, at most one transaction
+//! that signs. So one can answer `busy` without storing anything when the
+//! account's keys or the answers keep changing under it. A process runs at
+//! most [`ROUTE_SIGNING_PERMITS`] signing transactions of route requests
+//! and [`POST_SIGNING_PERMITS`] of post reads at once. The protocol sets no
+//! limit on the device keys of an account, so an account with many keys can
+//! take several requests to answer in full the first time, and one
+//! afterwards while its answers are fresh.
 //!
 //! # No stale "active" answer
 //!
@@ -254,12 +252,15 @@
 //!   the lookup committed its reading, so R is at or after A: the answer
 //!   was true when the hub signed it.
 //!
-//! A lookup that serves a stored answer holds the same lock and reads the
-//! revocation the same way. It serves an answer without a revocation only
-//! if it read none. A lookup whose shared lock is granted after a
-//! revocation commits sees that revocation. A lookup that held the lock
-//! first can finish sending its earlier answer after the revocation
-//! commits. What a cache outside the hub keeps is
+//! The lock orders these two and nothing else: without it, R could lie
+//! before the A of an answer that says active, which a viewer would trust
+//! over a revocation it holds no evidence of. An answer that is stored has
+//! that order behind it, so to serve it needs no lock. A lookup serves an
+//! answer without a revocation only if its snapshot holds none. A lookup
+//! that starts after a revocation committed, and so every one that starts
+//! after the hub answered the revocation, takes its snapshot later and sees
+//! it. A lookup that read first can finish sending its earlier answer after
+//! the revocation commits. What a cache outside the hub keeps is
 //! bounded by the `max-age` of [`crate::fresh`], as section 13 allows.
 //! This holds with any number of processes on one database, and across
 //! restarts: nothing but the database is shared or kept.
@@ -327,7 +328,8 @@ pub const ROUTE_SIGNING_PERMITS: usize = 2;
 /// The most signing transactions of lookups for post reads that run at
 /// once in one process. Route requests never use these.
 pub const POST_SIGNING_PERMITS: usize = 2;
-/// The most transactions one lookup starts before it answers 503 `busy`.
+/// The most rounds of a lookup before it answers 503 `busy`: each is one
+/// read and, for a key standing lookup, at most one transaction that signs.
 const MAX_ATTEMPTS: usize = 16;
 
 /// The fingerprint the configuration row holds before any process
@@ -426,8 +428,9 @@ pub(crate) struct Answer {
     pub(crate) answered_at: UnixTime,
 }
 
-/// Answers, the stored hub clock reading they are served at, and how long
-/// a cache may keep them, in seconds: 0 for none.
+/// Answers, the hub clock reading they are served at, which key standings
+/// only peek at and every other answer stores, and how long a cache may keep
+/// them, in seconds: 0 for none.
 #[derive(Debug, Clone)]
 pub(crate) struct Served<T> {
     pub(crate) answers: T,
@@ -450,12 +453,21 @@ pub(crate) async fn check_fingerprint(
     conn: &mut PgConnection,
     fingerprint: &[u8; 32],
 ) -> Result<(), Failure> {
-    let current: Option<Vec<u8>> = sqlx::query_scalar(
+    let active = sqlx::query_scalar(
         "SELECT fingerprint FROM directory.configuration WHERE singleton FOR SHARE",
     )
     .fetch_optional(&mut *conn)
     .await?;
-    match current {
+    check_active_fingerprint(active, fingerprint)
+}
+
+/// Refuses with `hub_key_unusable` unless `active`, what the configuration
+/// row holds, is `fingerprint`.
+fn check_active_fingerprint(
+    active: Option<Vec<u8>>,
+    fingerprint: &[u8; 32],
+) -> Result<(), Failure> {
+    match active {
         Some(active) if active == fingerprint[..] => Ok(()),
         Some(active) if active == CERTIFICATES_CHANGED[..] => Err(Failure::HubKeyUnusable(
             "a start stored hub key certificates this process has not loaded, and no process \
@@ -781,19 +793,42 @@ pub(crate) enum Keys<'a> {
     Account(&'a AccountId),
 }
 
-/// How one transaction of a lookup ended.
-enum Attempt {
-    /// The answers, or `None` for an account that does not exist.
-    Done(Option<Served<Vec<Standing>>>),
-    /// An answer must be signed, and the lookup holds no permit.
-    NeedPermit,
-    /// The transaction committed what it signed, and the lookup must go
-    /// on.
-    Progress,
-    /// The account's keys changed while the transaction locked them.
-    Changed,
-    /// An answer must be signed, and the lookup has no signatures left.
-    OverBudget,
+/// The records of the keys of a lookup with what their answers must state.
+type Recorded = BTreeMap<KeyId, (RecordedDevice, Expected)>;
+
+fn expecting(devices: Vec<(KeyId, RecordedDevice)>) -> Recorded {
+    devices
+        .into_iter()
+        .map(|(id, device)| {
+            let expected = Expected::of(&device);
+            (id, (device, expected))
+        })
+        .collect()
+}
+
+/// The keys of `recorded` without an answer in `stored` that the hub may
+/// serve at `at`, in ascending order of key id.
+fn stale_standings(
+    recorded: &Recorded,
+    stored: &BTreeMap<KeyId, StoredStanding>,
+    signer: &KeyId,
+    at: UnixTime,
+) -> Vec<KeyId> {
+    recorded
+        .iter()
+        .filter(|(id, (_, expected))| !standing_reusable(stored.get(id), expected, signer, at))
+        .map(|(id, _)| *id)
+        .collect()
+}
+
+/// What a key standing lookup found stored.
+enum Read {
+    /// The account does not exist.
+    NoAccount,
+    /// Every answer.
+    Done(Served<Vec<Standing>>),
+    /// These keys have no answer to serve at the reading of the hub clock.
+    Stale(Vec<KeyId>, UnixTime),
 }
 
 /// The key standing answers of `keys`, in ascending order of key id, by
@@ -805,197 +840,147 @@ enum Attempt {
 /// a later check discards, and no transaction signs more than is left.
 /// Once it spends the budget, it returns 503 `busy` if it finds an answer
 /// that still needs signing. The lookup holds a
-/// signing permit only from a transaction that must sign until it
-/// commits, and queues for it again behind other lookups before the next.
+/// signing permit only for a transaction that signs, and queues for it
+/// again behind other lookups before the next.
 pub(crate) async fn key_standings(
     cx: &Context<'_>,
     keys: Keys<'_>,
 ) -> Result<Option<Served<Vec<Standing>>>, Failure> {
-    let mut permit = None;
-    let mut signed = 0;
+    let mut budget = cx.limits.max_signed;
     for _ in 0..MAX_ATTEMPTS {
-        let budget = cx.limits.max_signed.saturating_sub(signed);
-        let (attempt, count) = standings_attempt(cx, keys, permit.is_some(), budget).await?;
-        signed += count;
-        match attempt {
-            Attempt::Done(served) => return Ok(served),
-            Attempt::NeedPermit => permit = Some(cx.permit().await?),
-            Attempt::Progress => {
-                // Back in the queue, behind the lookups that wait.
-                permit = None;
-                hook!(cx.env, StandingsCommitted);
-                if signed < cx.limits.max_signed {
-                    permit = Some(cx.permit().await?);
-                }
-            }
-            Attempt::Changed => {}
-            Attempt::OverBudget => return Err(Failure::Busy),
+        let (mut stale, at) = match read_standings(cx, keys).await? {
+            Read::NoAccount => return Ok(None),
+            Read::Done(served) => return Ok(Some(served)),
+            Read::Stale(stale, at) => (stale, at),
+        };
+        if budget == 0 {
+            break;
         }
+        stale.truncate(cx.limits.sign_chunk.min(budget));
+        let permit = cx.permit().await?;
+        budget = budget.saturating_sub(sign_standings(cx, &stale, at).await?);
+        drop(permit);
+        hook!(cx.env, StandingsCommitted);
     }
     Err(Failure::Busy)
 }
 
-/// One transaction of a key standing lookup, which signs at most `budget`
-/// answers. Returns how it ended and how many signatures it made.
-async fn standings_attempt(
-    cx: &Context<'_>,
-    keys: Keys<'_>,
-    may_sign: bool,
-    budget: usize,
-) -> Result<(Attempt, usize), Failure> {
-    let mut tx = begin(cx).await?;
+/// Reads the stored answers of `keys` in one snapshot. It locks nothing
+/// and writes nothing, unless the hub may not sign: then it stores the
+/// reading that says so and refuses.
+async fn read_standings(cx: &Context<'_>, keys: Keys<'_>) -> Result<Read, Failure> {
+    let mut tx = cx.pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let active =
+        sqlx::query_scalar("SELECT fingerprint FROM directory.configuration WHERE singleton")
+            .fetch_optional(&mut *tx)
+            .await?;
+    check_active_fingerprint(active, cx.fingerprint)?;
+    let of_account;
     let ids = match keys {
-        Keys::Listed(ids) => {
-            let mut ids = ids.to_vec();
-            ids.sort_unstable();
-            ids.dedup();
-            ids
-        }
+        Keys::Listed(ids) => ids,
         Keys::Account(account) => match cx.records.account_device_keys(&mut tx, account).await? {
-            Some(ids) => ids,
-            None => return Ok((Attempt::Done(None), 0)),
+            Some(ids) => {
+                of_account = ids;
+                &of_account
+            }
+            None => return Ok(Read::NoAccount),
         },
     };
-    // Step 2: the shared locks, in ascending order of key id.
-    let mut recorded: BTreeMap<KeyId, (RecordedDevice, Expected)> = BTreeMap::new();
-    for id in &ids {
-        if let Some(device) = cx.records.lock_recorded_device(&mut tx, id).await? {
-            let expected = Expected::of(&device);
-            recorded.insert(*id, (device, expected));
-        }
-    }
-    if let Keys::Account(account) = keys {
-        // The key ids again, after every lock: an enrollment that
-        // committed in between shows here, and the lookup starts again.
-        let again = cx.records.account_device_keys(&mut tx, account).await?;
-        if again.as_ref() != Some(&ids) {
-            tx.rollback().await?;
-            return Ok((Attempt::Changed, 0));
-        }
-    }
-    hook!(cx.env, StandingsLocked);
-    if recorded.is_empty() {
-        // Nothing to answer, and nothing to sign: no signing check.
-        let now = cx.clock.hub_clock(&mut tx).await?;
-        tx.commit().await?;
-        let served = Served {
-            answers: Vec::new(),
-            now,
-            cache_seconds: 0,
-        };
-        return Ok((Attempt::Done(Some(served)), 0));
-    }
-    let signer = cx.signer.key_id();
-    let present: Vec<KeyId> = recorded.keys().copied().collect();
+    let recorded = expecting(cx.records.recorded_devices(&mut tx, ids).await?);
+    let mut stored = stored_standings(&mut tx, ids).await?;
+    let now = cx.clock.peek_hub_clock(&mut tx).await?;
+    tx.commit().await?;
+    hook!(cx.env, StandingsRead);
 
-    // Step 3: what is stored, at a peeked time.
-    let mut now = cx.clock.peek_hub_clock(&mut tx).await?;
+    // With nothing to answer there is nothing to sign: no signing check.
+    if !recorded.is_empty() && cx.check_signing(now).is_err() {
+        return Err(refuse_at(begin(cx).await?, cx, now).await);
+    }
+    let stale = stale_standings(&recorded, &stored, &cx.signer.key_id(), now);
+    if !stale.is_empty() {
+        return Ok(Read::Stale(stale, now));
+    }
+    let mut answers = Vec::with_capacity(recorded.len());
+    for (id, (device, _)) in recorded {
+        let answer = stored
+            .remove(&id)
+            .ok_or(Failure::Internal("a key standing answer went missing"))?
+            .answer;
+        answers.push(Standing {
+            key_id: id,
+            account: device.account,
+            revoked_at: device.revocation.map(|r| r.revoked_at),
+            answer,
+        });
+    }
+    let cache_seconds = cx.cache_seconds(answers.iter().map(|s| &s.answer), now);
+    Ok(Read::Done(Served {
+        answers,
+        now,
+        cache_seconds,
+    }))
+}
+
+/// Signs and stores the answers of `stale` that are still stale, no
+/// earlier than `floor`, in one transaction. The caller holds a signing
+/// permit. Returns how many signatures it made.
+async fn sign_standings(
+    cx: &Context<'_>,
+    stale: &[KeyId],
+    floor: UnixTime,
+) -> Result<usize, Failure> {
+    let mut tx = begin(cx).await?;
+    // Step 2: the shared locks on the keys, and their records under them.
+    let recorded = expecting(cx.records.lock_recorded_devices(&mut tx, stale).await?);
+    // Step 3: the signing locks. Another lookup may have signed meanwhile.
+    let locks = stale.iter().map(|id| lock_key(id.as_bytes())).collect();
+    lock_signing(&mut tx, STANDING_LOCK_CLASS, locks).await?;
+    let stored = stored_standings(&mut tx, stale).await?;
+    let now = floor.max(cx.clock.peek_hub_clock(&mut tx).await?);
     if cx.check_signing(now).is_err() {
         return Err(refuse_at(tx, cx, now).await);
     }
-    let mut stored = stored_standings(&mut tx, &present).await?;
-    let stale_at = |stored: &BTreeMap<KeyId, StoredStanding>, at: UnixTime| -> Vec<KeyId> {
-        recorded
-            .iter()
-            .filter(|(id, (_, expected))| !standing_reusable(stored.get(id), expected, &signer, at))
-            .map(|(id, _)| *id)
-            .collect()
-    };
-    let stale = stale_at(&stored, now);
-
-    let mut signed: Vec<(KeyId, Answer)> = Vec::new();
-    if !stale.is_empty() {
-        if budget == 0 {
-            tx.rollback().await?;
-            return Ok((Attempt::OverBudget, 0));
-        }
-        if !may_sign {
-            tx.rollback().await?;
-            return Ok((Attempt::NeedPermit, 0));
-        }
-        // Step 4: the signing locks of a chunk, then look again.
-        let chunk = cx.limits.sign_chunk.min(budget);
-        let locked: BTreeSet<KeyId> = stale.into_iter().take(chunk).collect();
-        let locks = locked.iter().map(|id| lock_key(id.as_bytes())).collect();
-        lock_signing(&mut tx, STANDING_LOCK_CLASS, locks).await?;
-        stored = stored_standings(&mut tx, &present).await?;
-        now = now.max(cx.clock.peek_hub_clock(&mut tx).await?);
-        if cx.check_signing(now).is_err() {
-            return Err(refuse_at(tx, cx, now).await);
-        }
-        let to_sign: Vec<KeyId> = stale_at(&stored, now)
-            .into_iter()
-            .filter(|id| locked.contains(id))
-            .collect();
-        if !to_sign.is_empty() {
-            hook!(cx.env, StandingsSigning);
-            let accounts = to_sign.iter().map(|id| recorded[id].0.account).collect();
-            let pins = root_key_chains(&mut tx, cx, accounts).await?;
-            for id in to_sign {
-                let (device, _) = &recorded[&id];
-                signed.push((id, sign_standing(device, &pins, now, cx.signer)?));
-                hook!(cx.env, StandingSigned);
-            }
-        }
+    let signer = cx.signer.key_id();
+    let to_sign = stale_standings(&recorded, &stored, &signer, now);
+    if to_sign.is_empty() {
+        tx.rollback().await?;
+        return Ok(0);
+    }
+    hook!(cx.env, StandingsSigning);
+    let accounts = to_sign.iter().map(|id| recorded[id].0.account).collect();
+    let pins = root_key_chains(&mut tx, cx, accounts).await?;
+    let mut signed: Vec<(KeyId, Answer)> = Vec::with_capacity(to_sign.len());
+    for id in to_sign {
+        let (device, _) = &recorded[&id];
+        signed.push((id, sign_standing(device, &pins, now, cx.signer)?));
+        hook!(cx.env, StandingSigned);
     }
 
-    // Step 5: the final reading, stored, after the signing.
+    // Step 4: the final reading, stored, after the signing.
     let at = cx.clock.hub_clock_at_least(&mut tx, now).await?;
     if cx.check_signing(at).is_err() {
         // Nothing is stored but the clock.
         return Err(refuse_at(tx, cx, at).await);
     }
-    // Step 6, for the answers that still hold at the final reading. Every
-    // signature counts, also one discarded here.
-    let count = signed.len();
-    for (id, answer) in signed {
-        let (_, expected) = &recorded[&id];
-        let fresh = StoredStanding {
-            states: expected.clone(),
-            signer,
-            answer,
-        };
-        if standing_reusable(Some(&fresh), expected, &signer, at) {
-            store_standing(&mut tx, &id, expected, &signer, &fresh.answer).await?;
-            stored.insert(id, fresh);
+    // Step 5, for the answers that still hold at the final reading.
+    for (id, answer) in &signed {
+        if fresh::reusable(answer.answered_at, at) {
+            store_standing(&mut tx, id, &recorded[id].1, &signer, answer).await?;
         }
     }
-    if count > 0 {
-        hook!(cx.env, StandingsStored);
-    }
-    // Every answer of the lookup at the final reading.
-    if !stale_at(&stored, at).is_empty() {
-        tx.commit().await?;
-        return Ok((Attempt::Progress, count));
-    }
+    hook!(cx.env, StandingsStored);
     tx.commit().await?;
-    let mut answers = Vec::with_capacity(recorded.len());
-    for (id, (device, _)) in &recorded {
-        let answer = stored
-            .remove(id)
-            .ok_or(Failure::Internal("a key standing answer went missing"))?
-            .answer;
-        answers.push(Standing {
-            key_id: *id,
-            account: device.account,
-            revoked_at: device.revocation.as_ref().map(|r| r.revoked_at),
-            answer,
-        });
-    }
-    let cache_seconds = cx.cache_seconds(answers.iter().map(|s| &s.answer), at);
-    let served = Served {
-        answers,
-        now: at,
-        cache_seconds,
-    };
-    Ok((Attempt::Done(Some(served)), count))
+    Ok(signed.len())
 }
 
-/// The stored hub clock, read and stored in a transaction of its own, for
+/// The hub clock, at least `floor`, stored in a transaction of its own, for
 /// a check that signs nothing.
-pub(crate) async fn current_clock(cx: &Context<'_>) -> Result<UnixTime, Failure> {
+pub(crate) async fn current_clock(cx: &Context<'_>, floor: UnixTime) -> Result<UnixTime, Failure> {
     let mut tx = begin(cx).await?;
-    let now = cx.clock.hub_clock(&mut tx).await?;
+    let now = cx.clock.hub_clock_at_least(&mut tx, floor).await?;
     tx.commit().await?;
     Ok(now)
 }

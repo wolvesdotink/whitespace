@@ -12,14 +12,18 @@
 //!   own transaction and waits until Postgres reports the operations
 //!   waiting for it. The count proves that they wait, not who goes first.
 
+use std::sync::Arc;
+
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use ws_core::{KeyRecords, LookupError};
 use ws_protocol::AccountId;
 
 use super::common::*;
 use super::gated_hub;
+use crate::IdentityDirectory;
 use crate::hooks::Point;
 
 /// Opens a transaction that holds the lock on the device key `key`: the
@@ -227,6 +231,61 @@ async fn a_revocation_committed_while_a_request_waits_for_the_lock_refuses_it(po
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(accepted, 0);
+}
+
+/// Two overlapping sets of keys, each asked for in descending order, wait
+/// for a writer that holds the lowest key they share. They hold no other key
+/// meanwhile, so the writer gets the rest and nobody waits in a circle, and
+/// both see what the writer recorded.
+#[sqlx::test(migrations = false)]
+async fn several_keys_are_locked_in_order_and_read_after_the_wait(pool: PgPool) {
+    let hub = Hub::start(pool.clone()).await;
+    let account = hub.create_account().await;
+    for _ in 0..2 {
+        hub.add_device(&account, &device_key()).await;
+    }
+    let directory = Arc::new(IdentityDirectory::with_clock(hub.clock.clone()));
+    let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+    let keys = directory.account_device_keys(&mut tx, &account.id).await;
+    let mut keys = keys.ok().flatten().unwrap_or_default();
+    tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    let first = keys[0];
+    let mut writer = hold_key_lock(&pool, first).await;
+    keys.reverse();
+    let lookups = [keys.clone(), keys[1..].to_vec()].map(|keys| {
+        let (pool, directory) = (pool.clone(), Arc::clone(&directory));
+        tokio::spawn(async move {
+            let mut tx = pool.begin().await?;
+            let found = directory.lock_recorded_devices(&mut tx, &keys).await;
+            tx.commit().await?;
+            found.map(|found| (keys.len(), found))
+        })
+    });
+    hub.wait_for_lock_waiters(2).await;
+    sqlx::query("SELECT 1 FROM identity.device_keys WHERE account = $1 FOR NO KEY UPDATE NOWAIT")
+        .bind(&account.id.as_bytes()[..])
+        .execute(&mut *writer)
+        .await
+        .unwrap_or_else(|err| panic!("a lookup holds a later key while it waits: {err}"));
+    sqlx::query("INSERT INTO identity.revocations VALUES ($1, 'device_revocation', 'x', 7)")
+        .bind(&first.as_bytes()[..])
+        .execute(&mut *writer)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    writer.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    for lookup in lookups {
+        let (asked, found) = lookup
+            .await
+            .unwrap_or_else(|err| panic!("{err}"))
+            .unwrap_or_else(|err: LookupError| panic!("{err}"));
+        assert_eq!(found.len(), asked);
+        let revoked: Vec<_> = found
+            .iter()
+            .filter(|(_, device)| device.revocation.is_some())
+            .map(|(key, _)| *key)
+            .collect();
+        assert_eq!(revoked, [first]);
+    }
 }
 
 /// The device that asks for a revocation signs out after its request was

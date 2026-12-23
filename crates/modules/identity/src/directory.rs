@@ -7,7 +7,7 @@ use std::sync::Arc;
 use sqlx::PgConnection;
 use ws_core::{
     DeviceKeyRecord, KeyDirectory, KeyRecords, LookupError, LookupFuture, RecordedDevice,
-    RecordedRevocation, RecordedRootKey,
+    RecordedRootKey,
 };
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
@@ -21,10 +21,10 @@ use crate::store::{self, KeyStanding};
 /// [`AppState::with_key_directory`](ws_core::AppState::with_key_directory)
 /// and [`AppState::with_key_records`](ws_core::AppState::with_key_records).
 ///
-/// - [`KeyRecords::lock_recorded_device`] takes the same shared lock as
-///   [`KeyDirectory::lock_device_key`] and reads the certificate and the
-///   revocation exactly as received.
-///
+/// - [`KeyRecords::lock_recorded_devices`] takes the same shared lock on
+///   each key as [`KeyDirectory::lock_device_key`]. Like
+///   [`KeyRecords::recorded_devices`], which takes none, it reads the
+///   certificates and the revocations exactly as received.
 /// - [`KeyDirectory::lock_device_key`] takes a shared lock on the key's
 ///   row. The recording of a revocation or sign-out takes an exclusive
 ///   lock on the same row first and reads the hub clock after it holds it.
@@ -249,26 +249,27 @@ impl ws_core::AccountCount for IdentityDirectory {
 }
 
 impl KeyRecords for IdentityDirectory {
-    fn lock_recorded_device<'a>(
+    fn recorded_devices<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        key_id: &'a KeyId,
-    ) -> LookupFuture<'a, Option<RecordedDevice>> {
+        key_ids: &'a [KeyId],
+    ) -> LookupFuture<'a, Vec<(KeyId, RecordedDevice)>> {
         Box::pin(async move {
-            let recorded = store::lock_recorded_device(conn, key_id)
+            store::recorded_devices(conn, key_ids)
                 .await
-                .map_err(lookup_error)?;
-            Ok(recorded.map(|device| RecordedDevice {
-                account: device.account,
-                certificate: device.certificate,
-                certified_at: device.certified_at,
-                revocation: device
-                    .revocation
-                    .map(|(envelope, revoked_at)| RecordedRevocation {
-                        envelope,
-                        revoked_at,
-                    }),
-            }))
+                .map_err(lookup_error)
+        })
+    }
+
+    fn lock_recorded_devices<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        key_ids: &'a [KeyId],
+    ) -> LookupFuture<'a, Vec<(KeyId, RecordedDevice)>> {
+        Box::pin(async move {
+            store::lock_recorded_devices(conn, key_ids)
+                .await
+                .map_err(lookup_error)
         })
     }
 

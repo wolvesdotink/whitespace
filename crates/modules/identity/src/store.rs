@@ -39,9 +39,9 @@
 //! ends, which holds no lock that this one took before.
 //! Another module that reads a key's standing through [`lock_key_standing`]
 //! and then the hub clock, in its own transaction, takes the same two in
-//! the same order, and so does one that reads a key's envelopes through
-//! [`lock_recorded_device`]. So no two transactions of this module wait for
-//! each other in a cycle.
+//! the same order, and so does one that reads the envelopes of several keys
+//! through [`lock_recorded_devices`]. So no two transactions of this module
+//! wait for each other in a cycle.
 //!
 //! # Waiting revocations
 //!
@@ -79,7 +79,7 @@
 //! | [`accept_request`], [`record_revocation`] of a sign-out, each key of [`write_due_revocations`] | | | one `FOR NO KEY UPDATE` | last | |
 //! | [`record_revocation`] of a device revocation | | `FOR SHARE` first | the revoked one and the one that asks `FOR NO KEY UPDATE`, in key id order | last | |
 //! | [`record_root_key_change`] | | `FOR NO KEY UPDATE` first | every one `FOR NO KEY UPDATE`, in key id order | last | |
-//! | [`lock_key_standing`], [`lock_recorded_device`], for another module | | | one `FOR SHARE` | the caller's, last | |
+//! | [`lock_key_standing`], [`lock_recorded_devices`], for another module | | | one, or several in key id order, `FOR SHARE` | the caller's, last | |
 //! | [`lock_standing`], for another module | | `FOR SHARE`, in id order, before any lock of the caller | | the caller's, last | |
 //! | [`lock_to_suspend`], and so [`suspend`], for another module | | `FOR KEY SHARE`, after the caller's locks | every one `FOR NO KEY UPDATE`, in key id order | the caller's, last | |
 //! | [`lock_recorded_root_key`], for the directory module | | `FOR SHARE`, before any lock of the caller but the configuration row | | the caller's, last | |
@@ -154,7 +154,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{ExportHeaderSigner, LookupError, Problem, RecordedRootKey, Suspended};
+use ws_core::{
+    ExportHeaderSigner, LookupError, Problem, RecordedDevice, RecordedRevocation, RecordedRootKey,
+    Suspended,
+};
 use ws_crypto::ContentHash;
 use ws_protocol::identity::{DeviceState, RootKeyChange, VerifiedRequest, VerifiedRootKeyChange};
 use ws_protocol::limits::{
@@ -335,10 +338,10 @@ pub(crate) async fn hub_clock(conn: &mut PgConnection, env: &Env) -> Result<Unix
 }
 
 /// Reads the hub clock as [`hub_clock`] does, with `floor` as the earliest
-/// reading, and stores the reading. `floor` comes from [`peek_hub_clock`]
-/// in the same transaction, so it is a system time this module read or a
-/// value it stored: the stored value never gets ahead of a time the system
-/// clock showed.
+/// reading, and stores the reading. `floor` comes from [`peek_hub_clock`],
+/// in the same transaction or one before it, so it is a system time this
+/// module read or a value it stored: the stored value never gets ahead of a
+/// time the system clock showed.
 pub(crate) async fn hub_clock_at_least(
     conn: &mut PgConnection,
     env: &Env,
@@ -1174,61 +1177,81 @@ pub(crate) async fn key_standings(
         .collect()
 }
 
-/// What the hub records for one device key, with the envelopes: the
-/// account, the certificate as received, when the hub recorded it, and
-/// the revocation, sign-out or root key change that revoked it as received
-/// with R, if one is recorded.
-pub(crate) struct RecordedDevice {
-    pub(crate) account: AccountId,
-    pub(crate) certificate: Vec<u8>,
-    pub(crate) certified_at: UnixTime,
-    pub(crate) revocation: Option<(Vec<u8>, UnixTime)>,
+/// The records of each key of `key_ids`, with the certificate, and the
+/// revocation, sign-out or root key change that revoked it, as received.
+/// One statement reads them, so they are of one moment. A key that a root
+/// key change left out is missing, as one without a record is.
+pub(crate) async fn recorded_devices(
+    conn: &mut PgConnection,
+    key_ids: &[KeyId],
+) -> Result<Vec<(KeyId, RecordedDevice)>, Failure> {
+    let ids: Vec<Vec<u8>> = key_ids.iter().map(|id| id.as_bytes().to_vec()).collect();
+    // Key id, account, certificate, when the hub recorded it, and the
+    // envelope that revoked the key with R, if any.
+    type Row = (Vec<u8>, Vec<u8>, Vec<u8>, i64, Option<Vec<u8>>, Option<i64>);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT d.key_id, d.account, d.certificate, d.recorded_at,
+                COALESCE(r.envelope, c.envelope), r.recorded_at
+         FROM identity.device_keys d
+              LEFT JOIN identity.revocations r ON r.key_id = d.key_id
+              LEFT JOIN identity.root_key_changes c
+              ON c.account = d.account AND c.number = r.change_number
+         WHERE d.key_id = ANY($1) AND d.left_out IS NOT TRUE",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|(id, account, certificate, certified_at, envelope, at)| {
+            let revocation = match (envelope, at) {
+                (Some(envelope), Some(at)) => Some(RecordedRevocation {
+                    envelope,
+                    revoked_at: UnixTime::from_secs(from_db(at)?),
+                }),
+                (None, None) => None,
+                _ => return Err(Failure::Internal("a revocation without its envelope")),
+            };
+            Ok((
+                key_id(&id)?,
+                RecordedDevice {
+                    account: account_id(&account)?,
+                    certificate,
+                    certified_at: UnixTime::from_secs(from_db(certified_at)?),
+                    revocation,
+                },
+            ))
+        })
+        .collect()
 }
 
-/// The records of `key_id` with their envelopes, locked against the
-/// recording of a revocation as [`lock_key_standing`] locks them: `FOR
-/// SHARE` on the key's row in the first statement, which reads only that
-/// row, and the revocation in a second statement, after the lock is held.
-/// `None` also for a key that a root key change left out.
-pub(crate) async fn lock_recorded_device(
+/// [`recorded_devices`] of the keys it could lock against the recording of
+/// a revocation, as [`lock_key_standing`] locks one: `FOR SHARE` on their
+/// rows in the first statement, in ascending order of key id, and the
+/// records in a second statement, after every lock is held. A key enrolled
+/// between the two is not locked, so it is missing.
+pub(crate) async fn lock_recorded_devices(
     conn: &mut PgConnection,
-    key_id: &KeyId,
-) -> Result<Option<RecordedDevice>, Failure> {
-    let row: Option<(Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(
-        "SELECT account, certificate, recorded_at FROM identity.device_keys
-         WHERE key_id = $1 AND left_out IS NOT TRUE FOR SHARE",
+    key_ids: &[KeyId],
+) -> Result<Vec<(KeyId, RecordedDevice)>, Failure> {
+    let ids: Vec<Vec<u8>> = key_ids.iter().map(|id| id.as_bytes().to_vec()).collect();
+    let locked: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT key_id FROM identity.device_keys WHERE key_id = ANY($1)
+         ORDER BY key_id FOR SHARE",
     )
-    .bind(&key_id.as_bytes()[..])
-    .fetch_optional(&mut *conn)
+    .bind(&ids)
+    .fetch_all(&mut *conn)
     .await?;
-    let Some((account, certificate, recorded_at)) = row else {
-        return Ok(None);
-    };
-    let revocation: Option<(Vec<u8>, i64)> = sqlx::query_as(
-        "SELECT COALESCE(r.envelope, c.envelope), r.recorded_at
-         FROM identity.revocations r LEFT JOIN identity.root_key_changes c
-              ON c.account = $2 AND c.number = r.change_number
-         WHERE r.key_id = $1",
-    )
-    .bind(&key_id.as_bytes()[..])
-    .bind(&account)
-    .fetch_optional(&mut *conn)
-    .await?;
-    Ok(Some(RecordedDevice {
-        account: account_id(&account)?,
-        certificate,
-        certified_at: UnixTime::from_secs(from_db(recorded_at)?),
-        revocation: revocation
-            .map(|(envelope, at)| Ok::<_, Failure>((envelope, UnixTime::from_secs(from_db(at)?))))
-            .transpose()?,
-    }))
+    let locked: Vec<KeyId> = locked
+        .iter()
+        .map(|id| key_id(id))
+        .collect::<Result<_, _>>()?;
+    recorded_devices(conn, &locked).await
 }
 
 /// The key ids of every device key of `account`, revoked ones included,
 /// in ascending order, or `None` if the account does not exist. A
-/// deletion can commit between the two statements. Then the second finds
-/// no keys, and the caller's second reading, which finds no account, makes
-/// it start again.
+/// deletion can commit between the two statements, unless the caller's
+/// transaction reads one snapshot.
 pub(crate) async fn account_device_keys(
     conn: &mut PgConnection,
     account: &AccountId,

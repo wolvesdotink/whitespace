@@ -213,8 +213,8 @@ impl SignedDirectory {
     /// in one transaction:
     ///
     /// 1. It takes the configuration row exclusively, so it waits for every
-    ///    transaction that serves or signs under the configuration row, and
-    ///    for every other start.
+    ///    transaction that holds it shared, which each one that signs does,
+    ///    and for every other start.
     /// 2. Startup loads the certificates already committed to the database
     ///    when it reads them, then adds the configured files. Omitting a
     ///    file from a sequential restart preserves its stored certificate.
@@ -266,11 +266,10 @@ impl SignedDirectory {
     ///
     /// The fingerprint covers the hub root key, every working key and its
     /// role, the directory key, the provider settings and the certificate
-    /// set. Each fenced operation checks the active fingerprint while
-    /// holding the configuration row shared. A matching process can serve,
-    /// and a mismatch at that check returns 503 `hub_key_unusable`. A
-    /// response based on a transaction that completed before cutover can
-    /// arrive after cutover.
+    /// set. Each fenced operation checks the active fingerprint. A
+    /// matching process can serve, and a mismatch at that check returns 503
+    /// `hub_key_unusable`. A response based on a transaction that completed
+    /// before cutover can arrive after cutover.
     ///
     /// Version 1 does not support replacing the hub root in an existing
     /// deployment. Startup verifies retained certificates against the
@@ -547,7 +546,10 @@ impl HubDirectory for SignedDirectory {
         Box::pin(async move {
             let cx = self.context(state, Class::Posts)?;
             let (standings, now) = if device_keys.is_empty() {
-                (Vec::new(), store::current_clock(&cx).await?)
+                (
+                    Vec::new(),
+                    store::current_clock(&cx, UnixTime::from_secs(0)).await?,
+                )
             } else {
                 let served = store::key_standings(&cx, Keys::Listed(device_keys))
                     .await?
@@ -565,7 +567,12 @@ impl HubDirectory for SignedDirectory {
                 .into_iter()
                 .filter(|s| keyring.standing(&s.key_id).is_none())
                 .collect();
-            self.check_hub_keys(hub_keys, now)?;
+            if let Err(refused) = self.check_hub_keys(hub_keys, now) {
+                // The refusal holds from now on, also if the system clock
+                // steps back.
+                store::current_clock(&cx, now).await?;
+                return Err(refused);
+            }
             // The standings are signed by the directory key: a viewer needs
             // its certificates to verify them.
             let mut wanted = hub_keys.to_vec();
