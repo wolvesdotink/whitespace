@@ -504,9 +504,14 @@ const PLATFORM_TOTALS: readonly { file: string; name: string; reason: string }[]
   },
 ];
 
-/** Whether `found` is an owner-only name, or a platform total, in the file its list allows it in. */
+/** The browser's own names on a media element, which start it and hear that it started. */
+const PLAYER = "packages/ui/src/components/Player.tsx";
+const ELEMENT_NAMES = ["play", "playsInline", "onPlay"];
+
+/** Whether `found` is an owner-only name, a platform total or a media element's, in the file its list allows it in. */
 function ownerOnly({ name, where }: Found): boolean {
   const file = where.replace(/:\d+$/, "");
+  if (file === PLAYER && ELEMENT_NAMES.includes(name)) return true;
   return [...OWNER_ONLY, ...PLATFORM_TOTALS].some(
     (entry) => entry.file === file && entry.name === name,
   );

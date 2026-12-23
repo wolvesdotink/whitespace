@@ -1,9 +1,55 @@
 // Feeds a media element with the segments of one recording through Media
 // Source Extensions. The element never gets an address of the network: each
 // segment is downloaded and checked first, and then handed over as bytes.
+// The app and the admin app share it, and it brings no client core with it.
 
-import type { DerivedObject, PlaybackSegment } from "@whitespace/crypto";
-import { downloadFailure, type PostRecording, type RecordingFailure } from "./read";
+import type { DerivedObject } from "./core.ts";
+import type { DownloadResult } from "./download.ts";
+import type { Playback, PlaybackResult, PlaybackSegment } from "./playback.ts";
+
+/** Why nothing plays. Only `unreachable` can change on another try. */
+export type RecordingFailure =
+  /** The hub or every provider did not answer with it. */
+  | "unreachable"
+  /** What arrived is not what the hub signed for this post, or breaks its rules for playlists. */
+  | "altered"
+  /** The post, or its video or recording, was taken down. */
+  | "removed"
+  /** Its account shows it only to people who are signed in. */
+  | "signed_in_only"
+  /** This browser cannot play it. */
+  | "platform";
+
+/** Fetches one object of a recording. Its bytes come out only once they match what the hub signed. */
+export type LoadObject = (object: DerivedObject, signal: AbortSignal) => Promise<DownloadResult>;
+
+export type RecordingRead =
+  | { readonly kind: "ready"; readonly playback: Playback; readonly load: LoadObject }
+  | { readonly kind: "failed"; readonly failure: RecordingFailure };
+
+/** What to play, asked for once a person presses play, or the address of a file of this device. */
+export type OpenRecording = ((signal: AbortSignal) => Promise<RecordingRead>) | string;
+
+/** What a failed download of a playlist or a segment says to a person. */
+function downloadFailure(result: Extract<DownloadResult, { ok: false }>): RecordingFailure {
+  if (result.reason === "unsupported_platform") return "platform";
+  const outcomes = result.attempts.map(({ outcome }) => outcome);
+  // A provider that could not be reached may answer later, so it wins.
+  if (outcomes.some((one) => ["network", "timeout", "status"].includes(one))) return "unreachable";
+  return outcomes.some((one) => /_mismatch$/.test(one)) ? "altered" : "unreachable";
+}
+
+/** What `readPlayback` answered, with `load` for what it names. */
+export function recordingRead(result: PlaybackResult, load: LoadObject): RecordingRead {
+  switch (result.kind) {
+    case "ready":
+      return { kind: "ready", playback: result.playback, load };
+    case "failed":
+      return { kind: "failed", failure: downloadFailure(result.result) };
+    case "rejected":
+      return { kind: "failed", failure: "altered" };
+  }
+}
 
 declare global {
   /** Safari's form of `MediaSource`, the only one an iPhone has. */
@@ -90,7 +136,7 @@ function attachFile(
  */
 export function attach(
   element: HTMLVideoElement,
-  open: PostRecording["open"],
+  open: OpenRecording,
   from: () => number,
   begins: (at: number) => void,
   failed: (failure: RecordingFailure) => void,

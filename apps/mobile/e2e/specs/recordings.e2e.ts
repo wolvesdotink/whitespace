@@ -32,6 +32,7 @@ test("they play to the end by keyboard, one at a time @desktop", async ({ page, 
   await expect(video.getByRole("img", { name: "A test pattern." })).toBeVisible();
   await expect(video.getByText(text("recording.video", { length: "0:01" }))).toBeVisible();
   await expect(sound.getByText("A test tone")).toBeVisible();
+  await expect(sound.locator("[data-testid$=-picture]"), "it has no cover").not.toBeVisible();
   await expect.poll(() => fetched).toEqual([0]);
   await tabTo(page, /button "Play"/);
   expect(fetched, "before a press, the poster alone").toEqual([0]);

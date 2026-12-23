@@ -285,6 +285,7 @@ This package holds the client side of media below the app's screens: signing man
 | `headerSize(bytes, mediaType)`, `withinScanLimit(size)` | The pixel size the header of verified bytes states, read as the signed type and nothing else, and whether the hub's scan accepts it. The decoder gets nothing else. From `@whitespace/crypto/image-header`. |
 | `ratioOf(code)` | Width over height of a signed aspect ratio code, for the frame. From `@whitespace/crypto/image-ratio`. |
 | `webDecoder` | Verified bytes in a `Blob` of the signed type, an object address and `HTMLImageElement.decode`; `release` revokes the address. From `@whitespace/crypto/web-decoder`. |
+| `attach(element, open, from, begins, failed)` | Plays what `readPlayback` answered in a media element of the browser, each segment downloaded and checked before the element gets it. `recordingRead` makes the answer that `open` gives. From `@whitespace/crypto/feed`, which both web apps play with. |
 
 The last three come from subpaths that import nothing of the client core, so the app people post with, which loads the core after it starts, can import them at once; its test `core-import.test.ts` holds them to that.
 

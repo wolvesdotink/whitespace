@@ -7,10 +7,10 @@
 // That holds for the app's sources and for the design system's, which the
 // app bundles. Only the tests and their helpers may import values. A scan
 // of sources cannot see an import that reaches the core through another
-// package; the `slow-core` browser spec is the gate for that. Three
+// package; the `slow-core` browser spec is the gate for that. Four
 // subpaths hold no core and import nothing at run time, the image header
-// check, the frame's ratio and the web decoder, which the admin app
-// shares: they may be imported, and the last test holds them to that.
+// check, the frame's ratio, the web decoder and the feed of the player,
+// which the admin app shares: they may be imported, and the last test holds them to that.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -32,6 +32,7 @@ function sources(directory: string): string[] {
 
 /** The subpaths of the package that hold no core, and their files. */
 const CORE_FREE = {
+  feed: "feed.ts",
   "image-header": "imageHeader.ts",
   "image-ratio": "imageRatio.ts",
   "web-decoder": "webDecoder.ts",
