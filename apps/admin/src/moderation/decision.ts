@@ -154,27 +154,39 @@ export function caseOutcomesFor(startedBy: string, kind: string | null = null): 
 
 /**
  * What a removal on `ground` can do to the account of the author with
- * `record`: whether it can suspend it, and the ways it can close it. The
+ * `record`: whether it can suspend it, and the ways it can close it. Where
+ * a suspension would rest on repeated breaches, `fields`, those chosen of a
+ * profile, must hold one that is new since the last of them. The
  * hub says what the earlier decisions allow, and `grave` goes with illegal
  * content alone. Nothing without a ground or without an author.
  */
 export function offeredSanctions(
   ground: Ground | null,
   record: AuthorRecord | null,
+  fields: readonly ProfileField[] = [],
 ): { readonly suspend: boolean; readonly closings: readonly Closing[] } {
   if (ground === null || record === null) return { suspend: false, closings: [] };
+  const fresh = fields.length === 0 || fields.some((field) => record.fresh_fields.includes(field));
   return {
-    suspend: record.suspend_on.includes(ground),
+    suspend: record.suspend_on.includes(ground) && (fresh || restsOnIllegal(ground, record)),
     closings: CLOSINGS.filter((closing) =>
       closing === "grave" ? ground === "illegal" : record.suspended,
     ),
   };
 }
 
+function restsOnIllegal(ground: Ground, record: AuthorRecord): boolean {
+  return ground === "illegal" && record.illegal_stands;
+}
+
 /** What a suspension with a removal on `ground` would rest on, or why the form offers none. */
-export function suspensionBasisOf(ground: Ground, record: AuthorRecord): AdminMessageId {
-  if (!record.suspend_on.includes(ground)) return `decide.no_suspension_${ground}`;
-  return ground === "illegal" && record.illegal_stands
+export function suspensionBasisOf(
+  ground: Ground,
+  record: AuthorRecord,
+  fields: readonly ProfileField[] = [],
+): AdminMessageId {
+  if (!offeredSanctions(ground, record, fields).suspend) return `decide.no_suspension_${ground}`;
+  return restsOnIllegal(ground, record)
     ? "decide.suspends_after_illegal"
     : "decide.suspends_after_repeated";
 }

@@ -1320,6 +1320,7 @@ test("a moderator suspends the author of a second illegal post, once, also when 
         suspend_on: ["illegal"],
         illegal_stands: true,
         suspended: true,
+        fresh_fields: [],
       };
       await route.fulfill({ response, json: { ...(await response.json()), author_record } });
     });

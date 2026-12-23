@@ -264,6 +264,7 @@ const record = (suspend_on: Ground[], illegal_stands: boolean, suspended: boolea
   suspend_on,
   illegal_stands,
   suspended,
+  fresh_fields: ["bio" as const],
 });
 const both: Ground[] = ["illegal", "guideline"];
 test.each<[string, AuthorRecord, Ground, boolean, readonly Closing[], string]>([
@@ -310,6 +311,16 @@ test.each<[string, AuthorRecord, Ground, boolean, readonly Closing[], string]>([
 ])("the form offers what the hub would take: %s", (_, given, ground, suspend, closings, basis) => {
   expect(offeredSanctions(ground, given)).toEqual({ suspend, closings });
   expect(suspensionBasisOf(ground, given)).toBe(`decide.${basis}`);
+});
+
+test.each<[ProfileField[], Ground, boolean, string]>([
+  [["handle"], "guideline", false, "no_suspension_guideline"],
+  [["handle", "bio"], "guideline", true, "suspends_after_repeated"],
+  [["handle"], "illegal", true, "suspends_after_illegal"],
+])("a removal of %j on %s offers a suspension: %s", (fields, ground, suspend, basis) => {
+  const given = record(both, true, false);
+  expect(offeredSanctions(ground, given, fields).suspend).toBe(suspend);
+  expect(suspensionBasisOf(ground, given, fields)).toBe(`decide.${basis}`);
 });
 
 test.each<[string, number | null]>([

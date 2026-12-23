@@ -85,7 +85,11 @@ export function DecisionForm({
   const unseen = unseenOf(t, content);
   const { outcome } = draft;
   const removes = outcome === "removed";
-  const { suspend, closings } = offeredSanctions(removes ? draft.ground : null, record);
+  const { suspend, closings } = offeredSanctions(
+    removes ? draft.ground : null,
+    record,
+    draft.fields,
+  );
   const wayOut = (refusal: AdminMessageId) => {
     const label = WITHOUT_SANCTION.get(refusal);
     if (label === undefined) return null;
@@ -120,9 +124,11 @@ export function DecisionForm({
               content={content}
               draft={draft}
               change={(next, field) =>
-                // What another ground offers is chosen anew.
+                // What another ground or field offers is chosen anew.
                 change(
-                  field === "ground" ? { ...next, sanction: null, closing: null } : next,
+                  field === "ground" || field === "fields"
+                    ? { ...next, sanction: null, closing: null }
+                    : next,
                   field,
                 )
               }
@@ -131,7 +137,7 @@ export function DecisionForm({
             />
           )}
           {removes && draft.ground !== null && record !== null && (
-            <EarlierDecisions record={record} ground={draft.ground} />
+            <EarlierDecisions record={record} ground={draft.ground} fields={draft.fields} />
           )}
           {suspend && draft.sanction !== "close" && (
             <Suspension
@@ -198,24 +204,27 @@ const WITHOUT_SANCTION: ReadonlyMap<AdminMessageId, AdminMessageId> = new Map([
 function EarlierDecisions({
   record,
   ground,
+  fields,
 }: {
   record: AuthorRecord;
   ground: AuthorRecord["suspend_on"][number];
+  fields: Draft["fields"];
 }) {
   const t = useText();
   const theme = useTheme();
   return (
     <View testID="author-record" style={{ gap: theme.space.xs }}>
       <Text>{t("decide.record", { count: record.removals.length })}</Text>
-      {record.removals.map((removal) => (
-        <Text key={removal.decided_at} variant="caption">
-          {t("decide.record_removal", {
-            ground: removal.ground,
-            decided: removal.decided_at * 1000,
-          })}
+      {record.removals.length > 0 && (
+        <Text variant="caption">
+          {record.removals
+            .map(({ ground, decided_at }) =>
+              t("decide.record_removal", { ground, decided: decided_at * 1000 }),
+            )
+            .join("\n")}
         </Text>
-      ))}
-      <Text>{t(suspensionBasisOf(ground, record), { count: record.removals.length })}</Text>
+      )}
+      <Text>{t(suspensionBasisOf(ground, record, fields), { count: record.removals.length })}</Text>
       <Text>{t(record.suspended ? "decide.record_suspended" : "decide.record_unsuspended")}</Text>
     </View>
   );
