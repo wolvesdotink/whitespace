@@ -23,6 +23,7 @@ use crate::monthly;
 use crate::payouts;
 use crate::store::seconds;
 use crate::support::{self, Side, Support, SupportView};
+use crate::years;
 
 /// How many payments the export reads at once.
 const EXPORT_PAGE: i64 = 100;
@@ -249,6 +250,10 @@ impl AccountExport for PaymentsExport {
                     "total_public": payee.total_public, "goals": payee.goals,
                 });
                 sink.record("recipient", &data).await?;
+            }
+            // A member of a project can be owed a part before they set up receiving.
+            for year in years::years(conn, account).await? {
+                sink.record("received_year", &year).await?;
             }
             let stated: Vec<Json<Value>> = sqlx::query_scalar(
                 "SELECT jsonb_build_object('organisation', encode(account, 'hex'), \

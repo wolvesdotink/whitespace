@@ -13,6 +13,7 @@ No live provider exists yet, so no hub takes payments. A hub that has one puts a
 | `GET /payments/support/{id}` | What became of a payment the caller gave | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `GET /payments/support` | The payments the caller gave, newest first, in pages | 200, 400, 401, 410, 413, 429, 503 |
 | `GET /payments/received` | The payments the caller got or has a part of, newest first, in pages | 200, 400, 401, 404, 410, 413, 429, 503 |
+| `GET /payments/received/years` | What came in for the caller, or an organisation they own, in each calendar year and month, what was kept, what went back and what was sent on | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `GET /payments/payouts` | The payouts to the caller's bank, and when the next one leaves or why none does | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `GET /payments/recipients/{account}` | Whether the caller can support an account, and on which terms | 200, 400, 401, 410, 413, 429, 503 |
 | `GET /payments/monthly` | What the caller gives each month, in pages of up to 100, the newest first | 200, 400, 401, 410, 413, 429, 503 |
@@ -67,7 +68,7 @@ The app's screen (`/receive-money`) takes its text from the app's translations. 
 
 ## An organisation
 
-An organisation with an account of its own is a payee like a person: `payees.account` holds its id. The three routes under `/payments/onboarding`, `GET /payments/received` and `GET /payments/payouts` take the signed query parameter `organisation` and then answer about it. Without a voice key it has no account and cannot receive.
+An organisation with an account of its own is a payee like a person: `payees.account` holds its id. The three routes under `/payments/onboarding`, `GET /payments/received`, `GET /payments/received/years` and `GET /payments/payouts` take the signed query parameter `organisation` and then answer about it. Without a voice key it has no account and cannot receive.
 
 **Who acts and who reads** are its owners and nobody else, because docs/PLAN.md gives them alone the money. Every other caller gets the 404 `organisation_not_found` of an id nothing has. The role is asked at each request, and for the two routes that set up in their transaction, which also refuse a device that is new to its account (`device_too_new`), since whoever opens the provider's pages can name the bank. A member below owner still reads in the organisation's notifications that support arrived, without a name or a sum. Rejected: admins read too, as they do a statement of reasons, which would show them who gave how much.
 
@@ -134,6 +135,17 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 | `held` | It waits for staff, or staff hold back the recipient's transfers or the project |
 | `no_part` | It is a project's, and the reader gets nothing of it: they had accepted no share when it came, their part went to the fund because they could not receive it, or it is too small for a cent. An owner reads it if they have no part and the fund gets nothing either |
 | `going_back`, `given_back` | A refund is under way, or the money went back |
+
+**What came in each year** stands in `GET /payments/received/years`, for each month and the whole year, without a giver or a payment. The hub adds it up from the ledger at each request and stores no sum. Each movement counts in the month, in UTC, in which the hub entered it, so a refund in January of a gift from December changes January.
+
+| Sum | What counts |
+|---|---|
+| `received` | The whole amount of each payment. Of a payment to a project it is the member's part, which has the fee and the commission off, and for its owner the fund, once it was sent |
+| `fees`, `commission` | What the provider and the platform kept, less what came back with a refund. So a month can have less than zero |
+| `given_back` | What a refund took, and a dispute from the day the provider takes its money. A dispute won takes it off again |
+| `transferred` | The transfers to the recipient's account at the provider, less the reversals. Money that the provider refused to take back stays in it and is not in `given_back` |
+
+`received` less the four others is what the hub still owes them for it. `transferred` is the one sum that the provider's papers for the recipient show, because the charge, its fee and a refund are on the platform's account. It can differ by a transfer that the provider made just before the turn of a month and the hub entered after it.
 
 **Why money went back** both sides read in `gone_back`, in general words: `account_deleted`, `no_owner` if nobody owned the project when the charge came, `not_received` after 60 days, `operator` for a refund by staff or at the provider, or a month charged after its support ended, `bank` after a lost dispute. What staff wrote stays with staff. For an `unnamed` giver the recipient reads `null`, whatever the reason: `account_deleted` would tell of the giver's account, and a gap for that one alone would tell the same.
 
@@ -410,6 +422,7 @@ The hub stores who gives to a person, but nothing opens a payment to the platfor
 
 - `support_given`, for each payment the person asked for: `payment`, as `GET /payments/support` answers it, `currency` and `words`.
 - `support_monthly`, for each support they give each month: what `GET /payments/monthly` answers.
+- `received_year`, for each year in which something moved: what `GET /payments/received/years` answers.
 - `support_received`, for each payment that was paid to them or of which they have a part or were paid the fund: `payment`, as `GET /payments/received` answers it, and `currency`. The fund of a project they own is left out until it is sent, since it is for whoever owns the project then.
 
 A record of kind `payout` for each payout comes before them, as `GET /payments/payouts` answers it.
@@ -418,7 +431,7 @@ A record of kind `payout` for each payout comes before them, as `GET /payments/p
 
 The row stays because two answers are open, neither of which it could give once it was gone:
 
-- The lawyer's question 9 and the tax adviser's question 2: how long the statement and the country are kept.
+- The lawyer's question 9 and the tax adviser's question 2: how long the statement and the country are kept, and the ledger. Until then nothing removes an entry, so the yearly sums could still be worked out for the random id. Nobody can read them any more: the person takes them along in the file of each year or in the export before the deletion.
 - What becomes of the connected account. The hub alone starts its payouts, so money on it needs the id. The trait has no call that closes an account.
 
 The answers come after build step 15, which has the export and the deletion.
@@ -487,6 +500,8 @@ A reversal needs no step here: the next request finds the account open. A sessio
 | A monthly support whose goal ended | Goes on without a goal, and its giver reads so | Ending it: the giver chose to support the person, and would have to begin again |
 | Who acts on payments | Staff with `enter_costs`, which only the role finance holds beside the owner | A permission of its own, which no role would hold without the other |
 | Money staff hold back | A mark on the payee or the project, read under the payment's lock before each attempt | Setting their intents to `held`, which the rules would schedule again, and which misses the next payment |
+| The sums of a year | Added up from the ledger at each request | A table of sums for each recipient and year, a second place that can differ from the ledger |
+| When money that goes back counts | In the month in which it goes back | In the month of its payment, which changes a year that a person has already declared |
 | A reversal without a refund | Not offered: the payee is owed the money, so the ledger would send it again | An action that takes a transfer back and leaves the debt |
 | When the platform's share is paid | On the first turn of a month, or not that month | On the first day the share is above zero: a few cents would use up the month |
 | What keeps a balance from its bank | Decided anew at each look, from the provider's balance and the payments | A second book of what is in the account, which can say something else than the provider |

@@ -14,6 +14,7 @@ import { GoalPanel } from "./GoalPanel";
 import { leaveFor } from "./leaveFor";
 import { GIVEN_PATH, RECEIVE_PATH, RECEIVED_PATH } from "./routes";
 import { useRead } from "./useRead";
+import { YearsPanel } from "./YearsPanel";
 
 /** The account screen's way to money. A hub that takes no payments, or did not say, shows none of it. */
 export function MoneyPanel({ api, disabled }: { api: AccountApi; disabled: boolean }) {
@@ -191,6 +192,7 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
             onProvider={() => void go(api.money.continueReceiving)}
           />
           <GoalPanel api={api} able={state === "enabled"} />
+          <YearsPanel api={api} />
         </>
       )}
       {state !== null && state !== "closed" && (

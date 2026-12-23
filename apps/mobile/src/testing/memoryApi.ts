@@ -36,6 +36,7 @@ import {
   type Raised,
   type Raising,
   type ReceivedPayment,
+  type ReceivedYear,
   type Receiving,
   storedPayment,
   type Terms,
@@ -605,6 +606,8 @@ export function memoryApi(
           ok: true,
           value: page([], null),
         },
+      readYears: async () =>
+        (await queued<readonly ReceivedYear[]>("readYears")) ?? { ok: true, value: [] },
       readRaising: async () =>
         (await queued<Raising>("readRaising")) ?? { ok: false, problem: OFF },
       raise: async (wish) => {

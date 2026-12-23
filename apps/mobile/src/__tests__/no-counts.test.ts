@@ -519,6 +519,11 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     name: "total_at_least",
     reason: "The money an account chose to show as received, rounded down, not how many gave.",
   },
+  {
+    file: "apps/mobile/src/money/YearsPanel.tsx",
+    name: "total",
+    reason: "The sums of money of a year, in the owner's own statement.",
+  },
 ];
 
 // Names that carry the platform's own totals from GET /costs/months: the

@@ -3324,6 +3324,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/payments/received/years": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the caller, or an organisation of theirs, received in each year.
+         * @description Each movement counts in the month in which the hub entered it, so money
+         *     that goes back in a later year changes that year and not the one in which
+         *     it came. It names no giver and no payment.
+         */
+        get: operations["list_received_years"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/payments/recipients/{account}": {
         parameters: {
             query?: never;
@@ -9298,11 +9320,67 @@ export interface components {
              */
             received_at: number;
         };
+        /** @description A month in which something moved. */
+        ReceivedMonth: {
+            /**
+             * Format: int32
+             * @description 1 to 12.
+             */
+            month: number;
+            moved: components["schemas"]["ReceivedSums"];
+        };
         /**
          * @description Where the money of a support is, as its recipient reads it.
          * @enum {string}
          */
         ReceivedState: "arriving" | "transferred" | "cannot_receive" | "disputed" | "held" | "going_back" | "given_back" | "no_part";
+        /**
+         * @description What moved for a recipient in a time, in euro cents. What came in, less the
+         *     four others, is what the hub still owes them of it. Each can be below
+         *     zero, for example the commission of a month in which more came back than was
+         *     kept.
+         */
+        ReceivedSums: {
+            /**
+             * Format: int64
+             * @description The commission that the platform kept.
+             */
+            commission: number;
+            /**
+             * Format: int64
+             * @description The provider's fees for it.
+             */
+            fees: number;
+            /**
+             * Format: int64
+             * @description What went back to supporters.
+             */
+            given_back: number;
+            /**
+             * Format: int64
+             * @description What supporters paid to them. Of a payment to a project it is only their
+             *     part, after the fee and the commission.
+             */
+            received: number;
+            /**
+             * Format: int64
+             * @description What the hub sent to their account at the provider, less what it took
+             *     back from there.
+             */
+            transferred: number;
+        };
+        /** @description A calendar year in which something moved. */
+        ReceivedYear: {
+            /** @description The oldest first, without those in which nothing moved. */
+            months: components["schemas"]["ReceivedMonth"][];
+            total: components["schemas"]["ReceivedSums"];
+            /** Format: int32 */
+            year: number;
+        };
+        ReceivedYears: {
+            /** @description The newest first. Years and months begin at midnight in UTC. */
+            years: components["schemas"]["ReceivedYear"][];
+        };
         /** @description A device to which a key of the organisation can be sealed. */
         ReceivingDevice: {
             /** @description The account of the member, 32 lowercase hex digits. */
@@ -19467,6 +19545,71 @@ export interface operations {
             200: {
                 content: {
                     "application/json": components["schemas"]["SupportReceivedList"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `organisation_not_found`: the caller owns no such organisation, or it
+             *     has no voice key.
+             */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_received_years: {
+        parameters: {
+            query?: {
+                /** @description An organisation the caller owns, whose years to read, 32 lowercase hex digits. */
+                organisation?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every year in which something moved. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["ReceivedYears"];
                 };
             };
             /** @description `malformed`. */
