@@ -22,7 +22,7 @@ it("opens the pages people send each other, the ones the web server names", () =
   );
   const served = readFileSync(join(__dirname, "../../../../docs/app-stores.md"), "utf8");
   const named = [...served.matchAll(/\{"\/":"(\/[a-z-]+\/)\*"\}/g)].map((match) => match[1]);
-  expect(opened).toEqual(["/u/", "/post-comments/"]);
+  expect(opened).toEqual(["/u/", "/post-comments/", "/organisation-page/"]);
   expect(named).toEqual(opened);
 });
 
