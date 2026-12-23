@@ -10,7 +10,7 @@ use ws_protocol::{AccountId, ContentId};
 use super::bodies::{NewComplaint, NewDecision, NewRemoval, NewReport};
 use crate::error::{Code, Failure};
 use crate::store::{self, Basis, Person, Position, Reported, Ruling, Sanction, TimePosition};
-use crate::{Category, Ground, Outcome, hex};
+use crate::{Category, Closing, Ground, Outcome, hex};
 
 /// The most characters, Unicode scalar values, an explanation may have.
 pub const EXPLANATION_MAX_CHARS: usize = 2000;
@@ -274,11 +274,8 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
         (Outcome::Removed, Some(Ground::Illegal), Some(law), None)
             if one_line(&law, LAW_MAX_CHARS) =>
         {
-            Ruling::Removed(Basis::Illegal {
-                law,
-                delist_media: body.delist_media,
-                sanction,
-            })
+            let delist_media = body.delist_media;
+            Ruling::Removed(Basis::Illegal { law, delist_media }, sanction)
         }
         (Outcome::Removed, Some(Ground::Illegal), _, None) => {
             return Err(Failure::invalid_decision(
@@ -292,8 +289,16 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
                 "A removal for the guideline names a rule, not a law.",
             ));
         }
+        (Outcome::Removed, Some(Ground::Guideline), None, Some(_))
+            if body.close_account == Some(Closing::Grave) =>
+        {
+            return Err(Failure::invalid_decision(
+                "/close_account",
+                "Only illegal content is so grave that no warning is due.",
+            ));
+        }
         (Outcome::Removed, Some(Ground::Guideline), None, Some(rule)) => {
-            Ruling::Removed(Basis::Guideline(rule))
+            Ruling::Removed(Basis::Guideline(rule), sanction)
         }
         (Outcome::Removed, Some(Ground::Guideline), None, None) => {
             return Err(Failure::invalid_decision(
@@ -315,7 +320,7 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
             } else {
                 "/suspend_until"
             },
-            "Only a removal of illegal content suspends its author or closes their account.",
+            "Only a removal suspends an author or closes their account.",
         ));
     }
     let mut fields = body.fields;

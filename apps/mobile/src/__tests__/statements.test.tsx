@@ -80,6 +80,7 @@ function decided(outcome: string) {
   return { state: "decided", complaint_id: "c".repeat(32), ...at, outcome, reasons: REASONS };
 }
 const REVERSED = { reversed_at: DECIDED + 2 * 86_400, complaint: decided("reversed") };
+const GUIDELINE = { ground: "guideline", law: null, rule: "hate" };
 const COMMENT = `01${"4".repeat(64)}`;
 const COMMENT_REF = { kind: "comment", author: OWN, post_id: POST, comment_id: COMMENT };
 const STORY_REF = { kind: "story", author: OWN, story_id: POST };
@@ -195,12 +196,23 @@ describe("the sentences of a statement", () => {
 
   it.each<[string, Change, MessageId[], MessageId[]]>([
     ["an end date", { ends_at: DECIDED + 86_400 }, ["statements.endsAt"], ["statements.noEnd"]],
-    ["a suspension", { suspended_until: DECIDED }, ["statements.suspendedUntil"], []],
+    [
+      "a suspension",
+      { suspended_until: DECIDED },
+      ["statements.suspendedUntil", "statements.priorWarning"],
+      ["statements.repeatedBreaches"],
+    ],
+    [
+      "a suspension for repeated breaches, which names no law",
+      { ...GUIDELINE, suspended_until: DECIDED, counted_removals: 2 },
+      ["statements.suspendedUntil", "statements.repeatedBreaches", "statements.rule.hate"],
+      ["statements.illegal"],
+    ],
     [
       "a suspension that a reversal ended",
-      { ...REVERSED, suspended_until: DECIDED },
+      { ...REVERSED, ...GUIDELINE, suspended_until: DECIDED, counted_removals: 2 },
       ["statements.suspendedWas"],
-      ["statements.suspendedUntil"],
+      ["statements.suspendedUntil", "statements.repeatedBreaches", "statements.priorWarning"],
     ],
     ["a closed account", { account_closed: "grave" }, ["statements.accountClosed"], []],
     [
@@ -247,7 +259,9 @@ describe("the sentences of a statement", () => {
       ["statements.reversedMediaStaysOff"],
     ],
   ])("say %s", (_, change, present, absent) => {
-    const all = allIds(statementText(statement(change)));
+    const text = statementText(statement(change));
+    const all = allIds(text);
+    expect(text.complete).toBe(true);
     expect(all).toEqual(expect.arrayContaining(present));
     for (const id of absent) expect(all).not.toContain(id);
   });

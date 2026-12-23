@@ -646,7 +646,7 @@ impl ws_core::KeyDirectory for KeyDir {
         &'a self,
         _: &'a mut PgConnection,
     ) -> LookupFuture<'a, ws_protocol::UnixTime> {
-        unimplemented!()
+        Box::pin(async { Ok(ws_protocol::UnixTime::from_secs(0)) })
     }
     fn hub_clock_at_least<'a>(
         &'a self,

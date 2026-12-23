@@ -19,8 +19,8 @@
 //! [`ws_core::PublishedComments::withhold`], or the story through
 //! [`ws_core::PublishedStories::withhold`], or the profile through
 //! [`ws_core::PublishedProfiles::withhold`], in the decision's
-//! transaction. There a removal of illegal content can also suspend the
-//! author for a time, or close their account, through
+//! transaction. There a removal can also suspend the author for a time, or
+//! close their account, when earlier decisions about them warrant it, through
 //! [`ws_core::AccountSuspension::suspend`], with
 //! the event [`ws_core::AccountSuspended`].
 //!
@@ -109,14 +109,15 @@ use ws_core::{
 use ws_protocol::ContentId;
 
 pub use routes::{
-    AppealReceived, CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseOrganisation,
-    CaseOrganisationState, CasePost, CasePostState, CaseProfile, CaseProfileState,
-    CaseProfileWords, CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView,
-    ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView, Contact, ContentRef,
-    DecisionView, EXPLANATION_MAX_CHARS, NewAppeal, NewComplaint, NewComplaintDecision,
-    NewDecision, NewRemoval, NewReport, OtherRead, OwnOrganisationReport, OwnProfileReport,
-    OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode,
-    ReportReceived, ReportView, Statement, StatementList, StatementOrganisation,
+    AppealReceived, AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList,
+    CaseOrganisation, CaseOrganisationState, CasePost, CasePostState, CaseProfile,
+    CaseProfileState, CaseProfileWords, CaseStory, CaseStoryState, CaseSummary, CaseView,
+    ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView,
+    Contact, ContentRef, CountedRemoval, DecisionView, EXPLANATION_MAX_CHARS, NewAppeal,
+    NewComplaint, NewComplaintDecision, NewDecision, NewRemoval, NewReport, OtherRead,
+    OwnOrganisationReport, OwnProfileReport, OwnReport, OwnReportDecision, OwnReportList,
+    OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView, Statement,
+    StatementList, StatementOrganisation,
 };
 
 /// Declares a closed set stored and sent as snake case text.
@@ -156,7 +157,7 @@ closed_set! {
     /// What closing an author's account rests on.
     Closing {
         /// A suspension of the account that stands and began before the case
-        /// opened.
+        /// opened and before the author sent its content.
         AfterSuspension = "after_suspension",
         /// The moderator's word that the content is so grave that no warning
         /// is due.
@@ -561,6 +562,11 @@ impl Module for Moderation {
                 21,
                 "statements about organisations",
                 include_str!("../migrations/0021_organisation_statements.sql"),
+            ),
+            Migration::new(
+                22,
+                "suspensions for repeated breaches",
+                include_str!("../migrations/0022_repeated_breaches.sql"),
             ),
         ]
     }

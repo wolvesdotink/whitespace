@@ -38,6 +38,17 @@ impl StoryRecords {
 type HeldRow = (bool, bool, Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>);
 
 impl PublishedStories for StoryRecords {
+    fn sent_at<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        story_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<i64>> {
+        let sent =
+            sqlx::query_scalar("SELECT published_at FROM stories.stories WHERE story_id = $1");
+        let id = story_id.to_bytes();
+        Box::pin(async move { Ok(sent.bind(id.to_vec()).fetch_optional(conn).await?) })
+    }
+
     fn lock_live<'a>(
         &'a self,
         conn: &'a mut PgConnection,

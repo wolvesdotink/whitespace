@@ -643,6 +643,16 @@ pub trait MediaDelisting: Any + Send + Sync + 'static {
 /// [`AccountStanding`]: the posts module removes a deleted account's posts
 /// in its own handler, later.
 pub trait PublishedPosts: Any + Send + Sync + 'static {
+    /// When the hub received `post_id`, in seconds since the Unix epoch,
+    /// whatever became of it, or `None` for an unknown one. Locks nothing.
+    fn sent_at<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _post_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<i64>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// The account of `post_id`, if the hub published it, did not delete
     /// it and does not withhold it for a moderation decision, or `None`.
     ///
@@ -802,6 +812,17 @@ pub struct HeldComment {
 /// [`AccountStanding`]: the comments module removes their comments in its
 /// own handlers, later.
 pub trait PublishedComments: Any + Send + Sync + 'static {
+    /// When the hub received `comment_id`, before any review of it, in seconds
+    /// since the Unix epoch, whatever became of it, or `None` for an unknown
+    /// one. Locks nothing.
+    fn sent_at<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _comment_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<i64>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// The writer and the post of `comment_id`, if it is published, or
     /// `None`: a comment the hub never received, one that waits, was sent
     /// back, held, found unreviewable, hidden by the post's author or
@@ -1000,6 +1021,16 @@ pub struct HeldContent<S> {
 /// The stories module implements it. Every method runs on the caller's
 /// connection, inside the caller's transaction, at `READ COMMITTED`.
 pub trait PublishedStories: Any + Send + Sync + 'static {
+    /// When the hub received `story_id`, in seconds since the Unix epoch,
+    /// whatever became of it, or `None` for an unknown one. Locks nothing.
+    fn sent_at<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _story_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<i64>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// The account of `story_id`, if it is live, or `None`, with the story's
     /// row locked shared until the caller's transaction ends, so its
     /// deletion, its withholding and its removal after its end wait, and the
@@ -1124,6 +1155,16 @@ pub struct HeldProfile {
 /// methods that lock come after [`AccountStanding::lock_standing`] of the
 /// account and before any lock of the caller's own schema.
 pub trait PublishedProfiles: Any + Send + Sync + 'static {
+    /// When the owner last changed the profile of `account`, in any field, in
+    /// seconds since the Unix epoch, or `None` without one. Locks nothing.
+    fn sent_at<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<i64>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// The words of the profile of `account` as the public routes show
     /// them, or `None` when they show none. Every change of the profile
     /// waits until the caller's transaction ends.
