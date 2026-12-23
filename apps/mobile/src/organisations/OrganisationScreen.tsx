@@ -1,9 +1,10 @@
 import { MemberScreen } from "../members/MemberScreen";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
-import type { Organisation, OrganisationEntry, Role } from "./api";
+import { isPublic, type Organisation, type OrganisationEntry, type Role } from "./api";
 import { PublicPart } from "./PublicPart";
 import { invites, offers, ROLE_WORDS } from "./roles";
+import { WordsPanel } from "./WordsPanel";
 
 const WORDS = {
   loading: "organisation.loading",
@@ -11,7 +12,7 @@ const WORDS = {
   left: "organisation.left",
 } as const;
 
-/** One organisation as its members see it. An owner may leave while there is another. */
+/** One organisation as its members see it. An owner may leave while there is another, and delete it. */
 export function OrganisationScreen({ api, id }: { api: AccountApi; id: string }) {
   return (
     <MemberScreen<Role, OrganisationEntry, Organisation>
@@ -24,12 +25,27 @@ export function OrganisationScreen({ api, id }: { api: AccountApi; id: string })
       roles={ROLE_WORDS}
       invites={invites}
       offers={offers}
-      note={({ verifiedAt }) => (verifiedAt !== null ? null : "organisation.private")}
+      note={(page) => (isPublic(page) ? null : "organisation.private")}
       part={(page, change, edit) => (
-        <PublicPart api={api} page={page} change={change} edit={edit} />
+        <>
+          {page.role === "owner" && (
+            <WordsPanel api={api} page={page} change={change} edit={edit} />
+          )}
+          <PublicPart api={api} page={page} change={change} edit={edit} />
+        </>
       )}
-      actions={(_, { leave }) => [
+      actions={({ role }, { leave, end }) => [
         { label: "organisation.leave", question: "organisation.leaveConfirm", act: leave },
+        ...(role === "owner"
+          ? [
+              {
+                label: "organisation.delete",
+                question: "organisation.deleteConfirm",
+                typeName: true,
+                act: () => end(() => api.organisations.delete(id), "organisation.deleted"),
+              } as const,
+            ]
+          : []),
       ]}
     />
   );

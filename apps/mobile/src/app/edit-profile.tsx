@@ -1,9 +1,9 @@
 import { Panel, PillButton, Text } from "@whitespace/ui";
-import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { useLeave } from "../people/useLeave";
 import { ProfileForm } from "../profile/ProfileForm";
 import type { AccountApi, OwnProfile } from "../session/controller";
 import type { Problem } from "../session/problems";
@@ -19,7 +19,6 @@ export default function EditProfileScreen() {
 /** The screen for `api`. Exported for the tests. */
 export function EditProfile({ api }: { api: AccountApi }) {
   const intl = useIntl();
-  const router = useRouter();
   const [loaded, setLoaded] = useState<
     | { kind: "loading" }
     | { kind: "ready"; profile: OwnProfile | null }
@@ -47,10 +46,7 @@ export function EditProfile({ api }: { api: AccountApi }) {
     };
   }, [api, attempt]);
 
-  const leave = () => {
-    if (router.canGoBack()) router.back();
-    else router.replace("/profile");
-  };
+  const leave = useLeave("/profile");
   const cancel = { label: intl.formatMessage({ id: "common.cancel" }), onPress: leave };
 
   if (loaded.kind !== "ready") {

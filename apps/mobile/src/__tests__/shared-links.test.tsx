@@ -5,12 +5,15 @@
 import { loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
-import { act, screen, waitFor } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { Linking, StyleSheet } from "react-native";
+import { NO_PUSH, type PushPlatform } from "../push/push";
 import type { SessionChannel } from "../session/environment-types";
 import { createAccount, fillProfile, openAppAt, press } from "../testing/app";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
 import { confirmSignOut, putPhraseOff, typePhrase } from "../testing/phrase";
+import { PHONE } from "../testing/screens";
 import {
   environmentFor,
   memoryChannels,
@@ -66,15 +69,16 @@ function open(
   hub = hubWithAuthor(),
   device = newDevice(),
   channel: SessionChannel = memoryChannels().open(),
+  push: PushPlatform = NO_PUSH,
 ) {
-  return openAppAt(url, environmentOf(hub, device, channel));
+  return openAppAt(url, environmentOf(hub, device, channel, push));
 }
 
-const environmentOf = (hub: FakeHub, device: TestDevice, channel: SessionChannel) =>
+const environmentOf = (hub: FakeHub, device: TestDevice, channel: SessionChannel, push = NO_PUSH) =>
   environmentFor(
     device,
     { fetch: hub.fetch, hubRootKey: HUB_ROOT_KEY },
-    { now: () => SIGNED_AT * 1000, channel },
+    { now: () => SIGNED_AT * 1000, channel, push },
   );
 
 it.each([
@@ -144,6 +148,11 @@ it("shows a visitor an account's page and a post, keeps nothing of it, and leads
 it.each([
   ["a tab", "/explore", en["explore.empty"]],
   ["a page over the tabs", "/following", en["people.emptyTitle"]],
+  [
+    "an organisation's public page",
+    `/organisation-page/${"0f".repeat(16)}`,
+    en["organisationPage.missing"],
+  ],
 ])("says that %s needs an account, and leads there", async (_, url, shown) => {
   await open(url);
   expect(await screen.findByText(en["welcome.pageNeedsAccount"])).toBeOnTheScreen();
@@ -197,4 +206,71 @@ it("gives the reason instead of a visitor's page when another tab ends the sessi
   expect(await screen.findByTestId("welcome-ended")).toBeOnTheScreen();
   expect(screen.queryByTestId("visitor-line")).toBeNull();
   other.dispose();
+});
+
+it("keeps a link that reaches the running app while the 24 words are still to confirm", async () => {
+  Object.assign(process.env, { EXPO_PUBLIC_WEB_APP_URL: "https://app.example.org" });
+  const links = jest.spyOn(Linking, "addEventListener");
+  await open("/");
+  await press("button", en["welcome.create"]);
+  await screen.findByTestId("recovery");
+  await act(async () => {
+    for (const [, opened] of links.mock.calls) opened({ url: `https://app.example.org${PAGE}` });
+  });
+  await typePhrase(en);
+  await press("button", en["recovery.finish"]);
+  await fillProfile(en, "quill", "Quill");
+  expect(await screen.findByText(TEXT)).toBeOnTheScreen();
+  expect(screen).toHavePathname(PAGE);
+});
+
+describe("on a device with an account", () => {
+  /** Makes an account that kept its words, then starts the app again at `url`. */
+  async function reload(url: string, push?: PushPlatform) {
+    const hub = hubWithAuthor();
+    const device = newDevice();
+    const first = await open("/", hub, device);
+    await press("button", en["welcome.create"]);
+    await typePhrase(en);
+    await press("button", en["recovery.finish"]);
+    await fillProfile(en, "quill", "Quill");
+    await screen.findByText(en["feed.emptyTitle"]);
+    await first.unmount();
+    await open(url, hub, device, undefined, push);
+  }
+
+  it.each([
+    ["/export-data", en["exportData.title"]],
+    ["/inbox", en["notifications.title"]],
+    ["/your-organisations", en["organisations.title"]],
+  ])("a reload of %s opens it again, with the way back to the account", async (url, title) => {
+    await reload(url);
+    expect(await screen.findByRole("heading", { name: title })).toBeOnTheScreen();
+    expect(screen).toHavePathname(url);
+    await press("button", en["common.back"]);
+    expect(await screen.findByRole("heading", { name: en["account.title"] })).toBeOnTheScreen();
+  });
+
+  it("a reload of the deletion lands on the home tab", async () => {
+    await reload("/delete-account");
+    expect(await screen.findByText(en["feed.emptyTitle"])).toBeOnTheScreen();
+    expect(screen).toHavePathname("/");
+  });
+
+  it("leaves the top edge of the phone free once, with a notice above the screen and without", async () => {
+    await reload("/export-data", { ...NO_PUSH, permission: async () => "default" });
+    await screen.findByTestId("push-offer");
+    const [edges] = screen.container.queryAll((view) => "onInsetsChange" in view.props);
+    if (edges === undefined) throw new Error("nothing reads the edges");
+    await fireEvent(edges, "insetsChange", { nativeEvent: PHONE });
+    const top = () => {
+      const [list] = screen
+        .getByTestId("export-data")
+        .queryAll((view) => "contentContainerStyle" in view.props);
+      return StyleSheet.flatten(list?.props["contentContainerStyle"]).paddingTop;
+    };
+    const below = top();
+    await press("button", en["push.later"]);
+    expect(top()).toBe(PHONE.insets.top + below);
+  });
 });

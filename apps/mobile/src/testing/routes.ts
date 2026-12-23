@@ -17,6 +17,7 @@ import ExportDataScreen from "../app/export-data";
 import FollowersScreen from "../app/followers";
 import FollowingScreen from "../app/following";
 import FootprintScreen from "../app/footprint";
+import FreeSoftwareScreen from "../app/free-software";
 import HiddenCommentsScreen from "../app/hidden-comments/[post]";
 import NotificationsScreen from "../app/inbox";
 import InvitationScreen from "../app/invitation";
@@ -31,6 +32,7 @@ import CommentsScreen from "../app/post-comments/[post]";
 import ProjectScreen from "../app/project/[project]";
 import RecoveryPhraseScreen from "../app/recovery-phrase";
 import ReportScreen from "../app/report/[post]";
+import ReportOrganisationScreen from "../app/report/organisation/[organisation]";
 import ReportProfileScreen from "../app/report/profile/[account]";
 import ReportStoryScreen from "../app/report/story/[story]";
 import OpenReportScreen from "../app/report-content";
@@ -50,6 +52,7 @@ export const ROUTES = {
   "(tabs)/create": CreateScreen,
   "(tabs)/profile": ProfileScreen,
   "edit-profile": EditProfileScreen,
+  "free-software": FreeSoftwareScreen,
   followers: FollowersScreen,
   following: FollowingScreen,
   "blocked-accounts": BlockedAccountsScreen,
@@ -58,6 +61,7 @@ export const ROUTES = {
   "post-comments/[post]": CommentsScreen,
   "hidden-comments/[post]": HiddenCommentsScreen,
   "report/[post]": ReportScreen,
+  "report/organisation/[organisation]": ReportOrganisationScreen,
   "report/profile/[account]": ReportProfileScreen,
   "report/story/[story]": ReportStoryScreen,
   "report-content": OpenReportScreen,

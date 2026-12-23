@@ -29,10 +29,10 @@ const locale = (language) => ({
   android: words(language),
 });
 
-// The web app's pages that people send each other. docs/app-stores.md names
-// the same two paths in the files that the web server has to serve, and
+// The web app's pages that people send each other. deploy/setup.sh names
+// the same paths in the file that the web server serves, and
 // src/app/+native-intent.tsx looks at the whole address.
-const LINKS = ["/u/", "/post-comments/"];
+const LINKS = ["/u/", "/post-comments/", "/organisation-page/"];
 
 module.exports = ({ config }) => {
   const { WS_WEB_APP_URL, WS_APP_VERSION, WS_APP_BUILD } = process.env;

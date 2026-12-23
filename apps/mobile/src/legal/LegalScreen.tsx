@@ -1,6 +1,6 @@
 import type { components } from "@whitespace/api-client";
 import type { MessageId } from "@whitespace/i18n";
-import { IconButton, Panel, Text, TextLink, useTheme } from "@whitespace/ui";
+import { Panel, Text, TextLink, useTheme } from "@whitespace/ui";
 import { Stack } from "expo-router";
 import { useIntl } from "react-intl";
 import { Linking, Platform, View } from "react-native";
@@ -19,9 +19,8 @@ export function LegalScreen({ document, title }: { document: LegalDocument; titl
   const leave = useLeave();
   const { state, retry } = useLegalText(document);
   return (
-    <ActionScreen testID="legal-text">
+    <ActionScreen testID="legal-text" back={leave}>
       <Stack.Screen options={{ title: intl.formatMessage({ id: title }) }} />
-      <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
       <Text variant="title" level={1}>
         {intl.formatMessage({ id: title })}
       </Text>

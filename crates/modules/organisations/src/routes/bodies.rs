@@ -18,6 +18,27 @@ pub struct CreateInput {
     pub creation_key: String,
 }
 
+/// The body of `PUT /organisations/{id}`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct WordsInput {
+    /// The new name, by the rules of a new organisation.
+    pub name: String,
+    /// The new description, by the rules of a new organisation. It may be
+    /// empty but not missing.
+    pub description: String,
+    /// The words that the new ones replace.
+    pub replaces: ReplacedWords,
+}
+
+/// The name and the description as the caller last read them.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct ReplacedWords {
+    /// The name.
+    pub name: String,
+    /// The description.
+    pub description: String,
+}
+
 /// One organisation: as a member sees it, or its public page, which leaves
 /// out `created_at`, `role` and `removed_by_cases`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -195,6 +216,26 @@ pub struct OrgInvitationEntry {
 pub struct OrgInvitationPage {
     /// The invitations of this page, newest first.
     pub invitations: Vec<OrgInvitationEntry>,
+    /// The cursor of the next page, or null on the last page.
+    pub next_cursor: Option<String>,
+}
+
+/// One match of `GET /organisations/search`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct FoundOrganisation {
+    /// The organisation, 32 hex digits.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// The website it verified.
+    pub website: String,
+}
+
+/// The response of `GET /organisations/search`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct FoundPage {
+    /// The matches, the newest verification first.
+    pub organisations: Vec<FoundOrganisation>,
     /// The cursor of the next page, or null on the last page.
     pub next_cursor: Option<String>,
 }

@@ -184,6 +184,34 @@ async fn runs_until_sigterm_then_exits_cleanly(pool: PgPool) {
     worker.wait_for_log("stopped");
 }
 
+/// A log nobody reads any more, as after a crash of what collects it, is
+/// lost, and the worker still stops when asked.
+#[sqlx::test(migrations = false)]
+async fn sigterm_after_the_reader_of_its_output_is_gone_exits_cleanly(pool: PgPool) {
+    let (reader, writer) = std::io::pipe().unwrap_or_else(|err| panic!("{err}"));
+    let stdout = writer.try_clone().unwrap_or_else(|err| panic!("{err}"));
+    let child = Command::new(env!("CARGO_BIN_EXE_ws-worker"))
+        .env("DATABASE_URL", database_url(&pool))
+        .env("RUST_LOG", "info")
+        .stdout(stdout)
+        .stderr(writer)
+        .spawn()
+        .unwrap_or_else(|err| panic!("cannot start ws-worker: {err}"));
+    let mut worker = Worker {
+        child,
+        logs: channel().1,
+    };
+    let started = BufReader::new(reader)
+        .lines()
+        .map_while(Result::ok)
+        .any(|line| line.contains("dispatcher started"));
+    assert!(started, "the output ended before the dispatcher started");
+
+    worker.terminate();
+    let status = worker.wait_for_exit();
+    assert!(status.success(), "ws-worker exited with {status}");
+}
+
 /// The worker runs the tasks of the modules. Without a reviewer, the
 /// comment review task says that comments wait, and that it has nothing to
 /// run; the worker goes on delivering events.

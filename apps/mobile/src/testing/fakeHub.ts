@@ -226,10 +226,17 @@ export function fakeHub(
         });
       // The account has no comments of its own, unless a test queues a page.
       case "GET /comments/mine":
-        return answer(200, { comments: [], next_cursor: null });
+        return answer(200, {
+          comments: [],
+          directory: { key_standings: [], hub_key_certificates: [] },
+          next_cursor: null,
+        });
       // No comment is withheld, unless a test queues one.
       case "GET /comments/withheld/{post_id}":
         return answer(404, problem(404, "comment_not_found").body);
+      // No organisation has a public page, unless a test queues one.
+      case "GET /organisations/{account}":
+        return answer(404, problem(404, "not_found").body);
       // No report and no statement, in the shape from before those of stories.
       case "GET /moderation/reports":
         return answer(200, { reports: [], comment_reports: [], next_cursor: null });
@@ -358,6 +365,8 @@ export function fakeHub(
           status: 200,
           headers: { "Content-Type": "application/vnd.whitespace.sealed-export" },
         });
+      case "GET /notifications/push":
+        return answer(200, { kinds: [], application_server_key: "key" });
       case "GET /costs/usage":
         return answer(200, { days: [], next_before: null });
     }

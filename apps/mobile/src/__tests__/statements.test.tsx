@@ -3,6 +3,7 @@
 // page with the removed post or comment in each of its states, and the
 // complaint beside each.
 
+import { loadCrypto } from "@whitespace/crypto";
 import { MESSAGES, type MessageId } from "@whitespace/i18n";
 import { fireEvent, screen, within } from "expo-router/testing-library";
 import { createIntl } from "react-intl";
@@ -10,8 +11,11 @@ import type { Post, Statement, WithheldComment } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { StatementsScreen } from "../statements/StatementsScreen";
 import { RULES, statementText } from "../statements/sentences";
+import { fakeHub } from "../testing/fakeHub";
 import { imagePost, memoryApi, OWN, photo, refused, textPost } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
+import { environmentFor, newDevice, startedController } from "../testing/session";
+import { HUB_ROOT_KEY } from "../testing/signedPosts";
 
 const en = MESSAGES.en;
 const POST = `01${"1".repeat(64)}`;
@@ -83,6 +87,15 @@ const ABOUT_PROFILE = {
   content: { kind: "profile", author: OWN },
   profile: { handle: "moss.eater", display_name: "Moss Eater", bio: "Eats moss." },
   withheld_fields: ["display_name", "bio"],
+  media_delisted: false,
+};
+const ABOUT_PAGE = {
+  content: { kind: "organisation", author: null, organisation_id: "0f".repeat(16) },
+  organisation: {
+    name: "Fern Works",
+    description: "Sells ferns.",
+    website: "https://fern.example",
+  },
   media_delisted: false,
 };
 /** A statement about a removed comment. */
@@ -220,6 +233,12 @@ describe("the sentences of a statement", () => {
       { complaint: decided("reversed") },
       ["statements.complaintReversed", "statements.complaintFinal"],
       ["statements.complaintPossible", "statements.complaintUpheld"],
+    ],
+    [
+      "a complaint upheld before another owner's reversed the removal",
+      { ...REVERSED, ...ABOUT_PAGE, complaint: decided("upheld") },
+      ["statements.complaintUpheld", "reports.reversedBesideAnswer"],
+      ["statements.organisationWayBack"],
     ],
     [
       "a reversed removal that kept the photos",
@@ -406,6 +425,24 @@ describe("the page", () => {
     expect(says(/The rest of your profile stays public/)).toEqual([1, 0, 0]);
   });
 
+  it("shows the reported words of an organisation's page, and what brings it back until it was reversed", async () => {
+    const reversed = { ...REVERSED, case_id: "8".repeat(32), decided_at: 1 };
+    const memory = memoryApi({
+      statements: [statement(ABOUT_PAGE), statement({ ...ABOUT_PAGE, ...reversed })],
+    });
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    const panels = await screen.findAllByTestId("statement");
+    const says = (words: string | RegExp) =>
+      panels.map((panel) => within(panel).queryAllByText(words).length);
+    for (const words of Object.values(ABOUT_PAGE.organisation)) expect(says(words)).toEqual([1, 1]);
+    expect(says(en["statements.organisationNotice"])).toEqual([1, 1]);
+    expect(says(/^Whitespace removed your organisation's public page on/)).toEqual([1, 1]);
+    expect(says(en["statements.organisationWayBack"])).toEqual([1, 0]);
+    expect(says(/^The reversal showed the page again/)).toEqual([0, 1]);
+    expect(says(en["statements.incomplete"])).toEqual([0, 0]);
+    expect(memory.requests).toEqual(["GET /moderation/statements"]);
+  });
+
   it.each<[string, WithheldComment | null, Problem | null, string]>([
     ["read", { kind: "text", text: "A sharp reply.", language: "en" }, null, "A sharp reply."],
     ["gone", null, null, en["statements.commentGone"]],
@@ -429,6 +466,31 @@ describe("the page", () => {
       ]);
     },
   );
+
+  it("shows the decision and its complaint form when the hub's answer about the comment is malformed", async () => {
+    const hub = fakeHub(await loadCrypto(), DECIDED);
+    const controller = await startedController(
+      environmentFor(
+        newDevice(),
+        { fetch: hub.fetch, hubRootKey: HUB_ROOT_KEY },
+        { now: () => DECIDED * 1000 },
+      ),
+    );
+    await controller.create();
+    const state = controller.getState();
+    if (state.status !== "signed_in") throw new Error(`expected signed_in, got ${state.status}`);
+    const { api } = state;
+    hub.queue("GET /moderation/statements", {
+      status: 200,
+      body: { statements: [], comment_statements: [aboutComment()], next_cursor: null },
+    });
+    hub.queue("GET /comments/withheld/{post_id}", { status: 200, body: { comment: "AA" } });
+    await renderScreens(api, { index: () => <StatementsScreen api={api} /> });
+    const panel = within(await screen.findByTestId("statement"));
+    expect(panel.getByText(en["statements.commentUnverified"])).toBeOnTheScreen();
+    await fireEvent.press(panel.getByRole("button", { name: /^Complain about this decision of / }));
+    expect(panel.getByRole("button", { name: en["complaint.send"] })).toBeOnTheScreen();
+  });
 
   it("lists the statements about posts and about comments as one list, newest first, across pages", async () => {
     const ids = ["a", "c", "b", "d"].map((digit) => digit.repeat(32));
