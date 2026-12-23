@@ -25,7 +25,7 @@
 //! `media.manifest_released` when an image story is deleted, and keeps
 //! nothing about who read a story. The moderation module withholds a story and
 //! reads one a case names through [`ws_core::PublishedStories`], and the
-//! task asks it through [`ws_core::StoryCases`] which ended stories a case
+//! task asks it through [`ws_core::ContentCases`] which ended stories a case
 //! still needs. The README holds the routes, the refusals and
 //! the decisions; `src/store.rs` the locks.
 
@@ -62,11 +62,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sqlx::PgConnection;
-use tracing::warn;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AppState, CancellationToken, KeyDirectory, LookupFuture, ManifestUsers,
-    Migration, Module, Subscription, Task, TaskExit,
+    AccountExport, AppState, KeyDirectory, LookupFuture, ManifestUsers, Migration, Module,
+    Subscription, Task,
 };
 use ws_protocol::ContentId;
 
@@ -185,7 +184,11 @@ impl Module for Stories {
     }
 
     fn tasks(&self) -> Vec<Task> {
-        vec![Task::new("remove_ended", remove_ended)]
+        vec![Task::every(
+            "remove_ended",
+            REMOVAL_INTERVAL,
+            |state| async move { remove_ended_now(&state).await.map(drop) },
+        )]
     }
 }
 
@@ -202,24 +205,9 @@ pub async fn remove_ended_now(state: &AppState) -> Result<u64, String> {
         .key_directory()
         .ok_or("the app has no key directory")?;
     let cases = state
-        .story_cases()
+        .content_cases()
         .ok_or("the app cannot tell which stories a case needs")?;
     store::remove_ended(state.pool(), directory, cases)
         .await
         .map_err(|failure| error::loggable(&failure))
-}
-
-async fn remove_ended(state: AppState, shutdown: CancellationToken) -> TaskExit {
-    loop {
-        tokio::select! {
-            () = shutdown.cancelled() => return TaskExit::ShutDown,
-            round = remove_ended_now(&state) => if let Err(why) = round {
-                warn!(why, "stories: removing ended stories failed");
-            },
-        }
-        tokio::select! {
-            () = shutdown.cancelled() => return TaskExit::ShutDown,
-            () = tokio::time::sleep(REMOVAL_INTERVAL) => {}
-        }
-    }
 }

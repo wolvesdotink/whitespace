@@ -12,6 +12,7 @@ use common::comments::{self, publish};
 use common::devices::{Device, Setup, hex, now};
 use common::hub::{certificates, settings};
 use common::staff::{enrolled_owner, staff_call};
+use common::stories;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use utoipa::openapi::security::SecurityRequirement;
@@ -20,6 +21,8 @@ use ws_core::{AccountSuspension, Dispatcher, DispatcherConfig};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_identity::{IdentityDirectory, ManualClock};
 use ws_protocol::UnixTime;
+use ws_protocol::post::TextBlock;
+use ws_protocol::story::StoryContent;
 
 const DAY: u64 = 86_400;
 
@@ -80,7 +83,8 @@ impl Site {
         (post, case_id)
     }
 
-    /// Reports what `named` names, a post, a comment or the author's profile.
+    /// Reports what `named` names, a post, a comment, a story or the author's
+    /// profile.
     /// Returns its open case.
     async fn report(&self, named: Value) -> String {
         let mut body = json!({"category": "hate", "ground": "guideline",
@@ -95,7 +99,7 @@ impl Site {
         let mut cases = cases["cases"].as_array().into_iter().flatten();
         let case = cases.rfind(|case| {
             let same = |id| named[id].is_null() || case["content"][id] == named[id];
-            same("post_id") && same("comment_id")
+            same("post_id") && same("comment_id") && same("story_id")
         });
         text_of(&case.unwrap_or(&Value::Null)["case_id"])
     }
@@ -112,6 +116,7 @@ impl Site {
         for past in [
             "UPDATE moderation.decisions SET decided_at = decided_at - $1",
             "UPDATE moderation.cases SET opened_at = opened_at - $1, sent_at = sent_at - $1",
+            "UPDATE stories.stories SET published_at = published_at - $1",
             "UPDATE profiles.profiles SET created_at = created_at - $1, updated_at = updated_at - $1",
         ] {
             ok(sqlx::query(past)
@@ -334,12 +339,17 @@ async fn breaches_after_two_warnings_suspend_an_author_and_then_close_the_accoun
     let (_, poem) = site.reported("A poem of the next day.").await;
     removed(&poem).await;
     site.reverse(&poem).await;
-    let (gone, deleted) = site.reported("One its author deletes.").await;
-    let path = format!("/posts/{gone}");
-    site.setup.call(&site.author, "DELETE", &path).await;
-    assert_eq!(removed(&deleted).await["withheld"], json!(false));
+    let now = site.setup.now().as_secs();
+    let block = ok(TextBlock::new("A story that ends."));
+    let story = stories::signed(&site.author, now, StoryContent::Text(block));
+    let published = stories::put(&site.setup, &site.author, &story).await;
+    assert_eq!(published.status, StatusCode::CREATED);
+    let ended = site.report(json!({"story_id": stories::id(&story)})).await;
+    site.pass(1).await;
+    assert_eq!(removed(&ended).await["withheld"], json!(false));
+    site.pass(1).await;
     let (_, second) = site.reported("A call for violence.").await;
-    refused(&second, "a reversed removal, and one of a deleted post").await;
+    refused(&second, "a reversed removal, and one of an ended story").await;
     let twin = publish(&site.setup, &site.author, "Sent with the second.").await;
     assert_eq!(site.remove(&second, None).await.0, StatusCode::CREATED);
     let complaint = site.contest(&second).await;
@@ -557,16 +567,15 @@ async fn a_publication_under_way_fails_after_the_decision(pool: PgPool) {
 async fn a_suspension_ends_at_its_time_or_with_the_decision(pool: PgPool) {
     let site = Site::start(pool).await;
     let until = site.setup.now().as_secs() + 7 * DAY;
-    // The author deletes the reported post before the decision. It still
-    // suspends them, so they read why and can contest it.
+    // The author deletes the reported post before the decision. It is kept
+    // for its case, so they read why and can contest it.
     let (post, case_id) = site.warned().await;
     let path = format!("/posts/{post}");
     let deleted = site.setup.call(&site.author, "DELETE", &path).await;
     assert!(deleted.status.is_success(), "{:?}", deleted.body);
     let (_, decided) = site.remove(&case_id, Some(until)).await;
-    assert_eq!(decided["withheld"], json!(false));
+    assert_eq!(decided["withheld"], json!(true));
     assert_eq!(site.stated(&case_id, "suspended_until").await, json!(until));
-    assert_eq!(site.stated(&case_id, "media_delisted").await, json!(false));
 
     site.clock.set(until - 1);
     assert!(!site.follows().await);

@@ -282,6 +282,10 @@ pub enum CasePostState {
     /// A removal withholds it, and its author deleted it since. The hub
     /// keeps it for a complaint, and a reversal of the removal deletes it.
     WithheldDeleted,
+    /// Its author deleted it before a decision removed it. The hub keeps it
+    /// for its case alone: while the case or a complaint against its decision
+    /// is open, and for 184 days after a removal.
+    Deleted,
     /// The author or the account deletion removed it. The hub holds nothing
     /// of it, and neither does the answer.
     Gone,

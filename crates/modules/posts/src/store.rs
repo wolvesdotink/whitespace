@@ -284,9 +284,9 @@
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, Caller, DeviceKeyRecord, FollowGraph, HeldManifest, HeldPost, HubDirectory,
-    ImageHints, KeyDirectory, ManifestReceipt, ManifestRecords, ManifestReleased, PostStanding,
-    Reader, SignedParts, Standing, publish as publish_event,
+    AccountStanding, Caller, ContentCases, DeviceKeyRecord, FollowGraph, HeldManifest, HeldPost,
+    HubDirectory, ImageHints, KeyDirectory, ManifestReceipt, ManifestRecords, ManifestReleased,
+    PostStanding, Reader, SignedParts, Standing, publish as publish_event,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::post::{Publication, Receipts, SignedPost, SignedPublication};
@@ -892,12 +892,15 @@ fn account_deleted() -> Failure {
 ///
 /// A post withheld for a moderation decision answers as a deleted one,
 /// `false`, and keeps its row, marked `delete_on_lift`: a [`lift`] of the
-/// withholding deletes it, and until then the hub keeps it for the
-/// decision and a complaint against it.
+/// withholding deletes it. One that a case of `cases` needs is `kept`: it is
+/// withheld for that case, answers as deleted on every route and in its
+/// author's export, and publishes its deletion now. [`release`] deletes both
+/// once no case needs them.
 /// `account_deleted` if the hub deleted the account.
 pub(crate) async fn delete(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    cases: &dyn ContentCases,
     account: &AccountId,
     post_id: &ContentId,
     env: &Env,
@@ -939,16 +942,60 @@ pub(crate) async fn delete(
     if deleted {
         return Ok(false);
     }
-    delete_row(&mut tx, post_id, account).await?;
+    match cases.needed(&mut tx, &[*post_id], true).await?.first() {
+        Some((_, case_id)) => {
+            sqlx::query(
+                "UPDATE posts.posts SET withheld_by = $2, delete_on_lift = true, kept = true
+                 WHERE post_id = $1",
+            )
+            .bind(&post_id.to_bytes()[..])
+            .bind(&case_id[..])
+            .execute(&mut *tx)
+            .await?;
+            let manifest = post_manifest(&mut tx, post_id).await?;
+            publish_deletion(&mut tx, post_id, account, manifest).await?;
+        }
+        None => delete_row(&mut tx, post_id, account).await?,
+    }
     tx.commit().await?;
     Ok(true)
 }
 
+/// One round of the module's task: deletes each post its author deleted that
+/// was kept for a case, or withheld by a removal, once `cases` need it no
+/// more.
+pub(crate) async fn release(pool: &PgPool, cases: &dyn ContentCases) -> Result<(), Failure> {
+    let mut conn = pool.acquire().await?;
+    let rows: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT post_id FROM posts.posts WHERE delete_on_lift")
+            .fetch_all(&mut *conn)
+            .await?;
+    let ids = rows
+        .iter()
+        .map(|id| text::post_id_from_db(id))
+        .collect::<Result<Vec<_>, _>>()?;
+    let needed = cases.needed(&mut conn, &ids, true).await?;
+    drop(conn);
+    for id in ids.iter().filter(|id| needed.iter().all(|(n, _)| n != *id)) {
+        let mut tx = begin(pool).await?;
+        lock_post(&mut tx, id).await?;
+        let account: Option<Vec<u8>> = sqlx::query_scalar(
+            "SELECT account FROM posts.posts WHERE post_id = $1 AND delete_on_lift",
+        )
+        .bind(&id.to_bytes()[..])
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(account) = account {
+            delete_row(&mut tx, id, &text::account_from_db(&account)?).await?;
+        }
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
 /// Deletes the row of `post_id` of `account` as its author's deletion
-/// does, with the cases [`lift`] recorded for it, and publishes
-/// [`PostDeleted`], and [`ManifestReleased`] if it named a manifest, on the
-/// caller's transaction. The caller holds the post
-/// id lock.
+/// does, with the cases [`lift`] recorded for it, and publishes that, on the
+/// caller's transaction. The caller holds the post id lock.
 async fn delete_row(
     tx: &mut Transaction<'_, Postgres>,
     post_id: &ContentId,
@@ -959,7 +1006,7 @@ async fn delete_row(
         "UPDATE posts.posts
          SET deleted = true, envelope = NULL, signer_key_id = NULL, record = NULL,
              media_key_id = NULL, request_body = NULL, manifest_id = NULL,
-             withheld_by = NULL, delete_on_lift = false
+             withheld_by = NULL, delete_on_lift = false, kept = false
          WHERE post_id = $1",
     )
     .bind(&post_id.to_bytes()[..])
@@ -969,6 +1016,17 @@ async fn delete_row(
         .bind(&post_id.to_bytes()[..])
         .execute(&mut **tx)
         .await?;
+    publish_deletion(tx, post_id, account, manifest).await
+}
+
+/// Publishes [`PostDeleted`], and [`ManifestReleased`] for the `manifest` the
+/// post named.
+async fn publish_deletion(
+    tx: &mut Transaction<'_, Postgres>,
+    post_id: &ContentId,
+    account: &AccountId,
+    manifest: Option<ContentId>,
+) -> Result<(), Failure> {
     let event = PostDeleted {
         post_id: post_id.to_text(),
         account: text::hex(account.as_bytes()),
@@ -1246,7 +1304,7 @@ pub(crate) async fn read_withheld(
     let mut tx = begin_read(pool).await?;
     let case: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT withheld_by FROM posts.posts
-         WHERE post_id = $1 AND account = $2 AND withheld_by IS NOT NULL",
+         WHERE post_id = $1 AND account = $2 AND withheld_by IS NOT NULL AND NOT kept",
     )
     .bind(&post_id.to_bytes()[..])
     .bind(&author.as_bytes()[..])
@@ -1573,14 +1631,15 @@ pub(crate) async fn post_manifest(
 }
 
 /// Whether a post that is not deleted names `manifest_id`, also a post
-/// withheld for a moderation decision, which keeps its manifest. Locks
+/// withheld for a moderation decision, which keeps its manifest, but not one
+/// kept for a case after its author deleted it. Locks
 /// nothing, see [`ws_core::ManifestUsers`] for why that suffices.
 pub(crate) async fn names_manifest(
     conn: &mut PgConnection,
     manifest_id: &ContentId,
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM posts.posts WHERE manifest_id = $1 AND NOT deleted)",
+        "SELECT EXISTS (SELECT 1 FROM posts.posts WHERE manifest_id = $1 AND NOT deleted AND NOT kept)",
     )
     .bind(&manifest_id.to_bytes()[..])
     .fetch_one(&mut *conn)
@@ -1649,14 +1708,14 @@ pub(crate) async fn held(
     manifests: &dyn ManifestRecords,
 ) -> Result<Option<HeldPost>, Failure> {
     let row: Option<HeldRow> = sqlx::query_as(
-        "SELECT withheld_by IS NOT NULL, delete_on_lift, envelope, record, signer_key_id,
+        "SELECT withheld_by IS NOT NULL, delete_on_lift, kept, envelope, record, signer_key_id,
                 media_key_id, manifest_id
          FROM posts.posts WHERE post_id = $1 AND NOT deleted",
     )
     .bind(&post_id.to_bytes()[..])
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((withheld, deleted, envelope, record, signer, media_key, manifest)) = row else {
+    let Some((withheld, deleted, kept, envelope, record, signer, media_key, manifest)) = row else {
         return Ok(None);
     };
     let manifest = match manifest.as_deref().map(text::post_id_from_db).transpose()? {
@@ -1665,6 +1724,7 @@ pub(crate) async fn held(
     };
     Ok(Some(HeldPost {
         standing: match (withheld, deleted) {
+            _ if kept => PostStanding::Deleted,
             (true, true) => PostStanding::WithheldDeleted,
             (true, false) => PostStanding::Withheld,
             (false, _) => PostStanding::Published,
@@ -1678,9 +1738,10 @@ pub(crate) async fn held(
 }
 
 /// A row of a post that is not deleted: whether a decision withholds it and
-/// whether its author deleted it since, its envelope, record, signer, media
-/// key and manifest id.
+/// whether its author deleted it since, whether only a case keeps it, its
+/// envelope, record, signer, media key and manifest id.
 type HeldRow = (
+    bool,
     bool,
     bool,
     Vec<u8>,
@@ -1697,7 +1758,9 @@ type HeldRow = (
 /// waits for it or it for them. A deleted post stays deleted, and a
 /// withheld one keeps the case that withheld it first, so a second call
 /// changes nothing, nor does a call for any case whose withholding of the
-/// post [`lift`] lifted, however many cases came after it. Returns whether
+/// post [`lift`] lifted, however many cases came after it. A post kept after
+/// its author deleted it is from then on one the author deleted while the
+/// removal withheld it. Returns whether
 /// the post is withheld now: false when no post that is not deleted has
 /// this id, or this case's withholding was lifted.
 pub(crate) async fn withhold(
@@ -1707,7 +1770,8 @@ pub(crate) async fn withhold(
 ) -> Result<bool, Failure> {
     lock_post(conn, post_id).await?;
     let withheld = sqlx::query(
-        "UPDATE posts.posts SET withheld_by = coalesce(withheld_by, $2)
+        "UPDATE posts.posts
+         SET withheld_by = CASE WHEN kept THEN $2 ELSE coalesce(withheld_by, $2) END, kept = false
          WHERE post_id = $1 AND NOT deleted
            AND NOT EXISTS (SELECT FROM posts.lifted WHERE post_id = $1 AND case_id = $2)",
     )
@@ -1871,16 +1935,19 @@ type ExportDbRow = (
 /// The columns of an [`ExportDbRow`], as a literal for `concat!`.
 macro_rules! select_export {
     () => {
-        "SELECT post_id, seq, received_at, published_at, envelope, signer_key_id, record,
-                media_key_id, request_key_id, request_signature, request_method,
-                request_path, request_query, request_body_hash, request_body
+        "SELECT post_id, seq, received_at, published_at,
+                CASE WHEN NOT kept THEN envelope END, CASE WHEN NOT kept THEN signer_key_id END,
+                CASE WHEN NOT kept THEN record END, CASE WHEN NOT kept THEN media_key_id END,
+                request_key_id, request_signature, request_method, request_path, request_query,
+                request_body_hash, CASE WHEN NOT kept THEN request_body END
          FROM posts.posts"
     };
 }
 
 /// One page of the account's rows for the export, oldest first by
 /// sequence number, after the number `after`: the posts that are not
-/// deleted, or with `deleted` the deleted ones. Each kind reads through
+/// deleted, or with `deleted` the deleted ones, among them each `kept` for a
+/// case, with nothing that tells it from the others. Each kind reads through
 /// its own index.
 pub(crate) async fn export_page(
     conn: &mut PgConnection,
@@ -1891,12 +1958,12 @@ pub(crate) async fn export_page(
     let sql = if deleted {
         concat!(
             select_export!(),
-            " WHERE account = $1 AND deleted AND seq > $2 ORDER BY seq LIMIT $3"
+            " WHERE account = $1 AND (deleted OR kept) AND seq > $2 ORDER BY seq LIMIT $3"
         )
     } else {
         concat!(
             select_export!(),
-            " WHERE account = $1 AND NOT deleted AND seq > $2 ORDER BY seq LIMIT $3"
+            " WHERE account = $1 AND NOT deleted AND NOT kept AND seq > $2 ORDER BY seq LIMIT $3"
         )
     };
     let rows: Vec<ExportDbRow> = sqlx::query_as(sql)

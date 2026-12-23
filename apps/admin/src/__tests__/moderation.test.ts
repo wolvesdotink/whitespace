@@ -143,6 +143,7 @@ test.each([
   ["published", /no removal withheld the post/],
   ["withheld", /a removal withheld the post: the hub serves it to its author alone/],
   ["withheld_deleted", /its author had deleted it since\. .+ reversing the removal deletes it/],
+  ["deleted", /its author had deleted the post\. The hub keeps it for this case alone/],
   ["later", /a state of the post this version does not know/],
 ])("a post the hub names %s says who it is served to", (state, expected) => {
   expect(intl.formatMessage({ id: "case.post_state" }, { state })).toMatch(expected);

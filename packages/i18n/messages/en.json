@@ -366,7 +366,7 @@
   "timeline.emptyAction": "Write a post",
   "postMenu.label": "Post options",
   "postMenu.delete": "Delete post",
-  "postMenu.confirm": "Delete this post? It is gone for everyone, and it cannot come back.",
+  "postMenu.confirm": "Delete this post? It is gone for everyone, and it cannot come back. One rule holds for every post: if somebody reported it, moderators can still read it until the case is over.",
   "postMenu.deleted": "Post deleted.",
   "ownProfile.followersLink": "Who follows you",
   "ownProfile.followingLink": "Whom you follow",

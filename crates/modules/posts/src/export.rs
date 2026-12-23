@@ -108,7 +108,7 @@ impl AccountExport for PostsExport {
 /// and for a database error only its SQLSTATE. A database error's message
 /// and detail can quote a key, such as the account id, which no log may
 /// hold.
-fn handler_error(failure: Failure) -> HandlerError {
+pub(crate) fn handler_error(failure: Failure) -> HandlerError {
     match failure {
         Failure::Database(err) => ws_core::loggable_database_error(&err).into(),
         Failure::Internal(what) => what.into(),

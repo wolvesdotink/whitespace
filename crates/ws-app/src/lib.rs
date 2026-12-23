@@ -93,7 +93,7 @@ pub fn handler_state(pool: PgPool) -> AppState {
             ws_posts::PostsManifests,
             ws_identity::IdentityDirectory::new(),
         ))
-        .with_story_cases(ws_moderation::Cases)
+        .with_content_cases(ws_moderation::Cases)
 }
 
 #[cfg(test)]

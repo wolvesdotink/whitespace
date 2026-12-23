@@ -438,6 +438,7 @@ pub fn state(
         .with_published_organisations(ws_organisations::OrganisationRecords(Box::new(
             IdentityDirectory::new(),
         )))
+        .with_content_cases(ws_moderation::Cases)
         .with_media_delisting(Delister(ws_stories::ChainedManifestUsers::new(
             ws_posts::PostsManifests,
             IdentityDirectory::new(),

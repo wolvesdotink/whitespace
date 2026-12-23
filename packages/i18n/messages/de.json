@@ -366,7 +366,7 @@
   "timeline.emptyAction": "Beitrag schreiben",
   "postMenu.label": "Optionen für den Beitrag",
   "postMenu.delete": "Beitrag löschen",
-  "postMenu.confirm": "Diesen Beitrag löschen? Er verschwindet für alle und lässt sich nicht wiederherstellen.",
+  "postMenu.confirm": "Diesen Beitrag löschen? Er verschwindet für alle und lässt sich nicht wiederherstellen. Für jeden Beitrag gilt: Hat ihn jemand gemeldet, kann die Moderation ihn noch lesen, bis der Fall abgeschlossen ist.",
   "postMenu.deleted": "Beitrag gelöscht.",
   "ownProfile.followersLink": "Wer dir folgt",
   "ownProfile.followingLink": "Wem du folgst",

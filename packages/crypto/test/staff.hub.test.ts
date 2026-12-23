@@ -174,7 +174,11 @@ test("an owner, who may moderate, reads the queue, the case a report opened and 
     path: { post_id: post.postIdText },
   });
   if (!deleted.ok) throw new Error(deleted.error.message);
-  expect(await readAs(content.author)).toEqual({ state: "gone", read: { kind: "not_found" } });
+  // The hub keeps a reported post for the case.
+  expect(await readAs(content.author)).toMatchObject({
+    state: "deleted",
+    read: { kind: "verified" },
+  });
 
   // The moderator decides the case, and the case shows the decision.
   const decision = { outcome: "no_action", explanation: "Nothing here breaks a rule." } as const;

@@ -1034,7 +1034,8 @@ impl Site {
             .with_account_exports(registry.account_exports())
             .with_hub_directory(hub.clone())
             .with_manifest_records(TestManifests)
-            .with_manifest_users(PostsManifests);
+            .with_manifest_users(PostsManifests)
+            .with_content_cases(NoCases);
         if let Some(key) = media_key {
             state = state.with_record_signer(key);
         }
@@ -1722,5 +1723,19 @@ impl ws_core::AccountStanding for TestStanding {
                 .map(AccountId::from_bytes)
                 .collect())
         })
+    }
+}
+
+/// No moderation case needs any content.
+struct NoCases;
+
+impl ws_core::ContentCases for NoCases {
+    fn needed<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _content_ids: &'a [ContentId],
+        _deleted: bool,
+    ) -> LookupFuture<'a, Vec<(ContentId, [u8; 16])>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 }

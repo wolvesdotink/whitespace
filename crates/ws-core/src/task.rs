@@ -5,6 +5,7 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
@@ -64,6 +65,34 @@ impl Task {
             name,
             run: Arc::new(move |state, shutdown| Box::pin(f(state, shutdown))),
         }
+    }
+
+    /// A task named `name` that runs `round` at once and then every
+    /// `interval`. It logs why a round failed, which names no person, and
+    /// goes on with the next.
+    pub fn every<F, Fut>(name: &'static str, interval: Duration, round: F) -> Self
+    where
+        F: Fn(AppState) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<(), String>> + Send + 'static,
+    {
+        let round = Arc::new(round);
+        Self::new(name, move |state, shutdown| {
+            let round = Arc::clone(&round);
+            async move {
+                loop {
+                    tokio::select! {
+                        () = shutdown.cancelled() => return TaskExit::ShutDown,
+                        done = round(state.clone()) => if let Err(why) = done {
+                            tracing::warn!(task = name, why, "a round of a task failed");
+                        },
+                    }
+                    tokio::select! {
+                        () = shutdown.cancelled() => return TaskExit::ShutDown,
+                        () = tokio::time::sleep(interval) => {}
+                    }
+                }
+            }
+        })
     }
 
     /// The task's name.

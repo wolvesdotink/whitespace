@@ -189,6 +189,8 @@ That last question has no good answer yet, see section 20. The media of a delete
 
 A hub may also withhold a post that a moderator decided is no longer shown. It then answers for the post as for a deleted one wherever it serves posts to everyone, also when its author asks there: a read and every list leave it out, a deletion request answers as for a post deleted before, and a publication of its id is refused with `post_deleted`. The hub keeps the post and its record, so that a later decision can lift the first. It serves both to the author alone, at an address of its own, by a request a device key of the author's account signs, with the id of the decision's case, so that the author can see which post the statement of reasons ([moderation](moderation.md) section 6) names. The author's device verifies them by section 11, as any post.
 
+While a moderation case needs a post, the hub MAY keep it after its author deleted it, for its moderators alone ([moderation](moderation.md) section 3). It answers for it as for any deleted post, to its author too.
+
 ## 6. Encoding and signatures
 
 ### 6.1 Decision: a post is its own envelope structure, signed by a device key

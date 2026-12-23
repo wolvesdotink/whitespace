@@ -216,12 +216,13 @@ mod text;
 extern crate self as ws_posts;
 
 use std::sync::Arc;
+use std::time::Duration;
 use utoipa_axum::router::OpenApiRouter;
 
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
     AccountExport, AppState, HeldPost, LookupError, LookupFuture, ManifestRecords, ManifestUsers,
-    Migration, Module, PublishedPosts, Subscription,
+    Migration, Module, PublishedPosts, Subscription, Task,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -291,6 +292,11 @@ impl Module for Posts {
                 "the explore sample",
                 include_str!("../migrations/0006_explore.sql"),
             ),
+            Migration::new(
+                7,
+                "posts kept for a case",
+                include_str!("../migrations/0007_kept.sql"),
+            ),
         ]
     }
 
@@ -305,6 +311,32 @@ impl Module for Posts {
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
         Some(Arc::new(export::PostsExport))
     }
+
+    fn tasks(&self) -> Vec<Task> {
+        vec![Task::every(
+            "release_kept",
+            RELEASE_INTERVAL,
+            |state| async move { release_kept(&state).await },
+        )]
+    }
+}
+
+/// How often the worker looks for deleted posts that no case needs any more.
+const RELEASE_INTERVAL: Duration = Duration::from_secs(300);
+
+/// One round of the task: deletes the posts their authors deleted that the
+/// hub kept for a moderation case which needs them no more.
+///
+/// # Errors
+///
+/// A description fit for a log, which names no post and no account.
+pub async fn release_kept(state: &AppState) -> Result<(), String> {
+    let cases = state
+        .content_cases()
+        .ok_or("the app cannot tell which posts a case needs")?;
+    store::release(state.pool(), cases)
+        .await
+        .map_err(|failure| export::handler_error(failure).to_string())
 }
 
 /// The module's answer to the media module: whether a post the hub serves

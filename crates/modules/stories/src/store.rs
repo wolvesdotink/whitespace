@@ -3,7 +3,7 @@
 //! `read` and in the crate's `moderation`. Another module's
 //! records are read only through the [`KeyDirectory`], the
 //! [`HubDirectory`], the [`AccountStanding`], the [`FollowGraph`],
-//! the [`ManifestRecords`] and the [`StoryCases`] of `ws-core`, on the same
+//! the [`ManifestRecords`] and the [`ContentCases`] of `ws-core`, on the same
 //! connection.
 //!
 //! # Locks
@@ -53,7 +53,9 @@ mod publish;
 mod read;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{AccountStanding, KeyDirectory, LookupError, ManifestReleased, Standing, StoryCases};
+use ws_core::{
+    AccountStanding, ContentCases, KeyDirectory, LookupError, ManifestReleased, Standing,
+};
 use ws_protocol::limits::STORY_LIFETIME_SECS;
 use ws_protocol::post::SignedPublication;
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
@@ -221,7 +223,7 @@ pub(crate) async fn names_manifest(
 pub(crate) async fn remove_ended(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
-    cases: &dyn StoryCases,
+    cases: &dyn ContentCases,
 ) -> Result<u64, Failure> {
     let mut removed = 0u64;
     let mut after = (-1, Vec::new());
@@ -249,10 +251,10 @@ pub(crate) async fn remove_ended(
             .map(|(id, ..)| content_id_from_db(id))
             .collect::<Result<Vec<_>, _>>()?;
         let needed: Vec<Vec<u8>> = cases
-            .needed(&mut tx, &ended)
+            .needed(&mut tx, &ended, false)
             .await?
             .iter()
-            .map(|id| id.to_bytes().to_vec())
+            .map(|(id, _)| id.to_bytes().to_vec())
             .collect();
         sqlx::query("UPDATE stories.stories SET kept = true WHERE story_id = ANY($1) AND NOT kept")
             .bind(&needed)
