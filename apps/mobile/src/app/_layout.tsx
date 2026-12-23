@@ -40,7 +40,7 @@ import { COSTS_PATH } from "../costs/routes";
 import { AccountNotices } from "../devices/AccountNotices";
 import { type Stopped, StoppedDevice } from "../devices/StoppedDevice";
 import { I18nProvider } from "../i18n/I18nProvider";
-import { FREE_SOFTWARE_PATH, LEGAL_PATH } from "../legal/routes";
+import { FREE_SOFTWARE_PATH, LEGAL_PATH, TRANSPARENCY_PATH } from "../legal/routes";
 import { MESSAGES_OFFERED } from "../messages/offered";
 import { DocumentTitle } from "../navigation/DocumentTitle";
 import { PageNeedsAccount, useWantedPage } from "../navigation/wanted";
@@ -258,8 +258,9 @@ function Navigation() {
   // be: a link to one does not wait for the client core.
   const pathname = usePathname();
   const open =
-    [COSTS_PATH, FREE_SOFTWARE_PATH, OPEN_REPORT_PATH].some((path) => path === pathname) ||
-    pathname.startsWith(LEGAL_PATH);
+    [COSTS_PATH, TRANSPARENCY_PATH, FREE_SOFTWARE_PATH, OPEN_REPORT_PATH].some(
+      (path) => path === pathname,
+    ) || pathname.startsWith(LEGAL_PATH);
   const loading = state.status === "loading" && !open;
   const hidden = loading || stopped !== null;
   const covered = useRef<ComponentRef<typeof View>>(null);
@@ -571,7 +572,7 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "deleteAccount.title" }) }}
         />
       </Stack.Protected>
-      {/* The platform's costs, its operator's legal texts, a report without
+      {/* The platform's costs, its transparency report, its operator's legal texts, a report without
           an account, the licences, an invitation link and the way back from
           the payment provider are public: open in every state. A guard that
           closes falls back to the first open route in the router's order
@@ -580,6 +581,10 @@ function Routes({
       <Stack.Screen
         name="platform-costs"
         options={{ title: intl.formatMessage({ id: "costs.title" }) }}
+      />
+      <Stack.Screen
+        name="transparency-report"
+        options={{ title: intl.formatMessage({ id: "transparency.title" }) }}
       />
       <Stack.Screen name="legal-texts/[document]" />
       <Stack.Screen

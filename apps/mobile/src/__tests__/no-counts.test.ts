@@ -12,11 +12,9 @@
 // engagement signal. It checks names, not meaning: a count under an
 // innocent name passes, so review still matters.
 //
-// It reads every source file of the feed, the navigation, the app's
-// components and screens, the page header and timeline that any page shares,
-// the own profile, onboarding, the session layer, and the design system's
-// components. Follow words count too: `followedBy`, `follows` and
-// `following` are flagged like `followers`.
+// It reads every source file of the app but the hubs that its tests talk to,
+// and the design system's components. Follow words count too: `followedBy`,
+// `follows` and `following` are flagged like `followers`.
 //
 // The own profile shows the owner their numbers. Those names pass only
 // through OWNER_ONLY below, one file and one name at a time, each with its
@@ -453,6 +451,31 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     name: "count",
     reason: "The plural variable of the message for an amount under 1,000 bytes.",
   },
+  {
+    file: "apps/mobile/src/account/succession.ts",
+    name: "count",
+    reason: "The plural variable of what closes with the person's own account, said to them.",
+  },
+  {
+    file: "apps/mobile/src/notifications/notifications.ts",
+    name: "follower",
+    reason: "The one account that a notification to the person names.",
+  },
+  {
+    file: "apps/mobile/src/notifications/NotificationsScreen.tsx",
+    name: "follower",
+    reason: "Shows that one account, to the person it followed.",
+  },
+  {
+    file: "apps/mobile/src/statements/sentences.ts",
+    name: "reach",
+    reason: "Where a decision holds, such as in one country, not how many it reached.",
+  },
+  {
+    file: "apps/mobile/src/statements/sentences.ts",
+    name: "count",
+    reason: "How many earlier removals a suspension rests on, said to the author alone.",
+  },
 ];
 
 // Names that carry the platform's own totals from GET /costs/months: the
@@ -465,7 +488,7 @@ const PLATFORM_SLOTS = new Set([
   "perAccount",
 ]);
 
-/** The platform's totals by file, each with its reason, for the public cost page only. */
+/** The platform's totals by file, each with its reason, for the public pages of costs and of what was decided. */
 const PLATFORM_TOTALS: readonly { file: string; name: string; reason: string }[] = [
   {
     file: "apps/mobile/src/costs/months.ts",
@@ -502,16 +525,24 @@ const PLATFORM_TOTALS: readonly { file: string; name: string; reason: string }[]
     name: "perAccount",
     reason: "The public cost page shows the hub's cost per account.",
   },
+  {
+    file: "apps/mobile/src/transparency/TransparencyScreen.tsx",
+    name: "total",
+    reason: "How many reports or decisions a published year had, which names nobody.",
+  },
 ];
 
 /** The browser's own names on a media element, which start it and hear that it started. */
-const PLAYER = "packages/ui/src/components/Player.tsx";
+const PLAYERS = [
+  "packages/ui/src/components/Player.tsx",
+  "apps/mobile/src/recordings/webRecordings.ts",
+];
 const ELEMENT_NAMES = ["play", "playsInline", "onPlay"];
 
 /** Whether `found` is an owner-only name, a platform total or a media element's, in the file its list allows it in. */
 function ownerOnly({ name, where }: Found): boolean {
   const file = where.replace(/:\d+$/, "");
-  if (file === PLAYER && ELEMENT_NAMES.includes(name)) return true;
+  if (PLAYERS.includes(file) && ELEMENT_NAMES.includes(name)) return true;
   return [...OWNER_ONLY, ...PLATFORM_TOTALS].some(
     (entry) => entry.file === file && entry.name === name,
   );
@@ -533,37 +564,18 @@ function countNamesIn(found: Found[]): string[] {
 }
 
 /** Every .ts and .tsx file under a directory, outside tests. */
+const TESTS = new Set(["__tests__", "testing"]);
+
 function sourcesUnder(dir: string): string[] {
   return readdirSync(dir).flatMap((entry) => {
     const path = join(dir, entry);
-    if (statSync(path).isDirectory()) return entry === "__tests__" ? [] : sourcesUnder(path);
+    if (statSync(path).isDirectory()) return TESTS.has(entry) ? [] : sourcesUnder(path);
     return /\.tsx?$/.test(entry) && !/\.test\.tsx?$/.test(entry) ? [path] : [];
   });
 }
 
 const src = join(__dirname, "..");
-const DIRECTORIES = [
-  join(src, "feed"),
-  join(src, "navigation"),
-  join(src, "components"),
-  join(src, "app"),
-  join(src, "page"),
-  join(src, "profile"),
-  join(src, "onboarding"),
-  join(src, "session"),
-  join(src, "state"),
-  join(src, "people"),
-  join(src, "explore"),
-  join(src, "compose"),
-  join(src, "costs"),
-  join(src, "footprint"),
-  join(src, "comments"),
-  join(src, "stories"),
-  join(src, "members"),
-  join(src, "organisations"),
-  join(src, "projects"),
-  join(src, "../../../packages/ui/src/components"),
-];
+const DIRECTORIES = [src, join(src, "../../../packages/ui/src/components")];
 const FILES = DIRECTORIES.flatMap(sourcesUnder);
 const root = join(src, "../../..");
 const scan = (paths: string[]) =>

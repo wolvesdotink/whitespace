@@ -128,6 +128,7 @@ export function useSending<B, F, D>(
 /** The words of a form's buttons and of its lost answer. */
 export interface SendWords {
   readonly submit: AdminMessageId;
+  readonly cancel?: AdminMessageId;
   readonly confirm: AdminMessageId;
   readonly sending: AdminMessageId;
   readonly lost: AdminMessageId;
@@ -180,7 +181,7 @@ export function SendControls<B>({
           </View>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
             <PillButton
-              {...button(t("decide.cancel"))}
+              {...button(t(words.cancel ?? "decide.cancel"))}
               disabled={stage.kind === "sending"}
               onPress={() => sending.back(null)}
             />
