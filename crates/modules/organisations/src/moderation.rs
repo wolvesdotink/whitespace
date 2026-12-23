@@ -2,17 +2,16 @@
 
 use sqlx::PgConnection;
 use ws_core::{
-    HeldOrganisation, LookupError, LookupFuture, OrganisationStanding, OrganisationWords,
-    PublishedOrganisations,
+    AccountStanding, HeldOrganisation, LookupError, LookupFuture, OrganisationStanding,
+    OrganisationWords, PublishedOrganisations,
 };
 use ws_protocol::AccountId;
 
 use crate::error::Failure;
-use crate::store::{Organisation, ROLE_OWNER, id, load};
+use crate::store::{Organisation, ROLE_OWNER, id, load, with_open_owner};
 
-/// The module's [`PublishedOrganisations`].
-#[derive(Debug, Clone, Copy, Default)]
-pub struct OrganisationRecords;
+/// The module's [`PublishedOrganisations`], with the standing of the owners.
+pub struct OrganisationRecords(pub Box<dyn AccountStanding>);
 
 fn lookup_error(failure: Failure) -> LookupError {
     match failure {
@@ -51,7 +50,11 @@ impl PublishedOrganisations for OrganisationRecords {
             .bind(&organisation[..])
             .execute(&mut *conn)
             .await?;
-            if locked.rows_affected() == 0 {
+            if locked.rows_affected() == 0
+                || with_open_owner(conn, &*self.0, &[*organisation])
+                    .await?
+                    .is_empty()
+            {
                 return Ok(None);
             }
             let found = load(conn, None, organisation).await.map_err(lookup_error)?;

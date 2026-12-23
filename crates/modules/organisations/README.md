@@ -11,7 +11,7 @@ Every route but the search is signed, and the account that acts or reads is alwa
 | Route | Does | Answers |
 |---|---|---|
 | `POST /organisations` | The caller creates an organisation and becomes its owner. A retry with the same `creation_key` returns the existing one with the caller's current role and compares nothing of the body. A caller who is no longer a member gets 404 | 201 created, 200 already exists, 400, 401, 404, 409, 410, 413 |
-| `GET /organisations/{id}` | One organisation the caller is a member of, or the public page of a verified one that no moderator removed | 200, 400, 401, 404, 410, 413 |
+| `GET /organisations/{id}` | One organisation the caller is a member of, or the public page of a verified one that no moderator removed and that has an owner whose account is open | 200, 400, 401, 404, 410, 413 |
 | `PUT /organisations/{id}` | An owner changes the name and the description | 200, 400, 401, 403, 404, 409, 410, 413 |
 | `DELETE /organisations/{id}` | An owner closes the organisation, for its other owners and members too. A non-member always gets 204, a member below owner 403 | 204, 400, 401, 403, 410, 413 |
 | `GET /organisations/search` | The public pages whose name matches, in pages, for anyone with a reading pass | 200, 400, 401 |
@@ -57,7 +57,7 @@ A `GET` with a body is refused (413). A deleted account gets 410 `account_delete
 
 ## Who sees what
 
-A member sees the organisations it belongs to, and every signed-in person the page of a verified one that no moderator removed: name, description, website, legal notice and the time of the verification. For anyone else before that, after a removal, and for an id that does not exist, the same 404 with the same body and headers, so the route tells nobody whether an unverified organisation exists. No count of members anywhere.
+A member sees the organisations it belongs to, and every signed-in person the page of a verified one that no moderator removed and that has an owner whose account is open: name, description, website, legal notice and the time of the verification. For anyone else before that, after a removal, while no owner's account is open, and for an id that does not exist, the same 404 with the same body and headers, so the route tells nobody whether an unverified organisation exists. No count of members anywhere.
 
 The members list is visible to every member. The invitations list is visible to admins and owners. A member below admin gets 403 `forbidden` on the invitations list, because the existing reads already tell them the organisation exists.
 
@@ -87,7 +87,7 @@ Locks are taken in this order: account standings (shared), organisation rows (`F
 
 ## Search
 
-A page that everyone who is signed in can read is found by its name: every word of the query starts a word of the name, without regard to case, by the same rules as the [search for people](../profiles/README.md#search), which `ws-core` holds for both. An organisation that is not verified, that a moderator removed or that closed is never found. The newest verification comes first. No answer says how many match.
+A page that everyone who is signed in can read is found by its name: every word of the query starts a word of the name, without regard to case, by the same rules as the [search for people](../profiles/README.md#search), which `ws-core` holds for both. An organisation without a page for them is never found. The search steps over one whose owners' accounts are all closed. The newest verification comes first. No answer says how many match.
 
 The search first reads every name that matches through an index on the words of the names, then the verifications of those, and sorts them. So its work grows with the names that match, not with all organisations. Rejected: walking the verifications in order until a page is full, which Postgres chooses by itself and which reads all of them for a name that nobody has.
 
@@ -146,6 +146,7 @@ The `organisations` section of the account export lists the account's membership
 - **A removal stands on the organisation's own row, one entry per case.** So no change of the words, the website, the proof or the owners ends it, and lifting one leaves another. Rejected: a mark on the verified website, which a new proof replaces; one case id, with which the reversal of the second decision would show what the first removed.
 - **A removed page stays verified for its members.** The website still proves what it proved, and a check changes nothing. Rejected: ending the verification, which a reversal would have to bring back.
 - **Any member sees that the page was removed, an owner why.** Rejected: telling owners alone, which leaves the others with a page that only looks public.
+- **While no owner's account is open, the page is its members' alone, for the owner to confirm.** An account is open when it is neither deleted nor closed by a moderator. Nobody could correct such a page, answer for its legal notice or take it down. Nothing is stored, so a reversal brings the page back as it was, and members go on as before. Rejected: making an admin the owner or closing the organisation, as after a deletion, neither of which a reversal could undo; leaving the page up, with which a closed account goes on speaking. The cost: nobody tells the members, and a moderator reads such a page as shown.
 
 ## Not here yet
 

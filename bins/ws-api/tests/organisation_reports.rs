@@ -198,6 +198,19 @@ async fn a_report_answers_alike_for_every_organisation_without_a_public_page(poo
     let refused = site.setup.send(send()).await;
     assert_eq!(refused.assert_problem(StatusCode::NOT_FOUND), unknown);
     site.verify(&org).await;
+    // While the only owner's account is closed nobody reads the page, until
+    // the closing is reversed.
+    let close = "INSERT INTO identity.suspensions SELECT account, account, NULL
+                 FROM organisations.members";
+    for (sql, shown) in [(close, false), ("DELETE FROM identity.suspensions", true)] {
+        let done = sqlx::query(sql).execute(site.setup.state.pool()).await;
+        done.unwrap();
+        assert_eq!(site.shown(&org).await, shown);
+        if !shown {
+            let refused = site.setup.send(send()).await;
+            assert_eq!(refused.assert_problem(StatusCode::NOT_FOUND), unknown);
+        }
+    }
     let taken = site.setup.send(send()).await;
     assert_eq!(taken.status, StatusCode::CREATED, "{:?}", taken.body);
 }

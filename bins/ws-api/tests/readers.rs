@@ -436,9 +436,10 @@ async fn nobody_acts_anew_on_what_a_closed_account_published(pool: PgPool) {
     }
 }
 
-/// Both bounds are 1000. The open items come after more than that.
+/// Both bounds are 1000. The open items come after more than that. In a search
+/// closed accounts count for a reader with a pass too.
 #[sqlx::test(migrations = false)]
-async fn a_stranger_cannot_make_one_read_go_through_everything(pool: PgPool) {
+async fn nobody_can_make_one_read_go_through_everything(pool: PgPool) {
     let site = Site::start(&pool).await;
     for sql in [
         "ALTER TABLE identity.accounts DROP CONSTRAINT accounts_creation_key_id_fkey",
@@ -468,4 +469,9 @@ async fn a_stranger_cannot_make_one_read_go_through_everything(pool: PgPool) {
     let pass = site.pass(&site.setup, 0).await;
     let page = site.read(search, Some(&pass)).await.json();
     assert!(!page["next_cursor"].is_null(), "{page:#}");
+    let close = "INSERT INTO identity.suspensions SELECT account, account, NULL FROM crowd";
+    run(&pool, close).await;
+    let page = site.read(search, Some(&pass)).await.json();
+    assert_eq!(page["profiles"], json!([]));
+    assert!(page["next_cursor"].is_null(), "{page:#}");
 }

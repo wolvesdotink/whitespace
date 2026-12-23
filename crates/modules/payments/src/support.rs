@@ -249,15 +249,24 @@ async fn store(
     else {
         return Err(Failure::Internal("an account has no row"));
     };
+    // A moderator may have closed the account. Asked under the lock of its
+    // row, for which the handler of the closing waits.
+    let hidden = standing.hidden(&mut tx, std::slice::from_ref(recipient));
+    if !hidden.await?.is_empty() {
+        return Err(refused());
+    }
 
     let (to, amount) = (Recipient::Account(*recipient), input.amount.into());
     let same = open_payment(&mut tx, id, to, Money::new(amount, Currency::Eur), now).await?;
-    // A session keeps its end. Without one, this is a new attempt.
+    // A session keeps its end. Without one, this is a new attempt, which the
+    // end of an earlier one, before a closing was reversed, does not touch.
     let (as_stored, checkout, end): (bool, Option<String>, i64) = sqlx::query_as(
         "INSERT INTO payments.support AS s (payment, giver, visibility, words, expires_at) \
          VALUES ($1, $2, $3::jsonb #>> '{}', $4, $5) ON CONFLICT (payment) DO UPDATE SET \
              expires_at = CASE WHEN s.checkout_id IS NULL \
-                 THEN EXCLUDED.expires_at ELSE s.expires_at END \
+                 THEN EXCLUDED.expires_at ELSE s.expires_at END, \
+             ended = s.ended AND s.checkout_id IS NOT NULL, \
+             next_try = CASE WHEN s.checkout_id IS NOT NULL THEN s.next_try END \
          RETURNING giver = $2 AND visibility = $3::jsonb #>> '{}', checkout_id, expires_at",
     )
     .bind(id)
