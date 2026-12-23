@@ -42,7 +42,7 @@ An app belongs to the hub it was built for. `release.sh ios-unsigned` needs only
 
 `https://<web app>/u/…`, `https://<web app>/post-comments/…` and `https://<web app>/organisation-page/…` open the app where it is installed. These are the pages people send each other: a person's page, a post with its comments, and the public page of an organisation.
 
-The phone compares only the start of an address. The app then looks at all of it (`src/app/+native-intent.tsx`) and opens nothing but these two pages of its own web app; with any other address it opens the feed. An address scheme of its own, which any other app could use, only the development build has. On an iPhone Expo registers two more, the bundle id and `exp+whitespace`; an address with them opens the feed too.
+The phone compares only the start of an address. The app then looks at all of it (`src/app/+native-intent.tsx`) and opens nothing but these three pages of its own web app; with any other address it opens the feed. An address scheme of its own, which any other app could use, only the development build has. On an iPhone Expo registers two more, the bundle id and `exp+whitespace`; an address with them opens the feed too.
 
 Everything else stays in the browser:
 
@@ -124,7 +124,7 @@ For `guidelines.de.md`:
 
 Sexueller Missbrauch und sexuelle Ausbeutung von Kindern haben auf Whitespace keinen Platz: keine solchen Bilder, Texte oder Zeichnungen, keine sexuellen Bemerkungen über Kinder und kein Kontakt zu ihnen mit dieser Absicht.
 
-- Melde es mit „Melden“ an einem Beitrag, einem Kommentar, einer Story oder einem Profil, in der Kategorie „Sexueller Missbrauch von Kindern“. Dafür fragen wir weder nach deinem Namen noch nach deiner E-Mail-Adresse.
+- Melde es mit „Melden“ an einem Beitrag, einem Kommentar, einer Story, einem Profil oder der öffentlichen Seite einer Organisation, in der Kategorie „Sexueller Missbrauch von Kindern“. Dafür fragen wir weder nach deinem Namen noch nach deiner E-Mail-Adresse.
 - Ohne Konto kannst du einen Beitrag, einen Kommentar oder ein Profil auf der Seite „Inhalte ohne Konto melden“ melden.
 - Ein Mensch sieht sich jede Meldung an. Was gegen diese Regel verstößt, wird entfernt, und wer es veröffentlicht hat, kann gesperrt werden.
 - Unser Kontakt für den Schutz von Kindern: [Name und E-Mail-Adresse]

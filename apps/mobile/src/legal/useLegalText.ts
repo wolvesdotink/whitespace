@@ -17,7 +17,10 @@ export type LegalState =
 
 const LOADING: LegalState = { kind: "loading" };
 
-async function read(document: LegalDocument, language: LegalText["language"]): Promise<LegalState> {
+export async function readLegalText(
+  document: LegalDocument,
+  language: LegalText["language"],
+): Promise<LegalState> {
   const baseUrl = publicHubUrl();
   if (baseUrl === null) return { kind: "error", problem: { kind: "unexpected" } };
   const send = timedFetch();
@@ -45,7 +48,7 @@ export function useLegalText(document: LegalDocument): { state: LegalState; retr
   useEffect(() => {
     let live = true;
     setState(LOADING);
-    void read(document, language)
+    void readLegalText(document, language)
       .catch((error: unknown): LegalState => ({ kind: "error", problem: problemOfThrown(error) }))
       .then((next) => {
         if (live) setState(next);

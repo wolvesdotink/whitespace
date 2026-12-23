@@ -2,19 +2,32 @@ import { Panel, Text, useTheme } from "@whitespace/ui";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { LikeControl, useShownPosts } from "../page/LikeControl";
 import { postItem } from "../page/lists";
 import { SinglePost } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
+import { ReportLink } from "../report/ReportLink";
+import type { AccountApi } from "../session/controller";
 import { ShareButton } from "../share/ShareButton";
-import type { FeedEntry } from "../state/accountStores";
+import { type FeedEntry, storesFor } from "../state/accountStores";
 import type { ImageStore } from "../state/images";
 
 /**
  * The post its comments stand under, under a heading of its own: whole, or
- * `null` for one whose author the reader blocks, which it says instead.
+ * `null` for one whose author the reader blocks, which it says instead. With
+ * the `api` of a signed-in reader, another account's post has the like and
+ * the report too, as in the feed.
  */
-export function PostAbove({ above, images }: { above: FeedEntry | null; images: ImageStore }) {
+export function PostAbove({
+  above,
+  images,
+  api,
+}: {
+  above: FeedEntry | null;
+  images: ImageStore;
+  api?: AccountApi;
+}) {
   const intl = useIntl();
   const theme = useTheme();
   return (
@@ -27,14 +40,22 @@ export function PostAbove({ above, images }: { above: FeedEntry | null; images: 
           <Text tone="muted">{intl.formatMessage({ id: "comments.postBlocked" })}</Text>
         </Panel>
       ) : (
-        <WholePost entry={above} images={images} />
+        <WholePost entry={above} images={images} api={api} />
       )}
     </View>
   );
 }
 
 /** The post with the line of its author. */
-function WholePost({ entry, images }: { entry: FeedEntry; images: ImageStore }) {
+function WholePost({
+  entry,
+  images,
+  api,
+}: {
+  entry: FeedEntry;
+  images: ImageStore;
+  api: AccountApi | undefined;
+}) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   const { post } = entry;
@@ -43,7 +64,17 @@ function WholePost({ entry, images }: { entry: FeedEntry; images: ImageStore }) 
   const byline = bylineOf(named, intl, (handle) =>
     linkTo(pageHref(handle, post.kind === "text" ? post.author : undefined)),
   );
-  const item = postItem(post, intl, { byline, menu: <ShareButton post={post.id} /> });
+  const other = post.kind === "text" && post.author !== api?.account;
+  const item = postItem(post, intl, {
+    byline,
+    menu: (
+      <>
+        {api !== undefined && other && <Like api={api} post={post.id} />}
+        <ShareButton post={post.id} />
+        {api !== undefined && other && <ReportLink postId={post.id} author={byline.name} />}
+      </>
+    ),
+  });
   return item.kind === "text" || item.kind === "post" ? (
     <SinglePost item={item} images={images} />
   ) : (
@@ -51,4 +82,10 @@ function WholePost({ entry, images }: { entry: FeedEntry; images: ImageStore }) 
       <Text tone="muted">{intl.formatMessage({ id: "timeline.unverified" })}</Text>
     </Panel>
   );
+}
+
+function Like({ api, post }: { api: AccountApi; post: string }) {
+  const { likes } = storesFor(api);
+  useShownPosts(likes, [post]);
+  return <LikeControl store={likes} postId={post} />;
 }

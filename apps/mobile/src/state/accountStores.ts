@@ -3,7 +3,7 @@
 // a reload starts from nothing.
 
 import { useEffect, useSyncExternalStore } from "react";
-import { type Device, devicesList } from "../devices/devices";
+import { type Device, type DeviceList, devicesList } from "../devices/devices";
 import { ReplacementStore } from "../devices/replacement";
 import { type NotificationEntry, readNotificationsPage } from "../notifications/notifications";
 import { NewNotifications } from "../notifications/seen";
@@ -78,7 +78,7 @@ export type AccountStores = {
   /** Whether the hub holds a notification newer than the highest this device showed. */
   readonly newNotifications: NewNotifications;
   /** The devices that signed in to the account. */
-  readonly devices: PagedList<Device, readonly Device[]>;
+  readonly devices: PagedList<Device, DeviceList>;
   /** What became of a replacement of the recovery words. */
   readonly replacement: ReplacementStore;
   /** Whether the hub wakes this browser. */

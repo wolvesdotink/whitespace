@@ -341,6 +341,9 @@ pub struct AccountKeysView {
     /// The `cursor` of the next page, the last key id of this one, or null on
     /// the last page.
     pub next_cursor: Option<String>,
+    /// The versions of the terms the hub serves now, one for each language,
+    /// if the account accepted none of them, and else empty.
+    pub changed_terms: Vec<String>,
 }
 
 fn receipt(device: &Device) -> Result<RevocationReceipt, Failure> {
@@ -924,6 +927,7 @@ async fn account_keys(
     Ok(Json(AccountKeysView {
         next_cursor: last.map(|last| last.key_id.clone()),
         devices,
+        changed_terms: terms::changed(&state, &account).await?,
     }))
 }
 

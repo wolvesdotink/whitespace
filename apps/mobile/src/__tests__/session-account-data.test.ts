@@ -79,18 +79,19 @@ it("reads every page of the account's devices, those that act first", async () =
   });
   const pages = [
     { devices: [key("a", 1), key("b", 2, 9)], next_cursor: "b" },
-    { devices: [key("c", 3)], next_cursor: null },
+    { devices: [key("c", 3)], next_cursor: null, changed_terms: ["v2"] },
   ];
   hub.queue(
     "GET /identity/accounts/{account}/keys",
     ...pages.map((body) => ({ status: 200, body })),
   );
   const read = await state.api.readDevices();
-  expect(read.ok && read.value.map(({ id, endedAt }) => [id, endedAt])).toEqual([
+  expect(read.ok && read.value.devices.map(({ id, endedAt }) => [id, endedAt])).toEqual([
     ["c", null],
     ["a", null],
     ["b", 9],
   ]);
+  expect(read.ok && read.value.changedTerms).toEqual(["v2"]);
   const asked = hub.requests.filter(({ path }) => path.endsWith("/keys"));
   expect(asked.map(({ query }) => query)).toEqual([undefined, "cursor=b"]);
 });

@@ -31,7 +31,7 @@ export function DevicesScreen({ api, block }: { api: AccountApi; block?: string 
   const intl = useIntl();
   const linkTo = useLinkTo();
   const { devices } = storesFor(api);
-  const own = useSnapshot(devices).meta?.find((device) => device.own);
+  const own = useSnapshot(devices).meta?.devices.find((device) => device.own);
   return (
     <DecisionsPage
       list={devices}

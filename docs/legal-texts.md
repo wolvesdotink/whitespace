@@ -56,7 +56,9 @@ curl -s "$HUB/legal/terms/de" | sha256sum
 
 **When the terms change,** the hub takes the new ones from its restart on. Whoever still reads the old ones and presses the button gets no account, now or later from that request: the app reads the terms again, says that they changed, and offers the button under the new ones.
 
-**Nobody is asked twice.** Signing in with the 24 words accepts nothing and asks nothing, and the app has no step that shows new terms to a person who has an account. The record names the terms the account was made under, and no later ones.
+**Everybody with an account is told of the change.** While the hub serves none of the terms the account was made under, a notice above the app's screens says that the terms changed and leads to them, until the person dismisses it on that device. The next change shows it again. Every changed word counts, also a small one, and so do the first terms of a hub that had none.
+
+**Nobody is asked twice.** The notice asks for no consent and blocks nothing, and signing in with the 24 words accepts nothing. The record names the terms the account was made under, and no later ones. Whether that is enough is for the lawyer, see the questions below.
 
 ## Legal notice
 
@@ -99,11 +101,11 @@ curl -s "$HUB/legal/terms/de" | sha256sum
   - The same suspension for a breach of the community guidelines, after two earlier removals of the person's content that stand, for either reason, each decided within the last 184 days. What was sent before a removal counts with it, not once more.
   - What a suspension stops and leaves. The person cannot publish, comment, like, follow, upload, start a conversation or change their profile, organisations and projects. They can still read, report, write in the conversations they are in, contest decisions, export their data and delete the account, and what they published stays. A reversal of an earlier removal does not end a later suspension by itself, so the person must contest the suspension too. **A gap for the operator to know:** a suspension is contested once. When that complaint is rejected first and a removal it rested on is reversed later, nothing in the app ends the suspension before its time.
   - Closing the account for good, after an earlier suspension that stands, for either reason, or without one where illegal content is so grave that no warning is due, whenever it was sent. The terms must say what counts as grave, because the moderator's word is all the code asks for.
-  - What closing means: nobody sees the profile, posts, comments and stories any more, and the handle stays taken. The person can still sign in, read the decision, contest it, export their data and delete the account. The closing itself deletes nothing. If it is reversed, the account shows again, except stories whose 24 hours are over and images the decision blocked, and unless another decision keeps it closed.
+  - What closing means: nobody sees the profile, posts, comments and stories any more, and the handle stays taken. The person can still sign in, read the decision and those on their own reports, contest them, export their data and delete the account. The closing itself deletes nothing. If it is reversed, the account shows again, except stories whose 24 hours are over and images the decision blocked, and unless another decision keeps it closed.
   - How long the operator keeps the data of a closed account that its owner does not delete. The code sets no time.
 - An account's keys live on the person's device. Whoever loses them loses the account, and the operator cannot restore it.
 - What creators and supporters agree to where payments are on. [Decision 0006](decisions/0006-money.md) holds the open questions.
-- How the terms change. The app has no step for a new consent yet, and the hub records only the acceptance an account was made with.
+- How the terms change, and from when new ones hold for somebody who has an account. The app tells them with a notice and asks for no new consent, and the hub records only the acceptance an account was made with. Nobody gets an email or a push about it.
 
 ## Community guidelines
 
@@ -132,6 +134,7 @@ curl -s "$HUB/legal/terms/de" | sha256sum
 7. The name and address in a report of illegal content go 184 days after the last decision about it, once no complaint is open (`WS_REPORTER_CONTACT_DAYS`, which can be longer and not shorter). The reason is that a decision can be contested for six months. Is that long enough for a dispute in court or before a settlement body, and may it be that long, given that somebody without an account cannot end it sooner?
 8. **Is the reservation of text and data mining valid?** The hub and the app say it in `robots.txt`, in a header and in the page ([what the hub and the app ask of crawlers](../README.md#what-the-hub-and-the-app-ask-of-crawlers)). Article 4(3) of Directive (EU) 2019/790 asks for a reservation by the rightholders, who are the people who publish, not the operator. Do the terms have to let the operator reserve it for them, are these forms "appropriate" and machine-readable in the sense of the article, and does a photo need its own when a storage node with other software serves it without the header?
 9. Somebody who lost their keys asks for a copy of an account's data or for its deletion. The hub knows no name and no address of theirs. What proof is enough, may the operator refuse without it, and what do a parent, an heir and an authority have to show? [The guide](deploy.md#when-somebody-who-cannot-sign-in-asks) says what can be checked.
+10. **Is a notice enough when the terms change?** Article 14(2) of the Digital Services Act asks to inform the users of a significant change. The app shows the notice at the next start and does not record who saw or dismissed it. Does a change also need a new consent, a time before it holds, or a record of the notice?
 
 ## Decisions
 
@@ -141,6 +144,7 @@ curl -s "$HUB/legal/terms/de" | sha256sum
 - **The reader's language is part of the address, `GET /legal/{document}/{language}`,** so any cache can hold the answer. Rejected: choosing by `Accept-Language`, which is the browser's language and not the one the person chose in the app.
 - **A missing language is answered with the other one, and the answer names it.** Rejected: a 404, which leaves the reader with nothing to read.
 - **The app computes the version from the text it shows.** The hub cannot give a text another text's version, and a person's request names what was on their screen. Rejected: a version the hub or the operator names, which the app would pass on unchecked; and a hash of the operator's file, which no reader sees.
+- **The hub says that the terms changed in the list of the account's devices,** which the app reads at each start anyway, and the app keeps the dismissed versions with its other notices. Rejected: a read of its own at each start; and comparing the versions in the app, which would have to know what the account accepted.
 - **The hub keeps each accepted text.** Rejected: only the operator's archive, where a lost file leaves a number that says nothing.
 - **The device signs the acceptance, and the hub keeps that request.** It is part of the request that creates the account, which the device key signs anyway, so the hub cannot claim later that somebody accepted another text. Rejected: a row the hub writes on its own word; and a statement by the root key, a new signed structure that proves no more.
 - **A hub without texts needs the word `none`.** Rejected: a warning alone, which an operator who opens the hub to people can miss; and refusing accounts on such a hub, which stops development and tests.
