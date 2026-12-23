@@ -221,8 +221,8 @@ use utoipa_axum::router::OpenApiRouter;
 
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
-    AccountExport, AppState, HeldPost, LookupError, LookupFuture, ManifestRecords, ManifestUsers,
-    Migration, Module, PublishedPosts, Subscription, Task,
+    AccountExport, AppState, HeldPost, LookupError, LookupFuture, ManifestRecords, ManifestUse,
+    ManifestUsers, Migration, Module, PublishedPosts, Subscription, Task,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -339,20 +339,20 @@ pub async fn release_kept(state: &AppState) -> Result<(), String> {
         .map_err(|failure| export::handler_error(failure).to_string())
 }
 
-/// The module's answer to the media module: whether a post the hub serves
-/// names a manifest. The app puts it into the [`AppState`] with
+/// The module's answer to the media module: who still needs a manifest for a
+/// post. The app puts it into the [`AppState`] with
 /// [`AppState::with_manifest_users`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PostsManifests;
 
 impl ManifestUsers for PostsManifests {
-    fn names_manifest<'a>(
+    fn manifest_use<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         manifest_id: &'a ContentId,
-    ) -> LookupFuture<'a, bool> {
+    ) -> LookupFuture<'a, ManifestUse> {
         Box::pin(async move {
-            store::names_manifest(conn, manifest_id)
+            store::manifest_use(conn, manifest_id)
                 .await
                 .map_err(LookupError::Database)
         })

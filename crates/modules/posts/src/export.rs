@@ -4,8 +4,8 @@
 use serde_json::json;
 use sqlx::PgConnection;
 use ws_core::{
-    AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, ExportError,
-    ExportFuture, ExportSink, HandlerError, PostRemoved, Subscription,
+    AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, Event,
+    ExportError, ExportFuture, ExportSink, HandlerError, PostRemoved, Subscription,
 };
 use ws_protocol::AccountId;
 
@@ -137,7 +137,8 @@ pub(crate) fn erase_on_deletion() -> Subscription {
 /// The handler of `moderation.post_removed`: [`store::withhold`]. The
 /// decision withholds the post in its own transaction; this handler is
 /// for the events of decisions that a hub of an earlier version recorded
-/// without it, and changes nothing for the others.
+/// without it, and changes nothing for the others. It tells the media module
+/// that the post's manifest is needed by moderators alone.
 pub(crate) fn withhold_on_removal() -> Subscription {
     Subscription::new(
         "withhold_removed_post",
@@ -148,6 +149,10 @@ pub(crate) fn withhold_on_removal() -> Subscription {
             let withhold = async {
                 let mut tx = store::begin(state.pool()).await?;
                 store::withhold(&mut tx, &post, case).await?;
+                if let Some(account) = event.accounts().first() {
+                    let manifest = store::post_manifest(&mut tx, &post).await?;
+                    store::release_manifest(&mut tx, account, manifest).await?;
+                }
                 tx.commit().await?;
                 Ok::<_, Failure>(())
             };

@@ -6294,6 +6294,109 @@
         "x-whitespace-limit-class": "staff"
       }
     },
+    "/moderation/cases/{case_id}/post/images/{content_id}": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "The bytes of an image of the post a case is about. Requires `moderate`.",
+        "description": "Also of a post that a removal withholds or that its author deleted, whose\nimages storage serves to nobody else. The caller checks the bytes against\nthe content id and the size in the manifest. Every read writes an entry\n`case_read` to the staff log before it answers.",
+        "operationId": "get_case_post_image",
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "description": "The case id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "content_id",
+            "in": "path",
+            "description": "The content id of the image, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the case id or the content id does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `moderate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`case_not_found`: no case has this id. `post_not_found`: the case is about no post, or the hub holds no such image of it, or delisted it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
     "/moderation/cases/{case_id}/profile": {
       "get": {
         "tags": [

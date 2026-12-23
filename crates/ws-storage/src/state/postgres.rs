@@ -292,12 +292,12 @@
 //!    revocations order step 2 against the ending.
 //!
 //!    [`limit_hold`] is the last of these steps alone, for an account that
-//!    goes on: the hub calls it for an object of a manifest it deleted. It
-//!    removes the account's hold or lowers it to a time the hub still
-//!    promised for another manifest.
+//!    goes on: the hub calls it for an object of a manifest it deleted, or
+//!    keeps for its moderators alone. It removes the account's hold or lowers
+//!    it to a time the hub still promised for another manifest.
 //!
 //! 7. The store of a provider that runs in the hub's process can ask which
-//!    objects the hub still renews a lease for
+//!    objects the hub still renews a lease for or keeps for its moderators
 //!    ([`PgStateStore::renewed_by`]). It never offers such an object for
 //!    deletion, however long ago its retain until passed, for example
 //!    because the hub was away. The object is not live, so nobody is
@@ -471,8 +471,8 @@ pub const MIGRATIONS: &[Migration] = &[
     ),
 ];
 
-/// Returns those of the content ids that the hub still renews a lease for
-/// at the provider, see [`PgStateStore::renewed_by`]. It reads the hub's
+/// Returns those of the content ids that the hub still renews a lease for,
+/// or keeps for its moderators, at the provider, see [`PgStateStore::renewed_by`]. It reads the hub's
 /// records on the store's own connection, inside a step, and takes no lock.
 pub type RenewedObjects =
     for<'c> fn(&'c mut PgConnection, ProviderId, &'c [ContentId]) -> RenewedFuture<'c>;

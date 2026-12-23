@@ -14,6 +14,7 @@ use ws_api::config::{HostedConfig, Limits, STORAGE_PATH};
 use ws_api::hosted::Hosted;
 use ws_media::GrantKey;
 use ws_protocol::http::{GRANT_HEADER, encode_grant_header};
+use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post};
 use ws_protocol::{ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId, UnixTime};
 
 use super::devices::{Device, Setup, hex, now};
@@ -165,4 +166,30 @@ pub async fn register(
     let reply = setup.send(setup.signed(device, "PUT", &path, &body)).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
     id
+}
+
+/// Stores `photo` at the hub's provider for `device`, registers a
+/// manifest of it and publishes a post that shows it. Returns the post id.
+pub async fn photo_post(setup: &Setup, device: &Device, photo: &[u8]) -> String {
+    let (grant, _) = grant(setup, device, photo).await;
+    let manifest = upload_and_register(setup, device, &grant, photo).await;
+    let block = ImageBlock::new(ContentId::of(photo), AspectRatio::Square, "A photo.")
+        .unwrap_or_else(|err| panic!("{err}"));
+    let envelope = Post::new(
+        device.account,
+        now(),
+        ContentId::from_text(&manifest).ok(),
+        vec![Block::Image(block)],
+    )
+    .and_then(|post| post.sign(&device.key))
+    .unwrap_or_else(|err| panic!("{err}"))
+    .as_bytes()
+    .to_vec();
+    let post_id = ContentId::of(&envelope).to_text();
+    let body = json!({ "post": URL_SAFE_NO_PAD.encode(&envelope) }).to_string();
+    let reply = setup
+        .send(setup.signed(device, "PUT", &format!("/posts/{post_id}"), &body))
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    post_id
 }

@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderName, StatusCode, header};
 use axum::response::Response;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -309,6 +309,65 @@ pub(super) async fn get_case_post(
         (post.manifest, post.delisted, post.directory) = beside(&state, &held).await?;
     }
     Ok(Json(post))
+}
+
+/// The bytes of an image of the post a case is about. Requires `moderate`.
+///
+/// Also of a post that a removal withholds or that its author deleted, whose
+/// images storage serves to nobody else. The caller checks the bytes against
+/// the content id and the size in the manifest. Every read writes an entry
+/// `case_read` to the staff log before it answers.
+#[utoipa::path(
+    get,
+    path = "/cases/{case_id}/post/images/{content_id}",
+    tag = "moderation",
+    params(
+        ("case_id" = String, Path, description = "The case id, 32 lowercase hex digits."),
+        ("content_id" = String, Path, description = "The content id of the image, 66 lowercase hex digits."),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The image.", body = [u8], content_type = "application/octet-stream"),
+        (status = 400, description = "`malformed`: the case id or the content id does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id. `post_not_found`: the case is about no post, or the hub holds no such image of it, or delisted it.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn get_case_post_image(
+    State(state): State<AppState>,
+    path: Result<Path<(String, String)>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<([(HeaderName, &'static str); 1], Vec<u8>), Failure> {
+    let malformed = || {
+        Failure::refuse(
+            Code::Malformed,
+            "The path holds a case id and a content id.",
+        )
+    };
+    let Path((case_id, image)) = path.map_err(|_| malformed())?;
+    let image = ContentId::from_text(&image).map_err(|_| malformed())?;
+    let manifests = wired(state.manifest_records(), "the app has no manifest records")?;
+    let (_, held) = store::read_case_post(
+        state.pool(),
+        staff_log(&state)?,
+        (posts(&state)?, manifests),
+        standing(&state)?,
+        staff.caller(),
+        case_id_of(Ok(Path(case_id)))?,
+    )
+    .await?;
+    let bytes = match held.and_then(|held| held.manifest) {
+        Some(manifest) => manifests.image_for_case(&state, manifest.id, image).await?,
+        None => None,
+    };
+    let bytes = bytes.ok_or_else(|| {
+        Failure::refuse(
+            Code::PostNotFound,
+            "The hub holds no such image of the post.",
+        )
+    })?;
+    Ok(([(header::X_CONTENT_TYPE_OPTIONS, "nosniff")], bytes))
 }
 
 /// The comment a case names. Requires `moderate`.

@@ -45,14 +45,15 @@ impl Event for PostDeleted {
     }
 }
 
-/// `media.manifest_released`: a post or a story of `account` that named the
-/// manifest `manifest_id` was deleted.
+/// `media.manifest_released`: a post or a story of `account` that names the
+/// manifest `manifest_id` was deleted or withheld, or is served again after
+/// a removal.
 ///
-/// The module that owns the content publishes it in the transaction that
-/// deletes it. The media module then deletes the manifest, unless
-/// [`ManifestUsers`](crate::ManifestUsers) says that something else still
-/// names it. An account deletion publishes none: the media module erases
-/// the account's manifests in its own handler.
+/// The module that owns the content publishes it in the transaction that does
+/// so. The media module then asks [`ManifestUsers`](crate::ManifestUsers) who
+/// still needs the manifest, and deletes, keeps or serves it. An account
+/// deletion publishes none: the media module erases the account's manifests
+/// in its own handler.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ManifestReleased {
     /// The manifest id, as 66 lowercase hex digits.

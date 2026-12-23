@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::Notify;
+use ws_core::ManifestUse;
 use ws_media::{
     Apply, Code, Delister, DerivationError, Fetched, GrantKey, HostedMedia, HostedStorage,
     LeaseAnswer, Limits, ProviderStorage, ScanSize, StorageFailure, StorageFuture,
@@ -86,6 +87,10 @@ struct GatedStorage {
 }
 
 impl HostedStorage for GatedStorage {
+    fn kept_object(&self, id: ContentId, size: ScanSize) -> StorageFuture<'_, Option<Vec<u8>>> {
+        self.inner.kept_object(id, size)
+    }
+
     fn provider_id(&self) -> ws_protocol::ProviderId {
         self.inner.provider_id()
     }
@@ -476,6 +481,62 @@ async fn what_only_a_deleted_post_named_is_served_to_nobody(pool: PgPool) {
     world.set_clock(ends + MAX_CLOCK_SKEW_SECS).await;
     assert!(!world.served(ContentId::of(told)).await);
     assert!(world.served(ContentId::of(both)).await);
+}
+
+/// What moderators alone need is served to nobody, and the sweep leaves its
+/// bytes for as long as they need it. A reversal serves it again. To its
+/// account, a manifest that only a case keeps is a deleted one.
+#[sqlx::test(migrations = false)]
+async fn a_photo_that_moderators_alone_need_is_served_to_nobody_and_stays(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let photo = object(1, 2500);
+    let id = world.upload(&quill, &photo).await;
+    let envelope = quill.manifest(&[&photo]);
+    let manifest = ContentId::of(&envelope);
+    world
+        .site
+        .register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    let need = async |need| {
+        world.site.need_manifest(&manifest, need).await;
+        world.site.release(quill.account, &manifest).await;
+    };
+    let kept = async || {
+        world.sweep().await;
+        let bytes = world.provider.read_unserved(id, 2500).await;
+        bytes.unwrap_or_else(|err| panic!("{err}")) == Some(photo.clone())
+    };
+    need(ManifestUse::Withheld).await;
+    // Past the lease that ran when the removal came.
+    world.set_clock(START + 2 * TERM).await;
+    world.site.renew().await;
+    assert!(!world.served(id).await && kept().await);
+
+    need(ManifestUse::Served).await;
+    world.site.renew().await;
+    assert!(world.served(id).await);
+
+    need(ManifestUse::Kept).await;
+    world.set_clock(START + 4 * TERM).await;
+    world.site.renew().await;
+    assert!(!world.served(id).await && kept().await);
+    let seen = async || {
+        let read = world.site.read(&manifest.to_text()).await;
+        (read.status, world.site.export(quill.account).await)
+    };
+    let while_kept = seen().await;
+
+    need(ManifestUse::Unused).await;
+    assert!(!kept().await);
+    assert_eq!(world.stored_files(), 0);
+    let envelopes: i64 = sqlx::query_scalar("SELECT count(kept_envelope) FROM media.manifests")
+        .fetch_one(&world.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(envelopes, 0);
+    assert_eq!(seen().await, while_kept);
 }
 
 /// The holds of a deleted manifest end while a new manifest that names the

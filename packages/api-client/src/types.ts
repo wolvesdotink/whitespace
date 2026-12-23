@@ -100,7 +100,9 @@ type BodyOf<R> = R extends { content: { "application/json": infer D } }
   ? D
   : R extends { content: { "application/vnd.whitespace.sealed-export": unknown } }
     ? SealedExport
-    : undefined;
+    : R extends { content: { "application/octet-stream": unknown } }
+      ? Response
+      : undefined;
 
 /** A success response the spec lists, one member per status. */
 export type ApiSuccess<O> = {

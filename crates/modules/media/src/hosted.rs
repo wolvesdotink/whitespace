@@ -159,6 +159,11 @@ pub trait HostedStorage: Send + Sync + 'static {
     /// scanner's input limit.
     fn fetch_object(&self, id: ContentId, size: ScanSize) -> StorageFuture<'_, Fetched>;
 
+    /// The bytes of the object `id` of `size` bytes, not verified, also when
+    /// the provider serves it to nobody, or `None` if it holds none. For the
+    /// hub's moderators.
+    fn kept_object(&self, id: ContentId, size: ScanSize) -> StorageFuture<'_, Option<Vec<u8>>>;
+
     /// Stores the object that the upload grant `grant` names from the
     /// pieces `bytes` gives, and keeps it for the upload hold, as an upload
     /// by a device. Holds one piece at a time. The provider verifies the
@@ -291,6 +296,15 @@ where
                     Err(other) => return Err(failure(other)),
                 }
             }
+        })
+    }
+
+    fn kept_object(&self, id: ContentId, size: ScanSize) -> StorageFuture<'_, Option<Vec<u8>>> {
+        Box::pin(async move {
+            self.provider
+                .read_unserved(id, size.get())
+                .await
+                .map_err(failure)
         })
     }
 
@@ -587,6 +601,9 @@ mod tests {
             Box::pin(async { Err(StorageFailure::Unavailable) })
         }
         fn fetch_object(&self, _: ContentId, _: ScanSize) -> StorageFuture<'_, Fetched> {
+            Box::pin(async { Err(StorageFailure::Unavailable) })
+        }
+        fn kept_object(&self, _: ContentId, _: ScanSize) -> StorageFuture<'_, Option<Vec<u8>>> {
             Box::pin(async { Err(StorageFailure::Unavailable) })
         }
         fn store_object(

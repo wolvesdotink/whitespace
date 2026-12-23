@@ -84,7 +84,7 @@
 //!   publication or deletion of the post waits for them.
 //! - The media module takes a manifest's lock first, exclusive to register
 //!   or delete it, then account rows, device key rows and the clock row.
-//!   A deletion asks [`names_manifest`] under the lock, a plain read of
+//!   A deletion asks [`manifest_use`] under the lock, a plain read of
 //!   this module's rows. It never takes a post id lock, the configuration
 //!   row or the counter.
 //! - The identity module takes reservation rows and account rows, then
@@ -286,7 +286,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, Caller, ContentCases, DeviceKeyRecord, FollowGraph, HeldManifest, HeldPost,
     HubDirectory, ImageHints, KeyDirectory, ManifestReceipt, ManifestRecords, ManifestReleased,
-    PostStanding, Reader, SignedParts, Standing, publish as publish_event,
+    ManifestUse, PostStanding, Reader, SignedParts, Standing, publish as publish_event,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::post::{Publication, Receipts, SignedPost, SignedPublication};
@@ -576,10 +576,19 @@ pub(crate) async fn publish(
     // with this receipt. A payload that does not parse names none here,
     // and verification refuses it.
     let manifest_id = signed.unverified_manifest().ok().flatten();
-    let receipt = match &manifest_id {
+    let mut receipt = match &manifest_id {
         Some(id) => records.lock_manifest(&mut tx, id).await?,
         None => None,
     };
+    // The manifest of a withheld post is for moderators alone. To a new post
+    // it is a deleted one, so that the photos come back only through a
+    // registration of their own, which scans them.
+    if let Some(id) = &manifest_id
+        && earlier.is_none()
+        && [ManifestUse::Withheld, ManifestUse::Kept].contains(&manifest_use(&mut tx, id).await?)
+    {
+        receipt = None;
+    }
     hook!(env, ManifestLocked);
     // Each signing key's shared lock, in ascending order of key id, as an
     // account deletion of the identity module takes them exclusively.
@@ -1034,14 +1043,26 @@ async fn publish_deletion(
         post_id: post_id.to_text(),
         account: text::hex(account.as_bytes()),
     };
-    let failed = |_| Failure::Internal("publishing an event failed");
-    publish_event(tx, &event).await.map_err(failed)?;
+    publish_event(tx, &event)
+        .await
+        .map_err(|_| Failure::Internal("publishing an event failed"))?;
+    release_manifest(tx, account, manifest).await
+}
+
+/// Publishes [`ManifestReleased`] for `manifest`, if there is one.
+pub(crate) async fn release_manifest(
+    tx: &mut Transaction<'_, Postgres>,
+    account: &AccountId,
+    manifest: Option<ContentId>,
+) -> Result<(), Failure> {
     if let Some(manifest) = manifest {
         let event = ManifestReleased {
             manifest_id: manifest.to_text(),
             account: text::hex(account.as_bytes()),
         };
-        publish_event(tx, &event).await.map_err(failed)?;
+        publish_event(tx, &event)
+            .await
+            .map_err(|_| Failure::Internal("publishing an event failed"))?;
     }
     Ok(())
 }
@@ -1633,20 +1654,25 @@ pub(crate) async fn post_manifest(
     .transpose()
 }
 
-/// Whether a post that is not deleted names `manifest_id`, also a post
-/// withheld for a moderation decision, which keeps its manifest, but not one
-/// kept for a case after its author deleted it. Locks
-/// nothing, see [`ws_core::ManifestUsers`] for why that suffices.
-pub(crate) async fn names_manifest(
+/// Who still needs `manifest_id` for a post that names it. Locks nothing, see
+/// [`ws_core::ManifestUsers`] for why that suffices.
+pub(crate) async fn manifest_use(
     conn: &mut PgConnection,
     manifest_id: &ContentId,
-) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM posts.posts WHERE manifest_id = $1 AND NOT deleted AND NOT kept)",
+) -> Result<ManifestUse, sqlx::Error> {
+    let posts: Vec<(bool, bool)> = sqlx::query_as(
+        "SELECT DISTINCT withheld_by IS NOT NULL, delete_on_lift FROM posts.posts
+         WHERE manifest_id = $1 AND NOT deleted",
     )
     .bind(&manifest_id.to_bytes()[..])
-    .fetch_one(&mut *conn)
-    .await
+    .fetch_all(conn)
+    .await?;
+    let uses = posts.into_iter().map(|post| match post {
+        (false, _) => ManifestUse::Served,
+        (true, false) => ManifestUse::Withheld,
+        (true, true) => ManifestUse::Kept,
+    });
+    Ok(uses.max().unwrap_or(ManifestUse::Unused))
 }
 
 /// Takes the advisory lock of `post_id` shared for the rest of the
@@ -1817,7 +1843,7 @@ pub(crate) async fn lift(
     }
     match lifted {
         Some((account, true)) => delete_row(tx, post_id, &text::account_from_db(&account)?).await,
-        Some((_, false)) => {
+        Some((account, false)) => {
             sqlx::query(
                 "UPDATE posts.posts SET withheld_by = NULL WHERE post_id = $1 AND withheld_by = $2",
             )
@@ -1825,7 +1851,8 @@ pub(crate) async fn lift(
             .bind(&case_id[..])
             .execute(&mut **tx)
             .await?;
-            Ok(())
+            let manifest = post_manifest(tx, post_id).await?;
+            release_manifest(tx, &text::account_from_db(&account)?, manifest).await
         }
         None => Ok(()),
     }

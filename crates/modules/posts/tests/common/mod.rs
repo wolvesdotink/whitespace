@@ -345,6 +345,15 @@ fn receipt(row: ReceiptRow) -> (ContentId, ManifestReceipt) {
 pub struct TestManifests;
 
 impl ManifestRecords for TestManifests {
+    fn image_for_case<'a>(
+        &'a self,
+        _state: &'a AppState,
+        _manifest_id: ContentId,
+        _object: ContentId,
+    ) -> LookupFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async { Ok(None) })
+    }
+
     fn lock_manifest<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -1232,11 +1241,11 @@ impl Site {
             .execute(&mut *tx)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        let named = PostsManifests
-            .names_manifest(&mut tx, manifest_id)
+        let needed = PostsManifests
+            .manifest_use(&mut tx, manifest_id)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
-        if !named {
+        if needed == ws_core::ManifestUse::Unused {
             sqlx::query("UPDATE test_media.manifests SET envelope = NULL WHERE manifest_id = $1")
                 .bind(&manifest_id.to_bytes()[..])
                 .execute(&mut *tx)
@@ -1244,7 +1253,7 @@ impl Site {
                 .unwrap_or_else(|err| panic!("{err}"));
         }
         tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
-        !named
+        needed == ws_core::ManifestUse::Unused
     }
 
     /// Moves the system time to `at`, so the next reading of the hub clock

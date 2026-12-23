@@ -290,6 +290,11 @@ impl Module for Media {
                 "connected storage nodes",
                 include_str!("../migrations/0011_nodes.sql"),
             ),
+            Migration::new(
+                12,
+                "manifests kept for a case",
+                include_str!("../migrations/0012_kept.sql"),
+            ),
         ]
     }
 

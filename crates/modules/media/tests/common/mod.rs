@@ -43,8 +43,8 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tower::ServiceExt;
 use utoipa::openapi::OpenApi;
 use ws_core::{
-    AppState, Caller, DeviceKeyRecord, KeyDirectory, LookupError, LookupFuture, ModuleRegistry,
-    Problem, RequestVerifier, UnverifiedRequest, VerifyFuture,
+    AppState, Caller, DeviceKeyRecord, KeyDirectory, LookupError, LookupFuture, ManifestUse,
+    ModuleRegistry, Problem, RequestVerifier, UnverifiedRequest, VerifyFuture,
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_media::{
@@ -191,7 +191,7 @@ const TEST_SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS test_identity.accounts (account bytea PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS test_identity.deleted (account bytea PRIMARY KEY);
     CREATE SCHEMA IF NOT EXISTS test_posts;
-    CREATE TABLE IF NOT EXISTS test_posts.names (manifest_id bytea PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS test_posts.names (manifest_id bytea PRIMARY KEY, need text NOT NULL);
     CREATE TABLE IF NOT EXISTS test_posts.posts (post_id bytea PRIMARY KEY, manifest_id bytea);
 ";
 
@@ -440,6 +440,10 @@ impl FakeStorage {
 }
 
 impl HostedStorage for FakeStorage {
+    fn kept_object(&self, _: ContentId, _: ScanSize) -> StorageFuture<'_, Option<Vec<u8>>> {
+        Box::pin(async { Ok(None) })
+    }
+
     fn provider_id(&self) -> ProviderId {
         PROVIDER
     }
@@ -633,26 +637,31 @@ pub fn test_hints() -> ws_imaging::DisplayHints {
     }
 }
 
-/// The stand-in for the posts module's answer to "does a post name this
-/// manifest": the manifest ids in `test_posts.names`, which
-/// [`Site::name_manifest`] adds; and to "which manifest does this post
+/// The stand-in for the posts module's answer to "who needs this manifest
+/// for a post": the manifest ids in `test_posts.names`, which
+/// [`Site::need_manifest`] adds; and to "which manifest does this post
 /// name": `test_posts.posts`, which [`Site::post_naming`] adds.
 pub struct TestPosts;
 
 impl ws_core::ManifestUsers for TestPosts {
-    fn names_manifest<'a>(
+    fn manifest_use<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         manifest_id: &'a ContentId,
-    ) -> LookupFuture<'a, bool> {
+    ) -> LookupFuture<'a, ManifestUse> {
         Box::pin(async move {
-            sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM test_posts.names WHERE manifest_id = $1)",
-            )
-            .bind(manifest_id.to_bytes().as_slice())
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(lookup)
+            let need: Option<String> =
+                sqlx::query_scalar("SELECT need FROM test_posts.names WHERE manifest_id = $1")
+                    .bind(manifest_id.to_bytes().as_slice())
+                    .fetch_optional(&mut *conn)
+                    .await
+                    .map_err(lookup)?;
+            Ok(match need.as_deref() {
+                None => ManifestUse::Unused,
+                Some("Kept") => ManifestUse::Kept,
+                Some("Withheld") => ManifestUse::Withheld,
+                Some(_) => ManifestUse::Served,
+            })
         })
     }
 
@@ -887,13 +896,25 @@ impl Site {
     /// Records that a post names `manifest_id`, or no longer does, as the
     /// posts module would.
     pub async fn name_manifest(&self, manifest_id: &ContentId, named: bool) {
-        let query = if named {
-            "INSERT INTO test_posts.names (manifest_id) VALUES ($1) ON CONFLICT DO NOTHING"
+        let need = if named {
+            ManifestUse::Served
         } else {
-            "DELETE FROM test_posts.names WHERE manifest_id = $1"
+            ManifestUse::Unused
+        };
+        self.need_manifest(manifest_id, need).await;
+    }
+
+    /// Records who needs `manifest_id` for a post, as the posts module would.
+    pub async fn need_manifest(&self, manifest_id: &ContentId, need: ManifestUse) {
+        let query = if need == ManifestUse::Unused {
+            "DELETE FROM test_posts.names WHERE manifest_id = $1 AND $2 <> ''"
+        } else {
+            "INSERT INTO test_posts.names (manifest_id, need) VALUES ($1, $2)
+             ON CONFLICT (manifest_id) DO UPDATE SET need = excluded.need"
         };
         sqlx::query(query)
             .bind(manifest_id.to_bytes().as_slice())
+            .bind(format!("{need:?}"))
             .execute(&self.pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));

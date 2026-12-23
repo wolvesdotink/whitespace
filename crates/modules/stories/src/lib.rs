@@ -64,8 +64,8 @@ use std::time::Duration;
 use sqlx::PgConnection;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AppState, KeyDirectory, LookupFuture, ManifestUsers, Migration, Module,
-    Subscription, Task,
+    AccountExport, AppState, KeyDirectory, LookupFuture, ManifestUse, ManifestUsers, Migration,
+    Module, Subscription, Task,
 };
 use ws_protocol::ContentId;
 
@@ -109,17 +109,17 @@ impl<P: ManifestUsers> ChainedManifestUsers<P> {
 }
 
 impl<P: ManifestUsers> ManifestUsers for ChainedManifestUsers<P> {
-    fn names_manifest<'a>(
+    fn manifest_use<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         manifest_id: &'a ContentId,
-    ) -> LookupFuture<'a, bool> {
+    ) -> LookupFuture<'a, ManifestUse> {
         Box::pin(async move {
-            if self.posts.names_manifest(conn, manifest_id).await? {
-                return Ok(true);
-            }
             let now = self.directory.peek_hub_clock(conn).await?;
-            store::names_manifest(conn, manifest_id, now).await
+            if store::names_manifest(conn, manifest_id, now).await? {
+                return Ok(ManifestUse::Served);
+            }
+            self.posts.manifest_use(conn, manifest_id).await
         })
     }
 

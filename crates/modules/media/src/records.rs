@@ -4,12 +4,13 @@
 
 use sqlx::PgConnection;
 use ws_core::{
-    LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting,
-    ObjectHints,
+    AppState, LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUsers,
+    MediaDelisting, ObjectHints,
 };
 use ws_protocol::ContentId;
 
 use crate::error::Failure;
+use crate::hosted::HostedMedia;
 use crate::store;
 
 /// The media module's [`ManifestRecords`]. The binary puts it into the
@@ -48,6 +49,22 @@ impl ManifestRecords for MediaRecords {
         manifest_ids: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<(ContentId, ManifestReceipt)>> {
         Box::pin(async move { store::receipts(conn, manifest_ids).await.map_err(lookup) })
+    }
+
+    fn image_for_case<'a>(
+        &'a self,
+        state: &'a AppState,
+        manifest_id: ContentId,
+        object: ContentId,
+    ) -> LookupFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move {
+            let Some(hosted) = state.extension::<HostedMedia>() else {
+                return Ok(None);
+            };
+            store::image_for_case(state.pool(), hosted, &manifest_id, object)
+                .await
+                .map_err(lookup)
+        })
     }
 
     fn image_hints<'a>(

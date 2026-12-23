@@ -535,7 +535,9 @@ pub trait ManifestRecords: Any + Send + Sync + 'static {
 
     /// The receipts of the manifests of `manifest_ids` that the hub
     /// accepted, in no particular order, without locking anything. A
-    /// manifest id the hub never accepted is left out.
+    /// manifest id the hub never accepted is left out. The manifest of a post
+    /// that is [`Kept`](ManifestUse::Kept) has its envelope here, although its
+    /// account deleted it.
     fn manifests<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -569,19 +571,44 @@ pub trait ManifestRecords: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         manifest_ids: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<(ContentId, ContentId)>>;
+
+    /// The bytes of the image `object` that the manifest `manifest_id` lists,
+    /// also when the hub serves them to nobody, or `None` if it holds none or
+    /// delisted them. For moderators alone. Uses connections of its own.
+    fn image_for_case<'a>(
+        &'a self,
+        state: &'a AppState,
+        manifest_id: ContentId,
+        object: ContentId,
+    ) -> LookupFuture<'a, Option<Vec<u8>>>;
 }
 
-/// Whether a published post names a media manifest, for the module that
-/// deletes manifests: a post the hub serves must keep its media (section
-/// 10.3 of `docs/protocol/posts.md`), so the hub does not delete a
-/// manifest that one names.
+/// Who still needs a media manifest for a post or a story that names it, from
+/// the least to the most.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ManifestUse {
+    /// Nobody.
+    Unused,
+    /// Moderators alone: its author deleted the content, and a case needs it.
+    /// Nothing serves the content again.
+    Kept,
+    /// Moderators alone, and everybody again if a complaint reverses the
+    /// removal that withholds the content.
+    Withheld,
+    /// Whoever may see the content.
+    Served,
+}
+
+/// What names a media manifest, for the module that owns manifests: a post
+/// the hub serves must keep its media (section 10.3 of
+/// `docs/protocol/posts.md`), so the hub does not delete a manifest that one
+/// names.
 ///
 /// The posts module implements it. It runs on the caller's connection,
 /// inside the caller's transaction.
 pub trait ManifestUsers: Any + Send + Sync + 'static {
-    /// Whether a post that the hub published and that was not deleted
-    /// names `manifest_id`, also one it withholds for a moderation
-    /// decision. Locks nothing.
+    /// The most that a post or a story the hub published needs of
+    /// `manifest_id`. Locks nothing.
     ///
     /// A publication of such a post holds the manifest id's lock, shared,
     /// through [`ManifestRecords::lock_manifest`], until it commits. So a
@@ -589,11 +616,11 @@ pub trait ManifestUsers: Any + Send + Sync + 'static {
     /// COMMITTED`, sees every such post that will ever be published before
     /// the caller commits: a publication either committed before the caller
     /// took the lock, or waits for it and then finds what the caller did.
-    fn names_manifest<'a>(
+    fn manifest_use<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         manifest_id: &'a ContentId,
-    ) -> LookupFuture<'a, bool>;
+    ) -> LookupFuture<'a, ManifestUse>;
 
     /// The manifest that the post or the story `content_id` names, if the
     /// hub published that content, did not delete it and it names one,
@@ -996,6 +1023,8 @@ pub enum StoryStanding {
 /// The manifest a post or a story names, as [`HeldContent`] holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldManifest {
+    /// The manifest id.
+    pub id: ContentId,
     /// The manifest envelope, as received.
     pub envelope: Vec<u8>,
     /// The device key that signed it.
@@ -1005,8 +1034,8 @@ pub struct HeldManifest {
 }
 
 impl HeldManifest {
-    /// The manifest `manifest_id` as `records` holds it, or `None` once its
-    /// account deleted it or went.
+    /// The manifest `manifest_id` as `records` holds it for a case, or `None`
+    /// once it went.
     pub async fn read(
         records: &dyn ManifestRecords,
         conn: &mut PgConnection,
@@ -1016,6 +1045,7 @@ impl HeldManifest {
         let delisted = records.delisted(conn, &[manifest_id]).await?;
         Ok(receipts.into_iter().find_map(|(_, receipt)| {
             Some(Self {
+                id: manifest_id,
                 envelope: receipt.envelope?,
                 signer_key_id: receipt.signer,
                 delisted: delisted.iter().map(|(_, object)| *object).collect(),

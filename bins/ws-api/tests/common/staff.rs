@@ -7,6 +7,7 @@ use ws_protocol::AccountId;
 use ws_protocol::identity::{HttpRequest, RequestDomain, RequestNonce, RequestSignature};
 use ws_staff::FirstOwner;
 
+use super::Reply;
 use super::devices::{Setup, hex, now, request};
 
 /// The staff id of the hub's first owner with the key `owner`, enrolled now
@@ -18,14 +19,28 @@ pub async fn enrolled_owner(setup: &Setup, owner: &SigningKey) -> String {
     }
 }
 
-/// A staff request by `key` of the staff member `staff`, signed now.
+/// A staff request by `key` of the staff member `staff`, signed now, with
+/// the JSON it answers.
 pub async fn staff_call(
+    setup: &Setup,
+    by: (&SigningKey, &str),
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let reply = staff_reply(setup, by, method, path, body).await;
+    let json = serde_json::from_slice(&reply.body).unwrap_or(Value::Null);
+    (reply.status, json)
+}
+
+/// As [`staff_call`], with the answer as it came.
+pub async fn staff_reply(
     setup: &Setup,
     (key, staff): (&SigningKey, &str),
     method: &str,
     path: &str,
     body: Option<Value>,
-) -> (StatusCode, Value) {
+) -> Reply {
     let body = body.map(|body| body.to_string()).unwrap_or_default();
     let bytes: Vec<u8> = (0..16)
         .filter_map(|i| u8::from_str_radix(staff.get(2 * i..2 * i + 2)?, 16).ok())
@@ -44,9 +59,7 @@ pub async fn staff_call(
     )
     .unwrap_or_else(|err| panic!("{err}"))
     .to_header_value();
-    let reply = setup
+    setup
         .send(request(method, path, body, Some(&signature)))
-        .await;
-    let json = serde_json::from_slice(&reply.body).unwrap_or(Value::Null);
-    (reply.status, json)
+        .await
 }

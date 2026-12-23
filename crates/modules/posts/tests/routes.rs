@@ -267,6 +267,14 @@ async fn a_removed_post_is_withheld_everywhere_and_kept(pool: PgPool) {
         let unsigned = site.withheld(None, &id).await;
         unsigned.assert_status(StatusCode::UNAUTHORIZED);
         assert_eq!(unsigned, site.withheld(None, &post_id(b"unknown")).await);
+        // A new post does not bring its photos back.
+        let again = quill.image_post(
+            &manifest,
+            vec![images[0].block(AspectRatio::Portrait4x5, "Again.")],
+        );
+        site.publish(&quill, &again)
+            .await
+            .assert_refused(StatusCode::CONFLICT, "manifest_mismatch");
         // To its author it looks deleted on every other route, and it stays
         // as it is.
         site.delete(quill.account, &id)
