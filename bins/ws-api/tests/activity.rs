@@ -9,7 +9,8 @@ use common::devices::{Device, Setup, hex};
 use common::run_outbox;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use ws_core::{AccountDeleted, Event, ProfileRemoved};
+use ws_core::{AccountDeleted, AccountSuspension, Event, ProfileRemoved};
+use ws_identity::IdentityDirectory;
 
 /// How many followers the list keeps: `ACTIVITY_KEPT` of the module.
 const KEPT: usize = 15;
@@ -48,6 +49,20 @@ async fn deliver<E: Event>(setup: &Setup, event: &E) {
     published.unwrap_or_else(|err| panic!("{err}"));
     tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
     run_outbox(setup.state.pool()).await;
+}
+
+/// Closes the account of `device` as a decision does, or opens it again.
+async fn close(setup: &Setup, device: &Device, closed: bool) {
+    let mut conn = setup.state.pool().acquire().await;
+    let conn = conn.as_mut().unwrap_or_else(|err| panic!("{err}"));
+    let identity = IdentityDirectory::new();
+    let done = if closed {
+        let closing = identity.suspend(conn, &device.account, [7; 16], None).await;
+        closing.map(|_| ())
+    } else {
+        identity.lift(conn, [7; 16]).await
+    };
+    done.unwrap_or_else(|err| panic!("{err}"));
 }
 
 /// Moves every notification into the past, instead of waiting.
@@ -91,6 +106,10 @@ async fn a_post_has_one_entry_while_a_comment_the_author_may_read_stands(pool: P
     // The writer's own block leaves the comment public.
     ok(&setup, &finch, "PUT", &on("blocks", &quill)).await;
     ok(&setup, &quill, "PUT", &format!("{second}/hidden")).await;
+    assert_eq!(told(&setup, &quill, 0).await, moved);
+    close(&setup, &moss, true).await;
+    assert_eq!(told(&setup, &quill, 0).await, []);
+    close(&setup, &moss, false).await;
     assert_eq!(told(&setup, &quill, 0).await, moved);
     ok(&setup, &moss, "DELETE", &first).await;
     assert_eq!(told(&setup, &quill, 0).await, []);

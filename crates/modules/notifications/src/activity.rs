@@ -14,7 +14,7 @@ const UNWIRED: Failure = Failure::Internal("the app lacks a source of what other
 /// leaves out now: a post without a published comment of another account,
 /// a follow that ended, an invitation that is no longer open, and each of
 /// these when only accounts stand behind it that a block separates from
-/// `account` or, but for an invitation, that the hub deleted.
+/// `account` or, but for an invitation, that are deleted or closed.
 pub(crate) async fn ended(
     state: &AppState,
     conn: &mut PgConnection,
@@ -56,8 +56,8 @@ pub(crate) async fn ended(
     let others: Vec<AccountId> = stands.iter().filter_map(|(_, by)| *by).collect();
     if !others.is_empty() {
         let standing = state.account_standing().ok_or(UNWIRED)?;
-        let deleted = standing.deleted(conn, &others).await?;
-        stands.retain(|(_, by)| by.is_none_or(|by| !deleted.contains(&by)));
+        let hidden = standing.hidden(conn, &others).await?;
+        stands.retain(|(_, by)| by.is_none_or(|by| !hidden.contains(&by)));
     }
     if !invitations.is_empty() {
         let open = state.open_invitations().ok_or(UNWIRED)?;
