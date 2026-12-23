@@ -15,7 +15,7 @@ use common::comments::{comment, comment_id, review, send};
 use common::devices::{Device, Setup, hex, manual_registry};
 use common::reports::{Site, id, removal, removed, reversed};
 use common::storage::{PROVIDER, TempDir, grant_body, manifest, upload};
-use common::{Reply, get, hub, lock_waiters, run_outbox};
+use common::{Reply, get, hub, lock_waiters, run_outbox, stories};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_api::config::{ClassLimits, Limits, Quota, RateLimits};
@@ -32,6 +32,7 @@ use ws_protocol::http::LeaseResult;
 use ws_protocol::identity::DeviceRevocation;
 use ws_protocol::limits::NEW_DEVICE_SECS;
 use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post, TextBlock};
+use ws_protocol::story::{Story, StoryContent};
 use ws_protocol::{
     AccountId, ConnectionStatement, ContentId, KeyId, MediaType, ProviderId, UnixTime,
     encode_connect_code,
@@ -171,12 +172,18 @@ async fn no_organisation_of_a_hub_gets_a_voice_or_a_follower_yet(pool: PgPool) {
     verify(&setup, &org).await;
     let post = post_by(&setup, &org, &org, "Moss.");
     refused(&put(&setup, &owner, &post).await, 403, "wrong_account");
+    let story = story_by(&setup, &org, &org, "Moss.");
+    let story_id = stories::id(&story);
+    let reply = stories::put(&setup, &owner, &story).await;
+    refused(&reply, 403, "wrong_account");
     let of_org = format!("organisation={}", id(&org));
     let removed = post.0.replace("/posts/", "/posts/withheld/");
     for (method, path) in [
         ("DELETE", format!("{}?{of_org}", post.0)),
         ("GET", format!("{}/publisher?{of_org}", post.0)),
         ("GET", format!("{removed}?{of_org}")),
+        ("DELETE", format!("/stories/{story_id}?{of_org}")),
+        ("GET", format!("/stories/{story_id}/publisher?{of_org}")),
     ] {
         not_acting(&setup.call(&owner, method, &path).await);
     }
@@ -883,6 +890,24 @@ async fn an_organisation_keeps_what_its_editors_upload(pool: PgPool) {
     let post = put(setup, &editor, &published(&post, &org)).await;
     assert_eq!(post.status, StatusCode::CREATED, "{:?}", post.body);
 
+    let tall = common::images::png(22_090, 0x5a);
+    let grant = granted(setup, &editor, Some(&org), &tall).await.json();
+    upload(setup, grant["grant"].as_str().unwrap(), &tall).await;
+    let at = setup.now();
+    let files = [(&tall[..], MediaType::Png)];
+    let (shown, body) = manifest(&org, &files, at, Some(at.saturating_add(stories::DAY)));
+    let shown_at = of_org(&format!("/media/manifests/{}", shown.to_text()));
+    let registered = setup.send(setup.signed(&editor, "PUT", &shown_at, &body));
+    assert_eq!(registered.await.status, StatusCode::CREATED);
+    let image = ImageBlock::new(ContentId::of(&tall), AspectRatio::Portrait9x16, "Moss.");
+    let content = StoryContent::Image {
+        manifest: shown,
+        image: image.unwrap(),
+    };
+    let story = stories::signed(&org, at.as_secs(), content);
+    let story = stories::put(setup, &editor, &story).await;
+    assert_eq!(story.status, StatusCode::CREATED, "{:?}", story.body);
+
     not_acting(&setup.call(&editor, "GET", &of_org("/media/nodes")).await);
     let (second, body) = manifest(
         &org,
@@ -1269,6 +1294,28 @@ async fn editors_publish_as_the_organisation_and_only_its_admins_read_who_did(po
     refused(&read, 404, "post_not_found");
 }
 
+/// What `asked`, a publication for `org`, answers if `sql` commits for `who`
+/// while it waits for the organisation.
+async fn while_waiting(
+    pool: &PgPool,
+    org: &Device,
+    asked: impl Future<Output = Reply>,
+    sql: &'static str,
+    who: &Device,
+) -> Reply {
+    let mut other = begin_write(pool).await.unwrap();
+    let accounts = IdentityDirectory::new();
+    let lock = accounts.lock_organisation(&mut other, &org.account);
+    lock.await.unwrap();
+    let (reply, ()) = tokio::join!(asked, async {
+        lock_waiters(pool, 1).await;
+        let changed = sqlx::query(sql).bind(&who.account.as_bytes()[..]);
+        changed.execute(&mut *other).await.unwrap();
+        other.commit().await.unwrap();
+    });
+    reply
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_post_needs_the_role_the_page_and_the_key_when_it_is_published(pool: PgPool) {
     let site = moderated(pool.clone()).await;
@@ -1280,20 +1327,9 @@ async fn a_post_needs_the_role_the_page_and_the_key_when_it_is_published(pool: P
         let changed = sqlx::query(sql).bind(&who.account.as_bytes()[..]);
         changed.execute(&pool).await.unwrap();
     };
-    // `sql` commits for `who` while the editor's publication waits for it.
     let meanwhile = async |sql: &'static str, who: &Device| {
         let post = post_by(setup, &org, &org, "Moss.");
-        let mut other = begin_write(&pool).await.unwrap();
-        let accounts = IdentityDirectory::new();
-        let lock = accounts.lock_organisation(&mut other, &org.account);
-        lock.await.unwrap();
-        let (reply, ()) = tokio::join!(put(setup, &editor, &post), async {
-            lock_waiters(&pool, 1).await;
-            let changed = sqlx::query(sql).bind(&who.account.as_bytes()[..]);
-            changed.execute(&mut *other).await.unwrap();
-            other.commit().await.unwrap();
-        });
-        reply
+        while_waiting(&pool, &org, put(setup, &editor, &post), sql, who).await
     };
 
     let removed = "UPDATE organisations.organisations SET removed_by = ARRAY[id] WHERE id = $1";
@@ -1390,9 +1426,10 @@ async fn the_members_of_an_organisation_share_its_budget_of_posts(pool: PgPool) 
     let rate = RateLimits::off().with_class(LimitClass::PostWrite, two);
     let site = limited(pool, rate).await;
     let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
-    let editor = setup.device().await;
+    let (editor, other) = (setup.device().await, setup.device().await);
     let org = with_account(&site).await;
     join(setup, owner, &editor, &path(&org), "editor").await;
+    join(setup, owner, &other, &path(&org), "editor").await;
     let post = post_by(setup, &org, &org, "Moss.");
     refused(&put(setup, stranger, &post).await, 403, "wrong_account");
     post_of(setup, &editor, &org).await;
@@ -1400,8 +1437,208 @@ async fn the_members_of_an_organisation_share_its_budget_of_posts(pool: PgPool) 
     let flood = put(setup, owner, &post).await;
     refused(&flood, 429, "rate_limited");
     assert!(flood.headers.contains_key("retry-after"));
+    let story = story_by(setup, &org, &org, "Moss.");
+    let flood = stories::put(setup, &other, &story).await;
+    refused(&flood, 429, "rate_limited");
     // Nobody can keep the others from taking a post down.
     let delete = format!("/posts/{last}?organisation={}", id(&org));
     let deleted = setup.call(&editor, "DELETE", &delete).await;
     assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{:?}", deleted.body);
+}
+
+/// A story of the text `text` in the name of `author`, signed with the key of
+/// `signer`.
+fn story_by(setup: &Setup, author: &Device, signer: &Device, text: &str) -> Vec<u8> {
+    let content = StoryContent::Text(TextBlock::new(text).unwrap());
+    let story = Story::new(author.account, setup.now(), content).unwrap();
+    story.sign(&signer.key).unwrap().as_bytes().to_vec()
+}
+
+/// The id of a story that `by` published for `org`.
+async fn story_of(setup: &Setup, by: &Device, org: &Device, text: &str) -> String {
+    let story = story_by(setup, org, org, text);
+    let reply = stories::put(setup, by, &story).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    stories::id(&story)
+}
+
+#[sqlx::test(migrations = false)]
+async fn editors_publish_stories_as_the_organisation_for_who_follows_it(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let (admin, editor) = (setup.device().await, setup.device().await);
+    let member = setup.device().await;
+    let org = with_account(&site).await;
+    for (who, role) in [(&admin, "admin"), (&editor, "editor"), (&member, "member")] {
+        join(setup, owner, who, &path(&org), role).await;
+    }
+    assert_eq!(follow(setup, stranger, &org).await.0, StatusCode::CREATED);
+
+    let story = story_by(setup, &org, &org, "Moss grows.");
+    for by in [&member, stranger] {
+        refused(&stories::put(setup, by, &story).await, 403, "wrong_account");
+    }
+    let forged = story_by(setup, &org, &editor, "Signed by a member.");
+    let forged = stories::put(setup, &editor, &forged).await;
+    refused(&forged, 403, "wrong_signer");
+    let text = StoryContent::Text(TextBlock::new("Old moss.").unwrap());
+    let old = stories::signed(&org, setup.now().as_secs() - 301, text);
+    refused(&stories::put(setup, &editor, &old).await, 422, "expired");
+    let first = stories::put(setup, &editor, &story).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.body);
+    let again = stories::put(setup, &admin, &story).await;
+    assert_eq!((again.status, again.json()), (StatusCode::OK, first.json()));
+    let second = story_of(setup, owner, &org, "Moss still grows.").await;
+
+    let list = stories::live(setup, &org).await;
+    assert_eq!(stories::ids(&list).len(), 2);
+    assert!(names(&list, key_id(&org).as_bytes()), "{list}");
+    let row = site.own(stranger, "/stories/following").await;
+    let entries = row["accounts"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{row}");
+    assert_eq!(entries[0]["account"], json!(id(&org)));
+    for answer in [&first.json(), &list, &row] {
+        for by in [&editor, owner] {
+            assert!(!names(answer, by.account.as_bytes()), "{answer}");
+            assert!(!names(answer, key_id(by).as_bytes()), "{answer}");
+        }
+    }
+    let of_org = |path: &str| format!("{path}?organisation={}", id(&org));
+    let publisher = |story: &str| of_org(&format!("/stories/{story}/publisher"));
+    let first = stories::id(&story);
+    for (story, who) in [(&first, &editor), (&second, owner)] {
+        let read = site.own(&admin, &publisher(story)).await;
+        assert_eq!(read, json!({"published_by": id(who)}));
+    }
+    for by in [&editor, &member, stranger] {
+        not_acting(&setup.call(by, "GET", &publisher(&first)).await);
+    }
+    for by in [&member, stranger] {
+        let delete = of_org(&format!("/stories/{first}"));
+        not_acting(&setup.call(by, "DELETE", &delete).await);
+    }
+    let theirs = story_of(setup, stranger, stranger, "My own moss.").await;
+    let read = setup.call(owner, "GET", &publisher(&theirs)).await;
+    refused(&read, 404, "story_not_found");
+
+    let block = of_org(&format!("/social/blocks/{}", id(stranger)));
+    let blocked = setup.call(&admin, "PUT", &block).await;
+    assert_eq!(blocked.status, StatusCode::CREATED, "{:?}", blocked.body);
+    let row = site.own(stranger, "/stories/following").await;
+    assert_eq!(row["accounts"], json!([]));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_story_needs_the_role_the_page_and_the_key(pool: PgPool) {
+    let site = moderated(pool.clone()).await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let (editor, leaver) = (setup.device().await, setup.device().await);
+    let org = with_account(&site).await;
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    join(setup, owner, &leaver, &path(&org), "editor").await;
+    assert_eq!(follow(setup, stranger, &org).await.0, StatusCode::CREATED);
+    let kept = story_by(setup, &org, &org, "Kept moss.");
+    let first = stories::put(setup, &editor, &kept).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.body);
+    let seen = async || {
+        let live = stories::ids(&stories::live(setup, &org).await);
+        let row = site.own(stranger, "/stories/following").await;
+        (live.len(), row["accounts"].as_array().unwrap().len())
+    };
+    assert_eq!(seen().await, (1, 1));
+
+    // Without a public page nobody meets its stories, and none is new.
+    let new = story_by(setup, &org, &org, "New moss.");
+    let removed = "UPDATE organisations.organisations SET removed_by = ARRAY[id] WHERE id = $1";
+    let asked = stories::put(setup, &editor, &new);
+    let page = while_waiting(&pool, &org, asked, removed, &org).await;
+    refused(&page, 409, "page_not_public");
+    let again = stories::put(setup, &editor, &kept).await;
+    assert_eq!(again.status, StatusCode::OK, "{:?}", again.body);
+    assert_eq!(seen().await, (0, 0));
+    sqlx::query("UPDATE organisations.organisations SET removed_by = '{}'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(seen().await, (1, 1));
+
+    let next = replaced(setup, owner, &org).await;
+    let revoked = revoke(setup, owner, &org).await;
+    assert_eq!(revoked.status, StatusCode::OK, "{:?}", revoked.body);
+    let late = stories::put(setup, &editor, &new).await;
+    refused(&late, 403, "wrong_signer");
+    let theirs = story_of(setup, &leaver, &next, "Their moss.").await;
+    let new = story_by(setup, &next, &next, "Newer moss.");
+    let suspended = "INSERT INTO identity.suspensions VALUES ($1, $1, 9000000000)";
+    let asked = stories::put(setup, &editor, &new);
+    let suspension = while_waiting(&pool, &org, asked, suspended, &editor).await;
+    refused(&suspension, 503, "busy");
+    let left = "DELETE FROM organisations.members WHERE account = $1";
+    let asked = stories::put(setup, &leaver, &new);
+    let role = while_waiting(&pool, &org, asked, left, &leaver).await;
+    refused(&role, 403, "wrong_account");
+
+    // Who left deletes nothing, and who stays does, whoever published it.
+    let own = format!("/stories/{theirs}");
+    let delete = format!("{own}?organisation={}", id(&org));
+    not_acting(&setup.call(&leaver, "DELETE", &delete).await);
+    let refusal = setup.call(&leaver, "DELETE", &own).await;
+    refused(&refusal, 404, "story_not_found");
+    let refusal = setup.call(&editor, "DELETE", &delete).await;
+    refused(&refusal, 403, "account_suspended");
+    let deleted = setup.call(owner, "DELETE", &delete).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{:?}", deleted.body);
+    let publisher = delete.replace("?", "/publisher?");
+    let read = setup.call(owner, "GET", &publisher).await;
+    refused(&read, 404, "story_not_found");
+    let live = stories::live(setup, &org).await;
+    assert!(!stories::ids(&live).contains(&theirs), "{live}");
+}
+
+#[sqlx::test(migrations = false)]
+async fn who_published_a_story_reads_why_it_went_and_takes_their_name_away(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner) = (&site.setup, &site.owner);
+    let (editor, other) = (setup.device().await, setup.device().await);
+    let org = with_account(&site).await;
+    let membership = join(setup, owner, &editor, &path(&org), "editor").await;
+    join(setup, owner, &other, &path(&org), "editor").await;
+    let story = story_of(setup, &editor, &org, "Moss.").await;
+    let gone = story_of(setup, &editor, &org, "Rude moss.").await;
+    let content = json!({"kind": "story", "author": id(&org), "story_id": gone});
+    let removal = site.case_of(json!({"story_id": gone}), content).await;
+    site.decide(&removal, removed()).await;
+    let read = case(&site, &removal).await;
+    assert!(!read.to_string().contains(&id(&editor)), "{read}");
+    let live = stories::live(setup, &org).await;
+    assert_eq!(stories::ids(&live), [&story[..]]);
+
+    let of_org = format!("{STATEMENTS}?organisation={}", id(&org));
+    let read = site.own(&editor, &of_org).await;
+    assert_eq!(read["story_statements"][0]["case_id"], json!(removal));
+    let state = &read["story_statements"][0]["complaint"]["state"];
+    assert_eq!(state, "not_available");
+    let state = site.own(owner, &of_org).await;
+    assert_eq!(
+        state["story_statements"][0]["complaint"]["state"],
+        "possible"
+    );
+    let none = site.own(&other, &of_org).await;
+    assert_eq!(none["story_statements"], json!([]));
+
+    let left = setup.call(owner, "DELETE", &membership).await;
+    assert_eq!(left.status, StatusCode::NO_CONTENT, "{:?}", left.body);
+    let bundle = site.export(&editor).await;
+    let entry = bundle.lines().find(|line| line.contains(&story)).unwrap();
+    assert!(entry.contains("voice_story"), "{entry}");
+    assert!(entry.contains(&id(&org)), "{entry}");
+    assert!(!entry.contains("envelope"), "{entry}");
+
+    site.delete_account(&editor).await;
+    site.run_outbox().await;
+    let live = stories::live(setup, &org).await;
+    assert_eq!(stories::ids(&live), [&story[..]]);
+    let publisher = format!("/stories/{story}/publisher?organisation={}", id(&org));
+    let read = site.own(owner, &publisher).await;
+    assert_eq!(read, json!({"published_by": null}));
 }

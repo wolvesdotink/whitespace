@@ -1404,5 +1404,13 @@ export const operationTable = {
         "204": "none"
       }
     }
+  },
+  "/stories/{story_id}/publisher": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
   }
 } as const;

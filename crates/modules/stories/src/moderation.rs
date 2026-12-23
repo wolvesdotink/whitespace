@@ -55,6 +55,27 @@ impl PublishedStories for StoryRecords {
         Box::pin(async move { Ok(sent.bind(id.to_vec()).fetch_optional(conn).await?) })
     }
 
+    fn published_by<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        person: &'a AccountId,
+        story_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<ContentId>> {
+        Box::pin(async move {
+            let ids: Vec<Vec<u8>> = story_ids.iter().map(|id| id.to_bytes().to_vec()).collect();
+            let found: Vec<Vec<u8>> = sqlx::query_scalar(
+                "SELECT story_id FROM stories.stories
+                 WHERE story_id = ANY($1) AND published_by = $2",
+            )
+            .bind(ids)
+            .bind(&person.as_bytes()[..])
+            .fetch_all(&mut *conn)
+            .await?;
+            let ids = found.iter().map(|id| content_id_from_db(id));
+            Ok(ids.collect::<Result<_, _>>()?)
+        })
+    }
+
     fn lock_live<'a>(
         &'a self,
         conn: &'a mut PgConnection,

@@ -71,7 +71,7 @@ use ws_protocol::ContentId;
 
 pub use bodies::{
     DisplayHints, FollowedStories, FollowedStory, NewStory, StoryDirectory, StoryOrder, StoryPage,
-    StoryPublished, StoryView,
+    StoryPublished, StoryPublisher, StoryView,
 };
 pub use moderation::StoryRecords;
 pub use routes::BODY_LIMIT_BYTES;
@@ -182,6 +182,11 @@ impl Module for Stories {
                 4,
                 "stories their authors deleted, kept for a case",
                 include_str!("../migrations/0004_author_deleted.sql"),
+            ),
+            Migration::new(
+                5,
+                "stories in the voice of an organisation",
+                include_str!("../migrations/0005_voice.sql"),
             ),
         ]
     }

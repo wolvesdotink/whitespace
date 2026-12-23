@@ -26,6 +26,14 @@ pub struct StoryPublished {
     pub publication: String,
 }
 
+/// Who published a story of an organisation.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StoryPublisher {
+    /// The account id of the member, 32 lowercase hex digits, also once they
+    /// left the organisation. Null once they deleted their account.
+    pub published_by: Option<String>,
+}
+
 /// One live story as a viewer verifies it, exactly as the hub stores it.
 /// For an image or a video story the answer includes the manifest envelope,
 /// the display hints of the image or the poster and the delisted objects, as

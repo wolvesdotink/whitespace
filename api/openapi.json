@@ -7907,7 +7907,7 @@
           "moderation"
         ],
         "summary": "The statements of reasons about the caller's own content, or about what an\norganisation published.",
-        "description": "With `organisation` an owner or an admin of an organisation that has a voice\nkey reads the statements about its page and what it published in its own\nname. Every other member reads there those about the posts they published\nthemselves, and complains about none: the posts are the organisation's.\nUntil it has a key, its owners read those about its page among their own.\n\nEach decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment, a story or\nthe page of an organisation, one from the caller's\nprofile, or one that suspended the caller until `suspended_until` or closed\ntheir account, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words the case is about,\nand which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
+        "description": "With `organisation` an owner or an admin of an organisation that has a voice\nkey reads the statements about its page and what it published in its own\nname. Every other member reads there those about the posts and stories they published\nthemselves, and complains about none: they are the organisation's.\nUntil it has a key, its owners read those about its page among their own.\n\nEach decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment, a story or\nthe page of an organisation, one from the caller's\nprofile, or one that suspended the caller until `suspended_until` or closed\ntheir account, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words the case is about,\nand which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
         "operationId": "list_statements",
         "parameters": [
           {
@@ -18338,7 +18338,7 @@
           "stories"
         ],
         "summary": "An account's live stories.",
-        "description": "The account's stories that have not ended by the hub clock, newest\nfirst by the hub's publication time, at most 50, each with its\npublication record, and the key directory's answers a viewer needs to\nverify them (section 9 of docs/protocol/stories.md). A story ends 86400\nseconds after the publication time in its record: from then on no\nanswer holds it. No answer says how many stories an account has or who\nread them, and the same answer comes for an account without live\nstories and for an id no account has.",
+        "description": "The account's stories that have not ended by the hub clock, newest\nfirst by the hub's publication time, at most 50, each with its\npublication record, and the key directory's answers a viewer needs to\nverify them (section 9 of docs/protocol/stories.md). A story ends 86400\nseconds after the publication time in its record: from then on no\nanswer holds it. No answer says how many stories an account has or who\nread them, and the same answer comes for an account without live\nstories, for an organisation while its page is not public, and for an id\nno account has.",
         "operationId": "account_stories",
         "parameters": [
           {
@@ -18536,7 +18536,7 @@
           "stories"
         ],
         "summary": "Publish a story.",
-        "description": "The body carries the story envelope the creator's device key signed.\nThe request must be signed by a device key of the story's account, and\nbinds the story id in its path. For a text story, the hub checks the\npublish rule of the text. For an image or a video story, the manifest\nmust already be published (`PUT /media/manifests/{id}`), must have an\nexpiry time, must be as fresh as the story, and must list no original the\nstory does not show; the image or the video must match 9:16. A video needs\na poster and an accepted scan. A hub takes video stories only when its\noperator turned them on. Then the hub signs the publication record with P\nand stores it with the story. The story is served until P plus 86400\nseconds, one with media no longer than until its manifest expires.\n\nA retry of a live story gets the record of its first publication, a\nretry of an ended one `expired`. A deleted story id is never published\nagain.",
+        "description": "The body carries the story envelope the creator's device key signed.\nThe request must be signed by a device key of the story's account, and\nbinds the story id in its path. A story can name an organisation as its\naccount, signed with its voice key: then the request is signed by a device\nkey of an editor, an admin or an owner of it, whom no public read names.\nFor a text story, the hub checks the\npublish rule of the text. For an image or a video story, the manifest\nmust already be published (`PUT /media/manifests/{id}`), must have an\nexpiry time, must be as fresh as the story, and must list no original the\nstory does not show; the image or the video must match 9:16. A video needs\na poster and an accepted scan. A hub takes video stories only when its\noperator turned them on. Then the hub signs the publication record with P\nand stores it with the story. The story is served until P plus 86400\nseconds, one with media no longer than until its manifest expires.\n\nA retry of a live story gets the record of its first publication, a\nretry of an ended one `expired`. A deleted story id is never published\nagain.",
         "operationId": "put_story",
         "parameters": [
           {
@@ -18602,7 +18602,7 @@
             }
           },
           "403": {
-            "description": "`wrong_signer`: the hub has no record of the story's signing key, the key is not a device key of the request's account, its revocation is recorded at or before the receipt time, or a hub key certificate names it; for a story with media, the same for the manifest's signing key. `bad_signature`: the signature does not verify. `wrong_account`: the story names another account than the request, or the manifest names another account than the story.",
+            "description": "`wrong_signer`: the hub has no record of the story's signing key, the key is no device or voice key of the story's account, its revocation is recorded at or before the receipt time, or a hub key certificate names it; for a story with media, the same for the manifest's signing key. `bad_signature`: the signature does not verify. `wrong_account`: the story names another account than the request, which is no organisation the caller may publish for, or the manifest names another account than the story.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18612,7 +18612,7 @@
             }
           },
           "409": {
-            "description": "`manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video.",
+            "description": "`manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18674,7 +18674,7 @@
           "stories"
         ],
         "summary": "Delete a story.",
-        "description": "The caller deletes one of its own stories, live or ended. The request\nis signed by a device key of the account and binds the story id in its\npath. Idempotent: 204 also when the story was deleted before. The hub\nnever publishes the story id again. A story id the hub does not hold,\nand another account's story, get the same 404.",
+        "description": "The caller deletes one of its own stories, live or ended. The request\nis signed by a device key of the account and binds the story id in its\npath. Idempotent: 204 also when the story was deleted before. The hub\nnever publishes the story id again. A story id the hub does not hold,\nand another account's story, get the same 404.\n\nWith `organisation` an editor, an admin or an owner deletes a story of the\norganisation, whoever published it.",
         "operationId": "delete_story",
         "parameters": [
           {
@@ -18685,6 +18685,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose story to delete, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -18692,7 +18701,7 @@
             "description": "The story is deleted."
           },
           "400": {
-            "description": "`malformed`: the story id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse.",
+            "description": "`malformed`: the story id is not 66 lowercase hex digits with a known hash algorithm, or the request has another query than `organisation`, or a body. Or the signature header does not parse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18711,8 +18720,18 @@
               }
             }
           },
+          "403": {
+            "description": "`account_suspended`: a suspended person deletes nothing for an organisation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "`story_not_found`: the hub holds no story of the caller with this id.",
+            "description": "`story_not_found`: the hub holds no story of the caller, or of the organisation, with this id. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18758,6 +18777,104 @@
           }
         ],
         "x-whitespace-limit-class": "post_write"
+      }
+    },
+    "/stories/{story_id}/publisher": {
+      "get": {
+        "tags": [
+          "stories"
+        ],
+        "summary": "Read who published a story of an organisation.",
+        "description": "Its owners and admins read which member published the story in its voice,\nuntil the story goes. Nobody else does, the member included, and no other\nanswer names them.",
+        "operationId": "get_story_publisher",
+        "parameters": [
+          {
+            "name": "story_id",
+            "in": "path",
+            "description": "The story id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose story it is, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Who published the story.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoryPublisher"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the story id is not 66 lowercase hex digits with a known hash algorithm, the query is not one `organisation`, or the request has a body. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`story_not_found`: the hub holds no story of the organisation with this id. `organisation_not_found`: the caller is no admin or owner of an organisation with this id that has a voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
       }
     }
   },
@@ -20282,7 +20399,7 @@
           },
           {
             "type": "object",
-            "description": "The platform does not take a complaint about this decision from the\nreader: an appeal's decision, which the appeal itself was the complaint\nagainst the reviewer's verdict, or one about a post that they published\nfor an organisation, whose owners and admins complain.",
+            "description": "The platform does not take a complaint about this decision from the\nreader: an appeal's decision, which the appeal itself was the complaint\nagainst the reviewer's verdict, or one about a post or a story that they published\nfor an organisation, whose owners and admins complain.",
             "required": [
               "state"
             ],
@@ -26558,6 +26675,19 @@
           "story_id": {
             "type": "string",
             "description": "The story id, the content id of the envelope: 66 lowercase hex\ndigits."
+          }
+        }
+      },
+      "StoryPublisher": {
+        "type": "object",
+        "description": "Who published a story of an organisation.",
+        "properties": {
+          "published_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account id of the member, 32 lowercase hex digits, also once they\nleft the organisation. Null once they deleted their account."
           }
         }
       },

@@ -1240,6 +1240,16 @@ pub trait PublishedStories: Any + Send + Sync + 'static {
         Box::pin(async { Ok(None) })
     }
 
+    /// As [`PublishedPosts::published_by`], for stories the hub still holds.
+    fn published_by<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _person: &'a AccountId,
+        _story_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<ContentId>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     /// The account of `story_id`, if it is live, or `None`, with the story's
     /// row locked shared until the caller's transaction ends, so its
     /// deletion, its withholding and its removal after its end wait, and the

@@ -1,6 +1,7 @@
 //! The HTTP routes of the stories module, mounted under `/stories`.
 //!
-//! Publishing and deleting are signed and act for the account that signed.
+//! Publishing and deleting are signed and act for the account that signed, or
+//! for an organisation it is at least an editor of.
 //! Reading an account's live stories is not signed, as a creator's posts
 //! are not: an unsigned read carries no account or device, so the hub
 //! learns nothing about who reads a story. Which followed accounts have a
@@ -19,8 +20,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AppState, FollowGraph, HubDirectory, HubRecordSigner, KeyDirectory,
-    LimitClass, ManifestRecords, ObjectHints, Problem, Reader, SignedRequest, limited,
+    AccountStanding, ActingRole, AppState, FollowGraph, HubDirectory, HubRecordSigner,
+    KeyDirectory, LimitClass, ManifestRecords, ObjectHints, Problem, Reader, SignedRequest,
+    limited, reading_account,
 };
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::story::SignedStory;
@@ -28,7 +30,7 @@ use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use crate::bodies::{
     DisplayHints, FollowedStories, FollowedStory, NewStory, StoryDirectory, StoryOrder, StoryPage,
-    StoryPublished, StoryView,
+    StoryPublished, StoryPublisher, StoryView,
 };
 use crate::error::{Code, Failure};
 use crate::store::{self, Outcome, Served};
@@ -55,6 +57,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         ))
         .routes(limited(LimitClass::PostRead, routes!(account_stories)))
         .routes(limited(LimitClass::Feed, routes!(following_stories)))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(get_story_publisher),
+        ))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
 }
@@ -99,6 +105,21 @@ fn path_account(path: PathParam) -> Result<AccountId, Failure> {
             .ok_or_else(refused)?;
     }
     Ok(AccountId::from_bytes(bytes))
+}
+
+/// Refuses a body, and any query but one `organisation`, whose value
+/// [`ws_core::acting_account`] and [`reading_account`] check. Returns whether
+/// it is there.
+fn for_organisation(signed: &SignedRequest) -> Result<bool, Failure> {
+    let pairs = signed.query_pairs();
+    if pairs
+        .iter()
+        .any(|(name, _)| name.as_slice() != b"organisation")
+    {
+        return Err(malformed("This route takes no query but organisation."));
+    }
+    nothing_else(false, signed.body())?;
+    Ok(!pairs.is_empty())
 }
 
 /// Refuses a query or a body on a route that takes neither.
@@ -155,7 +176,10 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
 ///
 /// The body carries the story envelope the creator's device key signed.
 /// The request must be signed by a device key of the story's account, and
-/// binds the story id in its path. For a text story, the hub checks the
+/// binds the story id in its path. A story can name an organisation as its
+/// account, signed with its voice key: then the request is signed by a device
+/// key of an editor, an admin or an owner of it, whom no public read names.
+/// For a text story, the hub checks the
 /// publish rule of the text. For an image or a video story, the manifest
 /// must already be published (`PUT /media/manifests/{id}`), must have an
 /// expiry time, must be as fresh as the story, and must list no original the
@@ -198,11 +222,12 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
         (
             status = 403,
             description = "`wrong_signer`: the hub has no record of the story's signing key, the \
-                           key is not a device key of the request's account, its revocation is \
+                           key is no device or voice key of the story's account, its revocation is \
                            recorded at or before the receipt time, or a hub key certificate names \
                            it; for a story with media, the same for the manifest's signing key. \
                            `bad_signature`: the signature does not verify. `wrong_account`: \
-                           the story names another account than the request, or the manifest \
+                           the story names another account than the request, which is no \
+                           organisation the caller may publish for, or the manifest \
                            names another account than the story.",
             body = Problem,
             content_type = "application/problem+json",
@@ -211,7 +236,10 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
             status = 409,
             description = "`manifest_mismatch`: a story names a manifest the hub does not \
                            hold, or whose account deleted it. `story_deleted`: the story id was \
-                           deleted and is never published again. `media_not_scanned`: the hub \
+                           deleted and is never published again. `page_not_public`: the website \
+                           of the organisation the story names is not verified, a moderator \
+                           removed its page, or none of its owners has an open account. \
+                           `media_not_scanned`: the hub \
                            holds no pixel size for the image or the poster, or has not finished \
                            with the video.",
             body = Problem,
@@ -277,7 +305,7 @@ async fn put_story(
     }
     let story = SignedStory::from_bytes(&envelope).map_err(Failure::protocol)?;
     let outcome = store::publish(
-        state.pool(),
+        &state,
         store::Hub {
             keys: directory(&state)?,
             directory: hub(&state)?,
@@ -285,7 +313,7 @@ async fn put_story(
             manifests: manifest_records(&state)?,
             videos: state.extension().copied().unwrap_or_default(),
         },
-        signed.caller().account(),
+        &signed,
         &story,
     )
     .await?;
@@ -307,19 +335,25 @@ async fn put_story(
 /// path. Idempotent: 204 also when the story was deleted before. The hub
 /// never publishes the story id again. A story id the hub does not hold,
 /// and another account's story, get the same 404.
+///
+/// With `organisation` an editor, an admin or an owner deletes a story of the
+/// organisation, whoever published it.
 #[utoipa::path(
     delete,
     path = "/{story_id}",
     tag = "stories",
-    params(("story_id" = String, Path, description = "The story id, 66 lowercase hex digits.")),
+    params(
+        ("story_id" = String, Path, description = "The story id, 66 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "The id of the organisation whose story to delete, 32 lowercase hex digits."),
+    ),
     security(("whitespace_signature" = [])),
     responses(
         (status = 204, description = "The story is deleted."),
         (
             status = 400,
             description = "`malformed`: the story id is not 66 lowercase hex digits with a known \
-                           hash algorithm, or the request has a query or a body. Or the \
-                           signature header does not parse.",
+                           hash algorithm, or the request has another query than \
+                           `organisation`, or a body. Or the signature header does not parse.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -330,8 +364,18 @@ async fn put_story(
             content_type = "application/problem+json",
         ),
         (
+            status = 403,
+            description = "`account_suspended`: a suspended person deletes nothing for an \
+                           organisation.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
             status = 404,
-            description = "`story_not_found`: the hub holds no story of the caller with this id.",
+            description = "`story_not_found`: the hub holds no story of the caller, or of the \
+                           organisation, with this id. `organisation_not_found`: the caller is \
+                           no editor, admin or owner of an organisation with this id that has a \
+                           voice key.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -355,19 +399,85 @@ async fn delete_story(
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
     let story_id = path_story_id(story_id)?;
-    nothing_else(!signed.query_pairs().is_empty(), signed.body())?;
+    for_organisation(&signed)?;
     store::delete(
-        state.pool(),
+        &state,
         standing(&state)?,
         wired(
             state.content_cases(),
             "the app cannot tell which stories a case needs",
         )?,
-        signed.caller().account(),
+        &signed,
         &story_id,
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Read who published a story of an organisation.
+///
+/// Its owners and admins read which member published the story in its voice,
+/// until the story goes. Nobody else does, the member included, and no other
+/// answer names them.
+#[utoipa::path(
+    get,
+    path = "/{story_id}/publisher",
+    tag = "stories",
+    params(
+        ("story_id" = String, Path, description = "The story id, 66 lowercase hex digits."),
+        ("organisation" = String, Query, description = "The id of the organisation whose story it is, 32 lowercase hex digits."),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "Who published the story.", body = StoryPublisher),
+        (
+            status = 400,
+            description = "`malformed`: the story id is not 66 lowercase hex digits with a known \
+                           hash algorithm, the query is not one `organisation`, or the request \
+                           has a body. Or the signature header does not parse.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 401,
+            description = "The request is not signed, or the signature was refused.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "`story_not_found`: the hub holds no story of the organisation with \
+                           this id. `organisation_not_found`: the caller is no admin or owner of \
+                           an organisation with this id that has a voice key.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 413,
+            description = "The body is larger than any body this module reads.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
+)]
+async fn get_story_publisher(
+    State(state): State<AppState>,
+    story_id: PathParam,
+    signed: SignedRequest,
+) -> Result<Json<StoryPublisher>, Failure> {
+    let story_id = path_story_id(story_id)?;
+    if !for_organisation(&signed)? {
+        return Err(malformed("The query names the organisation."));
+    }
+    let organisation = reading_account(&state, &signed, ActingRole::Admin).await?;
+    let found = store::publisher(state.pool(), &organisation, &story_id).await?;
+    let person = found.ok_or(Failure::refuse(
+        Code::StoryNotFound,
+        "The organisation has no story with this id.",
+    ))?;
+    Ok(Json(StoryPublisher {
+        published_by: person.map(|person| hex(person.as_bytes())),
+    }))
 }
 
 /// How many times a read assembles its answer at most before it gives up
@@ -425,7 +535,8 @@ async fn directory_answers(
 /// seconds after the publication time in its record: from then on no
 /// answer holds it. No answer says how many stories an account has or who
 /// read them, and the same answer comes for an account without live
-/// stories and for an id no account has.
+/// stories, for an organisation while its page is not public, and for an id
+/// no account has.
 #[utoipa::path(
     get,
     path = "/by-account/{account}",
@@ -475,7 +586,7 @@ async fn account_stories(
     let records = manifest_records(&state)?;
     for _ in 0..READ_ATTEMPTS {
         let stories = store::live(
-            state.pool(),
+            &state,
             directory(&state)?,
             hub(&state)?,
             records,
@@ -590,7 +701,7 @@ async fn following_stories(
 ) -> Result<Json<FollowedStories>, Failure> {
     nothing_else(!signed.query_pairs().is_empty(), signed.body())?;
     let found = store::following(
-        state.pool(),
+        &state,
         directory(&state)?,
         hub(&state)?,
         manifest_records(&state)?,

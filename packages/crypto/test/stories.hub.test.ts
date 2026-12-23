@@ -311,7 +311,7 @@ test("a video story is read back with what a player may load, and withheld witho
   const playback = await readPlayback(objects, ({ contentId: original, size }) =>
     downloadImage({ crypto, image: { original, size, mediaType: null, locations }, addresses }),
   );
-  expect(playback).toMatchObject({ kind: "ready", playback: { segments: [{ start: 0 }] } });
+  expect(playback).toMatchObject({ kind: "ready", versions: [{ segments: [{ start: 0 }] }] });
 
   for (const edit of [
     (list: Listed) => {
