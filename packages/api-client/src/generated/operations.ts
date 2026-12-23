@@ -109,6 +109,14 @@ export const operationTable = {
       }
     }
   },
+  "/comments/by-post/{post_id}/in-project": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/comments/mine": {
     "get": {
       "signed": true,
@@ -1118,6 +1126,14 @@ export const operationTable = {
     "get": {
       "signed": false,
       "pass": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/posts/by-project/{project}": {
+    "get": {
+      "signed": true,
       "success": {
         "200": "json"
       }

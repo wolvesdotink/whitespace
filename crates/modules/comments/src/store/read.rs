@@ -287,12 +287,15 @@ pub(crate) struct Readers<'a> {
     pub(crate) posts: &'a dyn PublishedPosts,
     pub(crate) standing: &'a dyn AccountStanding,
     pub(crate) reader: &'a Reader,
+    /// The person who signed the request, who reads the posts of their
+    /// projects.
+    pub(crate) member: Option<&'a AccountId>,
 }
 
 /// Which comments of a post a page lists.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Listed {
-    /// The published ones, for everyone.
+    /// The published ones, for everyone who reads the post.
     Published,
     /// The hidden ones, for the post's author, who signed the request.
     HiddenFor(AccountId),
@@ -300,10 +303,12 @@ pub(crate) enum Listed {
 
 /// One page of the comments of `post_id` that `listed` names, oldest
 /// first, after the position `after`, or `None` if the hub serves no such
-/// post: it never published it, deleted it, or deleted its account, or a
-/// moderator closed that. For [`Listed::HiddenFor`] also `None` when the post is another account's,
-/// and `account_deleted` when the caller is deleted. Fails with
-/// `sign_in_required` when the post's author keeps it from the reader.
+/// post to the reader: it never published it, deleted it, or deleted its
+/// account, a moderator closed that, or it is in a project that is not public
+/// and that the `member` is not in. For [`Listed::HiddenFor`] also `None` when
+/// the post is another account's, and `account_deleted` when the caller is
+/// deleted. Fails with `sign_in_required` when the post's author keeps it from
+/// the reader.
 ///
 /// A page reads on past comments it may not serve until it holds `limit`
 /// comments and the one after them, or the comments end. So an answer
@@ -325,6 +330,7 @@ pub(crate) async fn page(
         posts,
         standing,
         reader,
+        member,
     } = *with;
     let mut tx = begin_read(pool).await?;
     // The state is a literal in each query, so the planner can use the
@@ -343,7 +349,7 @@ pub(crate) async fn page(
         }
     };
     let accounts = posts
-        .post_accounts(&mut tx, std::slice::from_ref(post_id))
+        .post_accounts(&mut tx, std::slice::from_ref(post_id), member)
         .await?;
     let Some((_, author)) = accounts.first() else {
         return Ok(None);

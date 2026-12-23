@@ -313,7 +313,12 @@ fn requests(e: &Envelopes, template: &str, method: &str) -> Option<Vec<Step>> {
             .collect(),
         ),
         ("get", "/comments/mine") => Some(lists("/comments/mine").collect()),
-        ("get", "/comments/by-post/{post_id}" | "/comments/by-post/{post_id}/hidden") => Some(
+        (
+            "get",
+            "/comments/by-post/{post_id}"
+            | "/comments/by-post/{post_id}/hidden"
+            | "/comments/by-post/{post_id}/in-project",
+        ) => Some(
             [
                 quills_post().to_text(),
                 mosss_post().to_text(),
@@ -509,7 +514,7 @@ async fn no_answer_tells_moss_or_a_stranger_about_others_unpublished_comments(po
             "{method} {template} is not in the privacy script"
         );
     }
-    assert_eq!(routes.len(), 13, "{routes:?}");
+    assert_eq!(routes.len(), 14, "{routes:?}");
 
     let mut worlds = Vec::new();
     let mut others_have = Vec::new();
@@ -661,7 +666,9 @@ async fn no_answer_tells_moss_or_a_stranger_about_others_unpublished_comments(po
     }
     // The stranger was refused every signed route.
     for (request, reply) in &one.1 {
-        let public = request.starts_with("GET /comments/by-post/") && !request.contains("/hidden");
+        let signed = ["/hidden", "/in-project"];
+        let public = request.starts_with("GET /comments/by-post/")
+            && !signed.iter().any(|part| request.contains(part));
         if public || request.starts_with("HEAD ") {
             continue;
         }

@@ -162,7 +162,7 @@ pub(crate) async fn draw_explore(
         let accounts: Vec<AccountId> = posts.iter().map(|post| post.account).collect();
         let gone = audience.standing.deleted(&mut tx, &accounts).await?;
         let ids: Vec<ContentId> = posts.iter().map(|post| post.post_id).collect();
-        let public = published_accounts(&mut tx, &audience.pages, &ids).await?;
+        let public = published_accounts(&mut tx, &audience.pages, &ids, None).await?;
         let public: HashSet<ContentId> = public.into_iter().map(|(post_id, _)| post_id).collect();
         chosen.extend(
             posts

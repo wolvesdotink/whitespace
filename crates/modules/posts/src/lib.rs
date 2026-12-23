@@ -404,9 +404,9 @@ impl ManifestUsers for PostsManifests {
 
 /// The module's answer to modules that keep records about a post, such as
 /// the likes of the social module: whether a post id names a post the hub
-/// published, did not delete and does not withhold for a moderation
-/// decision, that everyone reads somewhere, and whose it is. The app puts it into
-/// the [`AppState`] with [`AppState::with_published_posts`].
+/// published, did not delete and does not withhold for a moderation decision,
+/// that everyone or a member of its project reads, and whose it is. The app
+/// puts it into the [`AppState`] with [`AppState::with_published_posts`].
 #[derive(Default)]
 pub struct PostsRecords {
     pages: Vec<Box<dyn Pages>>,
@@ -470,9 +470,10 @@ impl PublishedPosts for PostsRecords {
         &'a self,
         conn: &'a mut PgConnection,
         post_id: &'a ContentId,
+        reader: Option<&'a AccountId>,
     ) -> LookupFuture<'a, Option<AccountId>> {
         Box::pin(async move {
-            store::lock_published(conn, &self.pages(), post_id)
+            store::lock_published(conn, &self.pages(), post_id, reader)
                 .await
                 .map_err(lookup_error)
         })
@@ -482,9 +483,23 @@ impl PublishedPosts for PostsRecords {
         &'a self,
         conn: &'a mut PgConnection,
         post_ids: &'a [ContentId],
+        reader: Option<&'a AccountId>,
     ) -> LookupFuture<'a, Vec<(ContentId, AccountId)>> {
         Box::pin(async move {
-            store::published_accounts(conn, &self.pages(), post_ids)
+            store::published_accounts(conn, &self.pages(), post_ids, reader)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn closed_to<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        person: &'a AccountId,
+        post_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<ContentId>> {
+        Box::pin(async move {
+            store::closed_to(conn, &self.pages(), person, post_ids)
                 .await
                 .map_err(lookup_error)
         })

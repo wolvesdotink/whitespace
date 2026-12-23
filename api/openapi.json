@@ -1366,6 +1366,146 @@
         "x-whitespace-limit-class": "account_read"
       }
     },
+    "/comments/by-post/{post_id}/in-project": {
+      "get": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "The published comments of a post in a project, for its members.",
+        "description": "The same page as `GET /comments/by-post/{post_id}`, also while the project\nis not public, for a member of it and for an owner or admin of an\norganisation that is one. Everybody else gets what everyone does.",
+        "operationId": "list_project_comments",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many comments a page holds at most: 1 to 50, by default 20.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the post's published comments, oldest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`, `invalid_cursor`, `invalid_limit`: as for `GET /comments/by-post/{post_id}`, or the request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`: the hub serves the caller no post with this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable` or `busy`, as for `GET /comments/by-post/{post_id}`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before asking again. Sent with `busy` only."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/comments/mine": {
       "get": {
         "tags": [
@@ -14703,6 +14843,136 @@
         "x-whitespace-limit-class": "post_read"
       }
     },
+    "/posts/by-project/{project}": {
+      "get": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "The posts of a project, for its members.",
+        "description": "What is in the project, newest first as in `GET /posts/by-account/{account}`,\nalso while the project is not public. The caller is a member of it, or an\nowner or admin of an organisation that is one. Everybody else reads what\neveryone does: of a project that is not public, and of an id that is none,\nan empty page.",
+        "operationId": "list_project_posts",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many posts a page holds at most: 1 to 50, by default 20.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the project's posts, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`, `invalid_cursor`, `invalid_limit`: as for `GET /posts/by-account/{account}`, or the request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error, as for `GET /posts/{post_id}`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before asking again. Sent with `busy` only."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/posts/explore": {
       "get": {
         "tags": [
@@ -14961,7 +15231,7 @@
           "posts"
         ],
         "summary": "The caller's own posts, also those that nobody else reads.",
-        "description": "Every post of the caller that is neither deleted nor removed by a\nmoderator, newest first as in `GET /posts/by-account/{account}`. Each says\nwhere it shows: `organisation`, `project` and `on_timeline`, also a page\nthat not everyone reads now. With `organisation` every member reads what the\norganisation published in its voice, also while its page is not public.",
+        "description": "Every post of the caller that is neither deleted nor removed by a\nmoderator, newest first as in `GET /posts/by-account/{account}`. Each says\nwhere it shows: `organisation`, `project` and `on_timeline`, also a page\nthat not everyone reads now. With `organisation` every member reads what the\norganisation published in its voice, also while its page is not public. Of\nwhat it published in a project that is not public, those below admin read\nonly what the members of the project read.",
         "operationId": "list_own_posts",
         "parameters": [
           {
@@ -15337,7 +15607,7 @@
           "posts"
         ],
         "summary": "Publish a post.",
-        "description": "The body carries the post envelope the creator's device key signed. The\nrequest must be signed by a device key of the post's account, any one,\nand binds the post id in its path. A post can name an organisation as its\naccount, signed with its voice key: then the request is signed by a device\nkey of an editor, an admin or an owner of it. The answer to everybody else\nis `wrong_account`, and no public read says who published it. The hub runs the checks of section\n12.1 of docs/protocol/posts.md in this order, and the first that fails\ndecides the answer:\n\n1. The path, the query (none) and the body.\n2. The post id in the path against the content id of the envelope's\n   raw bytes: `post_id_mismatch`.\n3. The envelope layout.\n4. For a post that names another account than the request: `wrong_account`\n   unless it is an organisation the caller may publish for, then the rate\n   limit its members share, and for a new post `page_not_public`.\n5. Steps 4 to 11 of section 11 with the hub's own receipt times for\n   the post and its manifest, its record of each signing key's\n   standing and the hub clock: `wrong_signer`, `wrong_structure_type`,\n   `unsupported_algorithm`, `bad_signature`, the payload's parse\n   errors, `wrong_account`, `not_yet_valid`, then the manifest the post\n   names: `manifest_mismatch` if the hub holds none of that id, then\n   the manifest's own signer, signature and account, `expired`,\n   `expiring_manifest` for a story's manifest, `unknown_source` and\n   `media_mismatch` for a block.\n6. A post id that was deleted: `post_deleted`. One that was published:\n   200 with the first record, whose times never change.\n7. The publish rule, in block order, with the block's index in\n   `block`: `unsupported_block` and the text rules for each block, then\n   `too_long` for all text together, then `unused_media` for an\n   original no block names, then for each block in order whether its\n   files are ready and what it says of them: `poster_missing`,\n   `media_refused`, `media_not_scanned`, `duration_mismatch`,\n   `aspect_mismatch` and `unsupported_ratio`.\n\nThe hub then records the receipt time, read when the checks before the\npublication counter passed, and the publication time, read under the\ncounter, both from the hub clock, and signs the publication record with\nthe hub media key in the same step. The record names the manifest with\nthe time the hub received it.",
+        "description": "The body carries the post envelope the creator's device key signed. The\nrequest must be signed by a device key of the post's account, any one,\nand binds the post id in its path. A post can name an organisation as its\naccount, signed with its voice key: then the request is signed by a device\nkey of an editor, an admin or an owner of it. The answer to everybody else\nis `wrong_account`, and no public read says who published it. The hub runs the checks of section\n12.1 of docs/protocol/posts.md in this order, and the first that fails\ndecides the answer:\n\n1. The path, the query (none) and the body.\n2. The post id in the path against the content id of the envelope's\n   raw bytes: `post_id_mismatch`.\n3. The envelope layout.\n4. For a post that names another account than the request: `wrong_account`\n   unless it is an organisation the caller may publish for, then the rate\n   limit its members share, and for a new post `page_not_public`. Then for a\n   new post the pages it is to show on, as in `PUT /posts/{post_id}/pages`.\n5. Steps 4 to 11 of section 11 with the hub's own receipt times for\n   the post and its manifest, its record of each signing key's\n   standing and the hub clock: `wrong_signer`, `wrong_structure_type`,\n   `unsupported_algorithm`, `bad_signature`, the payload's parse\n   errors, `wrong_account`, `not_yet_valid`, then the manifest the post\n   names: `manifest_mismatch` if the hub holds none of that id, then\n   the manifest's own signer, signature and account, `expired`,\n   `expiring_manifest` for a story's manifest, `unknown_source` and\n   `media_mismatch` for a block.\n6. A post id that was deleted: `post_deleted`. One that was published:\n   200 with the first record, whose times never change.\n7. The publish rule, in block order, with the block's index in\n   `block`: `unsupported_block` and the text rules for each block, then\n   `too_long` for all text together, then `unused_media` for an\n   original no block names, then for each block in order whether its\n   files are ready and what it says of them: `poster_missing`,\n   `media_refused`, `media_not_scanned`, `duration_mismatch`,\n   `aspect_mismatch` and `unsupported_ratio`.\n\nThe hub then records the receipt time, read when the checks before the\npublication counter passed, and the publication time, read under the\ncounter, both from the hub clock, and signs the publication record with\nthe hub media key in the same step. The record names the manifest with\nthe time the hub received it.",
         "operationId": "put_post",
         "parameters": [
           {
@@ -15363,7 +15633,7 @@
         },
         "responses": {
           "200": {
-            "description": "The hub had published the post before. The answer has the first record.",
+            "description": "The hub had published the post before. The answer has the first record. `pages` is ignored, also when it names others: `PUT /posts/{post_id}/pages` moves the post.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15420,8 +15690,28 @@
               }
             }
           },
+          "404": {
+            "description": "`page_not_found`: the author of a new post is no member of a page in `pages`, the project is archived, or this hub has no pages that take posts. An editor of an organisation names no project for it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "409": {
-            "description": "`post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names is not verified, a moderator removed its page, or none of its owners has an open account. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so.",
+            "description": "`post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the account of a post that names `pages`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15594,7 +15884,7 @@
           "posts"
         ],
         "summary": "Say where a post shows.",
-        "description": "The author says where their post shows from now on: attached to one\norganisation, in one project, on their own timeline. The body is the whole\nanswer, so what it leaves out ends. A post that shows nowhere, and one in a\nproject that is not public, is read by its author alone. Its place in every\nlist stays the one of its publication.\n\nThe author must be a member of an organisation or a project they add,\nwhatever their role. A page the post is on already stays, also once they\nleft it. A post in the voice of an organisation is not attached to pages.",
+        "description": "The author says where their post shows from now on: attached to one\norganisation, in one project, on their own timeline. The body is the whole\nanswer, so what it leaves out ends. A post that shows nowhere, and one in a\nproject that is not public, is read by its author alone. Its place in every\nlist stays the one of its publication.\n\nThe author must be a member of an organisation or a project they add,\nwhatever their role. A page the post is on already stays, also once they\nleft it. With `organisation` an owner or an admin of it says so for a post\nin its voice, which another organisation never takes and a project does that\nthe organisation is a member of.",
         "operationId": "put_post_pages",
         "parameters": [
           {
@@ -15602,6 +15892,15 @@
             "in": "path",
             "description": "The post id, 66 lowercase hex digits.",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose post it is, 32 lowercase hex digits.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -15643,7 +15942,7 @@
             }
           },
           "404": {
-            "description": "`post_not_found`: no post of the caller has this id, or a moderator removed it. `page_not_found`: the caller is no member of an organisation or a project with this id, the project is archived, or this hub has no pages that take posts.",
+            "description": "`post_not_found`: no post of the caller has this id, or a moderator removed it. `page_not_found`: the caller is no member of an organisation or a project with this id, the project is archived, or this hub has no pages that take posts. `organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26350,6 +26649,17 @@
           "post"
         ],
         "properties": {
+          "pages": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PostPlaces",
+                "description": "Where the post shows from the start. Without it, on its author's\ntimeline alone."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "post": {
             "type": "string",
             "description": "The post envelope the creator's device key signed, structure type\n32 of docs/protocol/posts.md, in base64url without padding."

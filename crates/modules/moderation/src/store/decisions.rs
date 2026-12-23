@@ -700,7 +700,7 @@ async fn publish_appealed(
     post_id: &ContentId,
     comment_id: &ContentId,
 ) -> Result<(), Failure> {
-    let post_author = with.posts.lock_post(conn, post_id).await?;
+    let post_author = with.posts.lock_post(conn, post_id, writer.as_ref()).await?;
     let held = match (writer, post_author) {
         (Some(writer), Some(post_author)) => {
             !with

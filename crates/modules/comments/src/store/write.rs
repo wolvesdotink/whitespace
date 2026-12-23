@@ -158,7 +158,7 @@ pub(crate) async fn send(
     if let Some(comment) = &unverified {
         let author = with
             .posts
-            .lock_post(&mut tx, &comment.post())
+            .lock_post(&mut tx, &comment.post(), Some(account))
             .await?
             .ok_or_else(post_not_found)?;
         if lock_standing(&mut tx, with.standing, account, &author).await? {
@@ -593,7 +593,8 @@ async fn lock_own_post(
     signed: &SignedRequest,
     post_id: &ContentId,
 ) -> Result<AccountId, Failure> {
-    let post_author = posts.lock_post(&mut *conn, post_id).await?;
+    let caller = signed.caller().account();
+    let post_author = posts.lock_post(&mut *conn, post_id, Some(&caller)).await?;
     let author = acting_account(state, &mut *conn, signed, ActingRole::Editor).await?;
     let standings = standing
         .lock_standing(&mut *conn, std::slice::from_ref(&author))

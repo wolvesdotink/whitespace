@@ -224,7 +224,7 @@ impl Site {
     /// add test hooks.
     pub async fn start_with(pool: PgPool, configure: impl FnOnce(Social) -> Social) -> Self {
         let slot = database_slot().await;
-        let social = configure(Social::new());
+        let social = configure(Social::new(TestPosts));
         let mut registry = ModuleRegistry::new();
         registry
             .register(social)
@@ -1142,6 +1142,7 @@ impl ws_core::PublishedPosts for TestPosts {
         &'a self,
         conn: &'a mut sqlx::PgConnection,
         post_id: &'a ContentId,
+        _reader: Option<&'a AccountId>,
     ) -> ws_core::LookupFuture<'a, Option<AccountId>> {
         Box::pin(async move {
             let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
@@ -1162,6 +1163,7 @@ impl ws_core::PublishedPosts for TestPosts {
         &'a self,
         conn: &'a mut sqlx::PgConnection,
         post_ids: &'a [ContentId],
+        _reader: Option<&'a AccountId>,
     ) -> ws_core::LookupFuture<'a, Vec<(ContentId, AccountId)>> {
         Box::pin(async move {
             let ids: Vec<Vec<u8>> = post_ids.iter().map(|p| p.to_bytes().to_vec()).collect();

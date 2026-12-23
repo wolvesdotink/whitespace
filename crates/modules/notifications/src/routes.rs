@@ -427,8 +427,8 @@ async fn list_own(
         .execute(&mut *tx)
         .await?;
     let done = store::activity(&mut tx, &account, newer_than, older_than).await?;
-    let (ended, known) =
-        activity::ended(&state, &mut tx, &account, below_admin.is_none(), &done).await?;
+    let asks = (&signed.caller().account(), below_admin.is_none());
+    let (ended, known) = activity::ended(&state, &mut tx, &account, asks, &done).await?;
     let page = store::page(&mut tx, &account, newer_than, older_than, &ended).await?;
     tx.commit().await?;
     let next_cursor = match page.last() {

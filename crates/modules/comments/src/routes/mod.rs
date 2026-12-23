@@ -74,6 +74,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         ))
         .routes(limited(LimitClass::AccountRead, routes!(read::list_hidden)))
         .routes(limited(
+            LimitClass::AccountRead,
+            routes!(read::list_project_comments),
+        ))
+        .routes(limited(
             LimitClass::CommentHide,
             routes!(write::close_comments, write::open_comments),
         ))

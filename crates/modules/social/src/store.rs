@@ -242,7 +242,7 @@ fn position_from_db(position: i64) -> Result<u64, Failure> {
     u64::try_from(position).map_err(|_| Failure::Internal("a negative position in the database"))
 }
 
-fn lookup_failure(error: ws_core::LookupError) -> Failure {
+pub(crate) fn lookup_failure(error: ws_core::LookupError) -> Failure {
     match error {
         ws_core::LookupError::Database(err) => Failure::Database(err),
         ws_core::LookupError::Internal(what) => Failure::Internal(what),
@@ -1062,7 +1062,7 @@ pub(crate) async fn like(
 ) -> Result<(), Failure> {
     let mut tx = begin(pool).await?;
     let Some(author) = posts
-        .lock_post(&mut tx, post_id)
+        .lock_post(&mut tx, post_id, Some(liker))
         .await
         .map_err(lookup_failure)?
     else {
@@ -1219,7 +1219,7 @@ pub(crate) async fn liked(
     let mut live = Vec::with_capacity(found.len());
     if !found.is_empty() {
         let published = posts
-            .post_accounts(&mut tx, &found)
+            .post_accounts(&mut tx, &found, Some(liker))
             .await
             .map_err(lookup_failure)?;
         let authors: Vec<AccountId> = published.iter().map(|(_, author)| *author).collect();
@@ -1241,7 +1241,8 @@ pub(crate) async fn liked(
 ///
 /// Refuses a deleted `author` with `account_deleted`. Refuses with
 /// `post_not_found` if the hub never published the post, deleted it, or
-/// published it for another account than `author`: the three answers are
+/// published it for another account than `author`, or in a private project
+/// that `author` left: the four answers are
 /// the same, so nobody but the author learns anything of the post's
 /// likes, not even whether it has any.
 ///
@@ -1258,35 +1259,36 @@ pub(crate) async fn likes_page(
     limit: u32,
 ) -> Result<LikesPage, Failure> {
     let mut tx = begin_read(pool).await?;
-    let total = own_total(&mut tx, standing, posts, author, post_id).await?;
+    let total = own_total(&mut tx, standing, posts, (author, author), post_id).await?;
     let page = visible_page(&mut tx, standing, &[], Rows::Likes(post_id), before, limit).await?;
     tx.commit().await?;
     Ok(LikesPage { total, page })
 }
 
 /// The total of [`likes_page`] alone, with its refusals: for the members of
-/// the organisation `author`, who do not learn who liked.
+/// the organisation `author`, who do not learn who liked. The `member` asks: of
+/// a post in a project that is not public, one who reads it there.
 pub(crate) async fn likes_total(
     pool: &PgPool,
     standing: &dyn AccountStanding,
     posts: &dyn PublishedPosts,
-    author: &AccountId,
+    (author, member): (&AccountId, &AccountId),
     post_id: &ContentId,
 ) -> Result<u64, Failure> {
     let mut tx = begin_read(pool).await?;
-    own_total(&mut tx, standing, posts, author, post_id).await
+    own_total(&mut tx, standing, posts, (author, member), post_id).await
 }
 
 async fn own_total(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
     posts: &dyn PublishedPosts,
-    author: &AccountId,
+    (author, reader): (&AccountId, &AccountId),
     post_id: &ContentId,
 ) -> Result<u64, Failure> {
     refuse_deleted_caller(&mut *conn, standing, author).await?;
     let published = posts
-        .post_accounts(&mut *conn, std::slice::from_ref(post_id))
+        .post_accounts(&mut *conn, std::slice::from_ref(post_id), Some(reader))
         .await
         .map_err(lookup_failure)?;
     if !published

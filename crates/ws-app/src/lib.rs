@@ -47,7 +47,7 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
     // new modules at the end and never reorder existing ones.
     registry.register(ws_identity::Identity::new())?;
     registry.register(ws_profiles::Profiles::new())?;
-    registry.register(ws_social::Social::new())?;
+    registry.register(ws_social::Social::new(published_posts()))?;
     registry.register(ws_posts::Posts::new())?;
     registry.register(ws_media::Media::new())?;
     registry.register(ws_directory::Directory::new())?;
@@ -109,7 +109,7 @@ pub fn published_posts() -> ws_posts::PostsRecords {
     let owners = Box::new(ws_identity::IdentityDirectory::new());
     ws_posts::PostsRecords::new(vec![
         Box::new(ws_organisations::OrganisationRecords(owners)),
-        Box::new(ws_projects::PlaceRecords),
+        Box::new(ws_projects::ProjectPages(Box::new(ws_organisations::Roles))),
     ])
 }
 

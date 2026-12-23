@@ -1,15 +1,19 @@
 //! The public pages of projects, for the modules that show or follow them and
 //! for the one that keeps cases about them.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
 use sqlx::PgConnection;
 use ws_core::{
-    HeldPage, LookupError, LookupFuture, PageKind, PageStanding, PageWords, Pages, PublishedPages,
+    ActingRole, ActsFor, HeldPage, LookupError, LookupFuture, PageKind, PageStanding, PageWords,
+    Pages, PublishedPages,
 };
 use ws_protocol::AccountId;
 
 use crate::PlaceRecords;
 use crate::error::Failure;
-use crate::store::{ROLE_OWNER, id, membership};
+use crate::store::{ORGANISATION, ROLE_OWNER, id, membership};
 
 /// The role of `person` in the project.
 pub(crate) async fn role_of(
@@ -24,7 +28,10 @@ pub(crate) async fn role_of(
     }
 }
 
-impl Pages for PlaceRecords {
+/// The pages of projects, with who acts for the organisations in them.
+pub struct ProjectPages(pub Box<dyn ActsFor>);
+
+impl Pages for ProjectPages {
     fn kind(&self) -> PageKind {
         PageKind::Project
     }
@@ -35,7 +42,7 @@ impl Pages for PlaceRecords {
         page: &'a AccountId,
     ) -> LookupFuture<'a, bool> {
         Box::pin(async move {
-            let words = PublishedPages::lock_shown(self, conn, page.as_bytes()).await?;
+            let words = PlaceRecords.lock_shown(conn, page.as_bytes()).await?;
             Ok(words.is_some())
         })
     }
@@ -74,6 +81,49 @@ impl Pages for PlaceRecords {
         person: &'a AccountId,
     ) -> LookupFuture<'a, bool> {
         Box::pin(async move { Ok(role_of(conn, page.as_bytes(), person).await?.is_some()) })
+    }
+
+    fn read_by<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        ids: &'a [AccountId],
+        person: &'a AccountId,
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async move {
+            let ids: Vec<&[u8]> = ids.iter().map(id).collect();
+            let rows: Vec<([u8; 16], [u8; 16])> = sqlx::query_as(
+                "SELECT m.project, m.member FROM projects.members m
+                 JOIN projects.projects p ON p.id = m.project
+                 WHERE m.project = ANY($1) AND (m.member = $2 OR m.member_kind = $3)
+                     AND (coalesce(p.public_at > now(), TRUE) OR p.removed_by <> '{}')
+                 ORDER BY m.member = $2 DESC",
+            )
+            .bind(ids)
+            .bind(id(person))
+            .bind(ORGANISATION)
+            .fetch_all(&mut *conn)
+            .await?;
+            let mut acts = HashMap::from([(*person, true)]);
+            let mut read = Vec::new();
+            for (project, member) in rows {
+                let (project, member) = (
+                    AccountId::from_bytes(project),
+                    AccountId::from_bytes(member),
+                );
+                // Their own places come first: no role is asked for these.
+                if read.contains(&project) {
+                    continue;
+                }
+                if let Entry::Vacant(unasked) = acts.entry(member) {
+                    let holds = self.0.holds_role(conn, person, &member, ActingRole::Admin);
+                    unasked.insert(holds.await?);
+                }
+                if acts.get(&member) == Some(&true) {
+                    read.push(project);
+                }
+            }
+            Ok(read)
+        })
     }
 }
 

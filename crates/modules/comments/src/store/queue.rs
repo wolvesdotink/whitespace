@@ -175,7 +175,10 @@ pub(crate) async fn apply(
     verdict: Verdict,
 ) -> Result<Applied, Failure> {
     let mut tx = begin(pool).await?;
-    let gone = match posts.lock_post(&mut tx, &due.post_id).await? {
+    let gone = match posts
+        .lock_post(&mut tx, &due.post_id, Some(&due.account))
+        .await?
+    {
         None => true,
         Some(author) => {
             let standings = standing
@@ -402,10 +405,11 @@ pub(crate) async fn defer(pool: &PgPool, due: &Due, until: UnixTime) -> Result<(
     Ok(())
 }
 
-/// Whether the hub may still publish a comment of `writer` on `post_id`:
-/// the post is published, neither the writer nor the post's account is
-/// deleted, no block stands between them, and comments are not closed for
-/// the post. Locks nothing; [`apply`] decides again under its locks.
+/// Whether the hub may still publish a comment of `writer` on `post_id`: the
+/// post is published where the writer reads it, neither the writer nor the
+/// post's account is deleted, no block stands between them, and comments are
+/// not closed for the post. Locks nothing; [`apply`] decides again under its
+/// locks.
 pub(crate) async fn may_publish(
     pool: &PgPool,
     posts: &dyn PublishedPosts,
@@ -416,7 +420,7 @@ pub(crate) async fn may_publish(
 ) -> Result<bool, Failure> {
     let mut conn = pool.acquire().await?;
     let accounts = posts
-        .post_accounts(&mut conn, std::slice::from_ref(post_id))
+        .post_accounts(&mut conn, std::slice::from_ref(post_id), Some(writer))
         .await?;
     let Some((_, author)) = accounts.first() else {
         return Ok(false);

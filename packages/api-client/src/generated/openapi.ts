@@ -237,6 +237,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/comments/by-post/{post_id}/in-project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The published comments of a post in a project, for its members.
+         * @description The same page as `GET /comments/by-post/{post_id}`, also while the project
+         *     is not public, for a member of it and for an owner or admin of an
+         *     organisation that is one. Everybody else gets what everyone does.
+         */
+        get: operations["list_project_comments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/comments/mine": {
         parameters: {
             query?: never;
@@ -3207,6 +3229,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/posts/by-project/{project}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The posts of a project, for its members.
+         * @description What is in the project, newest first as in `GET /posts/by-account/{account}`,
+         *     also while the project is not public. The caller is a member of it, or an
+         *     owner or admin of an organisation that is one. Everybody else reads what
+         *     everyone does: of a project that is not public, and of an id that is none,
+         *     an empty page.
+         */
+        get: operations["list_project_posts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/posts/explore": {
         parameters: {
             query?: never;
@@ -3304,7 +3350,9 @@ export interface paths {
          *     moderator, newest first as in `GET /posts/by-account/{account}`. Each says
          *     where it shows: `organisation`, `project` and `on_timeline`, also a page
          *     that not everyone reads now. With `organisation` every member reads what the
-         *     organisation published in its voice, also while its page is not public.
+         *     organisation published in its voice, also while its page is not public. Of
+         *     what it published in a project that is not public, those below admin read
+         *     only what the members of the project read.
          */
         get: operations["list_own_posts"];
         put?: never;
@@ -3388,7 +3436,8 @@ export interface paths {
          *     3. The envelope layout.
          *     4. For a post that names another account than the request: `wrong_account`
          *        unless it is an organisation the caller may publish for, then the rate
-         *        limit its members share, and for a new post `page_not_public`.
+         *        limit its members share, and for a new post `page_not_public`. Then for a
+         *        new post the pages it is to show on, as in `PUT /posts/{post_id}/pages`.
          *     5. Steps 4 to 11 of section 11 with the hub's own receipt times for
          *        the post and its manifest, its record of each signing key's
          *        standing and the hub clock: `wrong_signer`, `wrong_structure_type`,
@@ -3453,7 +3502,9 @@ export interface paths {
          *
          *     The author must be a member of an organisation or a project they add,
          *     whatever their role. A page the post is on already stays, also once they
-         *     left it. A post in the voice of an organisation is not attached to pages.
+         *     left it. With `organisation` an owner or an admin of it says so for a post
+         *     in its voice, which another organisation never takes and a project does that
+         *     the organisation is a member of.
          */
         put: operations["put_post_pages"];
         post?: never;
@@ -6990,6 +7041,7 @@ export interface components {
         };
         /** @description A post to publish. */
         NewPost: {
+            pages?: components["schemas"]["PostPlaces"] | null;
             /**
              * @description The post envelope the creator's device key signed, structure type
              *     32 of docs/protocol/posts.md, in base64url without padding.
@@ -10375,6 +10427,78 @@ export interface operations {
                 };
             };
             /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key, or a record's media key is missing, revoked or outside its certificate window. `busy`: the directory reached its work limit or comment eligibility changed during all three read attempts. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_project_comments: {
+        parameters: {
+            query?: {
+                /** @description A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page. */
+                cursor?: string;
+                /** @description How many comments a page holds at most: 1 to 50, by default 20. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The post, 66 lowercase hex digits. */
+                post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the post's published comments, oldest first. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CommentPage"];
+                };
+            };
+            /** @description `malformed`, `invalid_cursor`, `invalid_limit`: as for `GET /comments/by-post/{post_id}`, or the request has a body. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_not_found`: the hub serves the caller no post with this id. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal error. */
+            500: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable` or `busy`, as for `GET /comments/by-post/{post_id}`. */
             503: {
                 headers: {
                     /** @description Seconds to wait before asking again. Sent with `busy` only. */
@@ -17971,6 +18095,72 @@ export interface operations {
             };
         };
     };
+    list_project_posts: {
+        parameters: {
+            query?: {
+                /** @description A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page. */
+                cursor?: string;
+                /** @description How many posts a page holds at most: 1 to 50, by default 20. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the project's posts, newest first. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["PostPage"];
+                };
+            };
+            /** @description `malformed`, `invalid_cursor`, `invalid_limit`: as for `GET /posts/by-account/{account}`, or the request has a body. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal error, as for `GET /posts/{post_id}`. */
+            500: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_explore: {
         parameters: {
             query?: {
@@ -18318,7 +18508,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The hub had published the post before. The answer has the first record. */
+            /** @description The hub had published the post before. The answer has the first record. `pages` is ignored, also when it names others: `PUT /posts/{post_id}/pages` moves the post. */
             200: {
                 content: {
                     "application/json": components["schemas"]["PublishedView"];
@@ -18353,8 +18543,20 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names is not verified, a moderator removed its page, or none of its owners has an open account. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so. */
+            /** @description `page_not_found`: the author of a new post is no member of a page in `pages`, the project is archived, or this hub has no pages that take posts. An editor of an organisation names no project for it. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so. */
             409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the account of a post that names `pages`. */
+            410: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -18450,7 +18652,10 @@ export interface operations {
     };
     put_post_pages: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The id of the organisation whose post it is, 32 lowercase hex digits. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The post id, 66 lowercase hex digits. */
@@ -18481,7 +18686,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: no post of the caller has this id, or a moderator removed it. `page_not_found`: the caller is no member of an organisation or a project with this id, the project is archived, or this hub has no pages that take posts. */
+            /** @description `post_not_found`: no post of the caller has this id, or a moderator removed it. `page_not_found`: the caller is no member of an organisation or a project with this id, the project is archived, or this hub has no pages that take posts. `organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

@@ -446,6 +446,7 @@ impl ws_core::PublishedPosts for TestPosts {
         &'a self,
         conn: &'a mut PgConnection,
         post_id: &'a ContentId,
+        _reader: Option<&'a AccountId>,
     ) -> LookupFuture<'a, Option<AccountId>> {
         Box::pin(async move {
             let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
@@ -463,6 +464,7 @@ impl ws_core::PublishedPosts for TestPosts {
         &'a self,
         conn: &'a mut PgConnection,
         post_ids: &'a [ContentId],
+        _reader: Option<&'a AccountId>,
     ) -> LookupFuture<'a, Vec<(ContentId, AccountId)>> {
         Box::pin(async move {
             let ids: Vec<Vec<u8>> = post_ids.iter().map(|p| p.to_bytes().to_vec()).collect();

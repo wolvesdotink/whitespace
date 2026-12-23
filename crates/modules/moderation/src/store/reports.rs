@@ -72,7 +72,8 @@ pub(crate) async fn report(
     }
     let content = match report.named {
         Reported::Post(post_id) => {
-            let Some(author) = with.posts.lock_post(&mut tx, &post_id).await? else {
+            let reader = reporter.account();
+            let Some(author) = with.posts.lock_post(&mut tx, &post_id, reader).await? else {
                 return Err(post_not_found());
             };
             if lock_active(&mut tx, with.standing, reporter.account(), &[author]).await? {
@@ -132,7 +133,7 @@ pub(crate) async fn report(
                 .ok_or_else(comment_not_visible)?;
             let post_author = with
                 .posts
-                .lock_post(&mut tx, &post_id)
+                .lock_post(&mut tx, &post_id, reporter.account())
                 .await?
                 .ok_or_else(comment_not_visible)?;
             let others = [comment.writer, post_author];

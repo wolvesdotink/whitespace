@@ -77,7 +77,7 @@ Other modules ask through `ws_core::BlockCheck`, which this module implements: w
 
 ### Likes
 
-A like is a statement the liker makes to the post's author. The liker sees its own like (`GET /social/post-likes`), and the author sees the total and who liked (`GET /social/post-likes/{post_id}/likers`). The members of an organisation see the total of its posts, and nobody sees who liked them: whoever likes a post tells its author, and not every member of an organisation, whom they do not know. Nobody else learns either, and nothing else learns that a pair of liker and post exists: the two tables of the module hold it, and no event, log line or metric carries it. Request logs name the route template, never the post id in the path (`bins/ws-api/src/middleware.rs`).
+A like is a statement the liker makes to the post's author. The liker sees its own like (`GET /social/post-likes`), and the author sees the total and who liked (`GET /social/post-likes/{post_id}/likers`). The members of an organisation see the total of its posts, and nobody sees who liked them: whoever likes a post tells its author, and not every member of an organisation, whom they do not know. The author of a post in a project that is not public learns neither once they left the project. Nobody else learns either, and nothing else learns that a pair of liker and post exists: the two tables of the module hold it, and no event, log line or metric carries it. Request logs name the route template, never the post id in the path (`bins/ws-api/src/middleware.rs`).
 
 - For any post but the caller's own, the list route answers exactly as for a post that does not exist: 404 `post_not_found`, the same body, no header that differs. So a total cannot be read from a status, a code, a page size or a cursor.
 - `GET /social/post-likes` answers `false` for a post the caller does not like, a post that does not exist and a deleted one alike.
@@ -204,7 +204,7 @@ The module adds the section `social` to the account export of the identity modul
 | `follower` (one per account that follows the account, newest follow first) | `account`: 32 lowercase hex digits |
 | `block` (one per account the account blocks, newest block first) | `account`: 32 lowercase hex digits |
 | `post_like` (one per post the account likes, in the order of the post ids) | `post_id`: 66 lowercase hex digits |
-| `like_received` (one per like of a post of the account, by post id and in each post newest like first) | `post_id`, `account`: the account that likes the post |
+| `like_received` (one per like of a post of the account that is not in a private project the account left, by post id and in each post newest like first) | `post_id`, `account`: the account that likes the post |
 
 Deleted accounts are left out, also before the deletion handler has run. The counts and totals are not exported: they are the numbers of the records. The export holds the blocks the account made and not who blocked it. A like of a post that its account deleted is in the export of the liker and of the author until the handler of `posts.post_deleted` has run: the export holds what the hub holds.
 

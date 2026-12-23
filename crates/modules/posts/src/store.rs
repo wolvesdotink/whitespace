@@ -36,8 +36,11 @@
 //! 3. for a post that names an organisation the caller may publish for, the
 //!    standing of the caller and of the organisation, then the organisation's
 //!    row, all shared, through [`ws_core::may_act`]: a role ends and an
-//!    organisation closes before the publication or after it. Then
-//!    the shared lock on the post's signing key and the manifest's, and for
+//!    organisation closes before the publication or after it. For a post
+//!    that names the pages it shows on, the standing of a caller who publishes
+//!    for themselves, then the rows of that organisation and of that project,
+//!    shared ([`places::lock_new`]): a page ends before the publication or
+//!    after it. Then the shared lock on the post's signing key and the manifest's, and for
 //!    an organisation on the key that asked, in
 //!    ascending key id order, through [`KeyDirectory::lock_device_key`],
 //!    which a revocation of either key waits for. An account deletion
@@ -112,8 +115,8 @@
 //!
 //! So there is one order for every lock: reservation rows and post id
 //! locks, then the configuration row, then manifest locks, then account
-//! rows, then the row of an organisation, which nothing locks exclusively
-//! before the accounts it needs, then device key rows, then the counter, then the clock row, then the media key row and
+//! rows, then the row of an organisation and that of a project, which nothing
+//! locks exclusively before the accounts it needs, then device key rows, then the counter, then the clock row, then the media key row and
 //! the outbox. Every transaction takes the locks it
 //! needs in that order and holds each until it commits. So a transaction
 //! waits only for a lock later in the order than every lock it holds. In
@@ -271,7 +274,7 @@
 //! has a record of its signing key for the post's account, and that record
 //! shows no revocation at or before the post's receipt time (section 15).
 //! It serves nobody but the author a post that stands where not everyone reads:
-//! [`places::public`] decides that for every read.
+//! [`places::shown`] decides that for every read.
 //! A page, its end and its cursor depend on the posts it may serve only:
 //! it reads on past withheld rows until it is full or the rows end, see
 //! [`page`]. So an answer with a withheld row equals the answer with that
@@ -323,7 +326,7 @@ mod explore;
 mod places;
 
 pub(crate) use explore::{draw_explore, explore_page};
-pub(crate) use places::{Audience, Places, detach, leave_project, place, require_open};
+pub(crate) use places::{Audience, Places, closed_to, detach, leave_project, place, require_open};
 
 /// The first key of every advisory lock of this module, "post" in ASCII.
 /// The second key comes from the post id, see [`post_lock_key`]. Other
@@ -531,11 +534,14 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
 /// Publishes `post` for the account of the device that signed the publication
 /// request `signed`, or for the organisation it names, if [`voice_of`] lets
 /// the caller, or returns the record of an earlier
-/// publication of the same post id. Section 12.1, in its order:
+/// publication of the same post id. A new post shows at `wanted`, or without it
+/// on its author's timeline alone; a retry changes no place. Section 12.1, in
+/// its order:
 ///
 /// 1. Take the post id's lock, read what the store has for the id, lock
 ///    the manifest the post names, shared, and read its receipt, then ask
-///    whose voice it is and lock the standings of the post's signing key and the manifest's, and read
+///    whose voice it is, lock the pages it is to show on ([`places::lock_new`])
+///    and the standings of the post's signing key and the manifest's, and read
 ///    what the scan found of the manifest's originals.
 /// 2. For a new post id, the checks that need no time
 ///    ([`check::untimed`], [`check::publishable`]).
@@ -579,6 +585,7 @@ pub(crate) async fn publish(
     media_key: &dyn HubRecordSigner,
     asked: &SignedRequest,
     signed: &SignedPost,
+    wanted: Option<Places>,
     env: &Env,
 ) -> Result<Outcome, Failure> {
     let post_id = signed.content_id();
@@ -613,6 +620,19 @@ pub(crate) async fn publish(
     hook!(env, ManifestLocked);
     let voice = voice_of(state, &mut tx, asked, signed, earlier.is_none()).await?;
     let account = voice.unwrap_or(caller.account());
+    if let (Some(wanted), None) = (wanted, &earlier) {
+        let person = caller.account();
+        if voice.is_none() {
+            places::lock_standing(state, &mut tx, &person).await?;
+        } else if wanted.organisation.is_some()
+            // In projects the owners and admins of an organisation act for it.
+            || wanted.project.is_some()
+                && !may_act(state, &mut tx, &person, &account, ActingRole::Admin, &[]).await?
+        {
+            return Err(places::page_not_found());
+        }
+        places::lock_new(state, &mut tx, &account, wanted, None).await?;
+    }
     // Each signing key's shared lock, in ascending order of key id, as an
     // account deletion of the identity module takes them exclusively. For an
     // organisation also the key that asked: a suspension of the member waits
@@ -750,6 +770,7 @@ pub(crate) async fn publish(
     )
     .and_then(|record| media_key.sign_publication(&record))
     .map_err(|_| Failure::Internal("signing a publication record failed"))?;
+    let page = |id: Option<AccountId>| id.map(|id| id.as_bytes().to_vec());
     let received = text::time_to_db(received_at.as_secs())?;
     let at = text::time_to_db(now.as_secs())?;
     sqlx::query(
@@ -781,9 +802,9 @@ pub(crate) async fn publish(
                                   signer_key_id, record, media_key_id, request_key_id,
                                   request_signature, request_method, request_path,
                                   request_query, request_body_hash, request_body, manifest_id,
-                                  published_by)
+                                  published_by, organisation, project, on_timeline)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                 $18)",
+                 $18, $19, $20, $21)",
     )
     .bind(&post_id.to_bytes()[..])
     .bind(&account.as_bytes()[..])
@@ -803,6 +824,9 @@ pub(crate) async fn publish(
     .bind(request.body)
     .bind(post.contents().manifest().map(|id| id.to_bytes().to_vec()))
     .bind(voice.map(|_| caller.account().as_bytes().to_vec()))
+    .bind(page(wanted.and_then(|wanted| wanted.organisation)))
+    .bind(page(wanted.and_then(|wanted| wanted.project)))
+    .bind(wanted.is_none_or(|wanted| wanted.on_timeline))
     .execute(&mut *tx)
     .await?;
     hook!(env, PublishRecorded);
@@ -1421,7 +1445,8 @@ pub(crate) async fn read(
 /// with the id of the case that withheld it, or `None` if `author` has no
 /// such post: never published, published and not withheld, deleted, of
 /// another account, or one the hub may not serve for any reason [`read`]
-/// names besides the decision. The cases are not told apart.
+/// names besides the decision. The cases are not told apart. The member who
+/// published it for an organisation learns of no project it stands in.
 pub(crate) async fn read_withheld(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
@@ -1451,7 +1476,12 @@ pub(crate) async fn read_withheld(
         .bind(&post_id.to_bytes()[..])
         .fetch_optional(&mut *tx)
         .await?;
-    let served = serve_one(tx, directory, hub, records, standing, None, found).await?;
+    let mut served = serve_one(tx, directory, hub, records, standing, None, found).await?;
+    if published_by.is_some() {
+        for post in served.iter_mut().flat_map(|served| &mut served.posts) {
+            post.places.project = None;
+        }
+    }
     Ok(served.map(|served| (served, case)))
 }
 
@@ -1475,7 +1505,8 @@ async fn serve_one(
     let account = found.account;
     if let Some(audience) = audience {
         let post = [(account, found.places)];
-        match places::public(&mut tx, &audience.pages, &post).await?[..] {
+        let member = audience.member.as_ref();
+        match places::shown(&mut tx, &audience.pages, member, &post).await?[..] {
             [Some(public)] => found.places = public,
             _ => return Ok(None),
         }
@@ -1586,7 +1617,7 @@ const MAX_BATCH: i64 = 1024;
 /// One page of at most `limit` posts of `sources` below the sequence
 /// number `before`, or from the top without it, in the order of the rule,
 /// with only posts the hub may serve and the `audience` reads; without one,
-/// for the accounts themselves.
+/// or for one [`of_voice`](Audience::of_voice), every post of the accounts.
 ///
 /// The page, its end and the post after it depend on servable rows only,
 /// so a withheld row and a deleted row give the same page. The page scans
@@ -1633,7 +1664,10 @@ async fn page(
     };
     let [accounts, organisations, projects] =
         [&sources.accounts, &sources.organisations, &sources.projects].map(|of| ids(of));
-    let sql = audience.map_or(OWN_SQL, |_| PAGE_SQL);
+    let sql = match audience {
+        Some(audience) if !audience.of_voice => PAGE_SQL,
+        _ => OWN_SQL,
+    };
     let mut below = before.unwrap_or(TOP);
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut batch = i64::from(limit) + 1;
@@ -1702,10 +1736,11 @@ async fn page(
 /// One page of the posts that show on the page `account` of a person, an
 /// organisation or a project, newest first, below the sequence
 /// number `before`. Empty, as for an account without posts, when the hub
-/// deleted the account, a moderator closed it or not everyone reads the page,
-/// in this read's snapshot. Fails with
+/// deleted the account, a moderator closed it or the `audience` does not read
+/// the page, in this read's snapshot. A member finds their project alone. Fails with
 /// `sign_in_required` for an account that keeps its posts from the `audience`,
-/// whether it has any or not. Without an audience, every post of `account`.
+/// whether it has any or not. Without an audience, or with one of a member
+/// [`of_voice`](Audience::of_voice), every post of `account`.
 #[expect(
     clippy::too_many_arguments,
     reason = "one per collaborator: pool, records, page"
@@ -1721,7 +1756,8 @@ pub(crate) async fn account_page(
     limit: u32,
 ) -> Result<Page, Failure> {
     let mut tx = begin_page(pool).await?;
-    if let Some(audience) = audience {
+    let mut sources = Sources::default();
+    if let Some(audience) = audience.filter(|audience| !audience.of_voice) {
         let hidden = audience.standing.hidden(&mut tx, &[*account]).await?;
         if !hidden.is_empty() || !audience.reads_page(&mut tx, account).await? {
             tx.commit().await?;
@@ -1730,15 +1766,14 @@ pub(crate) async fn account_page(
         if !audience.reader.may_read(&mut tx, account).await? {
             return Err(Failure::SignInRequired);
         }
-    }
-    let mut sources = Sources {
-        accounts: vec![*account],
-        ..Sources::default()
-    };
-    if audience.is_some() {
         // An id is of one kind, so the other reads find nothing.
-        sources.organisations.push(*account);
         sources.projects.push(*account);
+        if audience.member.is_none() {
+            sources.accounts.push(*account);
+            sources.organisations.push(*account);
+        }
+    } else {
+        sources.accounts.push(*account);
     }
     let page = page(
         &mut tx, directory, hub, records, audience, &sources, before, limit,
@@ -1882,19 +1917,21 @@ pub(crate) async fn manifest_use(
 /// transaction, see [`ws_core::PublishedPosts::lock_post`], and returns
 /// the post's account if the hub published the post, did not delete it,
 /// does not withhold it, and everyone reads it on one of `pages` or on its
-/// author's timeline. The publication and the deletion of a post take the same lock
-/// exclusively, so they wait for this one, and it waits for them.
+/// author's timeline, or `reader` as a member of its project. The publication
+/// and the deletion of a post take the same lock exclusively, so they wait for
+/// this one, and it waits for them.
 pub(crate) async fn lock_published(
     conn: &mut PgConnection,
     pages: &[&dyn Pages],
     post_id: &ContentId,
+    reader: Option<&AccountId>,
 ) -> Result<Option<AccountId>, Failure> {
     sqlx::query("SELECT pg_advisory_xact_lock_shared($1, $2)")
         .bind(POST_LOCK_CLASS)
         .bind(post_lock_key(post_id))
         .execute(&mut *conn)
         .await?;
-    let found = published_accounts(conn, pages, std::slice::from_ref(post_id)).await?;
+    let found = published_accounts(conn, pages, std::slice::from_ref(post_id), reader).await?;
     Ok(found.first().map(|(_, account)| *account))
 }
 
@@ -1904,6 +1941,7 @@ pub(crate) async fn published_accounts(
     conn: &mut PgConnection,
     pages: &[&dyn Pages],
     post_ids: &[ContentId],
+    reader: Option<&AccountId>,
 ) -> Result<Vec<(ContentId, AccountId)>, Failure> {
     let ids: Vec<Vec<u8>> = post_ids.iter().map(|id| id.to_bytes().to_vec()).collect();
     let rows: Vec<PlacedRow> = sqlx::query_as(
@@ -1921,8 +1959,8 @@ pub(crate) async fn published_accounts(
         let places = Places::from_db((organisation, project, on_timeline))?;
         posts.push((account, places));
     }
-    let public = places::public(conn, pages, &posts).await?;
-    let found = found.into_iter().zip(public);
+    let shown = places::shown(conn, pages, reader, &posts).await?;
+    let found = found.into_iter().zip(shown);
     Ok(found
         .filter_map(|(post, places)| places.map(|_| post))
         .collect())
@@ -2170,8 +2208,9 @@ pub(crate) struct ExportRow {
     pub(crate) published: Option<Published>,
     /// `None` once the member who published it for an organisation is erased.
     pub(crate) request: Option<StoredRequest>,
-    /// Where its author said it shows, as a JSON object. `None` for a deleted
-    /// post, and for one on its author's timeline since its publication.
+    /// Where it shows, as a JSON object, with the request that last said so
+    /// after the publication, if a person sent one. `None` for a deleted post,
+    /// and for one that was never placed and is on its author's timeline alone.
     pub(crate) places: Option<String>,
 }
 
@@ -2202,7 +2241,8 @@ macro_rules! select_export {
                 CASE WHEN NOT kept THEN record END, CASE WHEN NOT kept THEN media_key_id END,
                 request_key_id, request_signature, request_method, request_path, request_query,
                 request_body_hash, CASE WHEN NOT kept THEN request_body END,
-                CASE WHEN placed_with IS NOT NULL AND NOT kept THEN json_build_object(
+                CASE WHEN NOT kept AND NOT deleted AND (placed_with IS NOT NULL
+                    OR organisation IS NOT NULL OR project IS NOT NULL OR NOT on_timeline) THEN json_build_object(
                     'organisation', encode(organisation, 'hex'), 'project', encode(project, 'hex'),
                     'on_timeline', on_timeline, 'request', placed_with::json)::text END
          FROM posts.posts"

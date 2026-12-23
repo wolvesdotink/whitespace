@@ -45,8 +45,8 @@ use ws_core::HubRecordSigner;
 
 /// The largest body the module reads: the JSON of a publication with the
 /// largest envelope the protocol allows, in base64url, and room for the
-/// member name. Every other route takes no body.
-pub const BODY_LIMIT_BYTES: usize = MAX_ENVELOPE_LEN.div_ceil(3) * 4 + 64;
+/// member names and the pages.
+pub const BODY_LIMIT_BYTES: usize = MAX_ENVELOPE_LEN.div_ceil(3) * 4 + 256;
 
 /// `Cache-Control` of every answer of the module. A deleted post must stop
 /// being served at once, so no cache may keep one.
@@ -76,6 +76,10 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::PostWrite, routes!(delete_post_page)))
         .routes(limited(LimitClass::PostRead, routes!(get_post)))
         .routes(limited(LimitClass::PostRead, routes!(list_account_posts)))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(list_project_posts),
+        ))
         .routes(limited(LimitClass::PostRead, routes!(get_explore)))
         .routes(limited(LimitClass::Feed, routes!(get_feed)))
         .routes(open_to_closed(limited(
@@ -105,6 +109,10 @@ pub struct NewPost {
     /// The post envelope the creator's device key signed, structure type
     /// 32 of docs/protocol/posts.md, in base64url without padding.
     pub post: String,
+    /// Where the post shows from the start. Without it, on its author's
+    /// timeline alone.
+    #[serde(default)]
+    pub pages: Option<PostPlaces>,
 }
 
 /// Where a post shows.
@@ -118,6 +126,24 @@ pub struct PostPlaces {
     pub project: Option<String>,
     /// Whether the post is on its author's timeline.
     pub on_timeline: bool,
+}
+
+impl PostPlaces {
+    fn places(self) -> Result<Places, Failure> {
+        let page = |id: Option<String>| {
+            let id = id.map(|id| text::parse_account(&id).ok_or_else(no_places));
+            id.transpose()
+        };
+        Ok(Places {
+            organisation: page(self.organisation)?,
+            project: page(self.project)?,
+            on_timeline: self.on_timeline,
+        })
+    }
+}
+
+fn no_places() -> Failure {
+    malformed("The body does not say where the post shows.")
 }
 
 /// A published post's id and its publication record.
@@ -649,6 +675,8 @@ fn audience(state: &AppState, reader: Reader) -> Result<Audience<'_>, Failure> {
         pages: state.pages(),
         reader,
         follower: None,
+        member: None,
+        of_voice: false,
     })
 }
 
@@ -701,7 +729,8 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
 /// 3. The envelope layout.
 /// 4. For a post that names another account than the request: `wrong_account`
 ///    unless it is an organisation the caller may publish for, then the rate
-///    limit its members share, and for a new post `page_not_public`.
+///    limit its members share, and for a new post `page_not_public`. Then for a
+///    new post the pages it is to show on, as in `PUT /posts/{post_id}/pages`.
 /// 5. Steps 4 to 11 of section 11 with the hub's own receipt times for
 ///    the post and its manifest, its record of each signing key's
 ///    standing and the hub clock: `wrong_signer`, `wrong_structure_type`,
@@ -740,7 +769,7 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
             body = PublishedView,
             headers(("Location" = String, description = "The path of the post.")),
         ),
-        (status = 200, description = "The hub had published the post before. The answer has the first record.", body = PublishedView),
+        (status = 200, description = "The hub had published the post before. The answer has the first record. `pages` is ignored, also when it names others: `PUT /posts/{post_id}/pages` moves the post.", body = PublishedView),
         (
             status = 400,
             description = "`malformed`: the path, the query or the body does not parse, or the \
@@ -773,11 +802,12 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (status = 404, description = "`page_not_found`: the author of a new post is no member of a page in `pages`, the project is archived, or this hub has no pages that take posts. An editor of an organisation names no project for it.", body = Problem, content_type = "application/problem+json"),
         (
             status = 409,
             description = "`post_deleted`: the post id was deleted and is never published again. \
-                           `page_not_public`: the website of the organisation the post names is \
-                           not verified, a moderator removed its page, or none of its owners \
+                           `page_not_public`: the website of the organisation the post names, or \
+                           of the one in `pages`, is not verified, a moderator removed its page, or none of its owners \
                            has an open account. \
                            `manifest_mismatch`: the hub holds no manifest of the id the post \
                            names: it never accepted one, or its account deleted it. \
@@ -786,6 +816,13 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
                            derivation of a video or a recording. Registering the manifest \
                            again does or says what is missing. A delisted image \
                            gets this code too, and stays so.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 410,
+            description = "`account_deleted`: the hub deleted the account of a post that names \
+                           `pages`.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -845,7 +882,11 @@ async fn put_post(
     let post_id = path_post_id(post_id)?;
     pick(signed.query_pairs(), [])?;
     let body: NewPost = serde_json::from_slice(signed.body())
-        .map_err(|_| malformed("The body is not a JSON object with only a post member."))?;
+        .map_err(|_| malformed("The body is not a JSON object with a post and its pages."))?;
+    let wanted = body.pages.map(PostPlaces::places).transpose()?;
+    if wanted.is_some() {
+        store::require_open(&state)?;
+    }
     let envelope = text::parse_base64(&body.post)
         .ok_or_else(|| malformed("post is not base64url without padding."))?;
     if ContentId::of(&envelope) != post_id {
@@ -863,6 +904,7 @@ async fn put_post(
         media_key(&state)?,
         &signed,
         &post,
+        wanted,
         &shared.env,
     )
     .await?;
@@ -1374,7 +1416,8 @@ async fn list_account_posts(
 
 /// The page `limit` long of the posts of `account` below `before`, with
 /// cursors of `kind`: those that the `audience` reads there, or without one
-/// every post, each with whether it is on the author's timeline.
+/// every post. Of what an account published itself, each says whether it is on
+/// the author's timeline.
 async fn list_posts(
     state: &AppState,
     audience: Option<&Audience<'_>>,
@@ -1398,7 +1441,7 @@ async fn list_posts(
             continue;
         };
         let mut posts = post_views(&page.served);
-        if audience.is_none() {
+        if audience.is_none_or(|audience| audience.of_voice) {
             for (view, post) in posts.iter_mut().zip(&page.served.posts) {
                 view.on_timeline = Some(post.places.on_timeline);
             }
@@ -1413,13 +1456,60 @@ async fn list_posts(
     Err(Failure::Busy)
 }
 
+/// The posts of a project, for its members.
+///
+/// What is in the project, newest first as in `GET /posts/by-account/{account}`,
+/// also while the project is not public. The caller is a member of it, or an
+/// owner or admin of an organisation that is one. Everybody else reads what
+/// everyone does: of a project that is not public, and of an id that is none,
+/// an empty page.
+#[utoipa::path(
+    get,
+    path = "/by-project/{project}",
+    tag = "posts",
+    params(
+        ("project" = String, Path, description = "The project, 32 lowercase hex digits."),
+        ("cursor" = Option<String>, Query, description = "A place in the list, as the `next_cursor` of the page before gives it. Without it, the first page."),
+        ("limit" = Option<u32>, Query, description = "How many posts a page holds at most: 1 to 50, by default 20.", minimum = 1, maximum = 50),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "One page of the project's posts, newest first.", body = PostPage),
+        (status = 400, description = "`malformed`, `invalid_cursor`, `invalid_limit`: as for `GET /posts/by-account/{account}`, or the request has a body.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is larger than any body this module reads.", body = Problem, content_type = "application/problem+json"),
+        (status = 500, description = "Internal error, as for `GET /posts/{post_id}`.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`.", body = Problem, content_type = "application/problem+json", headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only."))),
+    ),
+)]
+async fn list_project_posts(
+    State(state): State<AppState>,
+    project: PathParam,
+    signed: SignedRequest,
+) -> Result<Json<PostPage>, Failure> {
+    let project = path_account(project)?;
+    let [cursor, limit] = pick(signed.query_pairs(), [b"cursor", b"limit"])?;
+    no_body(signed.body())?;
+    let before = decode(Kind::Account, cursor)?;
+    let limit = page_limit(limit)?;
+    let audience = Audience {
+        member: Some(signed.caller().account()),
+        ..audience(&state, Reader::signed_in())?
+    };
+    let place = (&project, before, limit);
+    let page = list_posts(&state, Some(&audience), Kind::Account, place).await?;
+    Ok(Json(page))
+}
+
 /// The caller's own posts, also those that nobody else reads.
 ///
 /// Every post of the caller that is neither deleted nor removed by a
 /// moderator, newest first as in `GET /posts/by-account/{account}`. Each says
 /// where it shows: `organisation`, `project` and `on_timeline`, also a page
 /// that not everyone reads now. With `organisation` every member reads what the
-/// organisation published in its voice, also while its page is not public.
+/// organisation published in its voice, also while its page is not public. Of
+/// what it published in a project that is not public, those below admin read
+/// only what the members of the project read.
 #[utoipa::path(
     get,
     path = "/own",
@@ -1486,9 +1576,18 @@ async fn list_own_posts(
     no_body(signed.body())?;
     let before = decode(Kind::Own, cursor)?;
     let limit = page_limit(limit)?;
-    let account = reading_account(&state, &signed, ActingRole::Member).await?;
+    let (account, below_admin) = reading_member(&state, &signed, ActingRole::Admin).await?;
+    let audience = match below_admin {
+        None => None,
+        member => Some(Audience {
+            member,
+            of_voice: true,
+            ..audience(&state, Reader::signed_in())?
+        }),
+    };
     let place = (&account, before, limit);
-    Ok(Json(list_posts(&state, None, Kind::Own, place).await?))
+    let page = list_posts(&state, audience.as_ref(), Kind::Own, place).await?;
+    Ok(Json(page))
 }
 
 /// Say where a post shows.
@@ -1501,12 +1600,17 @@ async fn list_own_posts(
 ///
 /// The author must be a member of an organisation or a project they add,
 /// whatever their role. A page the post is on already stays, also once they
-/// left it. A post in the voice of an organisation is not attached to pages.
+/// left it. With `organisation` an owner or an admin of it says so for a post
+/// in its voice, which another organisation never takes and a project does that
+/// the organisation is a member of.
 #[utoipa::path(
     put,
     path = "/{post_id}/pages",
     tag = "posts",
-    params(("post_id" = String, Path, description = "The post id, 66 lowercase hex digits.")),
+    params(
+        ("post_id" = String, Path, description = "The post id, 66 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "The id of the organisation whose post it is, 32 lowercase hex digits."),
+    ),
     request_body(content = PostPlaces, description = "Where the post shows."),
     security(("whitespace_signature" = [])),
     responses(
@@ -1529,7 +1633,9 @@ async fn list_own_posts(
             description = "`post_not_found`: no post of the caller has this id, or a moderator \
                            removed it. `page_not_found`: the caller is no member of an \
                            organisation or a project with this id, the project is archived, or \
-                           this hub has no pages that take posts.",
+                           this hub has no pages that take posts. `organisation_not_found`: the \
+                           caller is no owner or admin of an organisation with this id that has \
+                           a voice key.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -1561,19 +1667,10 @@ async fn put_post_pages(
 ) -> Result<StatusCode, Failure> {
     store::require_open(&state)?;
     let post_id = path_post_id(post_id)?;
-    pick(signed.query_pairs(), [])?;
-    let refused = || malformed("The body does not say where the post shows.");
-    let body: PostPlaces = serde_json::from_slice(signed.body()).map_err(|_| refused())?;
-    let page = |id: Option<String>| {
-        id.map(|id| text::parse_account(&id).ok_or_else(refused))
-            .transpose()
-    };
-    let wanted = Places {
-        organisation: page(body.organisation)?,
-        project: page(body.project)?,
-        on_timeline: body.on_timeline,
-    };
-    store::place(&state, standing(&state)?, &signed, &post_id, wanted).await?;
+    pick(signed.query_pairs(), [b"organisation"])?;
+    let body: PostPlaces = serde_json::from_slice(signed.body()).map_err(|_| no_places())?;
+    let wanted = body.places()?;
+    store::place(&state, &signed, &post_id, wanted).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1645,7 +1742,7 @@ async fn delete_post_page(
         ids.ok_or_else(|| malformed("The path names a post id and a page id, in hex."))?;
     pick(signed.query_pairs(), [b"organisation"])?;
     no_body(signed.body())?;
-    store::detach(&state, standing(&state)?, &signed, &post_id, &page).await?;
+    store::detach(&state, &signed, &post_id, &page).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -2133,7 +2230,15 @@ mod tests {
     #[test]
     fn the_body_limit_fits_the_largest_envelope() {
         let largest = text::base64(&vec![0u8; MAX_ENVELOPE_LEN]);
-        let body = serde_json::to_vec(&NewPost { post: largest }).unwrap_or_default();
+        let body = serde_json::to_vec(&NewPost {
+            post: largest,
+            pages: Some(PostPlaces {
+                organisation: Some("0".repeat(32)),
+                project: Some("0".repeat(32)),
+                on_timeline: false,
+            }),
+        })
+        .unwrap_or_default();
         assert!(body.len() <= BODY_LIMIT_BYTES, "{}", body.len());
     }
 }
