@@ -180,7 +180,9 @@ if has hub; then
   install -D -m 644 "$here/files/caddy.conf" /etc/systemd/system/caddy.service.d/whitespace.conf
   install -m 644 "$here/files/Caddyfile" /etc/caddy/
   # Caddy prints its environment to the journal: only what its file names.
-  for name in $(grep -oP '\{\$\K\w+' "$here/files/Caddyfile" | sort -u); do
+  names=$(grep -oP '\{\$\K\w+' "$here/files/Caddyfile" | sort -u)
+  install -m 600 /dev/null /etc/whitespace/caddy.env
+  for name in $names; do
     [ -z "${!name:-}" ] || echo "$name=${!name}"
   done >/etc/whitespace/caddy.env
   links=/opt/whitespace/links/.well-known
@@ -191,6 +193,7 @@ if has hub; then
     '{applinks: {details: [{appIDs: [$app], components: [{"/":"/u/*"}, {"/":"/post-comments/*"}]}]}}' >"$links/apple-app-site-association"
   [ -z "$android" ] || jq -nc --arg package "${ANDROID_PACKAGE:-}" --arg certs "${ANDROID_CERTS:-}" \
     '[{relation: ["delegate_permission/common.handle_all_urls"], target: {namespace: "android_app", package_name: $package, sha256_cert_fingerprints: ($certs / ",")}}]' >"$links/assetlinks.json"
+  chmod -R a+rX "$links"
   install -m 644 "$here"/files/whitespace-files-backup.* /etc/systemd/system/
   cat >/etc/ssh/ssh_config.d/whitespace.conf <<EOF
 Host whitespace-backup
