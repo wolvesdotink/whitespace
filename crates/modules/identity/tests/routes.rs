@@ -1614,9 +1614,24 @@ async fn an_account_spends_one_use_of_its_invitation_and_a_retry_none(pool: PgPo
         .fetch_one(&pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
-    for (case, code, now) in [("used up", code, T0), ("late", late, end.unsigned_abs())] {
+    for (case, code, now) in [("used up", &code, T0), ("late", &late, end.unsigned_abs())] {
         hub.clock.set(now);
-        let reply = reserve_with(&hub, &root_key(), &code).await;
+        let reply = reserve_with(&hub, &root_key(), code).await;
         assert_eq!(reply.body["code"], "invitation_over", "{case}");
+    }
+    // Both are forgotten 30 days after their end, which for the used one was
+    // its last use, a day before the other's.
+    let (unknown, over) = ("invitation_unknown", "invitation_over");
+    let forgotten = end.unsigned_abs() + 30 * 86_400 + 1;
+    for (now, answers) in [
+        (forgotten - 86_400, [unknown, over]),
+        (forgotten, [unknown, unknown]),
+    ] {
+        hub.clock.set(now);
+        open.reserve(&root_key()).await;
+        for (code, answer) in [&code, &late].into_iter().zip(answers) {
+            let reply = reserve_with(&hub, &root_key(), code).await;
+            assert_eq!(reply.body["code"], answer, "{now}");
+        }
     }
 }

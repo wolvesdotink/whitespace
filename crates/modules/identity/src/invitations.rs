@@ -9,12 +9,18 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 use utoipa::ToSchema;
 use ws_core::{AppState, LookupError};
+use ws_protocol::UnixTime;
 
 use crate::clock::SystemClock;
 use crate::directory::lookup_error;
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::store::{peek_hub_clock, to_db};
+
+/// How many seconds after its end an invitation goes. Until then its code is
+/// answered with `invitation_over`, so that a person asks for a new one
+/// instead of looking for a mistake in what they typed.
+const KEPT_SECS: i64 = 30 * 86_400;
 
 /// Crockford's base 32: no I, L, O or U, which people mistake for others.
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -118,13 +124,30 @@ pub(crate) async fn admit(
     }
 }
 
-/// Spends one use, and returns whether there was one left. The end does not
-/// count here: who reserved before it has the reservation's time to finish.
-pub(crate) async fn spend(conn: &mut PgConnection, hash: &[u8]) -> Result<bool, sqlx::Error> {
-    let spend = "UPDATE identity.invitations SET uses_left = uses_left - 1
+/// Spends one use, and returns whether there was one left. The last one ends
+/// the invitation. Its end does not count here: who reserved before it has the
+/// reservation's time to finish.
+pub(crate) async fn spend(
+    conn: &mut PgConnection,
+    hash: &[u8],
+    now: UnixTime,
+) -> Result<bool, Failure> {
+    let spend = "UPDATE identity.invitations SET uses_left = uses_left - 1,
+                     ends_at = CASE WHEN uses_left = 1 THEN least(ends_at, $2) ELSE ends_at END
                  WHERE code_hash = $1 AND uses_left > 0";
-    let spent = sqlx::query(spend).bind(hash).execute(conn).await?;
-    Ok(spent.rows_affected() == 1)
+    let spend = sqlx::query(spend).bind(hash).bind(to_db(now.as_secs())?);
+    Ok(spend.execute(conn).await?.rows_affected() == 1)
+}
+
+/// Deletes the invitations that ended more than [`KEPT_SECS`] ago. Waits for
+/// no lock.
+pub(crate) async fn clean_up(conn: &mut PgConnection, now: UnixTime) -> Result<(), Failure> {
+    let ended = "DELETE FROM identity.invitations WHERE code_hash IN (
+                     SELECT code_hash FROM identity.invitations WHERE ends_at < $1
+                     FOR UPDATE SKIP LOCKED)";
+    let ended = sqlx::query(ended).bind(to_db(now.as_secs())?.saturating_sub(KEPT_SECS));
+    ended.execute(conn).await?;
+    Ok(())
 }
 
 /// The refusal of a code that is used up or has ended.
