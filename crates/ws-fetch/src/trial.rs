@@ -60,7 +60,16 @@ impl Trial<'_> {
     ///
     /// The error of [`Lease::sign`] if the key fails.
     pub fn lease(&self, object: ContentId) -> Result<LeaseBatch, Error> {
-        let until = self.now.saturating_add(LEASE_SECS);
+        self.lease_until(object, self.now.saturating_add(LEASE_SECS))
+    }
+
+    /// The same, which keeps `object` until `until`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Trial::lease`], and the error of [`Lease::new`] for a time
+    /// that is not after `now`.
+    pub fn lease_until(&self, object: ContentId, until: UnixTime) -> Result<LeaseBatch, Error> {
         let (account, provider) = (self.account, self.provider);
         let lease = Lease::new(account, provider, object, self.now, until, vec![object])?
             .sign(self.grant_key)?;

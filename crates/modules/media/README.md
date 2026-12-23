@@ -239,6 +239,7 @@ The grant names the node, the app uploads there, and the registration checks the
 | The hub suspends it before the publication | `node_unreachable` | nothing |
 | It is away after the publication | the post stays, and its lease is renewed when the node is back | the placeholder meanwhile |
 | It is away for longer than the lease, three and a half to seven days | the node deleted the photos. The same bytes under a new grant would bring them back, but no app offers that yet | the placeholder |
+| Its operator ends the service of the account (`ws-node --disconnect`) | `node_refused` at the next photo: the app says that the person's own storage refuses it. `GET /media/nodes` goes on to say that the node answers | the photos until their leases end, then the placeholder |
 | It is disconnected after the publication | the post stays, and its lease is still renewed there | the photos, while the node serves them |
 
 - The grant says that the storage is the person's own (`own_node`), and `packages/crypto` turns each wait into the words for it. Rejected: the app comparing the provider with the node it read from `GET /media/nodes`, a second request whose answer can be old.

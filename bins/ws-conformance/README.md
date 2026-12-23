@@ -39,7 +39,21 @@ cargo run -p ws-node -- --connect <hub root key id> 0101010101010101010101010101
 cargo run -p ws-conformance -- http://127.0.0.1:8070
 ```
 
-The suite's hub has no delist list, so the node also logs failed delist polls. Its certificate holds for one day.
+The suite's hub has no delist list, so the node also logs failed delist polls. Its certificate holds for one day, so start it less than 8 hours before a run that also checks what ends with time.
+
+### What ends with time
+
+Leases, stories and upload holds end after hours by the provider's own clock. The checks of that end run only if you give the suite a way to set this clock: `WS_CONFORMANCE_CLOCK` names a program, which the suite runs with one argument, the time in seconds since the Unix epoch. It must exit with 0 once the provider reads that time. The suite moves the clock forward only, by under a day.
+
+A `ws-node` never reads a time earlier than the last one it stored in its database. So for a node you throw away, with its `DATABASE_URL`:
+
+```sh
+#!/bin/sh
+# PostgreSQL has no unsigned integers: 0 is stored as the smallest bigint.
+psql -q "$DATABASE_URL" -c "UPDATE storage.provider_clock SET value = greatest(value, $1 - 9223372036854775808)"
+```
+
+Never point it at the database of a node in use: its clock jumps 15 hours ahead for good. The node deletes the stories and uploads that end in that time, and refuses every upload and renewal until real time catches up. The suite moves no clock if the provider refuses its key. After the run the node refuses the next one for the same reason: begin again with an empty database and an empty directory.
 
 ## What a run leaves behind
 
@@ -85,6 +99,16 @@ One object of 5,000 bytes under the six-hour upload hold, a lease of one hour on
 | unknown path | 9 |
 | unknown protocol version | 3.3, 9 |
 
+With `WS_CONFORMANCE_CLOCK` also:
+
+| Check | Section |
+|---|---|
+| an upload nobody leases ends with its hold | storage 10.3, 10.4 |
+| a story is served until its expiry and not after | storage 10.4, 17.1 |
+| a lease brings back nothing that ended | storage 10.4 |
+
+A story reaches a provider as a lease that ends at the story's expiry time, so its check is the one of every lease. The suite asks at the expiry time, when the provider must still serve it, and 300 seconds later, when the allowed clock skew is over too.
+
 ## A failure line
 
 ```
@@ -93,11 +117,12 @@ upload refused: wrong signer (5.3, 9): FAILED -- expected 403, got 204 No Conten
 
 ## Not checked
 
-Lease and story expiry, the sweep and delisting need control over the provider's clock or its delist list. The abuse limits of section 10 need many connections, and the size limit needs an object of 4 GiB.
+Whether the bytes of an ended object are gone: a provider answers the same before and after its sweep. Delisting needs control over the provider's delist list. The abuse limits of section 10 need many connections, and the size limit needs an object of 4 GiB.
 
 ## Decisions
 
 - **The seed comes from an environment variable.** Whoever reads the seed can upload while the provider trusts the key. Rejected: an argument, which stands in the shell history and the process list, and a key file, which needs a format and a step that makes it.
 - **The suite plays the hub of a `ws-node`.** The node learns the suite's key the way it learns a real hub's. Rejected: a setting of the node for a second trusted key, which a real node could be left with.
+- **The operator's program sets the provider's clock.** Who can write to the provider's own state can move its clock already, and nobody else can. Rejected: a setting or a route of `ws-node` for it, in test builds alone, which would test another program than the one that ships; and waiting, which takes 15 hours.
 - **One fixed account, which the operator connects.** Rejected: an argument, with which the suite could upload and lease in the name of a real account.
 - **The suite reads the provider id from the description.** Rejected: an argument, which the operator would have to look up and could get wrong.

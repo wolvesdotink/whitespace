@@ -328,6 +328,38 @@ async fn a_running_node_serves_once_connected_and_goes_on_after_a_restart_withou
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_disconnected_account_keeps_what_it_has_and_adds_nothing_until_connected(pool: PgPool) {
+    let (dir, hub) = (TempDir::new(), Hub::start().await);
+    let node = Node::start(&test_config(&dir.0, &hub), &pool).await;
+    hub.connect(&pool, ACCOUNT).await;
+    hub.connect(&pool, [2; 16]).await;
+    node.learned(&hub).await;
+    let data = b"hello storage node";
+    assert_eq!(node.upload(&hub.grant, data).await, 204);
+
+    // Twice, beside the running node.
+    let account = hex(&ACCOUNT);
+    for said in ["no longer serves", "Nothing changed"] {
+        let ended = run_command(&pool, &["--disconnect", &account]);
+        let printed = String::from_utf8_lossy(&ended.stdout).into_owned();
+        assert!(
+            ended.status.success() && printed.contains(said),
+            "{ended:?}"
+        );
+        assert_eq!(node.upload(&hub.grant, b"another").await, 403);
+        let refused = Err("account_not_served".to_owned());
+        assert_eq!(node.lease(&hub.grant, ACCOUNT).await, refused);
+    }
+    assert_eq!(node.lease(&hub.grant, [2; 16]).await, Ok(()));
+    let get = format!("GET /v1/objects/{} HTTP/1.1", ContentId::of(data).to_text());
+    assert_eq!(node.ask(&get, b"").await, (200, data.to_vec()));
+
+    hub.connect(&pool, ACCOUNT).await;
+    assert_eq!(node.upload(&hub.grant, b"another").await, 204);
+    node.stop().await;
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_later_connect_gives_a_code_the_hub_takes_and_another_hub_is_refused(pool: PgPool) {
     let (hub, account) = (hex(&HUB_ROOT), hex(&ACCOUNT));
     let mut last = None;
@@ -444,6 +476,15 @@ async fn a_node_serves_the_accounts_of_the_storage_it_adopts(pool: PgPool) {
     ws_node::adopt(&config, pool.clone()).await.unwrap();
     let node = Node::start(&config, &pool).await;
     assert_eq!(node.lease(&hub.grant, ACCOUNT).await, Ok(()));
+    node.stop().await;
+
+    // A repeat brings back no account that its operator ended.
+    let account = AccountId::from_bytes(ACCOUNT);
+    assert!(ws_node::connect::disconnect(&pool, account).await.unwrap());
+    ws_node::adopt(&config, pool.clone()).await.unwrap();
+    let node = Node::start(&config, &pool).await;
+    let refused = Err("account_not_served".to_owned());
+    assert_eq!(node.lease(&hub.grant, ACCOUNT).await, refused);
     node.stop().await;
 }
 
@@ -598,7 +639,17 @@ async fn a_node_connected_to_the_hub_of_the_conformance_suite_passes_it(pool: Pg
     let node = Node::start(&test_config(&dir.0, &hub), &pool).await;
     node.learned(&hub).await;
     let base = format!("http://{}", node.addr);
-    let results = ws_conformance::run(&base, &hub.grant, now()).await.unwrap();
+    let mut results = ws_conformance::run(&base, &hub.grant, now()).await.unwrap();
+    // As the script in the suite's README does.
+    let set_clock = async |to: UnixTime| {
+        let set = "UPDATE storage.provider_clock
+                   SET value = greatest(value, $1 - 9223372036854775808)";
+        let secs = i64::try_from(to.as_secs()).unwrap();
+        let set = sqlx::query(set).bind(secs).execute(&pool).await;
+        set.map(drop).map_err(|e| e.to_string())
+    };
+    let timed = ws_conformance::run_with_clock(&base, &hub.grant, now(), set_clock).await;
+    results.extend(timed.unwrap());
     for result in results {
         let line = ws_conformance::format_result(&result);
         assert!(line.ends_with("passed"), "{line}");
@@ -652,9 +703,13 @@ async fn state_bound_to_another_id_stops_the_start(pool: PgPool) {
 }
 
 /// Runs `ws-node --connect` on the database of `pool`.
-fn run_connect(pool: &PgPool, arguments: [&str; 3]) -> std::process::Output {
+fn run_connect(pool: &PgPool, [hub, account, url]: [&str; 3]) -> std::process::Output {
+    run_command(pool, &["--connect", hub, account, url])
+}
+
+/// Runs `ws-node` with `arguments` on the database of `pool`.
+fn run_command(pool: &PgPool, arguments: &[&str]) -> std::process::Output {
     std::process::Command::new(env!("CARGO_BIN_EXE_ws-node"))
-        .arg("--connect")
         .args(arguments)
         .env(
             "DATABASE_URL",

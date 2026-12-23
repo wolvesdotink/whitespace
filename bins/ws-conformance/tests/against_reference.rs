@@ -16,10 +16,10 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use sqlx::PgPool;
 use tokio::net::{TcpListener, TcpStream};
-use ws_conformance::Outcome;
+use ws_conformance::{CheckResult, Outcome};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::{ProviderId, UnixTime};
-use ws_storage::{FsBackend, HubKeys, ManualClock, PgStateStore, Provider};
+use ws_storage::{FsBackend, HubKeys, ManualClock, PgStateStore, Provider, SystemClock};
 use ws_storage_http::{Config, Limits, StorageHttp};
 
 struct TempDir(std::path::PathBuf);
@@ -42,8 +42,14 @@ impl Drop for TempDir {
 
 const NOW: UnixTime = UnixTime::from_secs(1_700_000_000);
 
-/// Serves the reference provider until the test ends. Returns its address.
-async fn start_provider(pool: PgPool, hub_key: &SigningKey, dir: &TempDir) -> String {
+/// Serves the reference provider until the test ends. Returns its address
+/// and its clock.
+async fn start_provider(
+    pool: PgPool,
+    hub_key: &SigningKey,
+    dir: &TempDir,
+) -> (String, ManualClock) {
+    let clock = ManualClock::new(NOW);
     let state = PgStateStore::new(pool);
     state.migrate().await.unwrap();
     let provider = Provider::new(
@@ -51,7 +57,7 @@ async fn start_provider(pool: PgPool, hub_key: &SigningKey, dir: &TempDir) -> St
         FsBackend::open(&dir.0).await.unwrap(),
         state,
         HubKeys::new(hub_key.verifying_key().clone()),
-        ManualClock::new(NOW),
+        clock.clone(),
     )
     .unwrap();
     provider.recover().await.unwrap();
@@ -65,7 +71,7 @@ async fn start_provider(pool: PgPool, hub_key: &SigningKey, dir: &TempDir) -> St
         Limits::default(),
         forever,
     ));
-    addr
+    (addr, clock)
 }
 
 /// One answer of the provider and the request it answers.
@@ -458,6 +464,41 @@ const FAULTS: &[Fault] = &[
     ),
 ];
 
+/// The same for the checks that move the provider's clock.
+const FAULTS_OF_TIME: &[Fault] = &[
+    (
+        "serves what ended",
+        |x| {
+            if x.is_object(404) {
+                x.status = StatusCode::OK;
+            }
+        },
+        &[
+            "an upload nobody leases ends with its hold",
+            "a story is served until its expiry and not after",
+            "a lease brings back nothing that ended",
+        ],
+    ),
+    (
+        "ends a story before its expiry",
+        |x| {
+            if x.is_object(200) && x.nth == 1 {
+                x.status = StatusCode::NOT_FOUND;
+            }
+        },
+        &["a story is served until its expiry and not after"],
+    ),
+    (
+        "brings back what ended",
+        |x| {
+            if x.is(Method::POST, "/v1/leases", 200) {
+                x.body[FIRST_STATE] = 1;
+            }
+        },
+        &["a lease brings back nothing that ended"],
+    ),
+];
+
 /// Forwards to `upstream` and lets `alter` change each answer. Returns the
 /// base URL.
 async fn start_proxy(upstream: &str, alter: fn(&mut Exchange)) -> String {
@@ -529,13 +570,9 @@ fn answer(mut exchange: Exchange, alter: fn(&mut Exchange)) -> Response<Full<Byt
     response
 }
 
-#[sqlx::test(migrations = false)]
-async fn the_reference_passes_and_every_check_fails_for_a_broken_rule(pool: PgPool) {
-    let key = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
-    let dir = TempDir::new();
-    let provider = start_provider(pool, &key, &dir).await;
-    let run = async |url: &str| ws_conformance::run(url, &key, NOW).await.unwrap();
-
+/// Runs the checks of `run`, which gets a base URL: every one passes at
+/// `provider`, and fails for the faults that name it and no other.
+async fn check(provider: &str, faults: &[Fault], run: impl AsyncFn(&str) -> Vec<CheckResult>) {
     let results = run(&format!("http://{provider}")).await;
     let failed: Vec<String> = results
         .iter()
@@ -546,8 +583,8 @@ async fn the_reference_passes_and_every_check_fails_for_a_broken_rule(pool: PgPo
     let checks: BTreeSet<&str> = results.iter().map(|r| r.name).collect();
 
     let mut covered = BTreeSet::new();
-    for &(fault, alter, expected) in FAULTS {
-        let results = run(&start_proxy(&provider, alter).await).await;
+    for &(fault, alter, expected) in faults {
+        let results = run(&start_proxy(provider, alter).await).await;
         let failed: BTreeSet<&str> = results
             .iter()
             .filter(|r| !matches!(r.outcome, Outcome::Passed))
@@ -558,4 +595,31 @@ async fn the_reference_passes_and_every_check_fails_for_a_broken_rule(pool: PgPo
         covered.extend(expected);
     }
     assert_eq!(covered, checks, "a check that no fault makes fail");
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_reference_passes_and_every_check_fails_for_a_broken_rule(pool: PgPool) {
+    let key = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
+    let dir = TempDir::new();
+    let (provider, clock) = start_provider(pool, &key, &dir).await;
+    let run = async |url: &str| ws_conformance::run(url, &key, NOW).await.unwrap();
+    check(&provider, FAULTS, run).await;
+
+    let set_clock = async |to| {
+        clock.set(to);
+        Ok(())
+    };
+    let run = async |url: &str| {
+        let checked = ws_conformance::run_with_clock(url, &key, clock.now(), set_clock);
+        checked.await.unwrap()
+    };
+    check(&provider, FAULTS_OF_TIME, run).await;
+
+    // A provider in use does not trust the suite's key, and keeps its clock.
+    let (stranger, before) = (SigningKey::generate(key.algorithm()).unwrap(), clock.now());
+    let url = format!("http://{provider}");
+    let refused = ws_conformance::run_with_clock(&url, &stranger, before, set_clock).await;
+    let passed = |r: &CheckResult| matches!(r.outcome, Outcome::Passed);
+    assert!(!refused.unwrap().iter().any(passed));
+    assert_eq!(clock.now(), before);
 }
