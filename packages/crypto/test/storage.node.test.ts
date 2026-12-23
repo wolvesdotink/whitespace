@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer, type Server } from "node:https";
 import { createInterface } from "node:readline";
+import { headerSize } from "../src/imageHeader.ts";
 import {
   createAccount,
   directoryAddresses,
@@ -18,6 +19,7 @@ import {
   loadRootKey,
   MemorySecretStore,
   type RootKey,
+  StaffClient,
   systemClock,
   toHex,
   type WhitespaceCrypto,
@@ -32,15 +34,22 @@ const nodeDatabase = { DATABASE_URL: "postgres://postgres@database/node" };
 let crypto: WhitespaceCrypto;
 let hub: TestHub;
 let computer: Computer;
+let moderator: StaffClient;
 
 beforeAll(async () => {
   crypto = await loadCrypto();
+  const staffKey = crypto.generateStaffKey();
   hub = await startHub({
     command: "/built/examples/test_hub",
     args: ["--handlers"],
     // Its database goes with the container.
     dropDatabase: async () => undefined,
-    env: { WS_TEST_HUB_NODES: "yes" },
+    env: { WS_TEST_HUB_NODES: "yes", WS_STAFF_FIRST_OWNER_KEY: staffKey.verifyingKeyText },
+  });
+  moderator = new StaffClient({
+    baseUrl: hub.url,
+    signer: staffKey.staffSigner({ hubRootKey: hub.rootKey, staffId: hub.firstOwner ?? "" }),
+    allowCleartextSigning: true,
   });
   computer = new Computer();
 });
@@ -224,6 +233,24 @@ async function told(owner: Person, refuses: boolean) {
   }
 }
 
+/** Has `reporter` report a post, and a moderator see the preview of its photo and close the case. */
+async function moderated(reporter: Person, postId: string, image: Uint8Array): Promise<void> {
+  const report = await reporter.client.post("/moderation/reports", {
+    body: { post_id: postId, category: "other", ground: "guideline", explanation: "Look at it." },
+  });
+  if (!report.ok) throw new Error(report.error.message);
+  const queue = await moderator.cases();
+  if (!queue.ok) throw new Error(queue.error.message);
+  const caseId = queue.data.cases[0]?.case_id ?? "";
+  const id = crypto.contentIdText(image);
+  expect((await moderator.caseImage(caseId, id)).status).toBe(404);
+  const preview = await moderator.casePreview(caseId, id);
+  expect(preview && headerSize(preview, "image/webp")).toEqual({ width: 16, height: 16 });
+  const decision = { outcome: "no_action", explanation: "Nothing here breaks a rule." } as const;
+  const decided = await moderator.decide(caseId, decision);
+  if (!decided.ok) throw new Error(decided.error.message);
+}
+
 /** Whether the computer serves the photo to whoever knows its content id. */
 async function held(image: Uint8Array): Promise<boolean> {
   const url = `${ADDRESS}/v1/objects/${crypto.contentIdText(image)}`;
@@ -251,6 +278,7 @@ test("a person's photos live on their computer, from connecting it to deleting t
   await computer.stop();
   expect(await read(reader, author, postId)).toBe("placeholder");
   await expect(publish(author, second)).rejects.toThrow("node_off");
+  await moderated(reader, postId, first);
 
   // Back on, it gets its leases again, and new photos.
   await computer.start();

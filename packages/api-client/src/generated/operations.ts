@@ -519,6 +519,14 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/cases/{case_id}/previews/{content_id}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "bytes"
+      }
+    }
+  },
   "/moderation/cases/{case_id}/profile": {
     "get": {
       "signed": true,

@@ -151,9 +151,9 @@ async fn the_photo_of_a_withheld_or_kept_post_is_shown_to_moderators_alone(pool:
         let object = common::get(&format!("/hosted-storage/v1/objects/{id}"));
         site.setup.send(object).await.status
     };
-    let shown = async |case: &str, photo: &[u8]| {
+    let read = async |case: &str, kind: &str, photo: &[u8]| {
         let id = ContentId::of(photo).to_text();
-        let path = format!("/moderation/cases/{case}/images/{id}");
+        let path = format!("/moderation/cases/{case}/{kind}/{id}");
         let by = (&site.moderator, site.moderator_id.as_str());
         let reply = staff_reply(&site.setup, by, "GET", &path, None).await;
         (reply.status == StatusCode::OK).then(|| {
@@ -161,6 +161,7 @@ async fn the_photo_of_a_withheld_or_kept_post_is_shown_to_moderators_alone(pool:
             reply.body.to_vec()
         })
     };
+    let shown = async |case: &str, photo: &[u8]| read(case, "images", photo).await;
 
     site.decide(&cases[0], removed()).await;
     site.run_outbox().await;
@@ -192,6 +193,35 @@ async fn the_photo_of_a_withheld_or_kept_post_is_shown_to_moderators_alone(pool:
         (&log["entries"][0]["action"], &log["entries"][0]["resource"]),
         (&json!("case_read"), &json!(cases[1]))
     );
+    // The hub keeps previews only of photos on somebody's computer: here the
+    // second photo stands in for the preview of the first.
+    let preview = async |case: &str| read(case, "previews", &photos[0]).await;
+    assert_eq!(preview(&cases[0]).await, None);
+    let [original, kept] = [0, 1].map(|at| ContentId::of(&photos[at]).to_bytes().to_vec());
+    sqlx::query(
+        "INSERT INTO media.previews (original, content_id, size, waits_until)
+         VALUES ($1, $2, $3, 0)",
+    )
+    .bind(original)
+    .bind(kept)
+    .bind(i64::try_from(photos[1].len()).unwrap_or(0))
+    .execute(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    // Somebody else may keep the same photo on their computer.
+    assert_eq!(preview(&cases[0]).await, None);
+    sqlx::query(
+        "UPDATE media.leases SET provider_id = decode(repeat('07', 32), 'hex')
+         WHERE manifest_id IN (SELECT manifest_id FROM media.manifest_objects
+                               WHERE content_id = $1)",
+    )
+    .bind(ContentId::of(&photos[0]).to_bytes().to_vec())
+    .execute(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(preview(&cases[0]).await.as_ref(), Some(&photos[1]));
+    // A case shows the previews of its own post alone.
+    assert_eq!(preview(&cases[1]).await, None);
     // To its account, the manifest is as deleted as that of any deleted post.
     let export = site.export(&site.owner).await;
     for (case, listed) in cases.iter().zip([true, false]) {

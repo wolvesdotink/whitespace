@@ -173,7 +173,7 @@ A case of a story names it as `{"kind": "story", "author": "6a1d...0f", "story_i
 
 - `state` is `live`, served to everyone; `withheld`, by a removal and not ended; `ended`, 24 hours or more after its publication; `deleted`, by its author, before its end or after it, and kept for the case alone, as a deleted post is (section 3.4); or `gone`, with its author's account, or deleted or ended with no case that needs it. Of a story that is gone the answer holds nothing: `story`, `record` and `manifest` are null and the lists empty.
 - `story`, `record` and `directory` are what `GET /stories/by-account/{account}` serves for a live story. `manifest` is the manifest envelope of a story with media, null for a text story, `delisted` names its delisted objects, and `derivations` is there for a video story as for a post (section 3.4), also after it ended. The hub does not vouch for the story: a client verifies it by section 9 of [stories](stories.md), and for one that ended takes the record's publication time in place of its clock for the story's end and the manifest's times.
-- The hub keeps an ended story for its cases alone: while a case about it is open, for 184 days after its decision, and while a complaint against it is open. The route for images of section 3.4 serves its photo, or the poster and the pieces of its video.
+- The hub keeps an ended story for its cases alone: while a case about it is open, for 184 days after its decision, and while a complaint against it is open. The routes for images and previews of section 3.4 serve its photo, and the one for images also the poster and the pieces of its video.
 
 `malformed`, `case_not_found`, the staff refusals, `hub_key_unusable`, `busy` and the entry `case_read` are those of section 3.1; a case of anything else answers `story_not_found` (404).
 
@@ -210,6 +210,8 @@ A case of a profile names its account: `{"kind": "profile", "author": "6a1d...0f
 - A client MUST NOT fetch an object that `delisted` names, and MUST say so when the hub no longer holds one.
 
 `GET /moderation/cases/{case_id}/images/{content_id}` answers the bytes of one image that `manifest` lists, or of one object that a derivation lists, for a case of a post or of a story, as `application/octet-stream`, whatever the state of the content, also when its storage provider serves them to nobody else. A client MUST check them against the content id and the size in the manifest or the derivation. An image that neither lists, that the hub delisted or that it does not hold is `image_not_found` (404), and so is every image for a case of other content. The entry `case_read` is that of section 3.
+
+`GET /moderation/cases/{case_id}/previews/{content_id}` answers, for a photo that the hub does not hold because its author chose another storage provider, the small WebP preview the hub made of it, in the same way. Its bytes are not those that `content_id` names, so a client cannot check them and MUST say that they are a preview. Without one the answer is `image_not_found`. The hub asks the other provider nothing for either route, and a client SHOULD NOT ask it itself: whoever runs it would learn of the case.
 
 `malformed`, `case_not_found`, the staff refusals, `hub_key_unusable`, `busy` and the entry `case_read` are those of section 3.1; a case of anything else, also one of a comment under a post, answers `post_not_found` (404).
 

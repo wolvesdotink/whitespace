@@ -2942,8 +2942,13 @@ async fn what_ends_a_photo_ends_its_preview(pool: PgPool) {
         let refused = world.site.register(&quill, &envelope).await;
         refused.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "node_unreachable");
     }
-    world.publish(&lark, &object(7, 2500), 0, None).await;
+    let hosted = world.publish(&lark, &object(7, 2500), 0, None).await;
     assert_eq!(held(START + 1).await, [1, 2, 3, 4, 5, 6, 7]);
+    // The author of this one chose no node.
+    assert_eq!(
+        world.preview_for_case(ContentId::of(&hosted), 7).await,
+        None
+    );
 
     world.site.release(quill.account, &deleted).await;
     world.site.delete_account(wren.account).await;

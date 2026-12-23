@@ -33,6 +33,8 @@ export type ImageFailure =
   | "elsewhere"
   /** A type the hub does not scan, or bytes that matched but do not decode as it. */
   | "unshowable"
+  /** The hub holds neither the image of a case nor a preview of it. */
+  | "no_preview"
   /** The hub delisted the image: it is neither fetched nor shown. */
   | "delisted";
 
@@ -40,7 +42,12 @@ export type ImageFailure =
 export type Frame =
   | { readonly kind: "covered" }
   | { readonly kind: "loading" }
-  | { readonly kind: "shown"; readonly image: DecodedImage }
+  | {
+      readonly kind: "shown";
+      readonly image: DecodedImage;
+      /** Set when it is the hub's preview, which nothing the author signed names. */
+      readonly preview?: true;
+    }
   | { readonly kind: "failed"; readonly failure: ImageFailure };
 
 /** Whether another try may show the image. */
@@ -65,6 +72,11 @@ export type OpenDeps = {
   readonly decode: ImageDecoder;
   /** The MIME types the hub scans (`hubImageTypes`). */
   readonly types: readonly string[];
+  /**
+   * The hub's WebP preview of an image of the case, or `null` if it keeps
+   * none; rejects without an answer. Absent for an image no case names.
+   */
+  readonly preview?: (original: string, signal: AbortSignal) => Promise<Uint8Array | null>;
 };
 
 /**
@@ -72,7 +84,10 @@ export type OpenDeps = {
  * `signal` stopped it, with nothing held. Only addresses on `origin` are
  * asked, since the page's policy refuses every other. The decoder sees
  * only bytes whose size and content id match the manifest, whose header
- * states the signed type, and whose pixel count the hub's scan accepts.
+ * states the signed type, and whose pixel count the hub's scan accepts. For an
+ * image that the hub does not hold it shows the hub's preview, if `deps` can
+ * ask for one: the author may have put the image on a computer they chose,
+ * which would learn of the moderator if this app asked it.
  */
 export async function openImage(
   deps: OpenDeps,
@@ -98,14 +113,34 @@ export async function openImage(
         return failed("too_large");
       case "unsupported_platform":
         return failed("unshowable");
-      case "not_served":
-        return failed(failureOf(result.attempts, elsewhere));
+      case "not_served": {
+        const failure = failureOf(result.attempts, elsewhere);
+        if (failure !== "missing" || deps.preview === undefined) return failed(failure);
+        let preview: Uint8Array | null;
+        try {
+          preview = await deps.preview(image.original, signal);
+        } catch {
+          return signal.aborted ? null : failed("unreachable");
+        }
+        if (preview === null) return failed("no_preview");
+        const frame = await decodedFrame(deps, preview, "image/webp", signal);
+        return frame?.kind === "shown" ? { ...frame, preview: true } : frame;
+      }
     }
   }
-  const size = headerSize(result.bytes, mediaType);
+  return decodedFrame(deps, result.bytes, mediaType, signal);
+}
+
+async function decodedFrame(
+  deps: OpenDeps,
+  bytes: Uint8Array,
+  mediaType: string,
+  signal: AbortSignal,
+): Promise<Frame | null> {
+  const size = headerSize(bytes, mediaType);
   if (size === null) return failed("unshowable");
   if (!withinScanLimit(size)) return failed("too_large");
-  const decoded = await deps.decode(result.bytes, mediaType);
+  const decoded = await deps.decode(bytes, mediaType);
   if (decoded === null) return failed("unshowable");
   if (signal.aborted) {
     decoded.release();
