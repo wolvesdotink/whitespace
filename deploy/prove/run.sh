@@ -26,7 +26,7 @@ fails() { ! "$@" >/dev/null 2>&1 || { echo "should have failed: $*" >&2; exit 1;
 # outside is writable to it. The box gets a loop device, to stand for a volume.
 server() {
   local name=$1 ip=$2; shift 2
-  docker run -d --name "whitespace-prove-$name" --hostname "$name" --network whitespace-prove --ip "$net.$ip" --cgroupns=private \
+  docker run -d --name "whitespace-prove-$name" --hostname "$name" --network whitespace-prove --ip "$net.$ip" --add-host "hub.example.org:$net.3" --cgroupns=private \
     --security-opt writable-cgroups=true --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
     --cap-add SYS_ADMIN --cap-add NET_ADMIN --tmpfs /run --tmpfs /tmp "$@" whitespace-prove >/dev/null
 }
@@ -45,6 +45,18 @@ both() {
   setup hub "$1" hub worker
   wait "$first"
   on hub cat /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt >"$work/ca.crt"
+  for server in hub database; do on "$server" sh -c 'cat >/usr/local/share/ca-certificates/proof.crt && update-ca-certificates' <"$work/ca.crt" >/dev/null 2>&1; done
+}
+# One look by hand, without the second one that lets a restart pass. The timer
+# is stopped, so that nothing else tells meanwhile.
+watch() { on "$1" sh -c 'systemctl stop whitespace-watch.timer whitespace-watch.service; mkdir -p /var/lib/whitespace-watch; STATE_DIRECTORY=/var/lib/whitespace-watch AGAIN=0 /opt/whitespace/watch.sh'; }
+# Whether another look at server $1 sends the line $2, $3 times.
+seen() {
+  local before after
+  before=$(on box grep -cxF "$1: $2" /alerts || true)
+  watch "$1"
+  after=$(on box grep -cxF "$1: $2" /alerts || true)
+  [ $((after - before)) = "$3" ]
 }
 
 clean
@@ -147,6 +159,13 @@ INSERT INTO decisions SELECT case_id, 'no_action', NULL, NULL, NULL, 'x', 'repor
 INSERT INTO complaints (complaint_id, case_id, party, received_at, explanation, state) SELECT case_id, case_id, 'author', 0, 'x', 'open' FROM cases"
 told 'cases 0, complaints 1; reported as against the law: no' 1
 say "a case and a complaint reach the operator, once each, again after a day, and again after a failed alert"
+waiting() { on database runuser -u postgres -- psql -qv ON_ERROR_STOP=1 whitespace <<<"UPDATE comments.comments SET position = NULL, published_at = NULL, received_at = received_at - 7200, $1"; }
+watch database
+waiting "state = 'waiting', failed_reviews = 1, review_after = 9999999999"
+seen database 'a comment waits for its review for more than an hour' 1
+waiting "state = 'unreviewable'"
+seen database 'over: a comment waits for its review for more than an hour' 1
+say "a comment that waits too long reaches the operator, and that it is over"
 node browser.mjs
 say "both web apps work under their security headers, and the app posts a photo"
 # The client offers a key for the classical group only and names ML-KEM second.
@@ -196,17 +215,18 @@ on hub systemctl start whitespace-files-backup
 node client.mjs delete ben
 on hub /opt/whitespace/check.sh
 on database /opt/whitespace/check.sh
-say "nothing overdue; the backup of the files still holds ben's photo"
+for server in hub database; do watch "$server"; on "$server" test ! -s /var/lib/whitespace-watch/told; done
+say "nothing failed, nothing overdue; the backup of the files still holds ben's photo"
 
 alerts() { on "$1" /opt/whitespace/check.sh >/dev/null || true; on box grep -q "$2" /alerts; }
 on hub sh -c 'cd /srv/whitespace && mv files kept && install -d -o ws-api files'
 fails on hub systemctl start whitespace-files-backup
-alerts hub 'hub: failed: .*whitespace-files-backup'
+seen hub 'whitespace-files-backup failed or does not run' 1
 on hub sh -c 'cd /srv/whitespace && rmdir files && mv kept files; sed -i "s/^DATABASE_URL=/NO_&/" /etc/whitespace/worker.env; systemctl restart ws@worker || true'
 until [ "$(on hub systemctl show -P NRestarts ws@worker)" -gt 1 ]; do sleep 0.2; done
 on hub sh -c 'umount -l /srv/whitespace; echo "/dev/gone /srv/whitespace ext4 nofail 0 2" >>/etc/fstab'
-alerts hub 'hub: ws@worker '
-on box grep -qx 'hub: the volume is not mounted' /alerts
+seen hub 'ws@worker failed or does not run' 1
+alerts hub 'hub: the volume is not mounted'
 on database systemctl stop postgresql@19-main
 on database sh -c 'sed -i /^DISK_WARN/d /etc/whitespace/site.env; mount -t tmpfs -o size=1M full /srv/whitespace && head -c 900K /dev/zero >/srv/whitespace/file'
 alerts database 'database: an unknown number of background steps'
@@ -234,8 +254,15 @@ for i in $(seq 100); do code -H "X-Forwarded-For: 198.51.100.$i" >/dev/null; don
 [ "$(on box curl -sk -o /dev/null -w '%{http_code}' -X POST --resolve "hub.example.org:443:$HUB_IP" https://hub.example.org/identity/reservations)" != 429 ]
 say "a made-up X-Forwarded-For does not escape the rate limit, and spends nobody else's"
 
+watch database
 on hub systemctl stop ws@api
 [ "$(code)" = 502 ]
+seen database 'https://hub.example.org does not answer' 1
+seen database 'https://hub.example.org does not answer' 0
+on hub systemctl start ws@api
+until on hub curl -sf http://127.0.0.1:8080/readyz >/dev/null; do sleep 1; done
+seen database 'over: https://hub.example.org does not answer' 1
+say "a hub that does not answer reaches the operator once from the other server, and once when it is over"
 fails on hub sh -c "journalctl -u caddy | grep -F $net.1"
 for server in hub database; do
   on "$server" journalctl --no-pager -o cat >"$work/journal"

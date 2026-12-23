@@ -2,7 +2,6 @@
 Description=Backup of the stored files, encrypted here
 After=network-online.target
 RequiresMountsFor=/srv/whitespace
-OnFailure=whitespace-check.service
 
 [Service]
 Type=oneshot

@@ -1,5 +1,5 @@
 [Unit]
-Description=Says what is overdue: backups, certificates, failed services
+Description=Says what is overdue: backups, certificates, full disks
 
 [Service]
 Type=oneshot
