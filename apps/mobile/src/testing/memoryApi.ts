@@ -572,8 +572,8 @@ export function memoryApi(
         requests.push(`GET /payments/recipients/${account}`);
         return (await queued<Terms | null>("readTerms")) ?? { ok: true, value: null };
       },
-      pay: async ({ id, recipient, amount, visibility, terms, monthly }) => {
-        const rhythm = monthly ? "monthly" : "once";
+      pay: async ({ id, recipient, amount, visibility, terms, monthly, goal }) => {
+        const rhythm = `${monthly ? "monthly" : "once"}${goal ? ` for ${goal}` : ""}`;
         requests.push(
           `POST /payments/support ${id} ${recipient} ${amount} ${visibility} ${rhythm} ${terms}`,
         );

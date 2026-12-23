@@ -10071,6 +10071,7 @@ export interface components {
              *     chose to stay unnamed, or if their account is deleted.
              */
             giver?: string | null;
+            goal?: components["schemas"]["GoalState"] | null;
             gone_back?: components["schemas"]["BackReason"] | null;
             /** @description The payment, 32 lowercase hex digits. */
             id: string;
@@ -10149,6 +10150,8 @@ export interface components {
              */
             expires_at: number;
             goal?: components["schemas"]["GoalState"] | null;
+            /** @description That goal's id, which a repeat of `POST /payments/support` names. */
+            goal_id?: string | null;
             gone_back?: components["schemas"]["BackReason"] | null;
             /** @description The payment, 32 lowercase hex digits. */
             id: string;

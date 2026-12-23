@@ -49,7 +49,7 @@ it("says of each payment what the recipient keeps, from whom, and where the mone
     pageOf<ReceivedPayment>(
       got,
       {},
-      { giver: null, visibility: "unnamed" },
+      { giver: null, visibility: "unnamed", goal: "open" },
       { giver: null, ...back },
       { state: "going_back", gone_back: "operator" },
     ),
@@ -59,7 +59,9 @@ it("says of each payment what the recipient keeps, from whom, and where the mone
   expect(first).toHaveTextContent(/€10\.00 on January 15, 2027.*Mira@mira/);
   expect(first).toHaveTextContent(/kept €1\.00 .* €0\.50\. Your share: €8\.50\./);
   expect(first).toHaveTextContent(/on January 22, 2027 or soon after/);
+  expect(first).not.toHaveTextContent(/For your goal/);
   expect(await row(1)).toHaveTextContent(new RegExp(en["money.received.unnamed"]));
+  expect(await row(1)).toHaveTextContent(/For your goal/);
   const last = await row(2);
   expect(last).toHaveTextContent(new RegExp(en["money.list.deleted"]));
   expect(last).toHaveTextContent(new RegExp(en["money.gone_back.bank"]));

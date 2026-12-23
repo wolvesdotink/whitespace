@@ -105,8 +105,9 @@ export function PaymentPart({ api, id }: { api: AccountApi; id: string }) {
           variant="primary"
           label={intl.formatMessage({ id: asking ? "money.opening" : "money.payment.goOn" })}
           onPress={() => {
-            const { amount, visibility, terms, monthly } = held;
-            void pay({ id, recipient, amount, visibility, terms, monthly: monthly != null });
+            const { amount, visibility, terms } = held;
+            const [monthly, goal] = [held.monthly != null, held.goal_id ?? null];
+            void pay({ id, recipient, amount, visibility, terms, monthly, goal });
           }}
         />
       )}

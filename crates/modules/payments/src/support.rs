@@ -116,6 +116,8 @@ pub(crate) struct SupportView {
     monthly: Option<String>,
     /// The goal it was given towards. `null` if there was none.
     goal: Option<GoalState>,
+    /// That goal's id, which a repeat of `POST /payments/support` names.
+    goal_id: Option<String>,
     /// When the giver asked for it, in Unix seconds. For a later month of a
     /// monthly support, when it was charged.
     opened_at: i64,
@@ -143,6 +145,7 @@ impl SupportView {
             terms: support.terms,
             monthly: support.monthly.map(|id| hex(id.as_bytes())),
             goal: support.goal_state,
+            goal_id: support.goal.map(|id| hex(id.as_bytes())),
             opened_at: support.opened_at,
             expires_at: support.expires_at,
             paid_at: support.paid_at,
@@ -481,7 +484,8 @@ pub(crate) struct Support {
     pub(crate) words: i32,
     pub(crate) terms: String,
     monthly: Option<Uuid>,
-    goal_state: Option<GoalState>,
+    goal: Option<Uuid>,
+    pub(crate) goal_state: Option<GoalState>,
     pub(crate) opened_at: i64,
     pub(crate) expires_at: i64,
     pub(crate) paid_at: Option<i64>,

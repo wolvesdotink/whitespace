@@ -3,7 +3,7 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
-import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { Linking } from "react-native";
 import { centsOf } from "../money/amount";
 import { type GivenPayment, moneyApi, storedPayment } from "../money/api";
@@ -148,6 +148,62 @@ it("asks again under the new terms once the hub says that they changed", async (
   expect(second?.split(" ")[2]).not.toBe(first?.split(" ")[2]);
 });
 
+it("counts for the goal unless the person says no, and asks again once the goal ended", async () => {
+  const storage = memoryStorage();
+  const memory = hub(undefined, storage);
+  const goal = { id: "9".repeat(32), amount: 50_000, words: "A saddle.", percent: 40 };
+  memory.queue("readRaised", answer({ goal }), answer(null));
+  memory.queue("readTerms", answer(TERMS));
+  const lost = refused({ kind: "unreachable" });
+  memory.queue("pay", lost, refused({ kind: "payment", code: "goal_ended" }), lost);
+  await open(memory);
+  await type("10");
+  const asked = screen.getByTestId("towards");
+  expect(asked).toHaveTextContent(
+    /€500\.00 for this:A saddle\.The money goes to .?Mira.? either way/,
+  );
+  expect(asked).not.toHaveTextContent(/every month/);
+  const who = screen.getByTestId("visibility");
+  await fireEvent.press(within(who).getByRole("button", { name: en["money.give.unnamed"] }));
+  expect(who).toHaveTextContent(/the time and whether it counts towards the goal, but not/);
+  await press(en["money.give.monthly"]);
+  expect(asked).toHaveTextContent(/ends the goal, you go on giving every month without a goal/);
+  const go = async () => {
+    await press(en["money.toProvider"]);
+    await screen.findByTestId("money-problem");
+    storedPayment(storage).of(OWN).clear();
+  };
+  await fireEvent.press(within(asked).getByRole("button", { name: en["money.no"] }));
+  await go();
+  await fireEvent.press(within(asked).getByRole("button", { name: en["money.yes"] }));
+  await go();
+  expect(await screen.findByText(en["money.error.goalEnded"])).toBeOnTheScreen();
+  expect(screen.queryByTestId("towards")).toBeNull();
+  await go();
+  const sent = posts(memory).map((request) => request.split(" "));
+  expect(sent.map((words) => (words[7] === "for" ? words[8] : null))).toEqual([
+    null,
+    goal.id,
+    null,
+  ]);
+  expect(new Set(sent.map((words) => words[2])).size).toBe(3);
+});
+
+it("keeps the form back until the goal could be read, and no payment under way", async () => {
+  const memory = hub(ID);
+  memory.queue("readPayment", view("paid"));
+  memory.queue("readRaised", refused({ kind: "unreachable" }));
+  memory.queue("readTerms", answer(TERMS));
+  await renderScreens(memory.api, {
+    index: () => <SupportScreen api={memory.api} handle="mira" />,
+  });
+  expect(await screen.findByText(en["money.payment.paid"])).toBeOnTheScreen();
+  await press(en["money.give.another"]);
+  expect(screen.queryByTestId("amount")).toBeNull();
+  await press(en["common.tryAgain"]);
+  expect(await screen.findByTestId("amount")).toBeOnTheScreen();
+});
+
 it("takes no money on a hub without terms for supporters", async () => {
   const memory = hub();
   mockLegal.mockResolvedValue({ kind: "none" });
@@ -197,14 +253,15 @@ it("leaves for no page once the person left the form", async () => {
 
 it("goes on with a payment as it began, and says once that nobody can pay any more", async () => {
   const memory = hub(ID);
-  const month = answer({ ...view("open").value, monthly: ID });
+  const goal_id = "9".repeat(32);
+  const month = answer({ ...view("open").value, monthly: ID, goal_id });
   memory.queue("readPayment", month, month);
   memory.queue("pay", refused({ kind: "payment", code: "support_closed" }));
   await renderScreens(memory.api, { index: () => <PaymentScreen api={memory.api} /> });
   await press(en["money.payment.goOn"]);
   expect(await screen.findAllByText(en["money.payment.over"])).toHaveLength(1);
   expect(screen.queryByText(en["money.payment.goOn"])).toBeNull();
-  expect(posts(memory)).toEqual([expect.stringContaining(" monthly ")]);
+  expect(posts(memory)).toEqual([expect.stringContaining(` monthly for ${goal_id} `)]);
 });
 
 it.each([
@@ -227,7 +284,7 @@ it("keeps the id of a payment only from before its request until its end is know
   const money = (...answers: Parameters<typeof clientAnswering>) =>
     moneyApi(clientAnswering(...answers), id, device);
   const pay = (payment: string, ...answers: Parameters<typeof clientAnswering>) =>
-    money(...answers).pay({ ...GIVEN, id: payment, monthly: false });
+    money(...answers).pay({ ...GIVEN, id: payment, monthly: false, goal: null });
   const read = (body: object) => money({ status: 200, body }).readPayment(ID);
   await pay(ID, problem(409, "cannot_receive"));
   expect(id.read()).toBeNull();
