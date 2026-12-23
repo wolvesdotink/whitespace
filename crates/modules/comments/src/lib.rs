@@ -41,8 +41,8 @@ use std::sync::Arc;
 use sqlx::{PgConnection, Postgres, Transaction};
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AppState, CommentOf, HeldComment, KeyDirectory, LookupError, LookupFuture,
-    Migration, Module, PublishedComments, Subscription, Task,
+    AccountExport, AppState, CommentOf, DecidedComment, HeldComment, KeyDirectory, LookupError,
+    LookupFuture, Migration, Module, PublishedComments, Subscription, Task,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -167,6 +167,19 @@ impl PublishedComments for CommentRecords {
         })
     }
 
+    fn decided_comments<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        writer: &'a AccountId,
+        ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<DecidedComment>> {
+        Box::pin(async move {
+            store::decided(conn, writer, ids)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
     fn held_comment<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -230,12 +243,12 @@ impl PublishedComments for CommentRecords {
 
     fn set_appeal<'a>(
         &'a self,
-        conn: &'a mut PgConnection,
+        tx: &'a mut Transaction<'static, Postgres>,
         comment_id: &'a ContentId,
         appeal: &'a str,
     ) -> LookupFuture<'a, ()> {
         Box::pin(async move {
-            store::set_appeal(conn, comment_id, appeal)
+            store::set_appeal(tx, comment_id, appeal)
                 .await
                 .map_err(lookup_error)
         })

@@ -785,6 +785,8 @@
   "notifications.reportDecided": "Whitespace hat über eine deiner Meldungen entschieden. Die Entscheidung steht unter „Deine Meldungen“.",
   "notifications.complaintDecided": "Whitespace hat über eine deiner Beschwerden entschieden. Die Entscheidung und ihre Gründe stehen unter „Entscheidungen über deine Beiträge, Kommentare, Storys und Organisationen und dein Profil“ oder unter „Deine Meldungen“.",
   "notifications.postCommented": "Jemand hat einen deiner Beiträge kommentiert.",
+  "notifications.commentNotPublished": "Einer deiner Kommentare wurde nicht veröffentlicht. Unter dem Beitrag siehst du, warum, und was du tun kannst.",
+  "notifications.appealDecided": "Du hast darum gebeten, einen deiner Kommentare noch einmal anzusehen, und die Moderation hat entschieden. Den Kommentar findest du unter dem Beitrag, die Entscheidung und ihre Gründe unter „Entscheidungen über deine Beiträge, Kommentare, Storys und Organisationen und dein Profil“.",
   "notifications.followed": "Dieses Konto folgt dir jetzt:",
   "notifications.organisationInvited": "Eine Organisation hat dich eingeladen, Mitglied zu werden.",
   "notifications.unknown": "Etwas ist geschehen, das diese Version der App nicht zeigen kann. Eine neuere Version zeigt es.",
