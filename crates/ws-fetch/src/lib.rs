@@ -22,6 +22,8 @@
 //! [`deliver_lease`]. `ws-web-push` sends wake-ups through
 //! [`Fetcher::push`], and `ws-phone-push` through [`Http2Client`] and
 //! [`HubClient`], to the hosts of Apple and Google that its code names.
+//! [`OperatorClient`] is for a service that the operator of this process
+//! names, such as a storage bucket.
 
 // Bytes from strangers reach this crate. In code outside tests, no index,
 // slice, arithmetic, cast or call in the lists of clippy.toml may panic or
@@ -49,6 +51,7 @@ mod address;
 mod http2;
 mod hub;
 mod node_check;
+mod operator;
 mod process;
 mod ranges;
 mod request;
@@ -62,6 +65,7 @@ pub use node_check::{
     NODE_CHECK_TIME, NodeCheckError, NodeObject, Step, check_node, confirm_provider, deliver_lease,
     fetch_object,
 };
+pub use operator::OperatorClient;
 pub use process::{Egress, serve};
 pub use request::{Answer, FetchError, FetchRequest, Fetcher, deadline_for_size};
 pub use slots::Slots;
