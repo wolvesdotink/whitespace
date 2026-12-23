@@ -282,6 +282,28 @@ export class StaffClient {
   }
 
   /**
+   * `GET /moderation/cases/{case_id}/previews/{content_id}`: the small WebP
+   * preview the hub keeps of the photo `contentId` of a case's post or story,
+   * whose bytes are on a computer its author chose, or `null` if the hub keeps
+   * none. Nothing signed names these bytes, so whoever shows them says that
+   * they are a preview. Rejects without an answer and on any other refusal.
+   * In the staff log it shares the `case_read` of the case's other reads.
+   */
+  async casePreview(
+    caseId: string,
+    contentId: string,
+    signal?: AbortSignal,
+  ): Promise<Uint8Array | null> {
+    const answer = await this.#client.get("/moderation/cases/{case_id}/previews/{content_id}", {
+      path: { case_id: caseId, content_id: contentId },
+      ...withSignal(signal),
+    });
+    if (answer.ok) return new Uint8Array(await answer.data.arrayBuffer());
+    if (answer.error.kind === "problem" && answer.error.status === 404) return null;
+    throw answer.error;
+  }
+
+  /**
    * `GET /moderation/cases/{case_id}/comment`: the comment of a comment's
    * case, in any state, verified with `viewer` as a comment of the post's
    * list is (`verifyComments`), and only as the comment `commentId` of the

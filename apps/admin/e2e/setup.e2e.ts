@@ -10,7 +10,7 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import { scene } from "@whitespace/crypto/test-png";
 import { createIntl } from "react-intl";
 import en from "../../../packages/i18n/messages/admin/en.json";
@@ -103,6 +103,15 @@ const complaintButton = (page: Page) => (label: string) =>
 
 const advertising = (kind: string, marked: boolean) =>
   intl.formatMessage({ id: "case.advertising" }, { kind, marked: `${marked}` });
+
+/** Answers as the hub does for an image or a piece it does not hold. */
+async function notHeld(route: Route): Promise<void> {
+  // The hub's own headers let the page read the answer.
+  const response = await route.fetch();
+  const problem = { type: "about:blank", title: "Not Found", status: 404, code: "image_not_found" };
+  const contentType = "application/problem+json";
+  await route.fulfill({ response, status: 404, contentType, body: JSON.stringify(problem) });
+}
 
 /** The words of a case's only image, whose description is `alt`. */
 const imageWords = (alt: string) => (id: keyof typeof en) =>
@@ -568,6 +577,23 @@ test("a member decides a reported post and the complaints about it, reads the lo
   await expect(covered).toBeVisible();
   await expect(page.getByRole("button", { name: words("case.image_show") })).toBeFocused();
   expect(await page.evaluate(() => window.wsRevoked)).toContain(address);
+  // The photo of an author who keeps it on a computer of theirs is not at the hub: the page
+  // shows the hub's preview and says what it is, or why there is none.
+  await page.unroute("**/moderation/cases/*/images/*");
+  await page.route("**/moderation/cases/*/images/*", notHeld);
+  const show = page.getByRole("button", { name: words("case.image_show") });
+  await show.click();
+  await expect(page.getByText(en["case.image_no_preview"])).toBeVisible();
+  await coverButton.click();
+  await page.route("**/moderation/cases/*/previews/*", async (route) => {
+    const response = await route.fetch();
+    const body = Buffer.from("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==", "base64");
+    const contentType = "application/octet-stream";
+    await route.fulfill({ response, status: 200, contentType, body });
+  });
+  await show.click();
+  await expect(page.getByText(en["case.image_preview"])).toBeVisible();
+  await expect(shown).toBeVisible();
   await page.getByRole("link", { name: en["case.back"] }).click();
   await expect(heading(page, en["moderation.title"])).toBeVisible();
   await expect(row).toBeFocused();
@@ -867,15 +893,19 @@ test("a member decides a reported post and the complaints about it, reads the lo
   // the post: each time the case opened, also while the hub withholds the
   // post, and after the reversal; then of the key of the second post's author,
   // when its case opened and after the reversal that removed it. Each read of
-  // a case's post is signed, and so is that of its photo, shown once.
+  // a case's post is signed, and so is each of its photo and of the preview.
   const postRootKey = `GET /directory/accounts/${author}/root-key`;
   const postRead = `GET /moderation/cases/${caseId}/post`;
   expect(sent.filter(({ line }) => line === postRead)).toEqual(
     Array(5).fill({ line: postRead, signed: true }),
   );
-  expect(sent.filter(({ line }) => line.includes(`/cases/${caseId}/images/`))).toEqual([
-    { line: expect.stringMatching(/\/images\/[0-9a-f]{66}$/), signed: true },
-  ]);
+  const media = (kind: string, times: number) => {
+    expect(sent.filter(({ line }) => line.includes(`/cases/${caseId}/${kind}/`))).toEqual(
+      Array(times).fill({ line: expect.stringMatching(/\/[0-9a-f]{66}$/), signed: true }),
+    );
+  };
+  media("images", 3);
+  media("previews", 2);
   expect(unsigned()).toEqual([
     ...Array(5).fill(postRootKey),
     `GET /directory/accounts/${noAction.author}/root-key`,
@@ -1131,13 +1161,7 @@ test("a moderator shows a reported video, plays it to the end, looks closer, and
   // Another try does not help against a piece the hub no longer holds, so none is offered.
   await button("case.recording_show").click();
   await expect(page.getByTestId("recording-1").locator("img")).toBeVisible();
-  await page.route("**/moderation/cases/*/images/*", async (route) => {
-    // The hub's own headers let the page read the answer.
-    const response = await route.fetch();
-    const problem = { type: "about:blank", title: "Not Found", status: 404, code: "not_found" };
-    const contentType = "application/problem+json";
-    await route.fulfill({ response, status: 404, contentType, body: JSON.stringify(problem) });
-  });
+  await page.route("**/moderation/cases/*/images/*", notHeld);
   await button("player.start").click();
   await expect(page.getByText(words("player.failed", "missing"))).toBeVisible();
   await expect(button("case.image_retry")).toHaveCount(0);

@@ -77,6 +77,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::Staff, routes!(staff::get_case)))
         .routes(limited(LimitClass::Staff, routes!(staff::get_case_post)))
         .routes(limited(LimitClass::Staff, routes!(staff::get_case_image)))
+        .routes(limited(LimitClass::Staff, routes!(staff::get_case_preview)))
         .routes(limited(LimitClass::Staff, routes!(staff::get_case_comment)))
         .routes(limited(LimitClass::Staff, routes!(staff::get_case_story)))
         .routes(limited(LimitClass::Staff, routes!(staff::get_case_profile)))

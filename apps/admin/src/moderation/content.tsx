@@ -93,22 +93,25 @@ interface Tools {
   readonly signal: AbortSignal;
 }
 
-/** Reads an image by its content id through a staff route. */
-type StaffImage = (contentId: string, signal: AbortSignal) => Promise<Response>;
+/** The case whose images the hub's staff reads give, and who reads them. */
+interface CaseImages {
+  readonly staff: StaffClient;
+  readonly caseId: string;
+}
 
 /**
  * Runs `read` with a viewer state of its own and hands `land` its answer,
  * unless it was stopped before. Answers how to stop it, which also drops
  * the viewer state, so `open` and `load`, which fetches a piece of a video or
- * a sound, work until then. Both ask `staffImage` by content id, if given, and
- * else the providers.
+ * a sound, work until then. Both ask the hub for what `ofCase` names, if
+ * given, and else the providers.
  */
 function readContent<T>(
   hub: Hub,
   read: (tools: Tools) => Promise<T>,
   land: (answer: T, open: Open, load: LoadObject) => void,
   readingPasses?: ReadingPasses,
-  staffImage?: StaffImage,
+  ofCase?: CaseImages,
 ): () => void {
   const abort = new AbortController();
   let viewer: ViewerState | null = null;
@@ -128,11 +131,15 @@ function readContent<T>(
           image,
           addresses,
           signal,
-          fetch: staffImage
-            ? (_, init) => staffImage(image.original, init.signal ?? signal)
+          fetch: ofCase
+            ? (_, init) =>
+                ofCase.staff.caseImage(ofCase.caseId, image.original, init.signal ?? signal)
             : noStore,
         }),
-      addresses: staffImage ? async () => [origin] : directoryAddresses(client, viewer),
+      ...(ofCase && {
+        preview: (original, signal) => ofCase.staff.casePreview(ofCase.caseId, original, signal),
+      }),
+      addresses: ofCase ? async () => [origin] : directoryAddresses(client, viewer),
       origin,
       decode: webDecoder,
       types: crypto.hubImageTypes(),
@@ -305,7 +312,7 @@ function useCaseRead<S>(
   view: CaseView | null,
   reversed: boolean,
   read: (view: CaseView, tools: Tools) => Promise<S>,
-  staffImage?: (caseId: string, ...image: Parameters<StaffImage>) => Promise<Response>,
+  staff?: StaffClient,
 ): CaseRead<S> {
   const caseId = view?.case_id ?? null;
   const author = view?.content.author ?? null;
@@ -322,7 +329,7 @@ function useCaseRead<S>(
       (tools) => read(view, tools),
       (shown, open, load) => setState({ shown, open, load }),
       undefined,
-      staffImage && ((...image) => staffImage(view.case_id, ...image)),
+      staff && { staff, caseId: view.case_id },
     );
   }, [hub, caseId, author, reversed, attempt]);
   const outdated = readOpen && view !== null && closed(view);
@@ -350,7 +357,7 @@ export function usePost(
         author: content.author ?? null,
         directory: client,
       }),
-    (...image) => staff.caseImage(...image),
+    staff,
   );
 }
 
@@ -396,7 +403,7 @@ export function useStory(
           directory: client,
         }),
       ),
-    (...image) => staff.caseImage(...image),
+    staff,
   );
 }
 

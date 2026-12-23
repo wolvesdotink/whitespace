@@ -172,6 +172,48 @@ test.each<
   expect(asked).toEqual(fetched ? found.filter((address) => address === HUB) : null);
 });
 
+// The header of a lossless WebP image of 4 by 4 pixels.
+const webp = new Uint8Array(30);
+webp.set(Buffer.from("RIFF\0\0\0\0WEBPVP8L\0\0\0\0"));
+webp.set([0x2f, 3, 0xc0, 0, 0], 20);
+
+test.each<[string, DownloadResult, () => Promise<Uint8Array | null>, Frame]>([
+  [
+    "an image the hub does not hold shows as the hub's preview",
+    notServed(attempt("status", 404)),
+    async () => webp,
+    { kind: "shown", image: decoded, preview: true },
+  ],
+  [
+    "without a preview it says so",
+    notServed(attempt("status", 404)),
+    async () => null,
+    failed("no_preview"),
+  ],
+  [
+    "a preview the hub gives no answer for can be asked for again",
+    notServed(attempt("status", 404)),
+    async () => Promise.reject(new Error("no answer")),
+    failed("unreachable"),
+  ],
+  [
+    "no preview stands in for an image that differs from the signed one",
+    notServed(attempt("hash_mismatch")),
+    async () => webp,
+    failed("altered"),
+  ],
+])("%s", async (_, result, preview, expected) => {
+  const deps = {
+    download: async () => result,
+    addresses: async () => [HUB],
+    origin: HUB,
+    decode: async () => decoded,
+    types: ["image/png"],
+    preview,
+  };
+  expect(await openImage(deps, image, new AbortController().signal)).toEqual(expected);
+});
+
 const post = (delisted: string[]): PostRead => ({
   kind: "verified",
   post: {

@@ -8,8 +8,8 @@ use axum::response::Response;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ws_core::{
-    AppState, CommentStanding, HeldContent, HeldPage, LookupError, PageStanding, PostStanding,
-    Problem, ProfileField, StaffRequest, StoryStanding, require,
+    AppState, CommentStanding, HeldContent, HeldPage, LookupError, ManifestRecords, PageStanding,
+    PostStanding, Problem, ProfileField, StaffRequest, StoryStanding, require,
 };
 use ws_protocol::{ContentId, KeyId, UnixTime};
 
@@ -354,36 +354,89 @@ pub(super) async fn get_case_image(
     State(state): State<AppState>,
     path: Result<Path<(String, String)>, PathRejection>,
     staff: StaffRequest<require::Moderate>,
-) -> Result<([(HeaderName, &'static str); 1], Vec<u8>), Failure> {
+) -> Result<CaseMedia, Failure> {
+    let bytes = match case_media(&state, path, &staff).await? {
+        (manifests, Some(manifest), image) => {
+            manifests.image_for_case(&state, manifest, image).await?
+        }
+        _ => None,
+    };
+    media_answer(bytes, "The hub holds no such image for this case.")
+}
+
+/// The small preview of a photo of the post or the story a case is about, whose
+/// bytes are on a computer its author chose. Requires `moderate`.
+///
+/// The hub made it when the photo was published and shows it to nobody else.
+/// The route asks nothing of that computer, so its owner does not learn of the
+/// moderator. These are not the bytes the content id names: the caller cannot
+/// check them, and says that they are a preview. The staff log holds an entry
+/// `case_read` of this opening of the case before it answers.
+#[utoipa::path(
+    get,
+    path = "/cases/{case_id}/previews/{content_id}",
+    tag = "moderation",
+    params(
+        ("case_id" = String, Path, description = "The case id, 32 lowercase hex digits."),
+        ("content_id" = String, Path, description = "The content id of the photo, 66 lowercase hex digits."),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The preview, a WebP image.", body = [u8], content_type = "application/octet-stream"),
+        (status = 400, description = "`malformed`: the case id or the content id does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id. `image_not_found`: the post or the story the case is about has no such photo, or the hub keeps no preview of it, as of every photo it holds itself, or delisted it.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn get_case_preview(
+    State(state): State<AppState>,
+    path: Result<Path<(String, String)>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<CaseMedia, Failure> {
+    let bytes = match case_media(&state, path, &staff).await? {
+        (manifests, Some(manifest), photo) => {
+            manifests.preview_for_case(&state, manifest, photo).await?
+        }
+        _ => None,
+    };
+    media_answer(bytes, "The hub keeps no such preview for this case.")
+}
+
+type CaseMedia = ([(HeaderName, &'static str); 1], Vec<u8>);
+
+fn media_answer(bytes: Option<Vec<u8>>, missing: &'static str) -> Result<CaseMedia, Failure> {
+    let bytes = bytes.ok_or_else(|| Failure::refuse(Code::ImageNotFound, missing))?;
+    Ok(([(header::X_CONTENT_TYPE_OPTIONS, "nosniff")], bytes))
+}
+
+/// The manifest of the post or the story of the case in `path`, if it has one,
+/// and the content id beside it, once the staff log holds this opening of the
+/// case.
+async fn case_media<'a>(
+    state: &'a AppState,
+    path: Result<Path<(String, String)>, PathRejection>,
+    staff: &StaffRequest<require::Moderate>,
+) -> Result<(&'a dyn ManifestRecords, Option<ContentId>, ContentId), Failure> {
     let malformed = || {
         Failure::refuse(
             Code::Malformed,
             "The path holds a case id and a content id.",
         )
     };
-    let Path((case_id, image)) = path.map_err(|_| malformed())?;
-    let image = ContentId::from_text(&image).map_err(|_| malformed())?;
+    let Path((case_id, object)) = path.map_err(|_| malformed())?;
+    let object = ContentId::from_text(&object).map_err(|_| malformed())?;
     let manifests = wired(state.manifest_records(), "the app has no manifest records")?;
     let manifest = store::read_case_manifest(
         state.pool(),
-        staff_log(&state)?,
-        (posts(&state)?, stories(&state)?, manifests),
-        standing(&state)?,
+        staff_log(state)?,
+        (posts(state)?, stories(state)?, manifests),
+        standing(state)?,
         staff.caller(),
         case_id_of(Ok(Path(case_id)))?,
     )
     .await?;
-    let bytes = match manifest {
-        Some(manifest) => manifests.image_for_case(&state, manifest.id, image).await?,
-        None => None,
-    };
-    let bytes = bytes.ok_or_else(|| {
-        Failure::refuse(
-            Code::ImageNotFound,
-            "The hub holds no such image for this case.",
-        )
-    })?;
-    Ok(([(header::X_CONTENT_TYPE_OPTIONS, "nosniff")], bytes))
+    Ok((manifests, manifest.map(|manifest| manifest.id), object))
 }
 
 /// The comment a case names. Requires `moderate`.

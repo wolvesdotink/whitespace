@@ -24,6 +24,7 @@ export const FAILURES: Record<ImageFailure, AdminMessageId> = {
   unlisted: "case.image_unlisted",
   elsewhere: "case.image_elsewhere",
   unshowable: "case.image_unshowable",
+  no_preview: "case.image_no_preview",
   delisted: "case.image_delisted",
 };
 
@@ -165,7 +166,9 @@ function ImageFrame({
         ? t("case.image_loading", at)
         : frame.kind === "failed"
           ? t(FAILURES[frame.failure])
-          : null;
+          : frame.preview
+            ? t("case.image_preview")
+            : null;
   const delisted = frame.kind === "failed" && frame.failure === "delisted";
   return (
     <View style={{ gap: theme.space.xs }} testID={`image-${position}`}>

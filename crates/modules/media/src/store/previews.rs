@@ -173,7 +173,9 @@ pub(crate) async fn drop_unneeded(
     Ok(())
 }
 
-/// For [`ws_core::ManifestRecords::preview_for_case`].
+/// For [`ws_core::ManifestRecords::preview_for_case`]. A manifest without a
+/// lease at another provider has none, also when somebody else keeps the same
+/// photo on a node.
 pub(crate) async fn preview_for_case(
     pool: &PgPool,
     hosted: &HostedMedia,
@@ -184,11 +186,14 @@ pub(crate) async fn preview_for_case(
         "SELECT p.content_id, p.size FROM media.previews p
          JOIN media.manifest_objects o ON o.content_id = p.original
          WHERE o.manifest_id = $1 AND p.original = $2
+           AND EXISTS (SELECT 1 FROM media.leases l
+                       WHERE l.manifest_id = o.manifest_id AND l.provider_id <> $3)
            AND NOT EXISTS (SELECT 1 FROM media.delisted d WHERE d.content_id = p.original)
          LIMIT 1",
     )
     .bind(&manifest_id.to_bytes()[..])
     .bind(&original.to_bytes()[..])
+    .bind(&hosted.provider_id().as_bytes()[..])
     .fetch_optional(pool)
     .await?;
     let Some((id, size)) = row else {
