@@ -114,6 +114,14 @@ both ""
 web_push() { [ "$(grep -c "\"browsers\":$1" "$work/hub.log")" = 2 ]; }
 web_push false
 say "installed on two new servers"
+# The files that let phones open links, each with its status, type and encoding.
+links() {
+  for file in apple-app-site-association assetlinks.json; do
+    curl -s --cacert "$work/ca.crt" --resolve "app.example.org:443:$HUB_IP" -H 'Accept-Encoding: gzip' \
+      -w '%{http_code} %{content_type}%header{content-encoding}\n' "https://app.example.org/.well-known/$file"
+  done
+}
+[ "$(links | grep -c '^404 ')" = 2 ]
 invite() { on hub /opt/whitespace/current/deploy/invite.sh "$@"; }
 fails invite 3 1 many
 INVITATION=$(invite 3 1)
@@ -161,11 +169,26 @@ docker cp -q "$keys/hub/." whitespace-prove-hub:/etc/whitespace
 on hub sh -c 'cp -r /root/whitespace-* /root/next && cd /root/next && echo next >VERSION && sed -i "\| ./VERSION|d" SHA256SUMS && sha256sum ./VERSION >>SHA256SUMS && deploy/setup.sh hub worker' >"$work/hub.log" 2>&1
 [ "$(on hub readlink /opt/whitespace/current)" = /opt/whitespace/releases/next ]
 node client.mjs check anna ben
-on hub "/opt/whitespace/releases/$first/deploy/setup.sh" hub worker >"$work/hub.log" 2>&1
+print=$(printf 'AB:%.0s' {1..31})AB
+# Long enough that Caddy would compress it.
+certs=$print,$print,$print,$print,$print
+printf '%s\n' WS_APPLE_PUSH_TEAM_ID=TEAM123456 WS_APPLE_PUSH_TOPIC=org.example.app ANDROID_PACKAGE=org.example.app |
+  on hub sh -c 'cat >>/etc/whitespace/site.env'
+back() { on hub "/opt/whitespace/releases/$first/deploy/setup.sh" hub worker >"$work/hub.log" 2>&1; }
+fails back
+grep -q '^setup.sh: ANDROID_CERTS in site.env is missing' "$work/hub.log"
+on hub sh -c "echo ANDROID_CERTS=$certs >>/etc/whitespace/site.env"
+back
+diff - <(links) <<EOF
+{"applinks":{"details":[{"appIDs":["TEAM123456.org.example.app"],"components":[{"/":"/u/*"},{"/":"/post-comments/*"}]}]}}
+200 application/json
+[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"org.example.app","sha256_cert_fingerprints":["${certs//,/\",\"}"]}}]
+200 application/json
+EOF
 [ "$(on hub readlink /opt/whitespace/current)" = "/opt/whitespace/releases/$first" ]
 node client.mjs check anna ben
 web_push true
-say "an update with renewed certificates and a key for web push, and the way back"
+say "an update with renewed certificates and a key for web push, the way back, and the files that open links"
 
 on hub systemctl start whitespace-files-backup
 node client.mjs delete ben

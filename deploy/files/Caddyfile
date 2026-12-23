@@ -50,7 +50,9 @@
 		# Unless @bundle set it.
 		?Cache-Control no-cache
 	}
-	encode zstd gzip
+	# Phones and Apple's servers get their files as they are.
+	@packed not path /.well-known/*
+	encode @packed zstd gzip
 	# A bundle's name carries its hash. One of an earlier release is gone and
 	# gets 404, not the page.
 	@bundle {
@@ -82,6 +84,13 @@
 }
 
 {$APP_HOST} {
+	# What lets the phone apps open links. setup.sh writes it from the site
+	# file; what is not there gets 404, not the page.
+	handle /.well-known/* {
+		root * /opt/whitespace/links
+		header Content-Type application/json
+		file_server
+	}
 	import web app
 	# connect-src: photos come from any storage node a person connects.
 	header Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
