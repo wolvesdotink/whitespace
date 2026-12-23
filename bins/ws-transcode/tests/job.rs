@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use futures_util::stream;
 use ws_transcode::{End, Service};
 use ws_transcode_http::{Asked, Frame, GivenUp, Job, Transcoders};
-use ws_video::clean_copy;
+use ws_video::{Rendition, clean_copy, cuts, repackage_with};
 
 /// Reached only if a job does not end by itself.
 const LONG: Duration = Duration::from_secs(20);
@@ -94,6 +94,22 @@ fn request(video: &str) -> String {
     posted(&line(&job(video.len())), video)
 }
 
+/// What the hub gets for a job that `service` does to its end.
+async fn converted(service: Service, job: &Job, video: Vec<u8>) -> Vec<Vec<u8>> {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let served = thread::spawn(move || {
+        let (connection, _) = listener.accept().unwrap();
+        service.run(connection.try_clone().unwrap(), connection)
+    });
+    let video = stream::iter([Ok(video.into())]);
+    let hub = Transcoders::new([address.as_str()]).unwrap();
+    let files = hub.convert(job, Duration::from_secs(20), video, || Ok(Vec::new()));
+    let files = files.await.unwrap();
+    assert_eq!(served.join().unwrap(), Ok(()));
+    files
+}
+
 /// A script that starts a process which outlasts every test, and then goes on.
 fn with_a_process(place: &Place, then: &str) -> String {
     let notes = place.0.join("notes");
@@ -112,19 +128,7 @@ async fn the_hub_gets_a_clean_copy_of_each_file_ffmpeg_writes() {
         made[0].display(),
         made[1].display()
     );
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
-    let service = place.service();
-    let served = thread::spawn(move || {
-        let (connection, _) = listener.accept().unwrap();
-        service.run(connection.try_clone().unwrap(), connection)
-    });
-    let job = job(video.len());
-    let video = stream::iter([Ok(video.into())]);
-    let hub = Transcoders::new([address.as_str()]).unwrap();
-    let files = hub.convert(&job, Duration::from_secs(20), video, || Ok(Vec::new()));
-    let files = files.await.unwrap();
-    assert_eq!(served.join().unwrap(), Ok(()));
+    let files = converted(place.service(), &job(video.len()), video.into()).await;
     let clean = made.map(|path| {
         let mut copy = Vec::new();
         clean_copy(&fs::read(path).unwrap(), 60, &mut copy).unwrap();
@@ -294,4 +298,65 @@ fn where_a_network_or_another_job_is_in_reach_no_job_is_taken() {
     assert!(!output.status.success());
     assert_eq!(output.stdout, b"HTTP/1.1 503 Service Unavailable\r\n\r\n");
     assert_eq!(place.note("process"), None);
+}
+
+/// The ffmpeg that ships makes what the hub accepts, also of a turned video,
+/// and holds no other way to read a file and no other decoder.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs WS_FFMPEG: the whole path of what deploy/ffmpeg.sh built"]
+async fn the_hub_accepts_what_the_ffmpeg_that_ships_makes() {
+    let ffmpeg = PathBuf::from(std::env::var_os("WS_FFMPEG").unwrap());
+    for (list, only) in [
+        ("-decoders", &["h264"][..]),
+        ("-encoders", &["libx264"]),
+        ("-demuxers", &["mov,mp4,m4a,3gp,3g2,mj2"]),
+        ("-muxers", &["mov", "mp4"]),
+        ("-protocols", &["fd"]),
+    ] {
+        let told = Command::new(&ffmpeg).args(["-v", "quiet", list]).output();
+        let told = String::from_utf8(told.unwrap().stdout).unwrap();
+        // The entries follow a line of dashes, or the words "Input:" and
+        // "Output:". A flag stands before each name but those of protocols.
+        let entries = told
+            .lines()
+            .skip_while(|line| !line.contains("--") && *line != "Input:");
+        let names = entries.skip(1).filter(|line| *line != "Output:");
+        let names = names.map(|line| line.split_whitespace().take(2).last().unwrap());
+        let mut names: Vec<_> = names.collect();
+        names.dedup();
+        assert_eq!(names, only, "{told}");
+    }
+
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates");
+    let sizes = [(1280, 720), (854, 480), (640, 360)];
+    for (name, sizes) in [
+        ("modules/media/tests/fixtures/posted.mp4", &sizes[..]),
+        ("ws-video/tests/fixtures/rotated.mp4", &[(160, 120)]),
+    ] {
+        let mut video = Vec::new();
+        clean_copy(&fs::read(crates.join(name)).unwrap(), 60, &mut video).unwrap();
+        let asked = |&(width, height): &(u32, u32)| Asked {
+            width,
+            height,
+            average_bps: 500_000,
+            max_bps: 750_000,
+        };
+        let job = Job {
+            size: video.len() as u64,
+            renditions: sizes.iter().map(asked).collect(),
+            cuts: cuts(&video, 60).unwrap(),
+        };
+        let files = converted(Service::new(ffmpeg.clone()), &job, video.clone()).await;
+        let made: Vec<_> = job.renditions.iter().zip(&files).collect();
+        let made = made.iter().map(|(asked, file)| Rendition {
+            pictures: *file,
+            width: asked.width,
+            height: asked.height,
+            max_bitrate_bps: asked.max_bps,
+        });
+        let checked = repackage_with(&video, &[1; 33], 60, &made.collect::<Vec<_>>(), |_| {
+            Ok([1; 33])
+        });
+        checked.unwrap_or_else(|refusal| panic!("{name}: {refusal}"));
+    }
 }

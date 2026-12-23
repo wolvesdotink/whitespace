@@ -1,11 +1,14 @@
 #!/bin/bash
-# Builds one release for one hub: whitespace-<version>.tar.gz and its
-# checksum. The web apps carry the hub's address and root key, so a release
-# belongs to the hub it was built for.
+# Builds one release for one hub: whitespace-<version>.tar.gz, beside it the
+# sources of the ffmpeg in it, as its licence asks, and the checksums of both.
+# Whoever passes the archive on passes the sources on too. The web apps carry
+# the hub's address and root key, so a release belongs to the hub it was built
+# for.
 #
 #   deploy/release.sh <hub-origin> <root.public> <out-dir>
 #
-# Needs the toolchain of rust-toolchain.toml, Node 24 and `pnpm install`.
+# Needs the toolchain of rust-toolchain.toml, Node 24, `pnpm install`, and
+# gcc, make, git and curl for deploy/ffmpeg.sh.
 # CARGO wraps cargo and pnpm if set, such as in a queue for a shared machine.
 # EXPO_PUBLIC_SOURCE_URL, if set, is where the apps say the source is: set it
 # if you changed Whitespace.
@@ -23,10 +26,15 @@ mkdir -p "$to/bin"
 # A panic names the source path of a dependency. The remap keeps the
 # builder's home folder out of the binaries.
 export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
-${CARGO:-} cargo build --release --locked ${CARGO_JOBS:+-j "$CARGO_JOBS"} -p ws-api -p ws-worker -p ws-ops -p ws-rootkey -p ws-fetch
-for bin in ws-api ws-worker ws-ops ws-rootkey ws-fetch; do
+${CARGO:-} cargo build --release --locked ${CARGO_JOBS:+-j "$CARGO_JOBS"} -p ws-api -p ws-worker -p ws-ops -p ws-rootkey -p ws-fetch -p ws-transcode
+for bin in ws-api ws-worker ws-ops ws-rootkey ws-fetch ws-transcode; do
   install -m 755 "${CARGO_TARGET_DIR:-target}/release/$bin" "$to/bin/$bin"
 done
+
+ffmpeg=${CARGO_TARGET_DIR:-target}/ffmpeg
+${CARGO:-} deploy/ffmpeg.sh build "$ffmpeg"
+install -m 755 "$ffmpeg/ffmpeg" "$to/bin/ffmpeg"
+cp "$ffmpeg/ffmpeg-licence.txt" "$to/"
 
 EXPO_PUBLIC_HUB_ROOT_KEY=$(basenc --base64url -w0 "$root" | tr -d =)
 export EXPO_PUBLIC_HUB_ROOT_KEY EXPO_PUBLIC_HUB_URL=$hub EXPO_PUBLIC_VERSION=$version EXPO_NO_TELEMETRY=1 CI=1
@@ -48,5 +56,6 @@ echo "$version" >"$to/VERSION"
 # read the release as other users.
 chmod -R u=rwX,go=rX "$to"
 (cd "$to" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum >SHA256SUMS && chmod 644 SHA256SUMS)
+cp "$ffmpeg/ffmpeg-source.tar" "$out/$name-ffmpeg-source.tar"
 tar -C "$stage" --owner=0 --group=0 -czf "$out/$name.tar.gz" "$name"
-(cd "$out" && sha256sum "$name.tar.gz" | tee "$name.tar.gz.sha256")
+(cd "$out" && sha256sum "$name.tar.gz" "$name-ffmpeg-source.tar" | tee "$name.sha256")

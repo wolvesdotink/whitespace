@@ -13,6 +13,9 @@ User=ws-%i
 # systemd reads it as root; the service cannot open the file.
 EnvironmentFile=/etc/whitespace/%i.env
 Environment=WS_LOG_FORMAT=json
+# ws-api keeps returned videos there, up to half a gigabyte for each job, and
+# /tmp can be memory. PrivateTmp covers both.
+Environment=TMPDIR=/var/tmp
 ExecStart=/opt/whitespace/current/bin/ws-%i
 Restart=on-failure
 RestartSec=2

@@ -8,6 +8,7 @@ This page takes one person from an empty Hetzner Cloud project to an owner signe
 | --- | --- | --- |
 | hub | Caddy on port 443, `ws-api` on 127.0.0.1, `ws-worker`, and `ws-fetch` for the moment of a fetch | The photos, on a volume. The hub's working keys |
 | database | Postgres 19 on its private address | Everything else, on a volume |
+| transcoder, once you rent one | `ws-transcode` and ffmpeg, for the moment of a conversion | Nothing |
 | Storage Box, in another location | Nothing of ours | The backups, encrypted before they arrive |
 
 You need:
@@ -15,7 +16,7 @@ You need:
 - a Hetzner Cloud project with an API token that may read and write, and a domain whose DNS you control. This page uses `example.org`;
 - an **offline machine** with Linux on x86-64 and an encrypted disk. It holds every secret, and it never goes online;
 - the operator's **legal texts**, checked by a lawyer: [What the operator must write](legal-texts.md);
-- a **build machine** with Linux on x86-64, a checkout of this repository, Rust, Node 24, pnpm and OpenTofu (versions in [CONTRIBUTING.md](../CONTRIBUTING.md) and `infra/versions.tf`). Its C library must be no newer than the servers': Ubuntu 26.04 or 24.04 will do;
+- a **build machine** with Linux on x86-64, a checkout of this repository, Rust, Node 24, pnpm, gcc, make and OpenTofu (versions in [CONTRIBUTING.md](../CONTRIBUTING.md) and `infra/versions.tf`). Its C library must be no newer than the servers': Ubuntu 26.04 or 24.04 will do;
 - an address that takes a `POST` with a line of text and shows it to you, such as a webhook of your chat. The servers send it what is overdue and that a case waits for a moderator: the host's name and one sentence, never a person's data. Choose one that wakes somebody at night: an authority's order to remove terrorist content leaves one hour.
 
 Commands start with the machine they run on in a comment.
@@ -82,6 +83,8 @@ deploy/release.sh https://hub.example.org /media/stick/root.public ~/releases
 
 The web apps carry the hub's address and root key, so an archive serves this hub alone. It holds the hub's programs, the two apps, the scripts of `deploy`, the public root key, Whitespace's licence and, in `NOTICES.txt`, the licence texts of the free software in the programs.
 
+It also holds ffmpeg, which converts videos, under a licence of its own (`ffmpeg-licence.txt`). `deploy/ffmpeg.sh` builds it from the sources it names and keeps it in `target/ffmpeg`, so a release waits for it only when the script or the compiler changed, about two minutes. Its sources lie beside the archive in `whitespace-<version>-ffmpeg-source.tar`. The servers do not need that file. Keep it with the archive: whoever gives the archive to somebody else gives them this file too.
+
 If you changed Whitespace, run `export EXPO_PUBLIC_SOURCE_URL=<address of your source>` before you pack. The page "Free software" of both apps names the packed version and links to that address, by default the repository of Whitespace. Section 13 of the AGPL asks you to offer your users the source of the version you run.
 
 ## 5. Fill in the site file
@@ -129,7 +132,20 @@ A `~/whitespace-keys` made before `keys.sh new` made a key for web push gets one
 ~/whitespace-tools/deploy/keys.sh web-push ~/whitespace-keys
 ```
 
-After each change here, copy `~/whitespace-keys` to the second disk again, or a later `pack` from that copy switches the part off. Then run `pack` and the commands after it as for a renewal, without `certify`.
+After each change here, copy `~/whitespace-keys` to the second disk again, or a later `pack` from that copy switches the part off. Then run `pack` and the commands after it as for a renewal, without `certify`. For the comment reviewer, carry `database` to its server in the same way too: that server tells you of a comment that waits, and only if its own site file names the reviewer.
+
+### Smaller versions of videos
+
+A video plays as it was uploaded, and on a slow line it stops again and again. A server of its own makes smaller versions ([decision 0008](decisions/0008-transcoding-service.md)). `infra/` declares it and rents none. **Do not set `WS_TRANSCODER_URLS` yet**: nothing has shown a packed release with such a server from end to end (step 10 of the decision), and the hub would make the versions for every video it has.
+
+Once the [README](../README.md) no longer says so, set the server up after the two others:
+
+1. Write `transcoder = { size = 1 }` into `~/whitespace.tfvars` and apply. `tofu -chdir=infra output pool_servers` names its addresses.
+2. Write `WS_TRANSCODER_URLS=http://<its private address>:8090` into the site file, copy `~/whitespace-tools` anew as in step 1 and run `pack`. It makes a third folder, `transcoder`, with the site file and no secret.
+3. Carry the folder and the release to the server as in step 6, and run `setup.sh transcoder` there. The server takes connections to port 8090 from `APP_IPS` alone, SSH as the others do, and opens none to the private network.
+4. Carry `database` and `hub` over in the same way and run `setup.sh hub worker` again. The database server needs no more than the new site file: it tells you of a video that waits. The hub then converts the videos it has, the newest first.
+
+A lost server is set up anew: it holds nothing. Without it, videos play as before, and those that wait are converted once it is back.
 
 ## 6. Set up both servers
 
@@ -220,10 +236,10 @@ You can go back a step at any time, for example to `nobody` while spam comes in.
 | At once | systemd starts a service again that failed |
 | Every minute at the latest | The database's log goes to the backups |
 | Every four minutes, day and night | The database server posts one line when a new case or complaint waits for a moderator: how many wait, and whether one was reported as against the law. Again when a waiting case is first reported so, and a day after the last alert if anything still waits. An alert that did not arrive is tried again |
-| Every five minutes | `watch.sh` on each server looks whether its services and background steps run, whether the hub answers at its public address with something from the database, and, on the database server, whether a comment waits for its review for more than an hour and whether the payments add up. A fault that is still there a minute later is posted once when it begins and once, with `over:` before it, when it ends. A line that did not arrive is tried again |
+| Every five minutes | `watch.sh` on each server looks whether its services and background steps run, whether the hub answers at its public address with something from the database, and, on the database server, whether a comment waits for its review or a video for its smaller versions for more than an hour, and whether the payments add up. A fault that is still there a minute later is posted once when it begins and once, with `over:` before it, when it ends. A line that did not arrive is tried again |
 | Every hour | New files go to the backups |
 | Every night | A full backup of the database |
-| Every day | `check.sh` posts what is overdue: a step of the hub that stopped for good, a disk or volume more than 80 percent full, a volume that is not mounted, a backup older than a day, a key or TLS certificate with less than ten days left |
+| Every day | `check.sh` posts what is overdue: a step of the hub that stopped for good, a day on which the hub gave up a video and finished none, a disk or volume more than 80 percent full, a volume that is not mounted, a backup older than a day, a key or TLS certificate with less than ten days left |
 | Every day | Ubuntu's `unattended-upgrades` installs security updates, those of Postgres and Caddy too |
 
 Caddy renews the TLS certificates itself.
@@ -298,7 +314,7 @@ rsync ~/releases/whitespace-<version>.tar.gz root@<hub>:
 ssh root@<hub> 'tar xzf whitespace-<version>.tar.gz && whitespace-<version>/deploy/setup.sh hub worker'
 ```
 
-`setup.sh` stops the worker, starts the new hub, which migrates the database, and then starts the new worker. With a worker on a server of its own, stop it there first and set it up last. Run `setup.sh database` from the new release too when `deploy` changed.
+`setup.sh` stops the worker, starts the new hub, which migrates the database, and then starts the new worker. With a worker on a server of its own, stop it there first and set it up last. Run `setup.sh database` from the new release too when `deploy` changed. Run `setup.sh transcoder` last: conversions that run go on, and a hub and a transcoder of different versions make a video wait at worst.
 
 ### The way back
 
@@ -403,13 +419,15 @@ So reboot both servers once after step 6, and read `systemctl --failed` and the 
 ## Decisions
 
 - **The hub server runs the worker too.** Each is a service with a user of its own, and the worker holds no secret but the database login, the push keys and the reviewer's token. Rejected for the start: a worker server, which costs a machine before any load asks for it. `setup.sh worker` sets one up once `worker.size` is 1 and its address is in `APP_IPS`; copy `worker.env` and `site.env` to it.
-- **systemd units, not containers.** Five programs on two servers need restart, limits, a user and a sandbox, which systemd gives, and Ubuntu updates the libraries under them. Rejected: containers, which add a registry, a daemon that runs as root and images to rebuild for each security update.
+- **systemd units, not containers.** Five programs on two servers, and a sixth on a third, need restart, limits, a user and a sandbox, which systemd gives, and Ubuntu updates the libraries under them. Rejected: containers, which add a registry, a daemon that runs as root and images to rebuild for each security update.
 - **Postgres 19 from the Postgres project's repository**, the version CI tests against. Rejected: Ubuntu's 18, which no test of ours runs on.
 - **Caddy from its own repository.** It renews certificates over port 443 alone, prefers ML-KEM and is one file to configure. The plan says rustls; Caddy uses Go's TLS, which has the same key exchange. Rejected: Ubuntu's Caddy, too old for ML-KEM; nginx, which needs a second program for certificates and port 80 open.
 - **Postgres traffic crosses the provider's private network without TLS.** The hub's database driver is built without it. The private network is separate from other customers', not encrypted. Rejected for now: TLS in the driver, which adds dependencies to every binary; WireGuard between the servers, which is one more key to keep.
 - **The log of the database goes to the backups all the time**, through pgBackRest. Rejected: a nightly dump with a list of the accounts deleted since. It loses a day, and it brings back deleted posts and revoked devices.
 - **The servers can read their own backups.** Both tools encrypt with a password the server holds. Rejected: encrypting to a public key, which stores every photo anew each time, and a server that is taken over already gives up what the backups hold.
 - **A fetch from an address that a stranger named runs as a user of its own.** `ws-api` asks `ws-fetch.socket`, systemd starts a process for that one fetch, and nftables refuses the user `ws-fetch` everything but the server's resolver and port 443 of public addresses. The socket loads that rule itself before it opens: if the rule does not load, the hub fetches nothing. Rejected: the rule in `/etc/nftables.conf`, which loads as a whole or not at all, so that a server without the user would start without its input filter. Rejected: `IPAddressDeny=` in the unit, which systemd leaves out with no more than a line in the journal where it cannot set it up. The server's resolver has to be on a loopback address, as Ubuntu's is.
+- **The server for videos holds the site file and no secret, and its own firewall keeps it from the private network.** The rule stops whoever breaks out of a conversion without becoming root. Root can delete it, and then stands before what the other servers' own firewalls let in, SSH, for which it has no key. Rejected: a rule at the provider, whose firewalls do not see the private network; and the conversion on the hub's server, beside its keys.
+- **A video that waits is told by the database server**, from the number of times its job was put off. Rejected: a look at port 8090 from the hub, which starts a job for each look and still does not see a job that is refused.
 - **Secrets are files only root reads.** systemd passes each service its own. Rejected: a secret store, one more service to run and to unlock.
 - **`ws-ops` is in the archive but not set up.** Its token can delete every server, so it does not belong on the server the public reaches. Until it has one of its own, use the provider's console; the admin app says that infrastructure is not connected.
 - **Exporting or deleting an account without its keys is a command on the server.** Whoever has root there can read the database anyway. Rejected: a staff route, with which a stolen staff key could take every account.

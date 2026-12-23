@@ -7,7 +7,9 @@
 #   keys.sh web-push <folder>         the key of web push alone, for a folder
 #                                     that an earlier `new` made without it
 #   keys.sh certify <folder>          30-day certificates of the hub's keys
-#   keys.sh pack <folder> <site.env>  hub/ and database/, each server's /etc/whitespace;
+#   keys.sh pack <folder> <site.env>  hub/, database/ and transcoder/, each
+#                                     server's /etc/whitespace, the last one
+#                                     without a secret;
 #                                     needs <folder>/backup.known_hosts and
 #                                     the texts in <folder>/legal-texts, and
 #                                     takes apple.p8, google.json,
@@ -101,8 +103,10 @@ pack)
     echo "off: the comment reviewer. Comments wait until the site file has WS_REVIEWER_URL"
   fi
   newest=$(find "$dir/certificates" -mindepth 1 -maxdepth 1 | sort -V | tail -1)
-  rm -rf "$dir/hub" "$dir/database"
-  mkdir "$dir/hub" "$dir/database"
+  [ -n "${WS_TRANSCODER_URLS:-}" ] || echo "off: smaller versions of videos. Leave WS_TRANSCODER_URLS unset until the README says otherwise"
+  rm -rf "$dir/hub" "$dir/database" "$dir/transcoder"
+  mkdir "$dir/hub" "$dir/database" "$dir/transcoder"
+  cp "$site" "$dir/transcoder/site.env"
   for server in hub database; do
     cp "$site" "$dir/$server/site.env"
     cp "$dir/secrets/$server.ssh" "$dir/$server/backup.key"

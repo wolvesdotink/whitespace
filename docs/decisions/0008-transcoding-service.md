@@ -1,6 +1,6 @@
 # 0008: The service that converts videos
 
-Status: proposed, 2026-12-23. The decision document that step 19 of [0004](0004-video-and-audio.md) asks for. Applies to `crates/ws-video`, `crates/modules/media`, a new crate and a new program, `deploy/` and `infra/`. Steps 2 to 4, 6 and 7 are built.
+Status: proposed, 2026-12-23. The decision document that step 19 of [0004](0004-video-and-audio.md) asks for. Applies to `crates/ws-video`, `crates/modules/media`, a new crate and a new program, `deploy/` and `infra/`. Steps 2 to 7 and 9 are built.
 
 Marks: **[M]** measured for this document, **[R]** read in the linked source on 2026-12-23, **[?]** not checked. Everything else is a decision or follows from the marked facts.
 
@@ -172,7 +172,7 @@ The hub cannot see that pictures are false. What limits the damage: the original
 - The renditions count towards the storage of the account, as all derived objects. If it is full, the job stops and the original stays.
 - The time of a job goes into the metering that exists for it (`transcode_milliseconds`), measured by the hub.
 
-**While the service is away or behind,** nothing fails and nobody sees an error: videos play in the original. `watch.sh` tells the operator when a job stopped being possible for an hour, and `check.sh` when videos wait and none was finished for a day.
+**While the service is away or behind,** nothing fails and nobody sees an error: videos play in the original. `watch.sh` tells the operator when a video was put off for an hour, and `check.sh` when the hub gave up a video and finished none for a day.
 
 **An operator without it** leaves `WS_TRANSCODER_URLS` empty. The hub says so once at its start, as for the reviewer, and everything of section 1 "What opens without it" holds. Setting it later converts what is there, newest first.
 
@@ -190,11 +190,11 @@ Each is one change of at most about 500 lines with its tests. The sizes are esti
 | 2 | **Done:** `repackage_with` and `cuts` in [`ws-video`](../../crates/ws-video/README.md). Pictures of one file with the sound of another, at given cuts and with the original's start; the checks of section 3; a multivariant playlist of several renditions | Nothing | Small files made with ffmpeg once, as the present ones | 500 |
 | 3 | **Done:** [`crates/ws-transcode-http`](../../crates/ws-transcode-http/README.md). The line of the request, the frames, the hub's client with its time limits. In `HOSTILE_CRATES` | Nothing | A double on 127.0.0.1 that sends good, cut off, late and endless answers | 450 |
 | 4 | **Done:** [`bins/ws-transcode`](../../bins/ws-transcode/README.md). One job from standard input to output, the check that there is no network, `clean_copy` of what ffmpeg wrote | 2, 3 | A script in the place of ffmpeg that copies a fixture, hangs, or writes too much | 450 |
-| 5 | The build of ffmpeg and x264 from pinned sources, in CI and `release.sh`, one real conversion there that passes the checks of step 2, the source beside the archive, and a weekly CI job that fails when a fixed version is out | 4 | It is the test | 250 |
+| 5 | **Done:** [`deploy/ffmpeg.sh`](../../deploy/ffmpeg.sh). The build of ffmpeg and x264 from pinned sources, in CI and `release.sh`, one real conversion there that passes the checks of step 2, the source beside the archive, and a weekly CI job that fails when a fixed version is out | 4 | It is the test | 250 |
 | 6 | **Done:** [`ws-media`](../../crates/modules/media/README.md), "Smaller versions of videos". The table, the question for the next video, the claim, the tries; deletion and export | Nothing | Postgres, as the scan's jobs | 450 |
 | 7 | **Done:** [`ws-media`](../../crates/modules/media/README.md), "Smaller versions of videos", and `WS_TRANSCODER_URLS`. Run a job, check, store, sign for every live manifest and at a later registration; leave out a rendition that repeats a segment; the metering | 2, 3, 6 | The double of step 3, a real Postgres and storage: a viewer reads a derivation with four renditions; with the double away, the original plays | 500 |
 | 8 | `readPlayback` in `packages/crypto` takes a list of several renditions, which it refuses now: until apps with this step are out, `WS_TRANSCODER_URLS` stays unset. Moderators see the original's rendition; the app's player starts with the smallest one and changes by itself | 7; 0004, step 15 | The browser suite, with a derivation from fixtures | 300 |
-| 9 | `infra/` and `deploy/`, section 4. The hub's unit gets `TMPDIR=/var/tmp`: it holds up to half a gigabyte of returned files for each job, and `/tmp` can be memory | 4, 5, 7 | `tofu test`; the units in step 10 | 450 |
+| 9 | **Done:** [`infra/`](../../infra/README.md) and [`deploy/`](../deploy.md), "Smaller versions of videos", section 4. The hub's unit gets `TMPDIR=/var/tmp`: it holds up to half a gigabyte of returned files for each job, and `/tmp` can be memory | 4, 5, 7 | `tofu test`; the units in step 10 | 450 |
 | 10 | **End to end** in `deploy/prove/run.sh`: a fourth container. A phone's video is posted and plays at once; it gets three more renditions; Chromium plays the smallest; the service is stopped, a second video is posted and plays, and is converted after the start; a job finds no network, sees no process of a job beside it, and leaves no file | 7, 8, 9 | It is the test | 350 |
 | 11 | The peaks on the hub, and the waveform in the player | 0004, step 14 | Recordings with known loud and quiet parts | 400 |
 

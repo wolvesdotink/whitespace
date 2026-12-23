@@ -414,6 +414,15 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: shellcheck -x -S warning -P deploy deploy/*.sh deploy/prove/run.sh
+      - name: Name what the build of ffmpeg depends on
+        id: ffmpeg
+        run: echo "key=$(deploy/ffmpeg.sh key)" >> "$GITHUB_OUTPUT"
+      # release.sh builds it if this finds nothing.
+      - name: Cache ffmpeg
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/ffmpeg
+          key: ffmpeg-${{ steps.ffmpeg.outputs.key }}
       - name: Make the keys and pack the release
         env:
           WS_ROOTKEY: target/release/ws-rootkey
@@ -423,6 +432,14 @@ jobs:
           deploy/keys.sh certify "$RUNNER_TEMP/keys"
           mkdir "$RUNNER_TEMP/release"
           deploy/release.sh https://hub.example.org "$RUNNER_TEMP/keys/root/root.public" "$RUNNER_TEMP/release"
+      - name: Convert two videos with the ffmpeg of the release
+        run: |
+          # The flags of release.sh, so that less is built twice.
+          export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo"
+          mkdir "$RUNNER_TEMP/packed"
+          tar -xzf "$RUNNER_TEMP"/release/*.tar.gz -C "$RUNNER_TEMP/packed" --strip-components=1
+          WS_FFMPEG="$RUNNER_TEMP/packed/bin/ffmpeg" cargo test --release --locked \
+            -p ws-transcode --test job -- --ignored
       - name: Read the Playwright version
         id: playwright
         working-directory: apps/mobile

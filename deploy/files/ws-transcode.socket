@@ -1,0 +1,18 @@
+# Where the hub brings a video to convert. setup.sh opens the port to the
+# addresses in APP_IPS alone.
+[Unit]
+Description=Whitespace conversions
+# nftables.service empties every table when it stops, and this socket then
+# stops or starts again with it.
+Requires=nftables.service
+After=nftables.service
+
+[Socket]
+ListenStream=8090
+Accept=yes
+# One for each core of the smallest server. systemd closes one more at once,
+# and the hub asks the next server.
+MaxConnections=2
+
+[Install]
+WantedBy=sockets.target

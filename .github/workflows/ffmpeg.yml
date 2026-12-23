@@ -1,0 +1,25 @@
+name: ffmpeg
+
+# Fails when a newer ffmpeg or x264 is out than the ones deploy/ffmpeg.sh pins:
+# the one place where C code reads the videos of strangers, and no package
+# manager tells us of its fixes. GitHub writes to whoever changed the schedule
+# last. In a public repository without activity for 60 days it turns the
+# schedule off, and somebody has to turn it on again. Rejected: a fix for the
+# branch we ship alone, since no list says when a branch gets no more of them.
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  outdated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: deploy/ffmpeg.sh outdated

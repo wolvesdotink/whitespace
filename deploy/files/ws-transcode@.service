@@ -1,0 +1,64 @@
+# One conversion, for one connection to ws-transcode.socket. ffmpeg reads a
+# stranger's video here. The program refuses to work without a namespace of
+# processes for itself, without a network of its own, and with a socket in reach.
+[Unit]
+Description=Whitespace conversion
+# Each has a name of its own, so failed ones would pile up. The hub logs why a
+# video got no smaller versions.
+CollectMode=inactive-or-failed
+
+[Service]
+DynamicUser=yes
+ExecStart=/opt/whitespace/current/bin/ws-transcode /opt/whitespace/current/bin/ffmpeg
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+# systemd would log a start and an end for each. The lines of the program come
+# through: it writes one only when a job fails.
+LogLevelMax=notice
+SyslogLevel=notice
+# The program is process 1 of its namespace, which does not hear a TERM.
+KillSignal=SIGKILL
+# The hub gives up the longest video after 102 minutes.
+RuntimeMaxSec=2h
+# So that the hub hears the reason when ffmpeg is killed.
+OOMPolicy=continue
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=256
+LimitFSIZE=1G
+# At 0 the kernel still starts a program that takes dumps, where one is set.
+LimitCORE=1
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+# /dev/shm would be one folder for the jobs that run side by side.
+InaccessiblePaths=-/etc/whitespace -/srv /dev/shm -/dev/mqueue
+ProtectHome=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+PrivateDevices=yes
+# The video and its versions lie in /var/tmp and go with the job.
+PrivateTmp=yes
+PrivateIPC=yes
+# The wall between two jobs: all have one user, and /proc leads to the files of
+# another process of the same user.
+PrivatePIDs=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=none
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# io_uring opens sockets past RestrictAddressFamilies.
+SystemCallFilter=~@aio
