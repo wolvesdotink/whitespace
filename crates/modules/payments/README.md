@@ -1,8 +1,8 @@
 # ws-payments
 
-The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the reconciliation of step 13, the lists and terms of step 14, the export and deletion of step 15, the monthly support of step 19, the split and the fund of step 21, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
+The payments module: the record of money on the hub, in the Postgres schema `payments`. It holds build steps 4, 5 for people, 6 and 10 of [decision 0006](../../../docs/decisions/0006-money.md), step 11, which is the transfer worker and the payout of the platform's share, the refunds and staff actions of step 12, the reconciliation of step 13, the lists and terms of step 14, the payouts to recipients of step 16a, the export and deletion of step 15, the monthly support of step 19, the split and the fund of step 21, and the request of step 9 with which a person supports another. Section 2 of the decision defines the accounts, the kinds of entries, the states of a transfer intent and the rules. This page says how to use the module and what it decided beyond that.
 
-No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the members of projects, which is `MemberRecords` of the projects module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app, `support_page` is `/from-provider/support`), the two caps on support, and the reserve that stays of the platform's share. It also puts in `SupportTerms`, the operator's texts for supporters, which `ws-api` does when the folder of the legal texts holds them. Without them `POST /payments/support` and `GET /payments/recipients/{account}` answer `payments_off`. The worker needs the same texts: without them it asks for no month of a monthly support and logs an error, so each one ends as `not_renewed` at its next charge.
+No live provider exists yet, so no hub takes payments. A hub that has one puts a `PaymentService` into the `AppState`: the provider, the commission rate, which is `StoredRate` of the costs module, the members of projects, which is `MemberRecords` of the projects module, the two pages to which the provider sends a browser back (`onboarding_page` is `/from-provider/receiving` of the web app, `support_page` is `/from-provider/support`), the two caps on support, `payout_from`, from which sum on a recipient is paid out within the month (2500 cents, by the owner's answer to question 14), and the reserve that stays of the platform's share. It also puts in `SupportTerms`, the operator's texts for supporters, which `ws-api` does when the folder of the legal texts holds them. Without them `POST /payments/support` and `GET /payments/recipients/{account}` answer `payments_off`. The worker needs the same texts: without them it asks for no month of a monthly support and logs an error, so each one ends as `not_renewed` at its next charge.
 
 | Route | Does | Answers |
 |---|---|---|
@@ -13,6 +13,7 @@ No live provider exists yet, so no hub takes payments. A hub that has one puts a
 | `GET /payments/support/{id}` | What became of a payment the caller gave | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `GET /payments/support` | The payments the caller gave, newest first, in pages | 200, 400, 401, 410, 413, 429, 503 |
 | `GET /payments/received` | The payments the caller got, newest first, in pages | 200, 400, 401, 410, 413, 429, 503 |
+| `GET /payments/payouts` | The payouts to the caller's bank, and when the next one leaves or why none does | 200, 400, 401, 410, 413, 429, 503 |
 | `GET /payments/recipients/{account}` | Whether the caller can support an account, and on which terms | 200, 400, 401, 410, 413, 429, 503 |
 | `GET /payments/monthly` | What the caller gives each month, in pages of up to 100, the newest first | 200, 400, 401, 410, 413, 429, 503 |
 | `DELETE /payments/monthly/{id}` | Stops one | 200, 400, 401, 404, 410, 413, 429, 503 |
@@ -31,7 +32,7 @@ It takes no session and no signed request, reads at most 256 KiB, and has the ra
 
 | Code | Status | When |
 |---|---|---|
-| none | 204 | The object is applied, was applied before, or the ledger needs nothing of it: a checkout nobody paid, a payout of a connected account, a connected account the hub does not know, an event of another kind |
+| none | 204 | The object is applied, was applied before, or the ledger needs nothing of it: a checkout nobody paid, a connected account the hub does not know, an event of another kind |
 | `bad_webhook_signature` | 400 | The provider did not sign these bytes. Nothing is stored |
 | `send_again` | 503 | The object's charge is not entered yet, the charge has no fee yet, or the provider or the database failed |
 | `payments_off` | 503 | The hub has no payment provider |
@@ -180,11 +181,47 @@ A refusal of a transfer makes the intent `failed`. The worker needs a `PaymentSe
 
 **What the logs say.** The payment's id, why staff must look, and what kind of error the provider answered. Never an account of the hub or the provider, an amount, or the provider's own text, which can hold both. The payment's id is also the `transfer_group`, so staff find the text at the provider. Rejected: logging the text, since logs outlive a deletion.
 
+## The payouts to recipients
+
+Seven days after a payment the money is in the recipient's account at the provider, and nothing leaves there by itself. A step of the worker's task looks at each such account when a transfer to it, its payouts or the account changed, and each day until 100 days after its last payment. It reads the account, its payouts and its balance at the provider and decides anew:
+
+| The money | Leaves |
+|---|---|
+| `payout_from` or more | At once, one payout a month in UTC |
+| Less, or the second sum of a month | 75 days after the payment it came from, so the worker can stand still for two weeks before the provider's 90 days end. The hub counts from the moment the payment was opened, just before the charge, and for a later month of monthly support from the charge itself, also when it hears of it days later. A payout takes all that could leave then, so the balance is made of what came last, or was decided last after a dispute. If that is several payments, the oldest of them sets the day for all |
+
+**What stays**, whatever the sum. The recipient reads the reason and, where one is certain, the last moment, at which the step looks again:
+
+| `wait` | Why | Until |
+|---|---|---|
+| `sum`, `month` | The rule above | The 75th day, or the next month |
+| `disputed` | A refund is asked for, on its way or undecided, the giver's bank asks or disputes, or the provider refused to take back what went to the recipient's bank already | It is decided or given back, or the 75th day. The recipient reads no date |
+| `held` | Staff suspended the recipient's transfers | They resume them, or the 75th day |
+| `small` | It is less than the 1.00 euro the provider pays out | The next payment. The smallest payment leaves more than that after its fees, so this is what a dispute left over |
+| `bank` | The bank account that the provider names returned a payout | The provider names another bank account |
+| `account` | The provider pays nothing out of the account, or refused the payout | It does. The hub asks each day |
+
+**Money that is disputed on its 75th day** comes back to the platform's balance by a reversal, since it may neither leave for the bank nor stay. If the recipient turns out to be right, a new transfer sends it, and it leaves for the bank at once. If the balance holds less than the disputed payment, that money has left, and from then on the rest leaves by its own rules.
+
+**What a dispute can still cost.** A bank can take a payment back for 120 days and more, and no wait covers that. Money rests seven days at the platform and no longer: the recipient has it early, and the platform bears a loss when a dispute comes after the payout and the account stays empty. Its next payments pay for it, because a refused reversal is asked for each day. Rejected: a longer rest, which takes from every recipient for weeks what a few disputes cost.
+
+**A returned payout** is told once, by the notification `payout_failed`, and on the page for receiving money for as long as money waits for it. Its money is on the balance again and leaves as soon as the provider names another bank account, also in the same month.
+
+**Nobody is left out.** An account that was deleted, closed by a moderator or suspended keeps its row and its account at the provider, and the same rules pay it out. 80 days after a payment whose money is still there, staff see it with `waits_for_payout` until it is gone, and can give it back unless a dispute about it is open.
+
+**One payout at most.** A step claims a payee for five minutes and first stores the payouts the provider lists, so it finds one whose answer got lost. The key of the call counts the payouts the hub knows, so two workers make one payout. After a refusal it asks again a day and five minutes later. Right before the call it looks whether the claim is still its own, with the limit that "The platform's share" names.
+
+**One owner.** The provider's balance is the truth and the hub stores none. `payments.payouts` keeps what the recipient reads: the amount, the time, the status and the bank account's id at the provider. `payout_wait`, `payout_at` and `payout_oldest` of the payee are what the last look found, and the next one replaces them. The ledger ends where the money leaves the platform's balance, so the reconciliation does not compare these payouts: the daily look takes over their state from the provider instead. What the provider asks for a payout comes as a fee in the platform's statement, `provider_fee`, and the platform bears it.
+
+**A payment to a project** has no payee. Each member's part and the fund lie in the account of the person they were sent to, beside what that person got otherwise, and leave with it by the same rules. So the step looks for transfers to a payee, not for payments to them. On the 75th day a dispute takes back only what lies in the account the step looks at: the part of somebody whose bank has it already stays where it is until the dispute is decided.
+
+For organisations the same rules will hold. A payout to one has several people to tell when it is returned.
+
 ## What staff do
 
 Staff who hold `enter_costs`, which is the role finance, sign requests to the three routes under `/payments/cases`, see `docs/protocol/staff.md`. The section Payments of the admin app uses them, and has a sentence for each reason and action below. An answer names neither the giver nor the recipient.
 
-`GET /payments/cases` lists what the hub cannot decide: a payment with a reason of `apply`, a `failed` intent (`transfer_refused`), a reversal refused for 90 days (`reversal_refused`), and money the payee has not received 60 days after the charge, which the hub does not refund by itself because somebody has another part of the payment, because the charge has too little left for it or because staff chose to send it after a refused refund (`waits_for_payee`).
+`GET /payments/cases` lists what the hub cannot decide: a payment with a reason of `apply`, a `failed` intent (`transfer_refused`), a reversal refused for 90 days (`reversal_refused`), money the payee has not received 60 days after the charge, which the hub does not refund by itself because somebody has another part of the payment, because the charge has too little left for it or because staff chose to send it after a refused refund (`waits_for_payee`), and money still in a recipient's account at the provider 80 days after the payment (`waits_for_payout`).
 
 A reason of `apply` stays until staff close the case, because a later read does not show whether a person dealt with it. `refund_owed`, `refund_failed` and `refund_refused` go by themselves, in the transaction that enters the refund or stores what staff chose instead. Rejected: to leave them until somebody closes the case, because whoever reads one later pays the supporter again. The codes of `apply`:
 
@@ -262,6 +299,7 @@ The step stores the lines, because the view adds up the whole ledger. `deploy/wa
 | `refund_step` | One refund the hub has to ask for |
 | `closing_step` | One step that closes a payment of a deleted or closed account |
 | `share_step` | Pays the platform's share if the month's turn has come |
+| `payout_step` | Looks at the account of one recipient, and pays it out if its time has come |
 | `reconcile_step` | Compares the ledger with the provider if an hour has passed |
 | `apply_platform_payout` | Enters a payout of the platform's own balance, and its return when it failed |
 | `apply_balance_transaction` | Enters a movement that names no other object: a `provider_fee`, a `negative_balance` or a `top_up` |
@@ -304,6 +342,8 @@ The hub stores who gives to a person, but nothing opens a payment to the platfor
 - `support_given`, for each payment the person asked for: `payment`, as `GET /payments/support` answers it, `currency` and `words`.
 - `support_monthly`, for each support they give each month: what `GET /payments/monthly` answers.
 - `support_received`, for each payment to them that was paid: `payment`, as `GET /payments/received` answers it, and `currency`.
+
+A record of kind `payout` for each payout comes before them, as `GET /payments/payouts` answers it.
 
 **A deletion** takes the account off its row and keeps the rest: the random id, the connected account, its state, the statement and the country. What stays names nobody at the hub; the provider knows who the connected account belongs to. The hub closes nothing there. A transfer that was due before the deletion is still sent, also when a dispute held it back or it has to be made a second time. One that was not due is refunded, on the day it would have been sent. `sent` and `failed` ones run their course.
 
@@ -375,6 +415,9 @@ A reversal needs no step here: the next request finds the account open. A sessio
 | Money staff hold back | A mark on the payee, read under the payment's lock before each attempt | Setting their intents to `held`, which the rules would schedule again, and which misses the next payment |
 | A reversal without a refund | Not offered: the payee is owed the money, so the ledger would send it again | An action that takes a transfer back and leaves the debt |
 | When the platform's share is paid | On the first turn of a month, or not that month | On the first day the share is above zero: a few cents would use up the month |
+| What keeps a balance from its bank | Decided anew at each look, from the provider's balance and the payments | A second book of what is in the account, which can say something else than the provider |
+| Money disputed on its 75th day | Reversed, and sent again if the recipient is right | Left there past the provider's 90 days. Paid out, so that nothing is left to take it from |
+| A bank that returned a payout | The hub waits until the account names another one | The next day again: the bank returns it again, and each payout costs a fee |
 | A top-up from the platform's bank | Counts as the platform's, so what is not needed goes back with a later payout | Leaving it on the balance for good, which needs a second amount beside the reserve |
 | What the provider says moved the balance | Stored line by line, so an object that moved twice, months apart, is compared as a whole | Asking again for each object of the ledger, or comparing only the window of the last look, which misses an entry the provider does not have |
 | Who hears of a difference | The operator, through the alerts of `deploy/watch.sh` | A route for staff: no screen would show it, and no action of staff can settle it |

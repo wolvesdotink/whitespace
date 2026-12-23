@@ -101,6 +101,7 @@ impl Site {
             giver_cap: 0,
             recipient_cap: 0,
             platform_reserve: 0,
+            payout_from: 2500,
         };
         Self {
             pool,
@@ -126,14 +127,17 @@ impl Site {
 
     /// A payment of `amount`, as [`Self::pay`] makes one.
     pub async fn pay_to(&self, recipient: Recipient, amount: Money) -> Paid {
+        self.pay_at(recipient, amount, 0).await
+    }
+
+    /// The same, `after` seconds after the start.
+    pub async fn pay_at(&self, recipient: Recipient, amount: Money, after: u64) -> Paid {
         let id = Uuid::now_v7();
         let mut conn = self.pool.acquire().await.unwrap();
-        let now = UnixTime::from_secs(START);
-        let opened = open_payment(&mut conn, id, recipient, amount, now);
+        let opened = open_payment(&mut conn, id, recipient, amount, self.at(after));
         assert!(opened.await.unwrap());
-        let now = i64::try_from(START).unwrap();
-        self.provider.set_time(now);
-        let checkout = self.checkout(&id.to_string(), amount).await;
+        let until = i64::try_from(START + after).unwrap() + 3600;
+        let checkout = self.checkout_until(&id.to_string(), amount, until).await;
         let charge = self.provider.complete_checkout(&checkout).unwrap();
         Paid {
             id,
@@ -144,10 +148,15 @@ impl Site {
 
     /// An open checkout.
     pub async fn checkout(&self, transfer_group: &str, amount: Money) -> CheckoutId {
+        let until = i64::try_from(START).unwrap() + 3600;
+        self.checkout_until(transfer_group, amount, until).await
+    }
+
+    async fn checkout_until(&self, group: &str, amount: Money, expires_at: i64) -> CheckoutId {
         let checkout = CreateCheckout {
             amount,
-            transfer_group: transfer_group.to_owned(),
-            expires_at: i64::try_from(START).unwrap() + 3600,
+            transfer_group: group.to_owned(),
+            expires_at,
             success_url: String::new(),
             cancel_url: String::new(),
             monthly: false,

@@ -417,6 +417,13 @@ impl InMemoryProvider {
         Ok(())
     }
 
+    /// The owner of a connected account names another bank account.
+    pub fn change_bank(&self, id: &ConnectedAccountId, bank: &str) -> Result<(), ProviderError> {
+        let mut state = self.state();
+        find_mut(&mut state.accounts, id.as_str())?.bank = Some(bank.to_owned());
+        Ok(())
+    }
+
     /// Moves the platform's balance for a reason of its own: a top-up, a fee
     /// that belongs to no charge, a reserve or a negative balance.
     pub fn move_balance(&self, kind: BalanceTransactionKind, amount: i64, currency: Currency) {
@@ -712,6 +719,7 @@ impl PaymentProvider for InMemoryProvider {
                         id: ConnectedAccountId::new(id),
                         status: AccountStatus::Pending,
                         reference: Some(reference.to_owned()),
+                        bank: Some("ba_1".to_owned()),
                     },
                 ))
             })?;
@@ -1012,11 +1020,13 @@ impl PaymentProvider for InMemoryProvider {
                     s.refuse_disabled(account)?;
                 }
                 let sent = s.covered(owner, *amount)?.saturating_neg();
+                let created_at = s.now;
                 let (_, payout) = s.store(
                     |s| &mut s.payouts,
                     "po",
                     |id| {
                         let payout = Payout {
+                            created_at,
                             id: PayoutId::new(id),
                             amount: *amount,
                             status: PayoutStatus::InTransit,

@@ -19,6 +19,7 @@ use ws_protocol::{AccountId, UnixTime};
 use crate::book::{NOT_MADE, SAME_KEY};
 use crate::lists::ReceivedView;
 use crate::monthly;
+use crate::payouts;
 use crate::store::seconds;
 use crate::support::{self, Support, SupportView};
 
@@ -219,6 +220,13 @@ impl AccountExport for PaymentsExport {
                 sink.record("recipient", &data).await?;
             }
             monthly::export(conn, standing, account, EXPORT_PAGE, sink).await?;
+            for payout in payouts::list(conn, account, None)
+                .await?
+                .into_iter()
+                .flat_map(|l| l.payouts)
+            {
+                sink.record("payout", &json!(payout)).await?;
+            }
             for gave in [true, false] {
                 let mut after = None;
                 loop {

@@ -8222,7 +8222,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 90 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `support_received`,\n`monthly_charge_failed`, `monthly_ended`, `monthly_terms_changed` and\n`monthly_commission_changed`. Those from `comment_not_published` to\n`project_announced` are left out while the comments, the follow, the\ninvitation, the ownership or the announcement do not stand, a follow and an\ninvitation also while a block stands between the caller and the other\naccount. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 90 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `support_received`,\n`monthly_charge_failed`, `monthly_ended`, `monthly_terms_changed` and\n`monthly_commission_changed`. Those from `comment_not_published` to\n`project_announced` are left out while the comments, the follow, the\ninvitation, the ownership or the announcement do not stand, a follow and an\ninvitation also while a block stands between the caller and the other\naccount. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -11762,6 +11762,94 @@
           }
         ],
         "x-whitespace-limit-class": "payment_setup"
+      }
+    },
+    "/payments/payouts": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "The payouts to the caller's bank, and when the next one leaves.",
+        "description": "Only the account itself reads them.",
+        "operationId": "list_payouts",
+        "responses": {
+          "200": {
+            "description": "The payouts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayoutList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
       }
     },
     "/payments/projects/{id}/split": {
@@ -19737,6 +19825,26 @@
                 "description": "The support's id, 32 lowercase hex digits."
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "The bank returned a payout of money the caller got. The caller has to\ncorrect the bank details at the payment provider. The payouts are at\n`GET /payments/payouts`.",
+            "required": [
+              "payout",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "payout_failed"
+                ]
+              },
+              "payout": {
+                "type": "string",
+                "description": "The payout's id, 32 lowercase hex digits."
+              }
+            }
           }
         ],
         "description": "What a notification points to. `kind` names what happened, and the\nother members, which each kind names for itself, the ids to follow."
@@ -23993,6 +24101,25 @@
         },
         "additionalProperties": false
       },
+      "NextPayout": {
+        "type": "object",
+        "required": [
+          "wait"
+        ],
+        "properties": {
+          "at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it leaves at the latest, in Unix seconds. `null` while something\nhas to change first."
+          },
+          "wait": {
+            "$ref": "#/components/schemas/PayoutWait"
+          }
+        }
+      },
       "NextRate": {
         "type": "object",
         "description": "The rate after the one in force.",
@@ -25200,6 +25327,91 @@
             "description": "At most 100, the oldest payment first. One with two reasons is here\ntwice."
           }
         }
+      },
+      "PayoutList": {
+        "type": "object",
+        "description": "What leaves the caller's account at the provider for their bank.",
+        "required": [
+          "enough",
+          "payouts"
+        ],
+        "properties": {
+          "enough": {
+            "type": "integer",
+            "format": "int32",
+            "description": "From how many euro cents on it leaves within the month.",
+            "minimum": 0
+          },
+          "next": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NextPayout",
+                "description": "Why money there is not on its way yet. `null` if none is there."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payouts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PayoutView"
+            },
+            "description": "The 100 newest payouts, the newest first."
+          }
+        }
+      },
+      "PayoutStatus": {
+        "type": "string",
+        "description": "The status of a payout.",
+        "enum": [
+          "paid",
+          "failed",
+          "in_transit"
+        ]
+      },
+      "PayoutView": {
+        "type": "object",
+        "description": "One payout to the caller's bank.",
+        "required": [
+          "id",
+          "amount",
+          "made_at",
+          "status"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In euro cents."
+          },
+          "id": {
+            "type": "string",
+            "description": "32 lowercase hex digits. A notification of a returned payout names it."
+          },
+          "made_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was made, in Unix seconds."
+          },
+          "status": {
+            "$ref": "#/components/schemas/PayoutStatus"
+          }
+        }
+      },
+      "PayoutWait": {
+        "type": "string",
+        "description": "Why money in a recipient's account at the provider is not on its way to\ntheir bank.",
+        "enum": [
+          "sum",
+          "month",
+          "disputed",
+          "held",
+          "small",
+          "bank",
+          "account"
+        ]
       },
       "Permission": {
         "type": "string",
@@ -27596,7 +27808,7 @@
           "opened_at": {
             "type": "integer",
             "format": "int64",
-            "description": "When the giver asked for it, in Unix seconds. For a later month of a\nmonthly support, when the hub first saw its charge."
+            "description": "When the giver asked for it, in Unix seconds. For a later month of a\nmonthly support, when it was charged."
           },
           "paid_at": {
             "type": [

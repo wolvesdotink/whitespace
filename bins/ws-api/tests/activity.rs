@@ -11,8 +11,8 @@ use common::run_outbox;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{
-    AccountDeleted, AccountSuspension, Event, MonthlyChange, MonthlySupportChanged, ProfileRemoved,
-    ProjectAnnounced, SupportReceived,
+    AccountDeleted, AccountSuspension, Event, MonthlyChange, MonthlySupportChanged, PayoutFailed,
+    ProfileRemoved, ProjectAnnounced, SupportReceived,
 };
 use ws_identity::IdentityDirectory;
 
@@ -270,7 +270,7 @@ async fn a_flood_of_followers_keeps_a_decision_on_the_first_page(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_recipient_is_told_of_each_support_once(pool: PgPool) {
+async fn a_recipient_is_told_of_each_support_once_and_of_a_returned_payout(pool: PgPool) {
     let setup = Setup::start(pool).await;
     let (quill, moss) = (setup.device().await, setup.device().await);
     for payment in ["01", "02", "01"] {
@@ -285,6 +285,14 @@ async fn a_recipient_is_told_of_each_support_once(pool: PgPool) {
     let shown: Vec<_> = shown.into_iter().map(|(_, about)| about).collect();
     assert_eq!(shown, [about("02"), about("01")]);
     assert_eq!(told(&setup, &moss, 0).await, []);
+    let failed = PayoutFailed {
+        payout: "03".repeat(16),
+        recipient: hex(quill.account.as_bytes()),
+    };
+    deliver(&setup, &failed).await;
+    let newest = told(&setup, &quill, 0).await.remove(0).1;
+    let expected = json!({"kind": "payout_failed", "payout": "03".repeat(16)});
+    assert_eq!(newest, expected);
 }
 
 #[sqlx::test(migrations = false)]

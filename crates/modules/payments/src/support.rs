@@ -102,7 +102,7 @@ pub(crate) struct SupportView {
     /// lowercase hex digits. `null` for a single payment.
     monthly: Option<String>,
     /// When the giver asked for it, in Unix seconds. For a later month of a
-    /// monthly support, when the hub first saw its charge.
+    /// monthly support, when it was charged.
     opened_at: i64,
     /// Until when they can or could pay, in Unix seconds. For a later month,
     /// the same as `opened_at`: it is charged without a page to pay on.

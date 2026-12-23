@@ -8,6 +8,8 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi, Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
+import { dateOf } from "../statements/sentences";
+import { euros } from "./amount";
 import { leaveFor } from "./leaveFor";
 import { GIVEN_PATH, RECEIVE_PATH, RECEIVED_PATH } from "./routes";
 import { useRead } from "./useRead";
@@ -180,6 +182,13 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
           />
         </Panel>
       )}
+      {state !== null && state !== "closed" && state !== "not_begun" && (
+        <PayoutsPanel
+          api={api}
+          disabled={asking}
+          onProvider={() => void go(api.money.continueReceiving)}
+        />
+      )}
       {state !== null && state !== "closed" && (
         <Panel gap="lg">
           <Text variant="title" level={2}>
@@ -192,6 +201,63 @@ export function ReceiveScreen({ api }: { api: AccountApi }) {
         </Panel>
       )}
     </ActionScreen>
+  );
+}
+
+/** When money leaves the provider for the person's bank, or why none does, and what left. */
+function PayoutsPanel({
+  api,
+  disabled,
+  onProvider,
+}: {
+  api: AccountApi;
+  disabled: boolean;
+  onProvider: () => void;
+}) {
+  const intl = useIntl();
+  const [answer, again] = useRead(api.money.readPayouts);
+  if (answer === null) return null;
+  if (!answer.ok) {
+    const label = intl.formatMessage({ id: "common.tryAgain" });
+    return (
+      <ProblemNotice problem={answer.problem} action={{ label, onPress: () => void again() }} />
+    );
+  }
+  const { next, enough, payouts } = answer.value;
+  return (
+    <Panel gap="lg" testID="payouts">
+      <Text variant="title" level={2}>
+        {intl.formatMessage({ id: "money.payouts.title" })}
+      </Text>
+      <Text>
+        {intl.formatMessage(
+          { id: `money.payouts.${next?.wait ?? "none"}` },
+          { enough: euros(intl, enough) },
+        )}
+      </Text>
+      {typeof next?.at === "number" && (
+        <Text>{intl.formatMessage({ id: "money.payouts.latest" }, { date: dateOf(next.at) })}</Text>
+      )}
+      {next?.wait === "bank" && (
+        <PillButton
+          variant="primary"
+          label={intl.formatMessage({ id: "money.toProvider" })}
+          disabled={disabled}
+          onPress={onProvider}
+        />
+      )}
+      {payouts.map(({ id, amount, made_at, status }) => (
+        <View key={id}>
+          <Text>
+            {intl.formatMessage(
+              { id: "money.payouts.entry" },
+              { amount: euros(intl, amount), date: dateOf(made_at) },
+            )}
+          </Text>
+          <Text tone="muted">{intl.formatMessage({ id: `money.payouts.${status}` })}</Text>
+        </View>
+      ))}
+    </Panel>
   );
 }
 

@@ -12,9 +12,10 @@ use ws_core::{
     AccountDeleted, AccountExport, AccountInvited, AccountKeysChanged, AccountStanding,
     AccountSuspended, AppState, BlockCheck, CommentDecided, CommentPublished, CommentRemoved,
     ComplaintDecided, Delivery, DeviceRevoked, Event, ExportError, ExportFuture, ExportSink,
-    Followed, HandlerError, MonthlyChange, MonthlySupportChanged, OrganisationRemoved, PostRemoved,
-    ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved, ReportDecided,
-    StoryRemoved, Subscription, SupportReceived, SuspensionEnded, parse_hex,
+    Followed, HandlerError, MonthlyChange, MonthlySupportChanged, OrganisationRemoved,
+    PayoutFailed, PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered,
+    ProjectRemoved, ReportDecided, StoryRemoved, Subscription, SupportReceived, SuspensionEnded,
+    parse_hex,
 };
 use ws_protocol::AccountId;
 
@@ -104,6 +105,13 @@ impl Notice for MonthlySupportChanged {
             MonthlyChange::Commission => Subject::MonthlyCommissionChanged(support),
         };
         Some((account(&self.giver)?, subject))
+    }
+}
+
+impl Notice for PayoutFailed {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let payout = parse_hex(self.payout.as_bytes())?;
+        Some((account(&self.recipient)?, Subject::PayoutFailed(payout)))
     }
 }
 

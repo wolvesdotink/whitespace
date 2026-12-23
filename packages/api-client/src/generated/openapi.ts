@@ -2081,7 +2081,7 @@ export interface paths {
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
          *     `organisation_removed`, `project_removed`, `account_suspended`, `account_closed`,
-         *     `suspension_ended`, `comment_not_published`, `appeal_decided`,
+         *     `suspension_ended`, `payout_failed`, `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `followed`, `organisation_invited`, `project_invited`,
          *     `project_owned`, `project_announced`, `support_received`,
          *     `monthly_charge_failed`, `monthly_ended`, `monthly_terms_changed` and
@@ -2664,6 +2664,26 @@ export interface paths {
          * @description To go on after a link ran out, or because the provider asks for more.
          */
         post: operations["renew_link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/payments/payouts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The payouts to the caller's bank, and when the next one leaves.
+         * @description Only the account itself reads them.
+         */
+        get: operations["list_payouts"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4243,6 +4263,11 @@ export interface components {
             kind: "monthly_commission_changed";
             /** @description The support's id, 32 lowercase hex digits. */
             support: string;
+        } | {
+            /** @enum {string} */
+            kind: "payout_failed";
+            /** @description The payout's id, 32 lowercase hex digits. */
+            payout: string;
         };
         /** @description The share a member read and accepts. */
         AcceptInput: {
@@ -6630,6 +6655,15 @@ export interface components {
             /** @description Why, for the person who was suspended, by the rules of `explanation`. */
             reasons: string;
         };
+        NextPayout: {
+            /**
+             * Format: int64
+             * @description When it leaves at the latest, in Unix seconds. `null` while something
+             *     has to change first.
+             */
+            at?: number | null;
+            wait: components["schemas"]["PayoutWait"];
+        };
         /** @description The rate after the one in force. */
         NextRate: {
             /**
@@ -7233,6 +7267,44 @@ export interface components {
              */
             cases: components["schemas"]["PaymentCase"][];
         };
+        /** @description What leaves the caller's account at the provider for their bank. */
+        PayoutList: {
+            /**
+             * Format: int32
+             * @description From how many euro cents on it leaves within the month.
+             */
+            enough: number;
+            next?: components["schemas"]["NextPayout"] | null;
+            /** @description The 100 newest payouts, the newest first. */
+            payouts: components["schemas"]["PayoutView"][];
+        };
+        /**
+         * @description The status of a payout.
+         * @enum {string}
+         */
+        PayoutStatus: "paid" | "failed" | "in_transit";
+        /** @description One payout to the caller's bank. */
+        PayoutView: {
+            /**
+             * Format: int64
+             * @description In euro cents.
+             */
+            amount: number;
+            /** @description 32 lowercase hex digits. A notification of a returned payout names it. */
+            id: string;
+            /**
+             * Format: int64
+             * @description When it was made, in Unix seconds.
+             */
+            made_at: number;
+            status: components["schemas"]["PayoutStatus"];
+        };
+        /**
+         * @description Why money in a recipient's account at the provider is not on its way to
+         *     their bank.
+         * @enum {string}
+         */
+        PayoutWait: "sum" | "month" | "disputed" | "held" | "small" | "bank" | "account";
         /**
          * @description What a staff member may do. The staff module maps each role to
          *     the permissions it holds; a route names the one it requires.
@@ -8591,7 +8663,7 @@ export interface components {
             /**
              * Format: int64
              * @description When the giver asked for it, in Unix seconds. For a later month of a
-             *     monthly support, when the hub first saw its charge.
+             *     monthly support, when it was charged.
              */
             opened_at: number;
             /**
@@ -15588,6 +15660,59 @@ export interface operations {
              * @description `payments_off`: the hub has no payment provider. `provider_unavailable`:
              *     it answered no link. A statement is stored: ask for a link later.
              */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_payouts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The payouts. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["PayoutList"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

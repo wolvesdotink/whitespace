@@ -125,6 +125,9 @@ pub(crate) struct Intent {
     reverse_from: Option<i64>,
     /// How much of what has to go back staff let the payee keep.
     let_go: i64,
+    /// Whether the payee may not have it while it is undecided, see
+    /// [`Book::recall`].
+    recalled: bool,
 }
 
 impl Intent {
@@ -161,6 +164,18 @@ impl Split {
             .fold(0, |sum: i64, (_, part)| sum.saturating_add(*part));
         (parts, rest.saturating_sub(given))
     }
+}
+
+/// What a payee got of a payment, see [`Book::sent`].
+#[derive(Debug, Default)]
+pub(crate) struct Sent {
+    pub(crate) all: i64,
+    /// All of it, while a refund or a dispute is undecided.
+    pub(crate) undecided: i64,
+    /// What the hub is about to take back.
+    pub(crate) goes_back: i64,
+    /// What the provider refused to take back, for which the hub asks again.
+    pub(crate) refused: i64,
 }
 
 /// A call to the provider that sends an intent.
@@ -460,6 +475,20 @@ impl Book {
         self.tell("refund_refused");
         (self.give_back, self.no_refund) = (false, Some(NoRefund::Refused));
         self.settle(now);
+    }
+
+    /// Takes back what `payee` has of a payment that is still undecided when
+    /// the money has to leave their account at the provider. A new intent
+    /// holds it, and pays them once it is decided for them. What others got of
+    /// the payment stays with them.
+    pub(crate) fn recall(&mut self, payee: Uuid, now: i64) {
+        if self.is_undecided() {
+            for intent in &mut self.intents {
+                let is_theirs = intent.payee == Some(payee) && intent.transfer_id.is_some();
+                intent.recalled |= is_theirs;
+            }
+            self.settle(now);
+        }
     }
 
     fn go_back(&mut self, why: BackReason) {
@@ -852,6 +881,7 @@ impl Book {
                 transfer_id: None,
                 reverse_from: None,
                 let_go: 0,
+                recalled: false,
             });
         }
     }
@@ -1115,6 +1145,31 @@ impl Book {
         parts.find(|(to, _)| *to == of).map_or(0, |(_, part)| part)
     }
 
+    /// What of this payment is in the account of `payee`, unless it left for
+    /// their bank, and how much of it may have to go back.
+    pub(crate) fn sent(&self, payee: Uuid, now: i64) -> Sent {
+        let theirs = || self.intents.iter().filter(|i| i.payee == Some(payee));
+        let mut sent = Sent {
+            all: theirs().fold(0, |all, i| all.saturating_add(self.has(i))),
+            ..Sent::default()
+        };
+        if self.is_undecided() && self.given_back_by().is_none() {
+            sent.undecided = sent.all;
+            return sent;
+        }
+        let asked = theirs().filter(|i| i.reverse_from.is_some());
+        for intent in asked.filter(|i| !i.is_given_up(now)) {
+            let id = intent.transfer_id.as_deref().unwrap_or_default();
+            let due = self.to_reverse(id).saturating_sub(intent.let_go);
+            if self.refusal(id).is_some() {
+                sent.refused = sent.refused.saturating_add(due);
+            } else {
+                sent.goes_back = sent.goes_back.saturating_add(due);
+            }
+        }
+        sent
+    }
+
     /// What a recipient is to have and does not have yet, below zero when they
     /// have too much.
     fn unpaid(&self, to: Account) -> i64 {
@@ -1133,6 +1188,9 @@ impl Book {
         for intent in self.intents.iter().filter(|i| self.owed_to(i) == to) {
             let has = self.has(intent);
             if intent.transfer_id.as_deref() == Some(transfer) {
+                if intent.recalled && self.is_undecided() {
+                    return has;
+                }
                 return has.saturating_sub(keeps).max(0);
             }
             keeps = keeps.saturating_sub(has).max(0);
@@ -1319,6 +1377,7 @@ mod tests {
             transfer_id: transfer_id.map(str::to_owned),
             reverse_from: None,
             let_go: 0,
+            recalled: false,
         };
         let payee = ConnectedAccountId::new("acct_1".to_owned());
         for (label, listed, paid, again) in [

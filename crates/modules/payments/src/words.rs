@@ -204,6 +204,29 @@ pub(crate) enum ReceivedState {
     GivenBack,
 }
 
+/// Why money in a recipient's account at the provider is not on its way to
+/// their bank.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PayoutWait {
+    /// It is less than `enough`.
+    Sum,
+    /// This month had its payout.
+    Month,
+    /// A payment is disputed or goes back, and what is there may be needed
+    /// for it.
+    Disputed,
+    /// Whoever runs the hub holds the recipient's money back.
+    Held,
+    /// It is less than the provider pays out at all.
+    Small,
+    /// The bank returned the last payout. The recipient has to correct the
+    /// bank details at the provider.
+    Bank,
+    /// The provider pays nothing out of the recipient's account now.
+    Account,
+}
+
 /// An account of the ledger, as section 2 of the decision defines it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]

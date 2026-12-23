@@ -205,6 +205,13 @@ pub enum About {
         /// The support's id, 32 lowercase hex digits.
         support: String,
     },
+    /// The bank returned a payout of money the caller got. The caller has to
+    /// correct the bank details at the payment provider. The payouts are at
+    /// `GET /payments/payouts`.
+    PayoutFailed {
+        /// The payout's id, 32 lowercase hex digits.
+        payout: String,
+    },
 }
 
 /// One notification of the caller.
@@ -319,6 +326,9 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::MonthlyCommissionChanged(support) => About::MonthlyCommissionChanged {
             support: hex(&support),
         },
+        Subject::PayoutFailed(payout) => About::PayoutFailed {
+            payout: hex(&payout),
+        },
     };
     Notification {
         id: stored.seq,
@@ -365,7 +375,7 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `post_removed`, `report_decided`, `comment_removed`,
 /// `complaint_decided`, `story_removed`, `profile_removed`,
 /// `organisation_removed`, `project_removed`, `account_suspended`, `account_closed`,
-/// `suspension_ended`, `comment_not_published`, `appeal_decided`,
+/// `suspension_ended`, `payout_failed`, `comment_not_published`, `appeal_decided`,
 /// `post_commented`, `followed`, `organisation_invited`, `project_invited`,
 /// `project_owned`, `project_announced`, `support_received`,
 /// `monthly_charge_failed`, `monthly_ended`, `monthly_terms_changed` and

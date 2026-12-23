@@ -46,6 +46,7 @@ impl Hub {
             giver_cap: 0,
             recipient_cap: 0,
             platform_reserve: 0,
+            payout_from: 2500,
         };
         let with = |state: ws_core::AppState| state.with_extension(service);
         let site = Site::with_state(pool, Payments::new(), with).await;

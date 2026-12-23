@@ -68,6 +68,9 @@ enum Op {
     CloseCase,
     /// Staff hold back the transfers to the payee, or let them go on.
     Suspend,
+    /// The money has to leave the payee's account at the provider while it
+    /// is undecided.
+    Recall,
     /// A dispute gets a status the hub does not know.
     DisputeUnknown,
     /// The hub hears of what it has not seen only when the story ends.
@@ -207,10 +210,11 @@ const STORIES: [&[Op]; 10] = {
     ]
 };
 
-const OPS: [Op; 21] = [
+const OPS: [Op; 22] = [
     Op::AskRefund,
     Op::CloseCase,
     Op::Suspend,
+    Op::Recall,
     Op::GiveUp,
     Op::Transfer,
     Op::TransferUnmarked,
@@ -295,6 +299,7 @@ impl Site {
             giver_cap: 0,
             recipient_cap: 0,
             platform_reserve: 0,
+            payout_from: 2500,
         }
     }
 
@@ -691,6 +696,19 @@ impl<'a> Story<'a> {
             Op::Suspend => {
                 let action = ["suspend_transfers", "resume_transfers"][self.dice.below(2)];
                 self.act(action).await;
+            }
+            Op::Recall => {
+                // The payout step marks what one payee got, and any later read of
+                // the payment applies the rules.
+                let recall = "UPDATE payments.transfer_intents SET recalled = true WHERE id = ( \
+                                  SELECT id FROM payments.transfer_intents WHERE payment_id = $1 \
+                                      AND transfer_id IS NOT NULL ORDER BY id OFFSET $2 LIMIT 1)";
+                let nth = i64::try_from(self.dice.below(3)).unwrap();
+                let recall = sqlx::query(recall).bind(self.id).bind(nth);
+                recall.execute(&self.site.pool).await.unwrap();
+                if let Some(seen) = self.seen.last() {
+                    self.site.apply(None, seen).await;
+                }
             }
             Op::HearLater => self.later.append(&mut self.unseen),
             Op::Deliver => self.deliver().await,

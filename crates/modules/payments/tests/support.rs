@@ -74,6 +74,7 @@ impl Hub {
             giver_cap: 2500,
             recipient_cap: 4000,
             platform_reserve: 0,
+            payout_from: 2500,
         };
         let state = service.clone();
         let terms = SupportTerms::new([TERMS.to_owned()]);

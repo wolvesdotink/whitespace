@@ -23,6 +23,7 @@ use ws_protocol::UnixTime;
 use crate::book::{Book, INTENT_METADATA, Order};
 use crate::closing::closing_step;
 use crate::monthly::monthly_step;
+use crate::payouts::payout_step;
 use crate::reconcile::reconcile_step;
 use crate::refunds::refund_step;
 use crate::share::share_step;
@@ -238,7 +239,8 @@ impl Step<'_> {
 
 /// The transfer worker, as a task of the worker. The same task makes the
 /// refunds, closes what the deletion or the closing of an account left open,
-/// renews and ends monthly support, pays the platform's share, and compares the ledger with the provider.
+/// renews and ends monthly support, pays the platform's share and what payees got
+/// to their banks, and compares the ledger with the provider.
 pub(crate) fn task() -> Task {
     Task::new("transfers", run)
 }
@@ -254,6 +256,7 @@ async fn run(state: AppState, shutdown: CancellationToken) -> TaskExit {
             let refunded = refund_step(pool, service, clock(pool).await?).await?;
             let closed = closing_step(pool, service, clock(pool).await?).await?;
             let paid = share_step(pool, service, clock(pool).await?).await?;
+            let left = payout_step(pool, service, clock(pool).await?).await?;
             let compared = reconcile_step(pool, service, clock(pool).await?).await?;
             // The last, since a worker without the terms fails here each time.
             // A hub without a block check takes no support.
@@ -264,7 +267,7 @@ async fn run(state: AppState, shutdown: CancellationToken) -> TaskExit {
                 }
                 _ => false,
             };
-            Ok::<_, Error>(sent || refunded || closed || paid || compared || renewed)
+            Ok::<_, Error>(sent || refunded || closed || paid || left || compared || renewed)
         };
         let step = tokio::select! {
             () = shutdown.cancelled() => return TaskExit::ShutDown,

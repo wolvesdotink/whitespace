@@ -42,6 +42,9 @@ pub struct ConnectedAccount {
     pub status: AccountStatus,
     /// What the creator passed, if the hub created it.
     pub reference: Option<String>,
+    /// The provider's id of the bank account its payouts go to, if there is
+    /// one. It is another id once the owner corrected the details.
+    pub bank: Option<String>,
 }
 
 /// Whose balance at the provider a call reads or pays out.
@@ -334,7 +337,8 @@ pub struct BalanceTransaction {
 }
 
 /// The status of a payout.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum PayoutStatus {
     /// The payout reached the bank.
     Paid,
@@ -349,6 +353,8 @@ pub enum PayoutStatus {
 /// A payout from a balance to its owner's bank.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Payout {
+    /// When the provider made it, in Unix seconds.
+    pub created_at: i64,
     /// The payout id.
     pub id: PayoutId,
     /// The payout amount.

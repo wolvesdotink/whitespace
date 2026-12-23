@@ -4,7 +4,7 @@
 
 import type { MessageId } from "@whitespace/i18n";
 import type { Href } from "expo-router";
-import { GIVEN_PATH, RECEIVED_PATH } from "../money/routes";
+import { GIVEN_PATH, RECEIVE_PATH, RECEIVED_PATH } from "../money/routes";
 import { ORGANISATIONS_PATH } from "../organisations/routes";
 import { commentsHref } from "../people/routes";
 import { PROJECTS_PATH, projectHref } from "../projects/routes";
@@ -307,6 +307,14 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
       members: new Set(["kind", "support"]),
       sentence: "notifications.monthlyCommissionChanged",
       links: [{ label: "money.given.title", href: GIVEN_PATH }],
+    },
+  ],
+  [
+    "payout_failed",
+    {
+      members: new Set(["kind", "payout"]),
+      sentence: "notifications.payoutFailed",
+      links: [{ label: "money.receive.title", href: RECEIVE_PATH }],
     },
   ],
   // The follower's name is the link: see `NotificationsScreen`.
