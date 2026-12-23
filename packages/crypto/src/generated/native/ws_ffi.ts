@@ -222,6 +222,126 @@ export function sha256Text(data: Uint8Array): string {
     }
     }
 
+// Hermes (React Native ≥ 0.74) ships TextEncoder and encodeInto, but not
+// TextDecoder. For single-string decode (bytesToString), we polyfill via the
+// C++ string_from_buffer helper using a duck-typed object matching the
+// standard TextDecoder.decode signature. Once Hermes ships a real
+// TextDecoder, the `typeof` check will pick it up automatically.
+//
+// For array-of-strings decode (readStringFromBuffer), we keep a dedicated C++
+// helper: the polyfill path (new Uint8Array view + decode) measured ~40%
+// slower on getStringArray benchmarks than a direct (buf, offset, length)
+// call, due to the per-read view allocation and extra property lookups in
+// string_from_buffer.
+const stringConverter = (() => {
+    const encoder = new TextEncoder();
+    const decoder: { decode(input: UniffiByteArray): string } =
+        typeof TextDecoder !== "undefined"
+            ? new TextDecoder()
+            : {
+                  decode: (bytes: UniffiByteArray) =>
+                      nativeModule().ubrn_uniffi_internal_fn_func_ffi__string_from_buffer(
+                          bytes,
+                          undefined as any,
+                      ) as string,
+              };
+    return {
+        // Single-string lower() uses the C++ helper — TextEncoder.encode
+        // measured ~43% slower on takeString benchmarks.
+        stringToBytes: (s: string) =>
+            nativeModule().ubrn_uniffi_internal_fn_func_ffi__string_to_buffer(s, undefined as any),
+        bytesToString: (ab: UniffiByteArray) => decoder.decode(ab),
+        // Direct C++ call — bypasses uniffiCaller.rustCall() overhead.
+        // Matters for N-element arrays.
+        stringByteLength: (s: string) =>
+            nativeModule().ubrn_uniffi_internal_fn_func_ffi__string_to_byte_length(s, undefined as any) as number,
+        // Encode directly into the RustBuffer backing store via
+        // TextEncoder.encodeInto — zero intermediate allocation. Replaces
+        // the old C++ write_string_into_buffer helper.
+        writeStringIntoBuffer: (s: string, buf: any, offset: number): number => {
+            const view = new Uint8Array(
+                buf.arrayBuffer,
+                offset,
+                buf.arrayBuffer.byteLength - offset,
+            );
+            return encoder.encodeInto(s, view).written;
+        },
+        // Dedicated C++ helper — avoids per-read Uint8Array allocation and
+        // the double property-lookup in string_from_buffer.
+        readStringFromBuffer: (buf: any, offset: number, length: number): string =>
+            nativeModule().ubrn_uniffi_internal_fn_func_ffi__read_string_from_buffer(buf, offset, length) as string,
+    };
+})();
+const FfiConverterString = uniffiCreateFfiConverterString(stringConverter);
+
+/**
+ * One object a player may load for a video or a recording (storage section
+ * 9.3), from a derivation that passed its checks.
+ */
+export type DerivedObject = {
+    /**
+     * The content id, 66 hex digits.
+     */
+    contentId: string,
+    /**
+     * The exact size in bytes.
+     */
+    size: bigint,
+    /**
+     * Whether it is a playlist. Otherwise it is a segment of fragmented
+     * MP4.
+     */
+    playlist: boolean,
+    /**
+     * The provider ids to fetch it from, 64 hex digits each, in order.
+     */
+    locations: Array<string>
+}
+
+/**
+ * Generated factory for {@link DerivedObject} record objects.
+ */
+export const DerivedObject = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<DerivedObject, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<DerivedObject>,
+    });
+})();
+
+const FfiConverterTypeDerivedObject = (() => {
+    type TypeName = DerivedObject;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                contentId: FfiConverterString.readFromCursor(c), 
+                size: FfiConverterUInt64.readFromCursor(c), 
+                playlist: FfiConverterBool.readFromCursor(c), 
+                locations: FfiConverterSequenceString.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterString.writeIntoCursor(value.contentId, c);
+            FfiConverterUInt64.writeIntoCursor(value.size, c);
+            FfiConverterBool.writeIntoCursor(value.playlist, c);
+            FfiConverterSequenceString.writeIntoCursor(value.locations, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.contentId) +
+             FfiConverterUInt64.allocationSize(value.size) +
+             FfiConverterBool.allocationSize(value.playlist) +
+             FfiConverterSequenceString.allocationSize(value.locations);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
 /**
  * What went wrong, as one code out of a closed set.
  *
@@ -611,58 +731,6 @@ const FfiConverterTypeDraftFault = (() => {
     return new FFIConverter();
 })();
 
-// Hermes (React Native ≥ 0.74) ships TextEncoder and encodeInto, but not
-// TextDecoder. For single-string decode (bytesToString), we polyfill via the
-// C++ string_from_buffer helper using a duck-typed object matching the
-// standard TextDecoder.decode signature. Once Hermes ships a real
-// TextDecoder, the `typeof` check will pick it up automatically.
-//
-// For array-of-strings decode (readStringFromBuffer), we keep a dedicated C++
-// helper: the polyfill path (new Uint8Array view + decode) measured ~40%
-// slower on getStringArray benchmarks than a direct (buf, offset, length)
-// call, due to the per-read view allocation and extra property lookups in
-// string_from_buffer.
-const stringConverter = (() => {
-    const encoder = new TextEncoder();
-    const decoder: { decode(input: UniffiByteArray): string } =
-        typeof TextDecoder !== "undefined"
-            ? new TextDecoder()
-            : {
-                  decode: (bytes: UniffiByteArray) =>
-                      nativeModule().ubrn_uniffi_internal_fn_func_ffi__string_from_buffer(
-                          bytes,
-                          undefined as any,
-                      ) as string,
-              };
-    return {
-        // Single-string lower() uses the C++ helper — TextEncoder.encode
-        // measured ~43% slower on takeString benchmarks.
-        stringToBytes: (s: string) =>
-            nativeModule().ubrn_uniffi_internal_fn_func_ffi__string_to_buffer(s, undefined as any),
-        bytesToString: (ab: UniffiByteArray) => decoder.decode(ab),
-        // Direct C++ call — bypasses uniffiCaller.rustCall() overhead.
-        // Matters for N-element arrays.
-        stringByteLength: (s: string) =>
-            nativeModule().ubrn_uniffi_internal_fn_func_ffi__string_to_byte_length(s, undefined as any) as number,
-        // Encode directly into the RustBuffer backing store via
-        // TextEncoder.encodeInto — zero intermediate allocation. Replaces
-        // the old C++ write_string_into_buffer helper.
-        writeStringIntoBuffer: (s: string, buf: any, offset: number): number => {
-            const view = new Uint8Array(
-                buf.arrayBuffer,
-                offset,
-                buf.arrayBuffer.byteLength - offset,
-            );
-            return encoder.encodeInto(s, view).written;
-        },
-        // Dedicated C++ helper — avoids per-read Uint8Array allocation and
-        // the double property-lookup in string_from_buffer.
-        readStringFromBuffer: (buf: any, offset: number, length: number): string =>
-            nativeModule().ubrn_uniffi_internal_fn_func_ffi__read_string_from_buffer(buf, offset, length) as string,
-    };
-})();
-const FfiConverterString = uniffiCreateFfiConverterString(stringConverter);
-
 /**
  * One image of a draft: the original's bytes described, its pixel size
  * and how the post shows it.
@@ -765,8 +833,16 @@ export enum BlockKind {
      */
     Image,
     /**
-     * A block this version cannot show, or a video or audio block, which
-     * the app cannot play yet. The app draws a neutral fallback card.
+     * A video, with a poster if the creator chose one.
+     */
+    Video,
+    /**
+     * A sound recording, with a cover if the creator chose one.
+     */
+    Audio,
+    /**
+     * A block this version cannot show. The app draws a neutral fallback
+     * card.
      */
     Unsupported
 }
@@ -778,7 +854,9 @@ const FfiConverterTypeBlockKind = (() => {
             switch (c.readI32()) {
                 case 1: return BlockKind.Text;
                 case 2: return BlockKind.Image;
-                case 3: return BlockKind.Unsupported;
+                case 3: return BlockKind.Video;
+                case 4: return BlockKind.Audio;
+                case 5: return BlockKind.Unsupported;
                 default: throw new UniffiInternalError.UnexpectedEnumCase();
             }
         }
@@ -786,7 +864,9 @@ const FfiConverterTypeBlockKind = (() => {
             switch (value) {
                 case BlockKind.Text: return c.writeI32(1);
                 case BlockKind.Image: return c.writeI32(2);
-                case BlockKind.Unsupported: return c.writeI32(3);
+                case BlockKind.Video: return c.writeI32(3);
+                case BlockKind.Audio: return c.writeI32(4);
+                case BlockKind.Unsupported: return c.writeI32(5);
             }
         }
         allocationSize(value: TypeName): number {
@@ -813,7 +893,9 @@ export type PostBlock = {
      */
     text?: string,
     /**
-     * The content id of an image block's original, 66 hex digits.
+     * The content id, 66 hex digits, of the image a block shows: the
+     * original of an image block, the poster of a video or the cover of a
+     * recording.
      */
     imageOriginal?: string,
     /**
@@ -821,25 +903,47 @@ export type PostBlock = {
      */
     aspectRatio?: number,
     /**
-     * The alt text of an image block, if it has one.
+     * The alt text of an image, a video or the cover of a recording, if it
+     * has one.
      */
     altText?: string,
     /**
-     * The size in bytes of an image block's original, from the verified
-     * manifest.
+     * The size in bytes of the block's image, from the verified manifest.
      */
     imageSize?: bigint,
     /**
-     * The media type code of an image block's original (storage section
-     * 6.3), from the verified manifest.
+     * The media type code of the block's image (storage section 6.3), from
+     * the verified manifest.
      */
     imageMediaType?: number,
     /**
      * The provider ids, 64 hex digits each, the verified manifest names
-     * as the locations of an image block's original, in its order. Empty
-     * for other blocks.
+     * as the locations of the block's image, in its order. Empty for a
+     * block without one.
      */
-    imageLocations: Array<string>
+    imageLocations: Array<string>,
+    /**
+     * The content id of the original of a video or a recording, 66 hex
+     * digits. [`ViewerState::verify_derivation`] says what to play for it.
+     */
+    recordingOriginal?: string,
+    /**
+     * How long a video or a recording plays, in milliseconds, as the
+     * creator signed it.
+     */
+    durationMs?: number,
+    /**
+     * The width a video is shown at, in pixels.
+     */
+    width?: number,
+    /**
+     * The height a video is shown at, in pixels.
+     */
+    height?: number,
+    /**
+     * The title of a recording.
+     */
+    title?: string
 }
 
 /**
@@ -871,7 +975,12 @@ const FfiConverterTypePostBlock = (() => {
                 altText: FfiConverterOptionalString.readFromCursor(c), 
                 imageSize: FfiConverterOptionalUInt64.readFromCursor(c), 
                 imageMediaType: FfiConverterOptionalUInt16.readFromCursor(c), 
-                imageLocations: FfiConverterSequenceString.readFromCursor(c)
+                imageLocations: FfiConverterSequenceString.readFromCursor(c), 
+                recordingOriginal: FfiConverterOptionalString.readFromCursor(c), 
+                durationMs: FfiConverterOptionalUInt32.readFromCursor(c), 
+                width: FfiConverterOptionalUInt16.readFromCursor(c), 
+                height: FfiConverterOptionalUInt16.readFromCursor(c), 
+                title: FfiConverterOptionalString.readFromCursor(c)
             };
         }
         writeIntoCursor(value: TypeName, c: UniffiCursor): void {
@@ -884,6 +993,11 @@ const FfiConverterTypePostBlock = (() => {
             FfiConverterOptionalUInt64.writeIntoCursor(value.imageSize, c);
             FfiConverterOptionalUInt16.writeIntoCursor(value.imageMediaType, c);
             FfiConverterSequenceString.writeIntoCursor(value.imageLocations, c);
+            FfiConverterOptionalString.writeIntoCursor(value.recordingOriginal, c);
+            FfiConverterOptionalUInt32.writeIntoCursor(value.durationMs, c);
+            FfiConverterOptionalUInt16.writeIntoCursor(value.width, c);
+            FfiConverterOptionalUInt16.writeIntoCursor(value.height, c);
+            FfiConverterOptionalString.writeIntoCursor(value.title, c);
         }
         allocationSize(value: TypeName): number {
             return FfiConverterTypeBlockKind.allocationSize(value.kind) +
@@ -894,7 +1008,12 @@ const FfiConverterTypePostBlock = (() => {
              FfiConverterOptionalString.allocationSize(value.altText) +
              FfiConverterOptionalUInt64.allocationSize(value.imageSize) +
              FfiConverterOptionalUInt16.allocationSize(value.imageMediaType) +
-             FfiConverterSequenceString.allocationSize(value.imageLocations);
+             FfiConverterSequenceString.allocationSize(value.imageLocations) +
+             FfiConverterOptionalString.allocationSize(value.recordingOriginal) +
+             FfiConverterOptionalUInt32.allocationSize(value.durationMs) +
+             FfiConverterOptionalUInt16.allocationSize(value.width) +
+             FfiConverterOptionalUInt16.allocationSize(value.height) +
+             FfiConverterOptionalString.allocationSize(value.title);
             
         }
     };
@@ -4023,6 +4142,51 @@ export class ViewerState extends UniffiAbstractObject {
     }
     
 /**
+ * Verifies the derivation the hub signed for `original`, 33 bytes, the
+ * original of a video or audio block of the post `requested_post`
+ * (storage section 9.2), and returns what a player may load for it: its
+ * playlists and its segments of fragmented MP4. An entry of another
+ * role or media type is left out, so a playlist that names one is
+ * refused.
+ *
+ * It verifies the post again, as [`verify_post`](Self::verify_post)
+ * does, because the derivation counts only against the manifest the
+ * post binds, at the time of this call.
+ *
+ * # Errors
+ *
+ * Those of [`verify_post`](Self::verify_post), then
+ * [`UnknownSource`](ErrorCode::UnknownSource) if no video or audio block
+ * of the post names `original`, or if the derivation is of another
+ * original, [`WrongSigner`](ErrorCode::WrongSigner) if no usable hub
+ * media key signed it, and the errors of storage section 9.2.
+ */
+    verifyDerivation(record: Uint8Array, post: Uint8Array, manifest: Uint8Array, standings: Array<Uint8Array>, requestedPost: Uint8Array, original: Uint8Array, derivation: Uint8Array, systemTime: bigint): Array<DerivedObject> /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_derivation(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(record, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(post, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(manifest, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(standings, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(requestedPost, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(original, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(derivation, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceTypeDerivedObject.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Verifies a comment of the viewer's own `account`, 16 bytes, which
  * the hub serves without a record (comments section 9.1).
  * `received_at` is the hub's unsigned word. Pin the root key with
@@ -4349,6 +4513,9 @@ const uniffiTypeViewerStateObjectFactory: UniffiObjectFactory<ViewerStateLike> =
 }})();
 const FfiConverterTypeViewerState = new FfiConverterObject(uniffiTypeViewerStateObjectFactory);
 
+// FfiConverter for Array<string>
+const FfiConverterSequenceString = new FfiConverterArray(FfiConverterString);
+
 // FfiConverter for number | undefined
 const FfiConverterOptionalUInt32 = new FfiConverterOptional(FfiConverterUInt32);
 
@@ -4364,9 +4531,6 @@ const FfiConverterOptionalUInt64 = new FfiConverterOptional(FfiConverterUInt64);
 // FfiConverter for number | undefined
 const FfiConverterOptionalUInt16 = new FfiConverterOptional(FfiConverterUInt16);
 
-// FfiConverter for Array<string>
-const FfiConverterSequenceString = new FfiConverterArray(FfiConverterString);
-
 // FfiConverter for Array<DraftBlock>
 const FfiConverterSequenceTypeDraftBlock = new FfiConverterArray(FfiConverterTypeDraftBlock);
 
@@ -4381,6 +4545,9 @@ const FfiConverterSequenceBytes = new FfiConverterArray(FfiConverterUint8Array);
 
 // FfiConverter for Array<bigint>
 const FfiConverterSequenceUInt64 = new FfiConverterArray(FfiConverterUInt64);
+
+// FfiConverter for Array<DerivedObject>
+const FfiConverterSequenceTypeDerivedObject = new FfiConverterArray(FfiConverterTypeDerivedObject);
 
 // FfiConverter for DraftFault | undefined
 const FfiConverterOptionalTypeDraftFault = new FfiConverterOptional(FfiConverterTypeDraftFault);
@@ -4557,6 +4724,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_comment() !== 43891) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_comment");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_derivation() !== 64398) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_derivation");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_own_comment() !== 61229) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_own_comment");
     }
@@ -4584,6 +4754,7 @@ export default Object.freeze({
     FfiConverterTypeBlockKind,
     FfiConverterTypeClientError,
     FfiConverterTypeClientError__as_error,
+    FfiConverterTypeDerivedObject,
     FfiConverterTypeDraftBlock,
     FfiConverterTypeDraftFault,
     FfiConverterTypeDraftImage,

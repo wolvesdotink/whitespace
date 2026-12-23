@@ -201,12 +201,14 @@ pub struct PostBlock(pub(super) crate::PostBlock);
 
 #[wasm_bindgen]
 impl PostBlock {
-    /// `"text"`, `"image"` or `"unsupported"`.
+    /// `"text"`, `"image"`, `"video"`, `"audio"` or `"unsupported"`.
     #[wasm_bindgen(getter)]
     pub fn kind(&self) -> String {
         match self.0.kind {
             BlockKind::Text => "text",
             BlockKind::Image => "image",
+            BlockKind::Video => "video",
+            BlockKind::Audio => "audio",
             BlockKind::Unsupported => "unsupported",
         }
         .to_owned()
@@ -258,6 +260,67 @@ impl PostBlock {
     #[wasm_bindgen(getter, js_name = imageLocations)]
     pub fn image_locations(&self) -> Vec<String> {
         self.0.image_locations.clone()
+    }
+
+    /// The content id of the original of a video or a recording.
+    #[wasm_bindgen(getter, js_name = recordingOriginal)]
+    pub fn recording_original(&self) -> Option<String> {
+        self.0.recording_original.clone()
+    }
+
+    /// How long a video or a recording plays, in milliseconds.
+    #[wasm_bindgen(getter, js_name = durationMs)]
+    pub fn duration_ms(&self) -> Option<u32> {
+        self.0.duration_ms
+    }
+
+    /// The width a video is shown at.
+    #[wasm_bindgen(getter)]
+    pub fn width(&self) -> Option<u16> {
+        self.0.width
+    }
+
+    /// The height a video is shown at.
+    #[wasm_bindgen(getter)]
+    pub fn height(&self) -> Option<u16> {
+        self.0.height
+    }
+
+    /// The title of a recording.
+    #[wasm_bindgen(getter)]
+    pub fn title(&self) -> Option<String> {
+        self.0.title.clone()
+    }
+}
+
+/// An object a player may load.
+#[wasm_bindgen]
+pub struct DerivedObject(pub(super) crate::DerivedObject);
+
+#[wasm_bindgen]
+impl DerivedObject {
+    /// The content id in hex.
+    #[wasm_bindgen(getter, js_name = contentId)]
+    pub fn content_id(&self) -> String {
+        self.0.content_id.clone()
+    }
+
+    /// The size in bytes.
+    #[wasm_bindgen(getter)]
+    pub fn size(&self) -> f64 {
+        byte_number(self.0.size)
+    }
+
+    /// Whether it is a playlist, and no segment.
+    #[wasm_bindgen(getter)]
+    pub fn playlist(&self) -> bool {
+        self.0.playlist
+    }
+
+    /// The provider ids, in hex.
+    #[wasm_bindgen(getter)]
+    pub fn locations(&self) -> Vec<String> {
+        self.0.locations.clone()
     }
 }
 

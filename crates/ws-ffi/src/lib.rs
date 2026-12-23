@@ -277,8 +277,12 @@ pub enum BlockKind {
     Text,
     /// One original of the post's media manifest.
     Image,
-    /// A block this version cannot show, or a video or audio block, which
-    /// the app cannot play yet. The app draws a neutral fallback card.
+    /// A video, with a poster if the creator chose one.
+    Video,
+    /// A sound recording, with a cover if the creator chose one.
+    Audio,
+    /// A block this version cannot show. The app draws a neutral fallback
+    /// card.
     Unsupported,
 }
 
@@ -292,22 +296,52 @@ pub struct PostBlock {
     pub type_code: u16,
     /// The text of a text block.
     pub text: Option<String>,
-    /// The content id of an image block's original, 66 hex digits.
+    /// The content id, 66 hex digits, of the image a block shows: the
+    /// original of an image block, the poster of a video or the cover of a
+    /// recording.
     pub image_original: Option<String>,
     /// The aspect ratio code of an image block (posts section 7.3).
     pub aspect_ratio: Option<u8>,
-    /// The alt text of an image block, if it has one.
+    /// The alt text of an image, a video or the cover of a recording, if it
+    /// has one.
     pub alt_text: Option<String>,
-    /// The size in bytes of an image block's original, from the verified
-    /// manifest.
+    /// The size in bytes of the block's image, from the verified manifest.
     pub image_size: Option<u64>,
-    /// The media type code of an image block's original (storage section
-    /// 6.3), from the verified manifest.
+    /// The media type code of the block's image (storage section 6.3), from
+    /// the verified manifest.
     pub image_media_type: Option<u16>,
     /// The provider ids, 64 hex digits each, the verified manifest names
-    /// as the locations of an image block's original, in its order. Empty
-    /// for other blocks.
+    /// as the locations of the block's image, in its order. Empty for a
+    /// block without one.
     pub image_locations: Vec<String>,
+    /// The content id of the original of a video or a recording, 66 hex
+    /// digits. [`ViewerState::verify_derivation`] says what to play for it.
+    pub recording_original: Option<String>,
+    /// How long a video or a recording plays, in milliseconds, as the
+    /// creator signed it.
+    pub duration_ms: Option<u32>,
+    /// The width a video is shown at, in pixels.
+    pub width: Option<u16>,
+    /// The height a video is shown at, in pixels.
+    pub height: Option<u16>,
+    /// The title of a recording.
+    pub title: Option<String>,
+}
+
+/// One object a player may load for a video or a recording (storage section
+/// 9.3), from a derivation that passed its checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct DerivedObject {
+    /// The content id, 66 hex digits.
+    pub content_id: String,
+    /// The exact size in bytes.
+    pub size: u64,
+    /// Whether it is a playlist. Otherwise it is a segment of fragmented
+    /// MP4.
+    pub playlist: bool,
+    /// The provider ids to fetch it from, 64 hex digits each, in order.
+    pub locations: Vec<String>,
 }
 
 /// A post that passed every check of posts section 11, with what a viewer

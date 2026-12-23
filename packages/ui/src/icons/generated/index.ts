@@ -14,17 +14,23 @@ import { CompassFill, CompassLine } from "./compass";
 import { CreateFill, CreateLine } from "./create";
 import { EditFill, EditLine } from "./edit";
 import { ForwardFill, ForwardLine } from "./forward";
+import { FullScreenFill, FullScreenLine } from "./fullScreen";
+import { FullScreenExitFill, FullScreenExitLine } from "./fullScreenExit";
 import { HeartFill, HeartLine } from "./heart";
 import { HomeFill, HomeLine } from "./home";
 import { KeyFill, KeyLine } from "./key";
 import { LockFill, LockLine } from "./lock";
 import { MessageFill, MessageLine } from "./message";
 import { MoreFill, MoreLine } from "./more";
+import { PauseFill, PauseLine } from "./pause";
+import { PlayFill, PlayLine } from "./play";
 import { RefreshFill, RefreshLine } from "./refresh";
 import { SearchFill, SearchLine } from "./search";
 import { SettingsFill, SettingsLine } from "./settings";
 import { ShareFill, ShareLine } from "./share";
 import { SignOutFill, SignOutLine } from "./signOut";
+import { SoundOffFill, SoundOffLine } from "./soundOff";
+import { SoundOnFill, SoundOnLine } from "./soundOn";
 import { UserFill, UserLine } from "./user";
 import { UsersFill, UsersLine } from "./users";
 import { WarningFill, WarningLine } from "./warning";
@@ -43,17 +49,23 @@ export const GLYPHS = {
   create: { line: CreateLine, fill: CreateFill },
   edit: { line: EditLine, fill: EditFill },
   forward: { line: ForwardLine, fill: ForwardFill },
+  fullScreen: { line: FullScreenLine, fill: FullScreenFill },
+  fullScreenExit: { line: FullScreenExitLine, fill: FullScreenExitFill },
   heart: { line: HeartLine, fill: HeartFill },
   home: { line: HomeLine, fill: HomeFill },
   key: { line: KeyLine, fill: KeyFill },
   lock: { line: LockLine, fill: LockFill },
   message: { line: MessageLine, fill: MessageFill },
   more: { line: MoreLine, fill: MoreFill },
+  pause: { line: PauseLine, fill: PauseFill },
+  play: { line: PlayLine, fill: PlayFill },
   refresh: { line: RefreshLine, fill: RefreshFill },
   search: { line: SearchLine, fill: SearchFill },
   settings: { line: SettingsLine, fill: SettingsFill },
   share: { line: ShareLine, fill: ShareFill },
   signOut: { line: SignOutLine, fill: SignOutFill },
+  soundOff: { line: SoundOffLine, fill: SoundOffFill },
+  soundOn: { line: SoundOnLine, fill: SoundOnFill },
   user: { line: UserLine, fill: UserFill },
   users: { line: UsersLine, fill: UsersFill },
   warning: { line: WarningLine, fill: WarningFill },

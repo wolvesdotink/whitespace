@@ -38,9 +38,12 @@ import type { FocusTarget } from "../components/focus";
 import type { PostImage } from "../images/read";
 import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
+import { RecordingPlayer } from "../player/RecordingPlayer";
+import type { PostRecording } from "../player/read";
 import type { ImageStore } from "../state/images";
 import { controlBeside, feedMove } from "./feedKeys";
 import { PostImages } from "./PostImages";
+import { UnsupportedCard } from "./UnsupportedCard";
 
 /** Who wrote a post, for a timeline that mixes authors, such as the feed. */
 export type TimelineByline = {
@@ -88,6 +91,7 @@ export type TimelineItem =
 export type TimelineBlock =
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "images"; readonly images: readonly PostImage[] }
+  | { readonly kind: "recording"; readonly recording: PostRecording }
   /** A part this version cannot show, with the sentence that says so. */
   | { readonly kind: "unsupported"; readonly text: string };
 
@@ -199,19 +203,22 @@ const NAME_LENGTH = 80;
 
 /**
  * An entry's name for screen readers: its author, that it is advertising and
- * the start of its text, as far as it shows them, and that a part of it
- * cannot be shown.
+ * the start of its text, or else what its video or recording is called, as
+ * far as it shows them, and that a part of it cannot be shown.
  */
 function nameOf(item: TimelineItem): string | undefined {
   switch (item.kind) {
     case "text":
       return named(item, item.text);
-    case "post":
+    case "post": {
+      const played = item.blocks.find((block) => block.kind === "recording")?.recording;
       return named(
         item,
-        item.blocks.find((block) => block.kind === "text")?.text,
+        item.blocks.find((block) => block.kind === "text")?.text ??
+          (played?.title || played?.altText),
         item.blocks.find((block) => block.kind === "unsupported")?.text,
       );
+    }
     case "notice":
       return item.text;
     case "row":
@@ -644,23 +651,19 @@ function PostEntry({
             </View>
           );
         }
-        if (block.kind === "unsupported") {
+        if (block.kind === "unsupported") return <UnsupportedCard key={key} text={block.text} />;
+        if (images === undefined) return null;
+        if (block.kind === "recording") {
           return (
-            <View
+            <RecordingPlayer
               key={key}
-              style={{
-                paddingHorizontal: inner,
-                paddingVertical: theme.space.lg,
-                borderRadius: theme.radius.card,
-                borderWidth: theme.borderWidth.thin,
-                borderColor: theme.colors.panelHairline,
-              }}
-            >
-              <Text tone="muted">{block.text}</Text>
-            </View>
+              recording={block.recording}
+              store={images}
+              near={near}
+              testID={`recording-${item.id}-${index}`}
+            />
           );
         }
-        if (images === undefined) return null;
         return (
           <PostImages
             key={key}

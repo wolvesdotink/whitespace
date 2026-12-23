@@ -33,8 +33,8 @@ use wasm_bindgen::prelude::*;
 use zeroize::Zeroize;
 
 use self::results::{
-    CleanFile, CleanVideo, SignedComment, SignedManifest, SignedPost, SignedStatement, SignedStory,
-    VerifiedComment, VerifiedPost, VerifiedStory,
+    CleanFile, CleanVideo, DerivedObject, SignedComment, SignedManifest, SignedPost,
+    SignedStatement, SignedStory, VerifiedComment, VerifiedPost, VerifiedStory,
 };
 use crate::{ClientError, ErrorCode};
 
@@ -1024,6 +1024,37 @@ impl ViewerState {
             requested_account,
             time(system_time)?,
         ))?)
+    }
+
+    /// Verifies the derivation of a video or a recording of a post.
+    #[wasm_bindgen(js_name = verifyDerivation)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of posts section 11 and of storage section 9.2"
+    )]
+    pub fn verify_derivation(
+        &self,
+        record: &[u8],
+        post: &[u8],
+        manifest: &[u8],
+        standings: Vec<Uint8Array>,
+        requested_post: &[u8],
+        original: &[u8],
+        derivation: &[u8],
+        system_time: f64,
+    ) -> JsResult<Vec<DerivedObject>> {
+        let standings = standings.iter().map(Uint8Array::to_vec).collect();
+        let objects = wrap(self.0.verify_derivation(
+            record,
+            post,
+            manifest,
+            standings,
+            requested_post,
+            original,
+            derivation,
+            time(system_time)?,
+        ))?;
+        Ok(objects.into_iter().map(DerivedObject).collect())
     }
 
     /// Verifies a published comment.

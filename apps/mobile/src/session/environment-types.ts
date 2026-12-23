@@ -48,6 +48,8 @@ export type CryptoCore = Pick<
   | "fromHex"
   | "toHex"
   | "imagesOf"
+  | "pictureOf"
+  | "readPlayback"
   | "directoryAddresses"
   | "downloadImage"
   | "hintsFit"

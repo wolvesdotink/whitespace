@@ -81,6 +81,11 @@ const NO_BLOCK: PostBlock = {
   imageSize: null,
   imageMediaType: null,
   imageLocations: [],
+  recordingOriginal: null,
+  durationMs: null,
+  width: null,
+  height: null,
+  title: null,
 };
 
 const some = (block: PostBlock | undefined) => (block === undefined ? [] : [block]);

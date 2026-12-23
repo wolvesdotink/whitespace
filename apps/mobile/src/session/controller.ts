@@ -29,6 +29,7 @@ import type {
   ImageStoryResumable,
   MemoryPendingStore,
   PendingPost,
+  PostBlock,
   ProviderAddresses,
   ProviderGate,
   PublishOptions,
@@ -61,6 +62,13 @@ import {
   type PreparedPhoto,
   preparePhoto,
 } from "../photos/prepare";
+import {
+  downloadFailure,
+  type LoadObject,
+  type PostRecording,
+  type RecordingFailure,
+  type RecordingRead,
+} from "../player/read";
 import { type ProjectsApi, projectsApi } from "../projects/api";
 import { NO_PUSH, type PushPlatform } from "../push/push";
 import type { OpenedStorage } from "../stories/opened";
@@ -103,6 +111,8 @@ export type PostPart =
   | { readonly kind: "text"; readonly text: string }
   /** An image, with what the signed manifest says of it and the hub's hints apart. */
   | { readonly kind: "image"; readonly image: PostImage }
+  /** A video, or a recording of sound. */
+  | { readonly kind: "recording"; readonly recording: PostRecording }
   /** One block, or several in a row, that this version cannot show (posts protocol section 8.2). */
   | { readonly kind: "unsupported" };
 
@@ -2083,7 +2093,7 @@ export class SessionController {
         const viewer = await this.#viewerFor(env, crypto, account);
         addCertificates(env.core, viewer, page);
         const posts = await env.core.checkWithPins(hub, viewer, undefined, (failed) =>
-          verifyPage(env.core, viewer, lookupOf(viewer), account, page, failed),
+          verifyPage(env.core, viewer, mediaOf(viewer), account, page, failed),
         );
         // Not after the record left this tab or the store: the slot then
         // belongs to another account, or to none. Another tab can still
@@ -2126,7 +2136,74 @@ export class SessionController {
     };
     /** Verifies a page of other accounts' posts: the list of one account, or `null` for a mix. */
     const verifyOthers = (page: PostsToVerify, list: string | null) =>
-      this.#verifyOthers(env, crypto, hub, page, { own: account, list }, live, stored, lookupOf);
+      this.#verifyOthers(env, crypto, hub, page, { own: account, list }, live, stored, mediaOf);
+    /**
+     * Reads the post of a video or a recording again and verifies what the
+     * hub derived from `original`, for a person who presses play: the read
+     * says what was taken down since, and brings the key standings that
+     * hold now.
+     */
+    const openRecording: PostMedia["open"] = async (postId, original, signal) => {
+      const failed = (failure: RecordingFailure) => ({ kind: "failed", failure }) as const;
+      const answer = await hub.get("/posts/{post_id}", { path: { post_id: postId }, signal });
+      if (!answer.ok) {
+        const { kind } = problemOf(answer.error);
+        if (kind === "sign_in_required") return failed("signed_in_only");
+        return failed(kind === "post_gone" ? "removed" : "unreachable");
+      }
+      const view = answer.data;
+      const derived = view.derivations?.find(({ source }) => source === original);
+      if (view.delisted.includes(original) || (derived?.delisted.length ?? 0) > 0) {
+        return failed("removed");
+      }
+      const page = await verifyOthers({ posts: [view], directory: view.directory }, null);
+      const viewer = this.#othersPins;
+      if (!page.ok || viewer === undefined || view.manifest == null || derived === undefined) {
+        return failed("unreachable");
+      }
+      let objects: ReturnType<ViewerState["verifyDerivation"]>;
+      try {
+        const input = {
+          record: env.core.fromBase64(view.publication),
+          post: env.core.fromBase64(view.post),
+          manifest: env.core.fromBase64(view.manifest),
+          standings: view.directory.key_standings.map((one) => env.core.fromBase64(one)),
+          requestedPost: env.core.fromHex(postId),
+        };
+        const envelope = env.core.fromBase64(derived.derivation);
+        objects = viewer.verifyDerivation(input, original, envelope);
+      } catch {
+        return failed("altered");
+      }
+      const addresses = lookupOf(viewer);
+      // The hub signs no locations into a derivation and names them beside it.
+      const named = derived.locations.map((location) => location.provider_id);
+      const load: LoadObject = ({ contentId, size, locations: signed }, stop) =>
+        env.core.downloadImage({
+          crypto,
+          image: {
+            original: contentId,
+            size,
+            mediaType: null,
+            locations: signed.length > 0 ? signed : named,
+          },
+          addresses,
+          signal: stop,
+        });
+      const read = await env.core.readPlayback(objects, (object) => load(object, signal));
+      switch (read.kind) {
+        case "ready":
+          return { kind: "ready", playback: read.playback, load };
+        case "failed":
+          return failed(downloadFailure(read.result));
+        case "rejected":
+          return failed("altered");
+      }
+    };
+    const mediaOf = (viewer: ViewerState): PostMedia => ({
+      addresses: lookupOf(viewer),
+      open: openRecording,
+    });
     /**
      * A value of this device that a session which ended no longer writes,
      * so a late write cannot bring back what its end erased (`#set`).
@@ -3328,7 +3405,7 @@ export class SessionController {
     { own, list }: { own: string; list: string | null },
     live: () => boolean,
     stored: () => Promise<boolean>,
-    lookupOf: (viewer: ViewerState) => ProviderAddresses,
+    mediaOf: (viewer: ViewerState) => PostMedia,
   ): Promise<Outcome<PostsPage>> {
     const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
     if (!live()) return unexpected;
@@ -3349,7 +3426,7 @@ export class SessionController {
       await env.core.pinAccounts(hub, viewer, authors, undefined);
       if (!live() || this.#othersPins !== viewer) return unexpected;
       const posts = await env.core.checkWithPins(hub, viewer, undefined, (failed) =>
-        verifyPage(env.core, viewer, lookupOf(viewer), list, page, failed),
+        verifyPage(env.core, viewer, mediaOf(viewer), list, page, failed),
       );
       if (!live() || this.#othersPins !== viewer) return unexpected;
       return { ok: true, value: { posts, nextCursor: page.next_cursor ?? null } };
@@ -3579,6 +3656,14 @@ function isWrongHub(error: unknown): boolean {
 }
 
 type PostPage = components["schemas"]["PostPage"];
+/** How the media of a verified post are fetched. */
+type PostMedia = {
+  /** The directory lookup of the viewer state that verified the post. */
+  readonly addresses: ProviderAddresses;
+  /** Reads what to play for the original `original` of the post `postId`. */
+  readonly open: (postId: string, original: string, signal: AbortSignal) => Promise<RecordingRead>;
+};
+
 /** Posts and the directory answers that verify them: a page, or one post as a page of one. */
 type PostsToVerify = Pick<PostPage, "posts" | "directory"> & Partial<Pick<PostPage, "next_cursor">>;
 
@@ -3600,13 +3685,13 @@ function addCertificates(core: CryptoCore, viewer: ViewerState, page: PostsToVer
  * stays in its place as `unverified`, so the order of the list stays the
  * hub's and nothing is hidden without a trace. `account` is the account
  * whose list the page is, or `null` for the feed, whose posts name their
- * own authors. `failed` hears why a post did not verify. `addresses` is the
- * directory lookup of `viewer`, and each image of a verified post keeps it.
+ * own authors. `failed` hears why a post did not verify. Each image and
+ * recording of a verified post keeps what it needs of `media`.
  */
 function verifyPage(
   core: CryptoCore,
   viewer: ViewerState,
-  addresses: ProviderAddresses,
+  media: PostMedia,
   account: string | null,
   page: PostsToVerify,
   failed: (author: string, error: unknown) => void,
@@ -3628,6 +3713,12 @@ function verifyPage(
       const images = core.imagesOf(post, view.display_hints);
       const parts = post.blocks.map((block, index): PostPart => {
         if (block.kind === "text" && block.text !== null) return { kind: "text", text: block.text };
+        if (block.kind === "video" || block.kind === "audio") {
+          return {
+            kind: "recording",
+            recording: recordingOf(core, media, view, post.postIdText, block),
+          };
+        }
         if (block.kind !== "image") return { kind: "unsupported" };
         const image = images.find((shown) => shown.block === index);
         // An image block of a verified post names its original and ratio.
@@ -3644,7 +3735,7 @@ function verifyPage(
             ratio: ratioOf(image.aspectRatio),
             altText: image.altText ?? "",
             hints: image.hub,
-            addresses,
+            addresses: media.addresses,
           },
         };
       });
@@ -3665,6 +3756,36 @@ function verifyPage(
       return { id: view.post_id, kind: "unverified" };
     }
   });
+}
+
+/** A video or a recording of the verified post of `view`. */
+function recordingOf(
+  core: CryptoCore,
+  { addresses, open }: PostMedia,
+  { display_hints: hints, delisted }: PostsToVerify["posts"][number],
+  postId: string,
+  block: PostBlock,
+): PostRecording {
+  const { recordingOriginal: original, durationMs, width, height } = block;
+  // A block of a verified post names its original and its length.
+  if (original === null || durationMs === null) throw new Error("a recording without its fields");
+  const video = width !== null && height !== null;
+  const ratio = video ? Math.min(16 / 9, Math.max(9 / 16, width / height)) : 1;
+  const picture = core.pictureOf(block, hints);
+  const altText = block.altText ?? "";
+  return {
+    medium: video ? "video" : "sound",
+    title: block.title ?? "",
+    altText,
+    picture:
+      picture === null || delisted.includes(picture.original)
+        ? null
+        : { ...picture, ratio, altText, hints: picture.hub, addresses },
+    ratio,
+    seconds: durationMs / 1000,
+    removed: delisted.includes(original),
+    open: (signal) => open(postId, original, signal),
+  };
 }
 
 /**

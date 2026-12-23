@@ -103,30 +103,33 @@ export function imagesOf(
   hints: readonly DisplayHints[] = [],
 ): readonly VerifiedImage[] {
   return Object.freeze(
-    post.blocks.flatMap((block: PostBlock, index) => {
-      if (
-        block.kind !== "image" ||
-        block.imageOriginal === null ||
-        block.imageSize === null ||
-        block.aspectRatio === null
-      ) {
-        return [];
-      }
-      const original = block.imageOriginal;
-      return [
-        Object.freeze({
-          block: index,
-          original,
-          size: block.imageSize,
-          mediaType: block.imageMediaType,
-          locations: block.imageLocations,
-          altText: block.altText,
-          aspectRatio: block.aspectRatio,
-          hub: checkedHints(hints.find((hint) => hint.original === original)),
-        }),
-      ];
+    post.blocks.flatMap((block, index) => {
+      if (block.kind !== "image" || block.aspectRatio === null) return [];
+      const image = pictureOf(block, hints);
+      if (image === null) return [];
+      return [Object.freeze({ block: index, ...image, aspectRatio: block.aspectRatio })];
     }),
   );
+}
+
+/**
+ * The picture of `block` with its hints: an image, a video's poster or a
+ * recording's cover. `null` for a block without one.
+ */
+export function pictureOf(
+  block: PostBlock,
+  hints: readonly DisplayHints[] = [],
+): Omit<VerifiedImage, "block" | "aspectRatio"> | null {
+  const { imageOriginal: original, imageSize: size } = block;
+  if (original === null || size === null) return null;
+  return {
+    original,
+    size,
+    mediaType: block.imageMediaType,
+    locations: block.imageLocations,
+    altText: block.altText,
+    hub: checkedHints(hints.find((hint) => hint.original === original)),
+  };
 }
 
 /**

@@ -111,6 +111,71 @@ export class CleanVideo {
 if (Symbol.dispose) CleanVideo.prototype[Symbol.dispose] = CleanVideo.prototype.free;
 
 /**
+ * An object a player may load.
+ */
+export class DerivedObject {
+    static __wrap(ptr) {
+        const obj = Object.create(DerivedObject.prototype);
+        obj.__wbg_ptr = ptr;
+        DerivedObjectFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        DerivedObjectFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_derivedobject_free(ptr, 0);
+    }
+    /**
+     * The content id in hex.
+     * @returns {string}
+     */
+    get contentId() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.derivedobject_contentId(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The provider ids, in hex.
+     * @returns {string[]}
+     */
+    get locations() {
+        const ret = wasm.derivedobject_locations(this.__wbg_ptr);
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * Whether it is a playlist, and no segment.
+     * @returns {boolean}
+     */
+    get playlist() {
+        const ret = wasm.derivedobject_playlist(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * The size in bytes.
+     * @returns {number}
+     */
+    get size() {
+        const ret = wasm.derivedobject_size(this.__wbg_ptr);
+        return ret;
+    }
+}
+if (Symbol.dispose) DerivedObject.prototype[Symbol.dispose] = DerivedObject.prototype.free;
+
+/**
  * Why a draft cannot be published.
  */
 export class DraftFault {
@@ -404,6 +469,22 @@ export class PostBlock {
         return ret === 0xFFFFFF ? undefined : ret;
     }
     /**
+     * How long a video or a recording plays, in milliseconds.
+     * @returns {number | undefined}
+     */
+    get durationMs() {
+        const ret = wasm.postblock_durationMs(this.__wbg_ptr);
+        return ret === Number.MAX_SAFE_INTEGER ? undefined : ret;
+    }
+    /**
+     * The height a video is shown at.
+     * @returns {number | undefined}
+     */
+    get height() {
+        const ret = wasm.postblock_height(this.__wbg_ptr);
+        return ret === 0xFFFFFF ? undefined : ret;
+    }
+    /**
      * The provider ids of an image's original, in hex.
      * @returns {string[]}
      */
@@ -443,7 +524,7 @@ export class PostBlock {
         return ret[0] === 0 ? undefined : ret[1];
     }
     /**
-     * `"text"`, `"image"` or `"unsupported"`.
+     * `"text"`, `"image"`, `"video"`, `"audio"` or `"unsupported"`.
      * @returns {string}
      */
     get kind() {
@@ -459,11 +540,37 @@ export class PostBlock {
         }
     }
     /**
+     * The content id of the original of a video or a recording.
+     * @returns {string | undefined}
+     */
+    get recordingOriginal() {
+        const ret = wasm.postblock_recordingOriginal(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
      * The text of a text block.
      * @returns {string | undefined}
      */
     get text() {
         const ret = wasm.postblock_text(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
+     * The title of a recording.
+     * @returns {string | undefined}
+     */
+    get title() {
+        const ret = wasm.postblock_title(this.__wbg_ptr);
         let v1;
         if (ret[0] !== 0) {
             v1 = getStringFromWasm0(ret[0], ret[1]);
@@ -478,6 +585,14 @@ export class PostBlock {
     get typeCode() {
         const ret = wasm.postblock_typeCode(this.__wbg_ptr);
         return ret;
+    }
+    /**
+     * The width a video is shown at.
+     * @returns {number | undefined}
+     */
+    get width() {
+        const ret = wasm.postblock_width(this.__wbg_ptr);
+        return ret === 0xFFFFFF ? undefined : ret;
     }
 }
 if (Symbol.dispose) PostBlock.prototype[Symbol.dispose] = PostBlock.prototype.free;
@@ -2529,6 +2644,54 @@ export class ViewerState {
         return VerifiedComment.__wrap(ret[0]);
     }
     /**
+     * Verifies the derivation of a video or a recording of a post.
+     * @param {Uint8Array | number[]} record
+     * @param {Uint8Array | number[]} post
+     * @param {Uint8Array | number[]} manifest
+     * @param {Uint8Array[]} standings
+     * @param {Uint8Array | number[]} requested_post
+     * @param {Uint8Array | number[]} original
+     * @param {Uint8Array | number[]} derivation
+     * @param {number} system_time
+     * @returns {DerivedObject[]}
+     */
+    verifyDerivation(record, post, manifest, standings, requested_post, original, derivation, system_time) {
+        const val8 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6;
+        try {
+            ptr0 = passArray8ToWasm0(record, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(post, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(manifest, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+            ptr3 = passArrayJsValueToWasm0(standings, wasm.__wbindgen_malloc);
+            len3 = WASM_VECTOR_LEN;
+            ptr4 = passArray8ToWasm0(requested_post, wasm.__wbindgen_malloc);
+            len4 = WASM_VECTOR_LEN;
+            ptr5 = passArray8ToWasm0(original, wasm.__wbindgen_malloc);
+            len5 = WASM_VECTOR_LEN;
+            ptr6 = passArray8ToWasm0(derivation, wasm.__wbindgen_malloc);
+            len6 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr6) { wasm.__wbindgen_free(ptr6, len6 * 1, 1); }
+            if (ptr5) { wasm.__wbindgen_free(ptr5, len5 * 1, 1); }
+            if (ptr4) { wasm.__wbindgen_free(ptr4, len4 * 1, 1); }
+            if (ptr3) { wasm.__externref_drop_slice(ptr3, len3); wasm.__wbindgen_free(ptr3, len3 * 4, 4); }
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_verifyDerivation(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6, val8);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v9 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v9;
+    }
+    /**
      * Verifies a comment of the viewer's own account.
      * @param {Uint8Array | number[]} comment
      * @param {Uint8Array[]} standings
@@ -2946,6 +3109,10 @@ function __wbg_get_imports() {
         __wbg___wbindgen_throw_4c88d8bf264fd984: function(arg0, arg1) {
             throw new Error(getStringFromWasm0(arg0, arg1));
         },
+        __wbg_derivedobject_new: function(arg0) {
+            const ret = DerivedObject.__wrap(arg0);
+            return ret;
+        },
         __wbg_getRandomValues_2dd18d196cda08aa: function() { return handleError(function (arg0, arg1) {
             globalThis.crypto.getRandomValues(getArrayU8FromWasm0(arg0, arg1));
         }, arguments); },
@@ -3005,6 +3172,9 @@ const CleanFileFinalization = (typeof FinalizationRegistry === 'undefined')
 const CleanVideoFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_cleanvideo_free(ptr, 1));
+const DerivedObjectFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_derivedobject_free(ptr, 1));
 const DraftFaultFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_draftfault_free(ptr, 1));

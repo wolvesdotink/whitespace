@@ -8,18 +8,21 @@ use std::sync::{Mutex, PoisonError};
 use ws_crypto::{ContentHash, VerifyingKey};
 use ws_protocol::directory::SignedProviderEntry;
 use ws_protocol::directory::{
-    DirectoryState, HubKeyring, RootKeyChain, RootKeyPins, SignedRootKeyStatement,
+    DirectoryState, HubKeyRole, HubKeyring, RootKeyChain, RootKeyPins, SignedRootKeyStatement,
 };
 use ws_protocol::identity::{Audience, DeviceState, ROOT_KEY_ALGORITHM};
 use ws_protocol::post::{Block, KeyStatus};
 use ws_protocol::story::{PublishedStory, StoryContent};
-use ws_protocol::{ContentId, KeyId, Manifest, ObjectEntry, ProviderId, TimeFloor, UnixTime};
+use ws_protocol::{
+    ContentId, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId, SignedDerivation,
+    TimeFloor, UnixTime,
+};
 
 use self::stored::{MAGIC, Stored, VERSION, put_len, write_list};
 use crate::encoding::{self, hex};
 use crate::error::{ErrorCode, Result};
 use crate::{
-    BlockKind, PostBlock, StoryImage, VerifiedComment, VerifiedPost, VerifiedStory,
+    BlockKind, DerivedObject, PostBlock, StoryImage, VerifiedComment, VerifiedPost, VerifiedStory,
     VerifiedStoryContent,
 };
 
@@ -470,6 +473,89 @@ impl ViewerState {
         })
     }
 
+    /// Verifies the derivation the hub signed for `original`, 33 bytes, the
+    /// original of a video or audio block of the post `requested_post`
+    /// (storage section 9.2), and returns what a player may load for it: its
+    /// playlists and its segments of fragmented MP4. An entry of another
+    /// role or media type is left out, so a playlist that names one is
+    /// refused.
+    ///
+    /// It verifies the post again, as [`verify_post`](Self::verify_post)
+    /// does, because the derivation counts only against the manifest the
+    /// post binds, at the time of this call.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`verify_post`](Self::verify_post), then
+    /// [`UnknownSource`](ErrorCode::UnknownSource) if no video or audio block
+    /// of the post names `original`, or if the derivation is of another
+    /// original, [`WrongSigner`](ErrorCode::WrongSigner) if no usable hub
+    /// media key signed it, and the errors of storage section 9.2.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of posts section 11 and of storage section 9.2"
+    )]
+    pub fn verify_derivation(
+        &self,
+        record: &[u8],
+        post: &[u8],
+        manifest: &[u8],
+        standings: Vec<Vec<u8>>,
+        requested_post: &[u8],
+        original: &[u8],
+        derivation: &[u8],
+        system_time: u64,
+    ) -> Result<Vec<DerivedObject>> {
+        let requested_post =
+            ContentId::from_bytes(requested_post).map_err(|_| ErrorCode::InvalidInput)?;
+        let original = ContentId::from_bytes(original).map_err(|_| ErrorCode::InvalidInput)?;
+        let mut inner = self.lock();
+        let now = inner.now(system_time);
+        let published = inner.state.verify_published_post(
+            record,
+            post,
+            Some(manifest),
+            standings.iter().map(Vec::as_slice),
+            Some(&requested_post),
+            None,
+            now,
+        )?;
+        let mut blocks = published.post().contents().blocks().iter();
+        let segments = blocks.find_map(|block| match block {
+            Block::Video(video) if video.original() == original => Some(MediaType::Mp4),
+            Block::Audio(audio) if audio.original() == original => Some(MediaType::AudioMp4),
+            Block::Video(_)
+            | Block::Audio(_)
+            | Block::Text(_)
+            | Block::Image(_)
+            | Block::Unsupported(_) => None,
+        });
+        let (Some(segments), Some(manifest)) = (segments, published.manifest()) else {
+            return Err(ErrorCode::UnknownSource.into());
+        };
+        let signed = SignedDerivation::from_bytes(derivation)?;
+        let keyring = inner.state.keyring();
+        let signer = keyring.usable(HubKeyRole::Media, &signed.signer_key_id(), now)?;
+        let verified = signed.verify(signer.key(), manifest, now)?;
+        if verified.contents().source() != original {
+            return Err(ErrorCode::UnknownSource.into());
+        }
+        let playlist = (ObjectRole::HlsPlaylist, MediaType::HlsPlaylist);
+        let segment = (ObjectRole::HlsSegment, segments);
+        let objects = verified.contents().objects().iter();
+        Ok(objects
+            .filter_map(|entry| {
+                let kind = (entry.role(), entry.media_type());
+                (kind == playlist || kind == segment).then(|| DerivedObject {
+                    content_id: entry.id().to_text(),
+                    size: entry.size(),
+                    playlist: kind == playlist,
+                    locations: image_fields(entry).locations,
+                })
+            })
+            .collect())
+    }
+
     /// Verifies one published comment from the bytes the hub served, the
     /// one entry point for a viewer (comments section 9): the comment
     /// record, the comment envelope, and the key standing answers the hub
@@ -735,7 +821,7 @@ fn comment_view(
 }
 
 /// What a viewer shows of `block`. `manifest` is the post's verified
-/// manifest: verification checked that it lists each image's original.
+/// manifest: verification checked that it lists each original a block names.
 fn block_view(block: &Block, manifest: Option<&Manifest>) -> PostBlock {
     let empty = PostBlock {
         kind: BlockKind::Unsupported,
@@ -747,6 +833,28 @@ fn block_view(block: &Block, manifest: Option<&Manifest>) -> PostBlock {
         image_size: None,
         image_media_type: None,
         image_locations: Vec::new(),
+        recording_original: None,
+        duration_ms: None,
+        width: None,
+        height: None,
+        title: None,
+    };
+    let entry = |id: &ContentId| manifest.and_then(|m| m.object(id));
+    let with_image = |id: Option<ContentId>, block: PostBlock| {
+        let fields = id.as_ref().and_then(entry).map(image_fields);
+        PostBlock {
+            image_original: id.map(|id| id.to_text()),
+            image_size: fields.as_ref().map(|f| f.size),
+            image_media_type: fields.as_ref().map(|f| f.media_type_code),
+            image_locations: fields.map(|f| f.locations).unwrap_or_default(),
+            ..block
+        }
+    };
+    // An original of a media type this version does not know makes the whole
+    // block one it cannot show (posts section 10.2).
+    let known = |ids: [Option<ContentId>; 2]| {
+        let mut ids = ids.iter().flatten();
+        ids.all(|id| entry(id).is_some_and(ObjectEntry::is_known))
     };
     match block {
         Block::Text(text) => PostBlock {
@@ -754,27 +862,38 @@ fn block_view(block: &Block, manifest: Option<&Manifest>) -> PostBlock {
             text: Some(text.text().to_owned()),
             ..empty
         },
-        Block::Image(image) => {
-            let entry = manifest.and_then(|m| m.object(&image.original()));
-            let fields = entry.map(image_fields);
+        Block::Image(image) => PostBlock {
+            kind: BlockKind::Image,
+            aspect_ratio: Some(image.aspect_ratio().code()),
+            alt_text: image.alt_text().map(str::to_owned),
+            ..with_image(Some(image.original()), empty)
+        },
+        Block::Video(video) if known([Some(video.original()), video.poster()]) => {
+            let [width, height] = video.size().map(|side| Some(side.get()));
             PostBlock {
-                kind: BlockKind::Image,
-                image_original: Some(image.original().to_text()),
-                aspect_ratio: Some(image.aspect_ratio().code()),
-                alt_text: image.alt_text().map(str::to_owned),
-                image_size: fields.as_ref().map(|f| f.size),
-                image_media_type: fields.as_ref().map(|f| f.media_type_code),
-                image_locations: fields.map(|f| f.locations).unwrap_or_default(),
-                ..empty
+                kind: BlockKind::Video,
+                recording_original: Some(video.original().to_text()),
+                duration_ms: Some(video.duration_ms().get()),
+                width,
+                height,
+                alt_text: video.alt_text().map(str::to_owned),
+                ..with_image(video.poster(), empty)
             }
         }
-        // An unknown block, or a video or a recording, which the app cannot
-        // play yet: it draws a neutral fallback card (posts section 8.2).
+        Block::Audio(audio) if known([Some(audio.original()), audio.cover()]) => PostBlock {
+            kind: BlockKind::Audio,
+            recording_original: Some(audio.original().to_text()),
+            duration_ms: Some(audio.duration_ms().get()),
+            title: Some(audio.title().to_owned()),
+            alt_text: audio.alt_text().map(str::to_owned),
+            ..with_image(audio.cover(), empty)
+        },
+        // The app draws a neutral fallback card (posts section 8.2).
         Block::Unsupported(_) | Block::Video(_) | Block::Audio(_) => empty,
     }
 }
 
-/// The fields of one image that the verified manifest holds.
+/// What the verified manifest says of one image.
 struct ImageFields {
     size: u64,
     media_type_code: u16,
@@ -812,18 +931,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_video_and_a_recording_show_the_fallback_card_and_nothing_of_their_body() {
+    fn a_video_or_a_recording_of_an_unknown_media_type_shows_the_fallback_card_and_nothing_of_it() {
         let id = ContentId::of;
         let (ms, size) = (NonZeroU32::MIN, [NonZeroU16::MIN; 2]);
         let video = VideoBlock::new(id(b"v"), size, ms, Some(id(b"p")), "alt").unwrap();
         let audio = AudioBlock::new(id(b"a"), ms, "title")
             .and_then(|block| block.with_cover(id(b"p"), "alt"))
             .unwrap();
+        let entry = |id, code| {
+            let media_type = MediaType::from_code(code).unwrap();
+            ObjectEntry::new(id, 1, media_type, ObjectRole::Original, vec![]).unwrap()
+        };
+        let manifest = |recording: u16, image| {
+            let entries = vec![
+                entry(id(b"v"), recording),
+                entry(id(b"a"), recording),
+                entry(id(b"p"), image),
+            ];
+            let account = ws_protocol::AccountId::from_bytes([1; 16]);
+            Manifest::new(account, UnixTime::from_secs(0), entries).unwrap()
+        };
         let unknown = Block::Unsupported(UnsupportedBlock::new(9, b"later").unwrap());
         for (block, type_code) in [(Block::Video(video), 3), (Block::Audio(audio), 4)] {
             let mut card = block_view(&unknown, None);
             card.type_code = type_code;
-            assert_eq!(block_view(&block, None), card);
+            for unknown in [manifest(999, 1), manifest(16, 999)] {
+                assert_eq!(block_view(&block, Some(&unknown)), card);
+            }
         }
     }
 }

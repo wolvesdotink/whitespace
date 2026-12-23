@@ -76,6 +76,11 @@ test("a published post verifies", () => {
       imageSize: null,
       imageMediaType: null,
       imageLocations: [],
+      recordingOriginal: null,
+      durationMs: null,
+      width: null,
+      height: null,
+      title: null,
     },
   ]);
   expect(post.manifestIdText).toBeNull();
@@ -103,6 +108,11 @@ test("an image block says what to fetch and what the bytes must be", () => {
     imageSize: 1000,
     imageMediaType: "image/jpeg",
     imageLocations: [],
+    recordingOriginal: null,
+    durationMs: null,
+    width: null,
+    height: null,
+    title: null,
   });
   expect(Object.isFrozen(image?.imageLocations)).toBe(true);
 });
