@@ -319,6 +319,7 @@ use crate::error::{Code, Failure};
 use crate::events::{PostDeleted, PostPublished};
 use crate::hooks::hook;
 use crate::ordering::{OrderingInput, PostAttributes, Rule};
+use crate::routes::PostReaders;
 use crate::text;
 use ws_core::HubRecordSigner;
 
@@ -372,6 +373,8 @@ pub(crate) struct ServedPost {
     pub(crate) delisted: Vec<ContentId>,
     /// Where it shows, for anybody but its author the public places alone.
     pub(crate) places: Places,
+    /// Who reads it, in the author's own list alone.
+    pub(crate) readers: Option<PostReaders>,
 }
 
 /// The manifest of a post the store may serve.
@@ -1407,6 +1410,7 @@ fn served(rows: Vec<Row>, media: &MediaData) -> Result<Served, Failure> {
                     .map(|(_, object)| *object)
                     .collect(),
                 places: row.places,
+                readers: None,
             })
         })
         .collect::<Result<_, Failure>>()?;
@@ -1616,8 +1620,8 @@ const MAX_BATCH: i64 = 1024;
 
 /// One page of at most `limit` posts of `sources` below the sequence
 /// number `before`, or from the top without it, in the order of the rule,
-/// with only posts the hub may serve and the `audience` reads; without one,
-/// or for one [`of_voice`](Audience::of_voice), every post of the accounts.
+/// with only posts the hub may serve and the `audience` reads. For their
+/// [`own`](Audience::own), every post of the accounts, with who reads it.
 ///
 /// The page, its end and the post after it depend on servable rows only,
 /// so a withheld row and a deleted row give the same page. The page scans
@@ -1654,7 +1658,7 @@ async fn page(
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
-    audience: Option<&Audience<'_>>,
+    audience: &Audience<'_>,
     sources: &Sources,
     before: Option<u64>,
     limit: u32,
@@ -1664,10 +1668,7 @@ async fn page(
     };
     let [accounts, organisations, projects] =
         [&sources.accounts, &sources.organisations, &sources.projects].map(|of| ids(of));
-    let sql = match audience {
-        Some(audience) if !audience.of_voice => PAGE_SQL,
-        _ => OWN_SQL,
-    };
+    let sql = if audience.own { OWN_SQL } else { PAGE_SQL };
     let mut below = before.unwrap_or(TOP);
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut batch = i64::from(limit) + 1;
@@ -1686,9 +1687,7 @@ async fn page(
         if let Some(last) = selected.last() {
             below = last.seq;
         }
-        if let Some(audience) = audience {
-            selected = audience.keep(conn, selected).await?;
-        }
+        selected = audience.keep(conn, selected).await?;
         rows.extend(servable(conn, directory, hub, records, selected).await?);
         if rows.len() > take || ended {
             break;
@@ -1712,9 +1711,7 @@ async fn page(
                 seq: row.seq,
             })
             .collect(),
-        follows: audience
-            .and_then(|audience| audience.follower)
-            .map(|_| sources.all()),
+        follows: audience.follower.map(|_| sources.all()),
         seed: [0; 32],
     });
     let mut sorted = Vec::with_capacity(ordered.len());
@@ -1726,8 +1723,16 @@ async fn page(
             sorted.push(rows.swap_remove(index));
         }
     }
+    let mut served = served(sorted, &media)?;
+    if audience.own {
+        let posts: Vec<_> = served.posts.iter().map(|p| (p.account, p.places)).collect();
+        let readers = places::readers(conn, &audience.pages, &posts).await?;
+        for (post, readers) in served.posts.iter_mut().zip(readers) {
+            post.readers = Some(readers);
+        }
+    }
     Ok(Page {
-        served: served(sorted, &media)?,
+        served,
         following,
         following_post,
     })
@@ -1739,8 +1744,8 @@ async fn page(
 /// deleted the account, a moderator closed it or the `audience` does not read
 /// the page, in this read's snapshot. A member finds their project alone. Fails with
 /// `sign_in_required` for an account that keeps its posts from the `audience`,
-/// whether it has any or not. Without an audience, or with one of a member
-/// [`of_voice`](Audience::of_voice), every post of `account`.
+/// whether it has any or not. For their [`own`](Audience::own), every post of
+/// `account`.
 #[expect(
     clippy::too_many_arguments,
     reason = "one per collaborator: pool, records, page"
@@ -1750,14 +1755,14 @@ pub(crate) async fn account_page(
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
-    audience: Option<&Audience<'_>>,
+    audience: &Audience<'_>,
     account: &AccountId,
     before: Option<u64>,
     limit: u32,
 ) -> Result<Page, Failure> {
     let mut tx = begin_page(pool).await?;
     let mut sources = Sources::default();
-    if let Some(audience) = audience.filter(|audience| !audience.of_voice) {
+    if !audience.own {
         let hidden = audience.standing.hidden(&mut tx, &[*account]).await?;
         if !hidden.is_empty() || !audience.reads_page(&mut tx, account).await? {
             tx.commit().await?;
@@ -1858,14 +1863,7 @@ pub(crate) async fn feed_page(
         .await?;
     let mark = text::seq_from_db(mark)?;
     let page = page(
-        &mut tx,
-        directory,
-        hub,
-        records,
-        Some(audience),
-        &sources,
-        before,
-        limit,
+        &mut tx, directory, hub, records, audience, &sources, before, limit,
     )
     .await?;
     tx.commit().await?;

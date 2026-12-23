@@ -13,6 +13,7 @@ use ws_protocol::{AccountId, ContentId};
 
 use super::{Row, account_deleted, begin, in_batches, lock_post};
 use crate::error::{Code, Failure};
+use crate::routes::PostReaders;
 use crate::text;
 
 /// Where a post shows, or as a request asks for it.
@@ -131,14 +132,40 @@ pub(crate) async fn shown(
     member: Option<&AccountId>,
     posts: &[(AccountId, Places)],
 ) -> Result<Vec<Option<Places>>, Failure> {
-    let ids: Vec<AccountId> = posts
-        .iter()
-        .flat_map(|(account, at)| [Some(*account), at.organisation, at.project])
-        .flatten()
-        .collect();
+    let ids: Vec<AccountId> = posts.iter().flat_map(ids).collect();
     let standings = standings(conn, pages, member, &ids).await?;
     let shown = |(account, places): &(AccountId, Places)| places.shown(account, &standings);
     Ok(posts.iter().map(shown).collect())
+}
+
+/// Who reads each of `posts`, given as its account and places.
+pub(super) async fn readers(
+    conn: &mut PgConnection,
+    pages: &[&dyn Pages],
+    posts: &[(AccountId, Places)],
+) -> Result<Vec<PostReaders>, Failure> {
+    let ids: Vec<AccountId> = posts.iter().flat_map(ids).collect();
+    let standings = standings(conn, pages, None, &ids).await?;
+    let readers = |(account, places): &(AccountId, Places)| {
+        let speaks = standings
+            .get(account)
+            .is_none_or(|page| *page == PageStanding::Shown);
+        if places.shown(account, &standings).is_some() {
+            PostReaders::Everyone
+        } else if places.project.is_some() && speaks {
+            PostReaders::Project
+        } else {
+            PostReaders::Author
+        }
+    };
+    Ok(posts.iter().map(readers).collect())
+}
+
+/// The ids that a post, given as its account and places, may be a page of.
+fn ids((account, at): &(AccountId, Places)) -> impl Iterator<Item = AccountId> + use<> {
+    [Some(*account), at.organisation, at.project]
+        .into_iter()
+        .flatten()
 }
 
 /// Everybody, or everybody who is signed in, as `reader` says, or one member of
@@ -153,10 +180,10 @@ pub(crate) struct Audience<'a> {
     pub(crate) follower: Option<(&'a dyn BlockCheck, AccountId)>,
     /// Who reads what the members of their projects read.
     pub(crate) member: Option<AccountId>,
-    /// Whether the list is of all an organisation published, for the `member`,
-    /// who is one of it and no admin. They find there what it published to
-    /// nobody, but nothing from a private project they are not in.
-    pub(crate) of_voice: bool,
+    /// Whether the list is of all an account published, for itself, also what
+    /// nobody else reads. With a `member` it is for one of an organisation who is
+    /// no admin, without what stands in a private project they are not in.
+    pub(crate) own: bool,
 }
 
 impl Audience<'_> {
@@ -179,7 +206,10 @@ impl Audience<'_> {
         conn: &mut PgConnection,
         rows: Vec<Row>,
     ) -> Result<Vec<Row>, Failure> {
-        if let (true, Some(member)) = (self.of_voice, &self.member) {
+        if self.own {
+            let Some(member) = &self.member else {
+                return Ok(rows);
+            };
             let ids: Vec<ContentId> = rows.iter().map(|row| row.post_id).collect();
             let closed = closed_to(conn, &self.pages, member, &ids).await?;
             let open = rows.into_iter().filter(|r| !closed.contains(&r.post_id));

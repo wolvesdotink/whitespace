@@ -16168,7 +16168,7 @@
           "posts"
         ],
         "summary": "The caller's own posts, also those that nobody else reads.",
-        "description": "Every post of the caller that is neither deleted nor removed by a\nmoderator, newest first as in `GET /posts/by-account/{account}`. Each says\nwhere it shows: `organisation`, `project` and `on_timeline`, also a page\nthat not everyone reads now. With `organisation` every member reads what the\norganisation published in its voice, also while its page is not public. Of\nwhat it published in a project that is not public, those below admin read\nonly what the members of the project read.",
+        "description": "Every post of the caller that is neither deleted nor removed by a\nmoderator, newest first as in `GET /posts/by-account/{account}`. Each says\nwho reads it in `readers`, and where it shows: `organisation`, `project` and\n`on_timeline`, also a page\nthat not everyone reads now. With `organisation` every member reads what the\norganisation published in its voice, also while its page is not public. Of\nwhat it published in a project that is not public, those below admin read\nonly what the members of the project read.",
         "operationId": "list_own_posts",
         "parameters": [
           {
@@ -29800,6 +29800,15 @@
         },
         "additionalProperties": false
       },
+      "PostReaders": {
+        "type": "string",
+        "description": "Who reads a post.",
+        "enum": [
+          "everyone",
+          "project",
+          "author"
+        ]
+      },
       "PostView": {
         "type": "object",
         "description": "One post as a viewer verifies it: the envelope and the record, exactly\nas the hub stores them, and for a post with media the manifest\nenvelope and the hub's display hints. Every route that serves posts\nserves them in this shape.",
@@ -29864,6 +29873,17 @@
           "publication": {
             "type": "string",
             "description": "The publication record, in base64url without padding."
+          },
+          "readers": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PostReaders",
+                "description": "Who reads the post now. Only `GET /posts/own` says so."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

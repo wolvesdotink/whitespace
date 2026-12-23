@@ -203,6 +203,22 @@ pub struct PostView {
     /// says so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_timeline: Option<bool>,
+    /// Who reads the post now. Only `GET /posts/own` says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readers: Option<PostReaders>,
+}
+
+/// Who reads a post.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PostReaders {
+    /// Everyone, or everyone who is signed in, as its author decided.
+    Everyone,
+    /// The members of its project alone, and its author.
+    Project,
+    /// Its author alone, or the members of the organisation in whose voice it
+    /// is.
+    Author,
 }
 
 /// The hub's display hints for one image (section 10.4 of
@@ -553,7 +569,8 @@ fn post_views(served: &Served) -> Vec<PostView> {
             delisted: post.delisted.iter().map(ContentId::to_text).collect(),
             organisation: page_id(post.places.organisation),
             project: page_id(post.places.project),
-            on_timeline: None,
+            on_timeline: post.readers.map(|_| post.places.on_timeline),
+            readers: post.readers,
         })
         .collect()
 }
@@ -676,7 +693,7 @@ fn audience(state: &AppState, reader: Reader) -> Result<Audience<'_>, Failure> {
         reader,
         follower: None,
         member: None,
-        of_voice: false,
+        own: false,
     })
 }
 
@@ -1410,17 +1427,15 @@ async fn list_account_posts(
     let limit = page_limit(limit)?;
     let audience = audience(&state, reader)?;
     let place = (&account, before, limit);
-    let page = list_posts(&state, Some(&audience), Kind::Account, place).await?;
+    let page = list_posts(&state, &audience, Kind::Account, place).await?;
     Ok(Json(page))
 }
 
 /// The page `limit` long of the posts of `account` below `before`, with
-/// cursors of `kind`: those that the `audience` reads there, or without one
-/// every post. Of what an account published itself, each says whether it is on
-/// the author's timeline.
+/// cursors of `kind`: those that the `audience` reads there.
 async fn list_posts(
     state: &AppState,
-    audience: Option<&Audience<'_>>,
+    audience: &Audience<'_>,
     kind: Kind,
     (account, before, limit): (&AccountId, Option<u64>, u32),
 ) -> Result<PostPage, Failure> {
@@ -1440,14 +1455,8 @@ async fn list_posts(
         let Some(directory) = answers else {
             continue;
         };
-        let mut posts = post_views(&page.served);
-        if audience.is_none_or(|audience| audience.of_voice) {
-            for (view, post) in posts.iter_mut().zip(&page.served.posts) {
-                view.on_timeline = Some(post.places.on_timeline);
-            }
-        }
         return Ok(PostPage {
-            posts,
+            posts: post_views(&page.served),
             directory,
             next_cursor: page.next().map(|seq| encode(kind, seq)),
             rule: Rule::NewestFirst,
@@ -1497,7 +1506,7 @@ async fn list_project_posts(
         ..audience(&state, Reader::signed_in())?
     };
     let place = (&project, before, limit);
-    let page = list_posts(&state, Some(&audience), Kind::Account, place).await?;
+    let page = list_posts(&state, &audience, Kind::Account, place).await?;
     Ok(Json(page))
 }
 
@@ -1505,7 +1514,8 @@ async fn list_project_posts(
 ///
 /// Every post of the caller that is neither deleted nor removed by a
 /// moderator, newest first as in `GET /posts/by-account/{account}`. Each says
-/// where it shows: `organisation`, `project` and `on_timeline`, also a page
+/// who reads it in `readers`, and where it shows: `organisation`, `project` and
+/// `on_timeline`, also a page
 /// that not everyone reads now. With `organisation` every member reads what the
 /// organisation published in its voice, also while its page is not public. Of
 /// what it published in a project that is not public, those below admin read
@@ -1576,17 +1586,14 @@ async fn list_own_posts(
     no_body(signed.body())?;
     let before = decode(Kind::Own, cursor)?;
     let limit = page_limit(limit)?;
-    let (account, below_admin) = reading_member(&state, &signed, ActingRole::Admin).await?;
-    let audience = match below_admin {
-        None => None,
-        member => Some(Audience {
-            member,
-            of_voice: true,
-            ..audience(&state, Reader::signed_in())?
-        }),
+    let (account, member) = reading_member(&state, &signed, ActingRole::Admin).await?;
+    let audience = Audience {
+        member,
+        own: true,
+        ..audience(&state, Reader::signed_in())?
     };
     let place = (&account, before, limit);
-    let page = list_posts(&state, audience.as_ref(), Kind::Own, place).await?;
+    let page = list_posts(&state, &audience, Kind::Own, place).await?;
     Ok(Json(page))
 }
 
@@ -2171,6 +2178,7 @@ mod tests {
                                     project: None,
                                     on_timeline: true,
                                 },
+                                readers: None,
                             })
                             .collect(),
                     },
