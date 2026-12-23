@@ -300,6 +300,11 @@ impl Module for Media {
                 "previews of images on nodes",
                 include_str!("../migrations/0013_previews.sql"),
             ),
+            Migration::new(
+                14,
+                "smaller versions of videos",
+                include_str!("../migrations/0014_renditions.sql"),
+            ),
         ]
     }
 

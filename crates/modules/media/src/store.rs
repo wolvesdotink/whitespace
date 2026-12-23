@@ -124,6 +124,14 @@
 //!   the account's row and nothing after it. The checks of the nodes and
 //!   the removal of unused records take 4 and then rows of `media.nodes`,
 //!   passing over those another transaction holds.
+//! - A claim of a video to convert takes a lock that only such claims take,
+//!   then the rows of the video's manifests and leases, shared, then its row
+//!   of `media.renditions`. Each word of a job takes the same without the
+//!   first. A deletion and the erasure write the manifest's row, its lease and
+//!   then the rows of `media.renditions` of its videos, by content id, which
+//!   the delivery of a removal takes in the same order and alone. No
+//!   transaction that writes a manifest or a lease then waits for any other
+//!   lock that one of these holds.
 //!
 //! Every transaction takes the locks it needs in that order and holds each
 //! until it commits. So a transaction waits only for a lock later in the
@@ -327,7 +335,8 @@
 //!
 //! - `media.manifests`, the account's manifests, each with its rows in
 //!   `media.manifest_objects` and `media.leases`, under the manifest id's
-//!   exclusive lock;
+//!   exclusive lock, and with the jobs for their videos in
+//!   `media.renditions`;
 //! - `media.grants`, the account's grants, after the provider revoked
 //!   them.
 //!
@@ -380,6 +389,14 @@ macro_rules! still_needed {
 }
 pub(crate) mod previews;
 pub(crate) mod publish;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the task that runs the jobs comes in the next step of 0008"
+    )
+)]
+pub(crate) mod renditions;
 mod video;
 
 use std::sync::Arc;
@@ -1831,9 +1848,13 @@ pub(crate) async fn list_media(
 /// one whose record commits in the same instant. That one the next pass
 /// finds.
 ///
+/// Also ends the jobs that make smaller versions of a delisted video
+/// ([`renditions::drop_delisted`]).
+///
 /// It converges: a second delivery finds nothing untold, a failure at the
 /// provider fails the delivery and its retry finds the entry untold.
 pub(crate) async fn tell_provider(pool: &PgPool) -> Result<(), Failure> {
+    renditions::drop_delisted(pool).await?;
     sqlx::query(
         "INSERT INTO media.delisted (content_id)
          SELECT DISTINCT o.content_id FROM media.delisted d
@@ -2179,6 +2200,8 @@ pub(crate) async fn delete(
         .bind(needed == ManifestUse::Withheld)
         .execute(&mut *tx)
         .await?;
+        let now = directory.peek_hub_clock(&mut tx).await?;
+        renditions::drop_unneeded(&mut tx, id, now).await?;
         tx.commit().await?;
         return Err(Failure::refuse(
             Code::ManifestInUse,
@@ -2207,6 +2230,7 @@ pub(crate) async fn delete(
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    renditions::drop_unneeded(&mut tx, id, now).await?;
     // A moderator plays what a case is about from its derivation.
     sqlx::query(
         "UPDATE media.manifest_objects SET derivation = NULL
@@ -2227,6 +2251,7 @@ pub(crate) async fn delete(
     publish_event(&mut tx, &event)
         .await
         .map_err(|_| Failure::Internal("publishing an event failed"))?;
+    hook!(env, DeleteRecorded);
     tx.commit().await?;
     Ok(true)
 }
@@ -2952,7 +2977,8 @@ async fn renew_one(
 /// at the hosted provider. See "Account deletion" in the module docs.
 ///
 /// 1. Each manifest of the account, in a transaction of its own under the
-///    manifest id's exclusive lock: its lease, its objects and its row. The
+///    manifest id's exclusive lock: its lease, its objects and its row, and
+///    the jobs for its videos, see [`renditions::drop_unneeded`]. The
 ///    previews of its images go with the next [`previews::drop_unneeded`].
 ///    The lock orders it after a renewal under way, which then committed
 ///    its lease, and before any later one, which finds no lease.
@@ -2984,8 +3010,9 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
             let manifest_id = text::content_id_from_db(manifest)?;
             let mut tx = begin(pool).await?;
             lock_manifest(&mut tx, &manifest_id).await?;
+            // Before the lease, as a deletion takes them.
             let ours: Option<i32> = sqlx::query_scalar(
-                "SELECT 1 FROM media.manifests WHERE manifest_id = $1 AND account = $2",
+                "SELECT 1 FROM media.manifests WHERE manifest_id = $1 AND account = $2 FOR UPDATE",
             )
             .bind(manifest)
             .bind(id)
@@ -2995,6 +3022,13 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
                 for sql in [
                     previews::END_WAITING,
                     "DELETE FROM media.leases WHERE manifest_id = $1",
+                ] {
+                    sqlx::query(sql).bind(manifest).execute(&mut *tx).await?;
+                }
+                // Without its lease the manifest needs none of them. Which
+                // others ended by now does not matter: they all go.
+                renditions::drop_unneeded(&mut tx, manifest, UnixTime::from_secs(0)).await?;
+                for sql in [
                     "DELETE FROM media.manifest_objects WHERE manifest_id = $1",
                     "DELETE FROM media.manifests WHERE manifest_id = $1",
                 ] {

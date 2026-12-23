@@ -564,6 +564,7 @@ async fn media_rows(site: &Site) -> i64 {
         "SELECT (SELECT count(*) FROM media.manifests)
               + (SELECT count(*) FROM media.manifest_objects)
               + (SELECT count(*) FROM media.leases)
+              + (SELECT count(*) FROM media.renditions)
               + (SELECT count(*) FROM media.grants)",
     )
     .fetch_one(&site.pool)

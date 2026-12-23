@@ -1,6 +1,6 @@
 # 0008: The service that converts videos
 
-Status: proposed, 2026-12-23. The decision document that step 19 of [0004](0004-video-and-audio.md) asks for. Applies to `crates/ws-video`, `crates/modules/media`, a new crate and a new program, `deploy/` and `infra/`. Steps 2 to 4 are built.
+Status: proposed, 2026-12-23. The decision document that step 19 of [0004](0004-video-and-audio.md) asks for. Applies to `crates/ws-video`, `crates/modules/media`, a new crate and a new program, `deploy/` and `infra/`. Steps 2 to 4 and 6 are built.
 
 Marks: **[M]** measured for this document, **[R]** read in the linked source on 2026-12-23, **[?]** not checked. Everything else is a decision or follows from the marked facts.
 
@@ -106,11 +106,11 @@ What happens when something goes wrong:
 
 | Case | What the hub does | Counts as a try |
 |---|---|---|
-| No connection, or no `200` within 10 seconds: closed before it (systemd drops it when all places are taken), or another status, as from a service of another version | Tries the next server, then again after 30 seconds | No |
+| No connection, or no `200` within 10 seconds: closed before it (systemd drops it when all places are taken), or another status, as from a service of another version | Tries the next server, then again after 30 seconds, and twice as long each further time, up to ten minutes | No |
 | No byte for 30 seconds, a broken connection, a rendition larger than its highest rate allows, `failed`, or a file the checks refuse | Closes, and tries again after 1, then 10 minutes | Yes |
 | Longer than 2 minutes and ten times the video's length | The same | Yes |
 | Three tries | Stops for good and logs it. The original stays the only rendition | |
-| The hub cannot read the original or write a rendition | Tries again after 30 seconds | No |
+| The hub cannot read the original or write a rendition | Tries again after the same pauses | No |
 | The hub restarts | The job is lost, and begins anew after a minute | Yes |
 
 Rejected:
@@ -162,7 +162,7 @@ The hub cannot see that pictures are false. What limits the damage: the original
 
 ## 4. How it runs
 
-**Order and state.** One table of the media module, `media.renditions`, has a row for each original and recipe that a job began: working, done or stopped, the tries, and the objects made. No row means that nothing was tried. So the queue is a question to the database: which original of a live manifest has a good scan and no finished row? Newest first, one at a time for each account. The recipe is a name such as `h264 r1` and changes with the table of section 2.
+**Order and state.** One table of the media module, `media.renditions`, has a row for each original and recipe that a claim came to: working, done or stopped, the tries, and the objects made. A video without a post yet has one with no try. No row means that nothing was tried. So the queue is a question to the database: which original of a live manifest has a good scan and no finished row? Newest first, one at a time for each account, and accounts with fewer conversions in the last hour before others. Counted are the videos that are still there, for everybody who posted them, so whoever deletes each video after its conversion is not held back; the limit on posts bounds that. Rejected: counting turns apart from the videos, a record of what a person did with videos they deleted. The recipe is a name such as `h264 r1` and changes with the table of section 2.
 
 - A video posted while the service is away, or before an operator had one, is converted later, with nothing to repair.
 - Under too much load new videos come first, and old ones wait. Rejected: oldest first, where a story would be over before its turn.
@@ -191,7 +191,7 @@ Each is one change of at most about 500 lines with its tests. The sizes are esti
 | 3 | **Done:** [`crates/ws-transcode-http`](../../crates/ws-transcode-http/README.md). The line of the request, the frames, the hub's client with its time limits. In `HOSTILE_CRATES` | Nothing | A double on 127.0.0.1 that sends good, cut off, late and endless answers | 450 |
 | 4 | **Done:** [`bins/ws-transcode`](../../bins/ws-transcode/README.md). One job from standard input to output, the check that there is no network, `clean_copy` of what ffmpeg wrote | 2, 3 | A script in the place of ffmpeg that copies a fixture, hangs, or writes too much | 450 |
 | 5 | The build of ffmpeg and x264 from pinned sources, in CI and `release.sh`, one real conversion there that passes the checks of step 2, the source beside the archive, and a weekly CI job that fails when a fixed version is out | 4 | It is the test | 250 |
-| 6 | Media module: the table, the question for the next video, the claim, the tries; deletion and export | Nothing | Postgres, as the scan's jobs | 450 |
+| 6 | **Done:** [`ws-media`](../../crates/modules/media/README.md), "Smaller versions of videos". The table, the question for the next video, the claim, the tries; deletion and export | Nothing | Postgres, as the scan's jobs | 450 |
 | 7 | Media module: run a job, check, store, sign for every live manifest and at a later registration; leave out a rendition that repeats a segment; the setting; the metering | 2, 3, 6 | The double of step 3, a real Postgres and storage: a viewer reads a derivation with four renditions; with the double away, the original plays | 500 |
 | 8 | Moderators see the original's rendition; the app's player starts with the smallest one and changes by itself | 7; 0004, step 15 | The browser suite, with a derivation from fixtures | 300 |
 | 9 | `infra/` and `deploy/`, section 4 | 4, 5, 7 | `tofu test`; the units in step 10 | 450 |
