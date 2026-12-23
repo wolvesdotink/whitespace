@@ -196,8 +196,8 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
  * A suspension of the author has a sentence of its own, with its end, which
  * a reversal turns to the past, and while it stands another for what it rests
  * on: an earlier removal of illegal content, or repeated breaches of the
- * guidelines, with how many earlier removals counted. So has closing the account, with what it
- * rests on.
+ * guidelines, with how many earlier removals counted. So has closing the
+ * account, with what it rests on.
  */
 export function statementText(statement: Statement): StatementText {
   // Read as strings: a newer hub may send what the generated types do not name.

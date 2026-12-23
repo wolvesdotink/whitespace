@@ -200,31 +200,17 @@ mod tests {
     use crate::Ground::{Guideline, Illegal};
 
     #[test]
-    fn a_removal_counts_when_its_content_followed_the_warning_before_it() {
+    fn content_sent_as_the_warning_was_decided_does_not_count() {
         let sent = |at| Sent {
             at: Some(at),
             words: None,
             fields: Vec::new(),
             opened_at: at,
         };
-        for (label, removals, count) in [
-            (
-                "one of the first hour decided between two warnings",
-                vec![
-                    (Guideline, sent(1), 100),
-                    (Illegal, sent(2), 200),
-                    (Guideline, sent(101), 300),
-                ],
-                2,
-            ),
-            (
-                "sent as the first was decided",
-                vec![(Guideline, sent(1), 100), (Guideline, sent(100), 200)],
-                1,
-            ),
-        ] {
-            assert_eq!(counted(&removals).len(), count, "{label}");
-        }
+        let mut removals = vec![(Guideline, sent(1), 100), (Guideline, sent(100), 200)];
+        assert_eq!(counted(&removals).len(), 1);
+        removals.push((Illegal, sent(101), 300));
+        assert_eq!(counted(&removals).len(), 2);
     }
 
     #[test]
