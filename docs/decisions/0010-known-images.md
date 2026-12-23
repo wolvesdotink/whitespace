@@ -1,0 +1,65 @@
+# 0010: known images of child abuse are found before anybody sees them
+
+Status: proposed, 23 December 2026. Nothing is built. The reading of the law is ours, no lawyer checked it.
+
+The plan says that the hub scans media at publish time (line 418) and that a hit of the scan is a case (line 461). Today the scan reads whether a file is safe to open, not what it shows. This page proposes what looks at the picture, and what the owner has to do for it.
+
+## What it does
+
+1. The hub decodes every picture already before it accepts it. From the decoded picture it computes a fingerprint, PDQ: 256 bits that stay nearly the same when a picture is resized or saved again. The method is open, and there is a Rust version.
+2. It asks a list whether the fingerprint is close to one of a known picture. Only the fingerprint leaves the hub: no picture, no account, no address.
+3. Without a match the hub notes for the picture's content id that it was checked and when, and nothing about who sent it.
+4. With a match the post, the story or the profile is stored and withheld from the first moment, by a case that says `scan` started it. Nobody sees the content while the case is open, and nobody can be sent its media.
+5. A person decides, never the list. "It matches": the removal delists the picture everywhere, closes the account as grave, and the operator tells the police (article 18 of the Digital Services Act, [decision 0009](0009-orders-of-authorities.md)). "It does not": the post appears.
+
+The interface is `ModerationScanner` in `ws-core`, which the plan names: fingerprints go in; for each, nothing or a match comes out, with the list, its category, and whether it is exact or near. A list of another provider, or one on our own server, is another implementation.
+
+**What it does not find.** New pictures, since a list holds known ones. Videos: the hub looks at the poster alone, and frames would come from the server that converts videos, a later step. Messages: they are encrypted, and nothing here touches them. A picture that joins the list after we asked: the hub asks once, and asking again would mean to keep every fingerprint.
+
+## Who sees what, and what is kept
+
+- Moderators see the case with the list's category, the picture in grey and blurred until they ask for it, and the account, as in every case. The match also goes to the people on call, as an order does.
+- The author reads that the post waits for a person's check. Proposal: not why, until the police had time to act. Whether we may keep that back, and how long, is a question for the lawyer.
+- Kept with the case: the content id, the list, the category, the time. The picture stays with the storage provider, served to nobody, until the police have it or say that they do not need it. Then it is deleted.
+- The yearly report counts matches and how many a person confirmed.
+
+## When the list does not answer
+
+The hub waits ten seconds. Then it accepts the post and asks again every five minutes until it has an answer; a match then withholds the post at once. After an hour the operator is told, once.
+
+Rejected: no post with a picture while the list is away. Someone else's outage would then stop everybody here, and no law asks for the check: article 8 of the Digital Services Act forbids a general duty to monitor, and article 7 lets us look of our own accord.
+
+## The lists
+
+Read on 23 December 2026. "Not confirmed" means that we found no page of its owner that says it.
+
+| List | What it holds | What it asks of us |
+|---|---|---|
+| Shield by Project Arachnid (Canadian Centre for Child Protection) | Child abuse, and pictures that harm a child without being illegal everywhere | No cost for providers, one sign-up. Takes PDQ fingerprints, as its own programming kits show, also one in Rust. What it stores of a request: not confirmed |
+| Internet Watch Foundation, United Kingdom | 3.2 million fingerprints, each checked by people | Membership, 5,000 to 100,000 pounds a year and more. PhotoDNA, MD5 and SHA, no PDQ. A small platform was kept out for want of its own security staff |
+| PhotoDNA Cloud Service, Microsoft | Lists of several hotlines | Free, but Microsoft chooses whom it admits and can end it at any time. The method is closed |
+| NCMEC, United States | Fingerprints that hotlines and companies share | Access by agreement. Whether a small European company gets it: not confirmed |
+| GIFCT | Terrorist content, about 123,500 fingerprints | Membership with yearly dues, a public transparency report, a published commitment to human rights |
+| Bundeskriminalamt | Its own and Europol's fingerprints | No access for platforms. The interior ministers asked for one in December 2025 |
+
+What a small network can expect: a pilot for eight servers of the open social web checked 1.86 million files and reported 80, about four in 100,000. It found the lists of the hotlines far better than those on sale, which gave most of its few false matches.
+
+The European rules on scanning messages, which ended in April 2026 and came back in the summer until April 2028, concern messengers and not a service that publishes posts.
+
+## Recommendation
+
+**Shield, with fingerprints only, for every picture that is published: posts, stories, profile pictures, posters of videos.** It costs nothing, sends no picture away, comes from a hotline, and leaves us free to change, since PDQ is open. A match hides the post until a person decided. GIFCT later, once two yearly reports are published and there is money for dues.
+
+Rejected: sending the pictures themselves, which finds a little more and hands every picture of everybody to a third party; PhotoDNA, for its closed method and a contract that Microsoft can end; a model that guesses what a picture shows, which accuses people of the worst crime on a guess.
+
+**What a yes starts.** Four branches, in this order: the fingerprint, checked against the published examples of the method; the client for Shield behind the interface; the hold and the later check; the case in the admin app. The first two can be used without the others for a trial on pictures of our own.
+
+**What only the owner can do**
+
+1. Sign up at Shield as the operator, and ask three things in writing: whether fingerprints alone are welcome, what they keep of a request, and under which contract data goes to Canada.
+2. Ask the lawyer: whether a moderator may open such a picture as part of their work (section 184b, paragraph 5, of the German Criminal Code excepts professional duties); whether we may keep the reason from the author, and how long; whether a data protection impact assessment is due, which we expect.
+3. Say yes or no to three points: a match hides the post before a person looked; a post appears when the list does not answer within ten seconds; no list for terrorist content at the start.
+
+## Sources
+
+[Shield](https://projectarachnid.com/en/), [its kits](https://github.com/CdnCentreForChildProtection), [PDQ](https://github.com/facebook/ThreatExchange/tree/main/pdq), [fees](https://www.iwf.org.uk/membership/fees/) and [list](https://www.iwf.org.uk/our-technology/our-services/image-hash-list/) of the Internet Watch Foundation, [its pilot for small platforms](https://www.scotlandis.com/blog/cyacomb-internet-watch-foundation-iwf-and-blipfoto-have-gone-live-with-a-pilot-demonstrating-new-technology-that-allows-small-platforms-to-block-known-child-sexual-abuse-material/), [PhotoDNA](https://www.microsoft.com/en-us/photodna/termsofuse), [NCMEC](https://hashsharing.ncmec.org/npo), [GIFCT](https://gifct.org/membership/), [the ministers' request](https://www.landtag.ltsh.de/infothek/wahl20/unterrichtungen/00300/unterrichtung-20-00308.pdf), [the pilot of eight servers](https://about.iftas.org/2025/03/27/content-classification-system-post-mortem/), [the rules on messages](https://www.nicfab.eu/en/posts/eprivacy-derogation-online-child-sexual-abuse-2026/), [section 184b](https://www.gesetze-im-internet.de/stgb/__184b.html). The pages of PhotoDNA, of the ministers and of the pilot for small platforms we know from search results alone.
