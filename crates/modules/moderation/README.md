@@ -105,7 +105,7 @@ As for a profile, the case keeps the name, the description, the website and the 
 
 The words stay with the case, also when the organisation closes or an owner's account is deleted.
 
-A removal withholds the page, also when its words changed since the report: its members alone read it, and to everyone else it answers as an unknown id. No other words, website, proof or owner bring it back, only a reversal, and with two removals a reversal of each. A removal of an organisation that closed says `withheld` false. Whoever owns the organisation reads the statement of reasons and can contest the decision; each owner at the time of the decision is notified. The hub refuses `delist_media`, `suspend_until` and `close_account`: a page has no media, and names nobody who wrote it.
+A removal withholds the page, also when its words changed since the report: its members alone read it, and to everyone else it answers as an unknown id. No other words, website, proof or owner bring it back, only a reversal, and with two removals a reversal of each. Until then no other organisation can be verified with its website, see "Decisions" in the [organisations module](../organisations/README.md). A removal of an organisation that closed says `withheld` false. Whoever owns the organisation reads the statement of reasons and can contest the decision; each owner at the time of the decision is notified. The hub refuses `delist_media`, `suspend_until` and `close_account`: a page has no media, and names nobody who wrote it.
 
 ## Deciding a case
 

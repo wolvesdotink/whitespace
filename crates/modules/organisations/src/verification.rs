@@ -366,6 +366,22 @@ pub(crate) async fn check(
             "The website or the legal notice changed during the check. Check again.",
         ));
     }
+    // After the website's row is locked, for which a removal of the page it
+    // was verified for waits, or which waits for that removal. Only whoever
+    // proved the website gets here, so a stranger who names it learns nothing.
+    let held: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM organisations.held_websites w
+                        JOIN organisations.organisations o USING (website) WHERE o.id = $1)",
+    )
+    .bind(&org[..])
+    .fetch_one(&mut *tx)
+    .await?;
+    if held {
+        return Err(Failure::refuse(
+            Code::WebsiteHeld,
+            "A moderator removed the page of an organisation that was verified with this website.",
+        ));
+    }
     let verified = read(&mut tx, caller, org).await?.ok_or_else(not_a_member)?;
     tx.commit().await?;
     Ok(Checked::Verified(Box::new(verified)))

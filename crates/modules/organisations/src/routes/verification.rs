@@ -126,8 +126,9 @@ pub(super) async fn set_website(
             body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`legal_notice_missing`, `website_missing`, or \
-            `website_changed`: it changed during the check.",
+        (status = 409, description = "`legal_notice_missing`, `website_missing`, \
+            `website_changed`: it changed during the check, or `website_held`: the website is \
+            the caller's, and a moderator removed the page of an organisation verified with it.",
             body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.",
             body = Problem, content_type = "application/problem+json"),

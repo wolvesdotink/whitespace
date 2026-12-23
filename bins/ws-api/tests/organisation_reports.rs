@@ -345,7 +345,8 @@ async fn a_reporters_complaint_removes_the_page_and_tells_its_owner(pool: PgPool
     let about = json!({"kind": "organisation_removed", "case_id": reversed["removal_case_id"]});
     assert_eq!(site.told(&site.owner).await, [about]);
 
-    // A removal of an organisation that closed withholds nothing.
+    // A removal of an organisation that closed withholds nothing, and holds
+    // the website of the reported page.
     site.reverse(
         &site.owner,
         json!({"case_id": reversed["removal_case_id"]}),
@@ -360,4 +361,9 @@ async fn a_reporters_complaint_removes_the_page_and_tells_its_owner(pool: PgPool
         site.decide(&case_id, removed()).await["withheld"],
         json!(false)
     );
+    let held: Vec<String> = sqlx::query_scalar("SELECT website FROM organisations.held_websites")
+        .fetch_all(site.setup.state.pool())
+        .await
+        .unwrap();
+    assert_eq!(held, ["https://example.org"]);
 }
