@@ -259,26 +259,23 @@ test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
   expect(bodyOf(given, content, NOW)).toEqual(expected);
 });
 
-const record = (suspend_on: Ground[], illegal_stands: boolean, suspended: boolean) => ({
-  removals: [],
-  suspend_on,
-  illegal_stands,
-  suspended,
-  fresh_fields: ["bio" as const],
-});
-const both: Ground[] = ["illegal", "guideline"];
+/** The author sent the bio after each measure named, and the handle before all of them. */
+const record = (...after: ("illegal" | "suspension" | "removals")[]): AuthorRecord => {
+  const sent = (measure: (typeof after)[number]) =>
+    after.includes(measure) ? ["bio" as const] : null;
+  return {
+    removals: [],
+    suspend_on: [],
+    after_illegal: sent("illegal"),
+    after_suspension: sent("suspension"),
+    after_removals: sent("removals"),
+  };
+};
 test.each<[string, AuthorRecord, Ground, boolean, readonly Closing[], string]>([
-  [
-    "illegal, no warning",
-    record([], false, false),
-    "illegal",
-    false,
-    ["grave"],
-    "no_suspension_illegal",
-  ],
+  ["illegal, no warning", record(), "illegal", false, ["grave"], "no_suspension_illegal"],
   [
     "illegal, all of it",
-    record(both, true, true),
+    record("illegal", "suspension", "removals"),
     "illegal",
     true,
     ["after_suspension", "grave"],
@@ -286,7 +283,7 @@ test.each<[string, AuthorRecord, Ground, boolean, readonly Closing[], string]>([
   ],
   [
     "illegal after two breaches",
-    record(both, false, false),
+    record("removals"),
     "illegal",
     true,
     ["grave"],
@@ -294,7 +291,7 @@ test.each<[string, AuthorRecord, Ground, boolean, readonly Closing[], string]>([
   ],
   [
     "guideline, too few warnings",
-    record(["illegal"], true, false),
+    record("illegal"),
     "guideline",
     false,
     [],
@@ -302,7 +299,7 @@ test.each<[string, AuthorRecord, Ground, boolean, readonly Closing[], string]>([
   ],
   [
     "guideline, all of it",
-    record(both, true, true),
+    record("illegal", "suspension", "removals"),
     "guideline",
     true,
     ["after_suspension"],
@@ -316,10 +313,10 @@ test.each<[string, AuthorRecord, Ground, boolean, readonly Closing[], string]>([
 test.each<[ProfileField[], Ground, boolean, string]>([
   [["handle"], "guideline", false, "no_suspension_guideline"],
   [["handle", "bio"], "guideline", true, "suspends_after_repeated"],
-  [["handle"], "illegal", true, "suspends_after_illegal"],
 ])("a removal of %j on %s offers a suspension: %s", (fields, ground, suspend, basis) => {
-  const given = record(both, true, false);
-  expect(offeredSanctions(ground, given, fields).suspend).toBe(suspend);
+  const given = record("illegal", "suspension", "removals");
+  const closings = suspend ? ["after_suspension"] : [];
+  expect(offeredSanctions(ground, given, fields)).toEqual({ suspend, closings });
   expect(suspensionBasisOf(ground, given, fields)).toBe(`decide.${basis}`);
 });
 

@@ -198,8 +198,9 @@ const WITHOUT_SANCTION: ReadonlyMap<AdminMessageId, AdminMessageId> = new Map([
 /**
  * What counts against the author for a removal on `ground`: how many earlier
  * removals, the ground and the day of each, what a suspension would rest on
- * or why the form offers none, and whether one stands. It stands beside the measures, after
- * the ground is chosen, so that it does not colour the judgement of the content.
+ * or why the form offers none, and whether the content came after one that
+ * stands. It stands beside the measures, after the ground is chosen, so that
+ * it does not colour the judgement of the content.
  */
 function EarlierDecisions({
   record,
@@ -212,6 +213,7 @@ function EarlierDecisions({
 }) {
   const t = useText();
   const theme = useTheme();
+  const closes = offeredSanctions(ground, record, fields).closings.includes("after_suspension");
   return (
     <View testID="author-record" style={{ gap: theme.space.xs }}>
       <Text>{t("decide.record", { count: record.removals.length })}</Text>
@@ -225,7 +227,7 @@ function EarlierDecisions({
         </Text>
       )}
       <Text>{t(suspensionBasisOf(ground, record, fields), { count: record.removals.length })}</Text>
-      <Text>{t(record.suspended ? "decide.record_suspended" : "decide.record_unsuspended")}</Text>
+      <Text>{t(closes ? "decide.record_suspended" : "decide.record_unsuspended")}</Text>
     </View>
   );
 }

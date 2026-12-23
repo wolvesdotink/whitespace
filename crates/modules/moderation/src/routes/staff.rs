@@ -63,9 +63,9 @@ fn author_record(earlier: Earlier) -> AuthorRecord {
         suspend_on: grounds
             .filter(|on| earlier.suspension(*on, &[]).is_some())
             .collect(),
-        illegal_stands: earlier.illegal,
-        suspended: earlier.suspended,
-        fresh_fields: earlier.fresh_fields,
+        after_illegal: earlier.after_illegal,
+        after_suspension: earlier.after_suspension,
+        after_removals: earlier.after_removals,
         removals: earlier
             .removals
             .into_iter()

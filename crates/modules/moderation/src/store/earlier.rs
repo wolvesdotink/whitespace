@@ -15,21 +15,20 @@ const REPEATED: usize = 2;
 
 /// The earlier decisions about the author of a case that stand and were made
 /// at or before its opening, as far as they count for a measure against the
-/// author.
+/// author. What was sent before a measure is no breach after it, so each
+/// measure rests only on decisions made before the content was sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Earlier {
     /// The ground and the time of each removal that counts as a warning, see
     /// [`counted`], oldest first.
     pub(crate) removals: Vec<(Ground, i64)>,
-    /// Whether one of the decisions suspended the author.
-    pub(crate) suspended: bool,
-    /// Whether one withheld illegal content, however long ago.
-    pub(crate) illegal: bool,
-    /// Whether the author sent what this case is about, or for a profile a
-    /// part of it, after the last of `removals`.
-    fresh: bool,
-    /// For a profile: the fields whose words came after the last of `removals`.
-    pub(crate) fresh_fields: Vec<ProfileField>,
+    /// What of this case the author sent after the first removal of illegal
+    /// content, however long ago it was, see [`sent_after`].
+    pub(crate) after_illegal: Option<Vec<ProfileField>>,
+    /// The same after the first suspension.
+    pub(crate) after_suspension: Option<Vec<ProfileField>>,
+    /// The same after the last of `removals`, if they are enough.
+    pub(crate) after_removals: Option<Vec<ProfileField>>,
 }
 
 /// What a suspension rests on.
@@ -44,17 +43,34 @@ pub(crate) enum Footing {
 impl Earlier {
     /// What a suspension with a removal on `ground` rests on, if the author
     /// can be suspended: for illegal content one earlier removal of illegal
-    /// content, and otherwise, as for the guidelines, repeated breaches that
-    /// this case continues. `fields` are those a removal of a profile names,
-    /// or none while nobody chose them.
+    /// content, and otherwise, as for the guidelines, repeated breaches.
+    /// `fields` are those a removal of a profile names, or none while nobody
+    /// chose them.
     pub(crate) fn suspension(&self, ground: Ground, fields: &[ProfileField]) -> Option<Footing> {
-        if self.illegal && ground == Ground::Illegal {
+        if ground == Ground::Illegal && names(&self.after_illegal, fields) {
             return Some(Footing::IllegalRemoval);
         }
-        let named = fields.is_empty() || fields.iter().any(|f| self.fresh_fields.contains(f));
-        let count = self.removals.len();
-        (count >= REPEATED && self.fresh && named).then_some(Footing::Repeated(count))
+        names(&self.after_removals, fields).then_some(Footing::Repeated(self.removals.len()))
     }
+}
+
+/// Whether a removal of `fields` takes something of `after`, or can while
+/// nobody chose the fields.
+pub(super) fn names(after: &Option<Vec<ProfileField>>, fields: &[ProfileField]) -> bool {
+    let of = |after: &Vec<_>| fields.is_empty() || fields.iter().any(|f| after.contains(f));
+    after.as_ref().is_some_and(of)
+}
+
+/// When the author sent each part of a content: the fields of a profile, or
+/// all of anything else at once. Empty where no time is known.
+type Parts = Vec<(Option<ProfileField>, i64)>;
+
+/// The fields among those of `parts` sent after `warned`, or `None` if no part
+/// was. In whole seconds, so what came in the same second did not.
+fn sent_after(parts: &Parts, warned: i64) -> Option<Vec<ProfileField>> {
+    let new = parts.iter().filter(|(_, at)| *at > warned);
+    let new: Vec<_> = new.map(|(field, _)| *field).collect();
+    (!new.is_empty()).then(|| new.into_iter().flatten().collect())
 }
 
 /// What a case is about, as far as it tells when the author sent it.
@@ -76,32 +92,33 @@ const FIELDS: [ProfileField; 3] = [
 ];
 
 impl Sent {
-    /// Whether it came after the removal decided at `warned`, and for a
-    /// profile which of its fields did. Without a time it did not. A profile
-    /// has one time for all its fields, so words that one of `cases`, opened
-    /// by then, shows in any field are older, whatever that time says.
-    fn after(&self, warned: i64, cases: &[&Sent]) -> (bool, Vec<ProfileField>) {
-        if self.at.is_none_or(|at| at <= warned) {
-            return (false, Vec::new());
-        }
+    /// When the author sent each part. A profile has one time for all its
+    /// fields, so words that one of `cases` shows in any field are at least as
+    /// old as its opening, whatever that time says.
+    fn parts(&self, cases: &[&Sent]) -> Parts {
+        let Some(at) = self.at else {
+            return Vec::new();
+        };
         let Some(words) = &self.words else {
-            return (true, Vec::new());
+            return vec![(None, at)];
         };
-        let seen = |value: &str| {
-            let by_then = cases.iter().filter(|case| case.opened_at <= warned);
-            by_then
-                .filter_map(|case| case.words.as_ref())
-                .any(|old| FIELDS.iter().any(|field| old.of(*field) == Some(value)))
+        let shows = |case: &Sent, value: &str| {
+            let old = case.words.as_ref();
+            old.is_some_and(|old| FIELDS.iter().any(|field| old.of(*field) == Some(value)))
         };
-        let mut fields = self.fields.clone();
-        fields.retain(|field| words.of(*field).is_some_and(|value| !seen(value)));
-        (!fields.is_empty(), fields)
+        let part = |field: &ProfileField| {
+            let value = words.of(*field)?;
+            let shown = cases.iter().filter(|case| shows(case, value));
+            let times = shown.map(|case| case.opened_at).chain([at]);
+            Some((Some(*field), times.min()?))
+        };
+        self.fields.iter().filter_map(part).collect()
     }
 }
 
 /// A removal that withheld content: its ground, what it was about and when it
 /// was decided.
-type Removal = (Ground, Sent, i64);
+type Removal = (Ground, Parts, i64);
 
 /// Those of `removals`, oldest decision first, that count as a warning of
 /// their own: each whose content the author sent after the decision of the
@@ -109,13 +126,10 @@ type Removal = (Ground, Sent, i64);
 /// it, so ten posts of one hour count once, whenever they are reported and
 /// decided.
 fn counted(removals: &[Removal]) -> Vec<(Ground, i64)> {
-    let cases: Vec<&Sent> = removals.iter().map(|(_, sent, _)| sent).collect();
     let mut counted: Vec<(Ground, i64)> = Vec::new();
-    for (ground, sent, decided_at) in removals {
-        if counted
-            .last()
-            .is_none_or(|(_, warned)| sent.after(*warned, &cases).0)
-        {
+    for (ground, parts, decided_at) in removals {
+        let last = counted.last();
+        if last.is_none_or(|(_, warned)| sent_after(parts, *warned).is_some()) {
             counted.push((*ground, *decided_at));
         }
     }
@@ -152,7 +166,7 @@ pub(super) async fn earlier(
     .bind(COMPLAINT_SECS)
     .fetch_all(conn)
     .await?;
-    let (mut illegal, mut suspended, mut removals) = (false, false, Vec::new());
+    let (mut illegal, mut suspended, mut removals) = (None, None, Vec::new());
     let mut present = None;
     for row in &rows {
         let mut sent = Sent {
@@ -171,42 +185,38 @@ pub(super) async fn earlier(
         }
         let ground = Ground::parse(row.try_get("ground")?)
             .ok_or(Failure::Internal("a stored ground is unknown"))?;
-        let withheld: bool = row.try_get("withheld")?;
-        suspended |= row.try_get::<bool, _>("suspends")?;
-        illegal |= withheld && ground == Ground::Illegal;
-        if withheld && row.try_get("recent")? {
-            removals.push((ground, sent, row.try_get("decided_at")?));
+        let decided_at: i64 = row.try_get("decided_at")?;
+        let suspends: bool = row.try_get("suspends")?;
+        suspended = suspended.or(suspends.then_some(decided_at));
+        if row.try_get("withheld")? {
+            illegal = illegal.or((ground == Ground::Illegal).then_some(decided_at));
+            removals.push((ground, sent, decided_at, row.try_get::<bool, _>("recent")?));
         }
     }
     let present = present.ok_or(Failure::Internal("the case has no author"))?;
-    let cases: Vec<&Sent> = removals.iter().map(|(_, sent, _)| sent).collect();
-    let counted = counted(&removals);
-    let (fresh, fresh_fields) = match counted.last() {
-        Some((_, warned)) => present.after(*warned, &cases),
-        None => (true, FIELDS.to_vec()),
-    };
+    let cases: Vec<&Sent> = removals.iter().map(|(_, sent, ..)| sent).collect();
+    let recent = removals.iter().filter(|(.., recent)| *recent);
+    let recent = recent.map(|(ground, sent, at, _)| (*ground, sent.parts(&cases), *at));
+    let removals = counted(&recent.collect::<Vec<_>>());
+    let last = removals.last().filter(|_| removals.len() >= REPEATED);
+    let parts = present.parts(&cases);
+    let after = |measure: Option<i64>| sent_after(&parts, measure?);
     Ok(Earlier {
-        removals: counted,
-        suspended,
-        illegal,
-        fresh,
-        fresh_fields,
+        after_illegal: after(illegal),
+        after_suspension: after(suspended),
+        after_removals: after(last.map(|(_, at)| *at)),
+        removals,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Earlier, Footing, Sent, counted};
+    use super::{Earlier, Footing, counted};
     use crate::Ground::{Guideline, Illegal};
 
     #[test]
     fn content_sent_as_the_warning_was_decided_does_not_count() {
-        let sent = |at| Sent {
-            at: Some(at),
-            words: None,
-            fields: Vec::new(),
-            opened_at: at,
-        };
+        let sent = |at| vec![(None, at)];
         let mut removals = vec![(Guideline, sent(1), 100), (Guideline, sent(100), 200)];
         assert_eq!(counted(&removals).len(), 1);
         removals.push((Illegal, sent(101), 300));
@@ -217,10 +227,9 @@ mod tests {
     fn a_suspension_for_illegal_content_rests_on_an_illegal_removal_first() {
         let both = Earlier {
             removals: vec![(Guideline, 1), (Illegal, 2)],
-            suspended: false,
-            illegal: true,
-            fresh: true,
-            fresh_fields: Vec::new(),
+            after_illegal: Some(Vec::new()),
+            after_suspension: None,
+            after_removals: Some(Vec::new()),
         };
         assert_eq!(both.suspension(Illegal, &[]), Some(Footing::IllegalRemoval));
         assert_eq!(both.suspension(Guideline, &[]), Some(Footing::Repeated(2)));

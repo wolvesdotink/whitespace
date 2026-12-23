@@ -1318,9 +1318,9 @@ test("a moderator suspends the author of a second illegal post, once, also when 
       const author_record = {
         removals: [],
         suspend_on: ["illegal"],
-        illegal_stands: true,
-        suspended: true,
-        fresh_fields: [],
+        after_illegal: [],
+        after_suspension: [],
+        after_removals: null,
       };
       await route.fulfill({ response, json: { ...(await response.json()), author_record } });
     });
@@ -1378,6 +1378,11 @@ test("a moderator suspends the author of a second illegal post, once, also when 
 
   // The second post's removal suspends. The hub records it, and its answer is lost.
   // The third post's case opens before that, so the suspension does not count for it.
+  // Only what is sent in a later second than the first decision came after it.
+  const hubTime = async () =>
+    Date.parse((await page.request.get(admin.stack.hubUrl)).headers()["date"] ?? "");
+  const decided = await hubTime();
+  await expect.poll(hubTime).toBeGreaterThan(decided);
   const second = await first.again("A second illegal post.");
   const third = await first.again("A third illegal post.");
   await fillRemoval(second.caseId, "A second illegal post.");

@@ -11,7 +11,7 @@ use ws_core::{
 };
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
-use super::earlier::{Footing, earlier};
+use super::earlier::{Footing, earlier, names};
 use super::{Content, Named, Written, author, begin, case_content, id16, started_by};
 use crate::error::{Code, Failure};
 use crate::{CaseState, Category, Closing, Ground, Outcome, Reach, StartedBy, hex};
@@ -501,9 +501,9 @@ async fn sanction_author(
         (Sanction::Suspend(_), None) if ground == Ground::Illegal => {
             return Err(Failure::refuse(
                 Code::NoPriorWarning,
-                "No earlier removal of illegal content that stands warned this author before the \
-                 case opened, nor do two earlier removals count before this content. Remove the \
-                 content without a suspension: that is the warning.",
+                "Neither an earlier removal of illegal content that stands nor two earlier removals \
+                 that count warned this author before they sent this content. Remove the content \
+                 without a suspension: that is the warning.",
             ));
         }
         (Sanction::Suspend(_), None) => {
@@ -520,12 +520,14 @@ async fn sanction_author(
                 .map_err(|_| Failure::Internal("too many removals to count"))?;
             counted = Some(removals);
         }
-        (Sanction::Close(Closing::AfterSuspension), _) if !earlier.suspended => {
+        (Sanction::Close(Closing::AfterSuspension), _)
+            if !names(&earlier.after_suspension, fields) =>
+        {
             return Err(Failure::refuse(
                 Code::NoPriorSuspension,
-                "No earlier suspension that stands began before the case opened. Suspend the \
-                 author, or close the account as grave if illegal content is so grave that \
-                 no warning is due.",
+                "No earlier suspension that stands began before the author sent this content. \
+                 Suspend the author, or close the account as grave if illegal content is so \
+                 grave that no warning is due.",
             ));
         }
         (Sanction::Suspend(_), Some(Footing::IllegalRemoval)) | (Sanction::Close(_), _) => {}

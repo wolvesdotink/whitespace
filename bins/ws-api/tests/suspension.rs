@@ -108,13 +108,16 @@ impl Site {
 
     /// Lets `days` pass: puts what was sent, reported and decided so far
     /// that much further back.
-    async fn pass(&self, pool: &PgPool, days: i64) {
+    async fn pass(&self, days: i64) {
         for past in [
             "UPDATE moderation.decisions SET decided_at = decided_at - $1",
             "UPDATE moderation.cases SET opened_at = opened_at - $1, sent_at = sent_at - $1",
             "UPDATE profiles.profiles SET created_at = created_at - $1, updated_at = updated_at - $1",
         ] {
-            ok(sqlx::query(past).bind(days * 86_400).execute(pool).await);
+            ok(sqlx::query(past)
+                .bind(days * 86_400)
+                .execute(self.setup.state.pool())
+                .await);
         }
     }
 
@@ -155,11 +158,12 @@ impl Site {
         self.sanction(case_id, more).await
     }
 
-    /// Warns the author with a removal, then has a second post of theirs
-    /// reported. Returns that post and its case.
+    /// Warns the author with a removal, then has a post of theirs of the next
+    /// day reported. Returns that post and its case.
     async fn warned(&self) -> (String, String) {
         let (_, warning) = self.reported("The first call for violence.").await;
         assert_eq!(self.remove(&warning, None).await.0, StatusCode::CREATED);
+        self.pass(1).await;
         self.reported("The second call for violence.").await
     }
 
@@ -250,11 +254,13 @@ async fn only_an_author_warned_before_the_case_is_suspended_and_for_1_to_184_day
     ok(earlier.execute(&pool).await);
     assert_eq!(site.remove(&first, None).await.0, StatusCode::CREATED);
     unwarned(&waiting, "a removal after the case opened").await;
+    site.pass(1).await;
     let (_, later) = site.reported("Another call for violence.").await;
     site.reverse(&first).await;
     unwarned(&later, "a reversed removal").await;
 
     assert_eq!(site.remove(&waiting, None).await.0, StatusCode::CREATED);
+    site.pass(1).await;
     let (_, last) = site.reported("The last call for violence.").await;
     for outside in [start, start + DAY - 1, start + 185 * DAY] {
         let (_, refused) = site.remove(&last, Some(outside)).await;
@@ -289,7 +295,7 @@ async fn breaches_after_two_warnings_suspend_an_author_and_then_close_the_accoun
         removed(&case_id).await;
     }
 
-    site.pass(&pool, 1).await;
+    site.pass(1).await;
     let (_, poem) = site.reported("A poem of the next day.").await;
     removed(&poem).await;
     site.reverse(&poem).await;
@@ -310,22 +316,24 @@ async fn breaches_after_two_warnings_suspend_an_author_and_then_close_the_accoun
     ] {
         let case_id = site.report(before).await;
         let read = site.record(&case_id).await;
-        assert_eq!(read["suspend_on"], json!(["illegal"]), "{read}");
+        assert_eq!(read["suspend_on"], json!([]), "{read}");
         refused(&case_id, "sent before the second warning").await;
+        let (_, illegal) = site.sanction(&case_id, suspend.clone()).await;
+        assert_eq!(illegal["code"], "no_prior_warning", "{illegal}");
     }
 
-    site.pass(&pool, 1).await;
+    site.pass(1).await;
     let (_, third) = site.reported("Hateful once more.").await;
-    site.pass(&pool, 184).await;
+    site.pass(184).await;
     refused(&third, "removals of 185 days ago").await;
-    site.pass(&pool, -184).await;
+    site.pass(-184).await;
     let read = site.record(&third).await;
     let grounds = [&read["removals"][0], &read["removals"][1]].map(|one| &one["ground"]);
     assert_eq!(grounds, ["guideline", "illegal"], "{read}");
     assert_eq!(read["suspend_on"], json!(["illegal", "guideline"]));
     assert_eq!(
-        (&read["illegal_stands"], &read["suspended"]),
-        (&json!(true), &json!(false))
+        (&read["after_illegal"], &read["after_suspension"]),
+        (&json!([]), &Value::Null)
     );
     let closing = json!({"close_account": "after_suspension"});
     let (_, early) = site.breach(&third, closing.clone()).await;
@@ -340,7 +348,7 @@ async fn breaches_after_two_warnings_suspend_an_author_and_then_close_the_accoun
     site.grant(&complaint).await;
     let (_, worse) = site.reported("A call for violence, again.").await;
     let read = site.record(&worse).await;
-    assert_eq!(read["illegal_stands"], json!(false));
+    assert_eq!(read["after_illegal"], Value::Null);
     assert_eq!(read["suspend_on"], json!(["illegal", "guideline"]));
     let until = until + 7 * DAY;
     let (_, decided) = site.remove(&worse, Some(until)).await;
@@ -348,7 +356,7 @@ async fn breaches_after_two_warnings_suspend_an_author_and_then_close_the_accoun
 
     site.clock.set(until);
     let (_, last) = site.reported("Hateful after the suspension.").await;
-    assert_eq!(site.record(&last).await["suspended"], json!(true));
+    assert_eq!(site.record(&last).await["after_suspension"], json!([]));
     assert_eq!(site.breach(&last, closing).await.0, StatusCode::CREATED);
     assert!(!site.follows().await);
 }
@@ -379,10 +387,13 @@ async fn words_a_profile_had_before_a_warning_neither_count_nor_suspend(pool: Pg
         );
         let (status, _) = site.breach(&case_id, json!({"fields": [field]})).await;
         assert_eq!(status, StatusCode::CREATED);
-        site.pass(&pool, 1).await;
+        site.pass(1).await;
     }
     let case_id = says("Ann", "Hateful once more.").await;
-    assert_eq!(site.record(&case_id).await["fresh_fields"], json!(["bio"]));
+    assert_eq!(
+        site.record(&case_id).await["after_removals"],
+        json!(["bio"])
+    );
     let with = |field: &str| json!({"fields": [field], "suspend_until": suspend});
     let (_, refused) = site.breach(&case_id, with("handle")).await;
     assert_eq!(refused["code"], "no_repeated_breaches", "{refused}");
@@ -565,11 +576,14 @@ async fn an_account_closes_after_a_suspension_or_as_grave_until_its_complaint_is
         let (_, refused) = site.sanction(&second, wrong).await;
         assert_eq!(refused["pointer"], "/close_account", "{refused}");
     }
+    let old = publish(&site.setup, &site.author, "From before the suspension.").await;
     let suspended = site.remove(&second, Some(until)).await;
     assert_eq!(suspended.0, StatusCode::CREATED);
     site.clock.set(until);
     let (_, third) = site.reported("The third call for violence.").await;
     let (_, fourth) = site.reported("The fourth call for violence.").await;
+    let old = site.report(json!({"post_id": old})).await;
+    unsuspended(&old, "content from before the suspension").await;
 
     let (status, decided) = site.close(&third, "after_suspension").await;
     assert_eq!(status, StatusCode::CREATED, "{decided}");

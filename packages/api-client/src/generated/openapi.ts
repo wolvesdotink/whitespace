@@ -3622,34 +3622,30 @@ export interface components {
          */
         AuthorRecord: {
             /**
-             * @description For a profile: the fields whose words came after the last of
-             *     `removals`. A suspension that rests on `removals` takes a removal that
-             *     names one of them. For other content it says nothing.
+             * @description Not null if the author sent this content after a removal of illegal
+             *     content that stands, however long ago. A suspension on the ground
+             *     `illegal` then rests on it. For a profile it holds the fields sent
+             *     after it, of which the removal must name one, and else nothing.
              */
-            fresh_fields: components["schemas"]["ProfileField"][];
+            after_illegal?: components["schemas"]["ProfileField"][] | null;
             /**
-             * @description Whether a removal of illegal content stands, however long ago. A
-             *     suspension on the ground `illegal` then rests on it, and otherwise on
-             *     `removals`, as one on `guideline` always does.
+             * @description The same for the last of `removals`, if they are enough to suspend.
+             *     Every other suspension rests on them.
              */
-            illegal_stands: boolean;
+            after_removals?: components["schemas"]["ProfileField"][] | null;
+            /**
+             * @description The same for an earlier suspension that stands, also one that is over,
+             *     so that `close_account` can rest on `after_suspension`.
+             */
+            after_suspension?: components["schemas"]["ProfileField"][] | null;
             /**
              * @description The removals of the last 184 days that count as a warning, oldest
              *     first. Of several whose content was all sent before the first of them
              *     was decided, only that first one counts.
              */
             removals: components["schemas"]["CountedRemoval"][];
-            /**
-             * @description The grounds on which a removal in this case can suspend the author. On
-             *     `removals` a suspension rests only when the author sent the content of
-             *     this case after the last of them.
-             */
+            /** @description The grounds on which a removal in this case can suspend the author. */
             suspend_on: components["schemas"]["Ground"][];
-            /**
-             * @description Whether an earlier suspension stands, also one that is over, so that
-             *     `close_account` can rest on `after_suspension`.
-             */
-            suspended: boolean;
         };
         /** @description Whether the caller blocks an account. */
         BlockView: {
@@ -5393,8 +5389,8 @@ export interface components {
              * @description For `removed` only: also suspend the content's author until this
              *     time, in seconds since the Unix epoch, 1 to 184 days from now. On the
              *     ground `illegal` it takes an earlier removal of illegal content of the
-             *     author, and on either ground two earlier removals that count do, see
-             *     `AuthorRecord`. `suspend_on` in the case says whether they are there.
+             *     author, and on either ground two earlier removals that count do, each
+             *     decided before the author sent this content, see `AuthorRecord`. `suspend_on` in the case says whether they are there.
              *     Absent or null means no suspension.
              */
             suspend_until?: number | null;

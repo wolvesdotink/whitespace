@@ -154,11 +154,10 @@ export function caseOutcomesFor(startedBy: string, kind: string | null = null): 
 
 /**
  * What a removal on `ground` can do to the account of the author with
- * `record`: whether it can suspend it, and the ways it can close it. Where
- * a suspension would rest on repeated breaches, `fields`, those chosen of a
- * profile, must hold one that is new since the last of them. The
- * hub says what the earlier decisions allow, and `grave` goes with illegal
- * content alone. Nothing without a ground or without an author.
+ * `record`: whether it can suspend it, and the ways it can close it. Of a
+ * profile, `fields`, those chosen, must hold one sent after what the measure
+ * rests on. The hub says what the earlier decisions allow, and `grave` goes
+ * with illegal content alone. Nothing without a ground or without an author.
  */
 export function offeredSanctions(
   ground: Ground | null,
@@ -166,18 +165,25 @@ export function offeredSanctions(
   fields: readonly ProfileField[] = [],
 ): { readonly suspend: boolean; readonly closings: readonly Closing[] } {
   if (ground === null || record === null) return { suspend: false, closings: [] };
-  const fresh = fields.length === 0 || fields.some((field) => record.fresh_fields.includes(field));
   return {
-    suspend: record.suspend_on.includes(ground) && (fresh || restsOnIllegal(ground, record)),
+    suspend: restsOnIllegal(ground, record, fields) || follows(record.after_removals, fields),
     closings: CLOSINGS.filter((closing) =>
-      closing === "grave" ? ground === "illegal" : record.suspended,
+      closing === "grave" ? ground === "illegal" : follows(record.after_suspension, fields),
     ),
   };
 }
 
-function restsOnIllegal(ground: Ground, record: AuthorRecord): boolean {
-  return ground === "illegal" && record.illegal_stands;
+/** Whether content of which `fields` are chosen came after a measure, as the hub says in `after`. */
+function follows(
+  after: readonly ProfileField[] | null | undefined,
+  fields: readonly ProfileField[],
+): boolean {
+  if (after === null || after === undefined) return false;
+  return fields.length === 0 || fields.some((field) => after.includes(field));
 }
+
+const restsOnIllegal = (ground: Ground, record: AuthorRecord, fields: readonly ProfileField[]) =>
+  ground === "illegal" && follows(record.after_illegal, fields);
 
 /** What a suspension with a removal on `ground` would rest on, or why the form offers none. */
 export function suspensionBasisOf(
@@ -186,7 +192,7 @@ export function suspensionBasisOf(
   fields: readonly ProfileField[] = [],
 ): AdminMessageId {
   if (!offeredSanctions(ground, record, fields).suspend) return `decide.no_suspension_${ground}`;
-  return restsOnIllegal(ground, record)
+  return restsOnIllegal(ground, record, fields)
     ? "decide.suspends_after_illegal"
     : "decide.suspends_after_repeated";
 }
