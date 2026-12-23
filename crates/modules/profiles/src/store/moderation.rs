@@ -1,19 +1,25 @@
-//! What a moderation case does to a profile and reads of it.
+//! What a moderation case does to a profile and reads of it, and the words of
+//! a goal for the payments module.
 
 use std::sync::Arc;
 
 use sqlx::PgConnection;
 use ws_core::{
-    HeldProfile, LookupError, LookupFuture, ProfileField, ProfileWords, PublishedProfiles,
+    GoalWordRecords, GoalWords, GoalWordsRefused, HeldProfile, LookupError, LookupFuture,
+    ProfileField, ProfileWords, PublishedProfiles,
 };
 use ws_protocol::AccountId;
 
-use super::{hold, load_profile, load_shown, lock_account, read_clock, removed_fields};
+use super::{
+    hold, load_profile, load_shown, lock_account, module_clock, read_clock, removed_fields, to_db,
+    withholds_handle,
+};
 use crate::clock::SystemClock;
 use crate::env::Env;
 use crate::error::Failure;
+use crate::fields::Bio;
 
-/// The module's [`PublishedProfiles`].
+/// The module's [`PublishedProfiles`] and [`GoalWordRecords`].
 pub struct ProfileRecords {
     env: Env,
 }
@@ -75,12 +81,19 @@ impl PublishedProfiles for ProfileRecords {
         &'a self,
         conn: &'a mut PgConnection,
         account: &'a AccountId,
+        reported: Option<&'a ProfileWords>,
     ) -> LookupFuture<'a, Option<HeldProfile>> {
         Box::pin(async move {
             let Some(profile) = load_profile(conn, account).await.map_err(lookup_error)? else {
                 return Ok(None);
             };
-            let words = profile.words();
+            let mut words = profile.words();
+            // Nobody but the owner reads a goal they hide, except the words
+            // a moderator has read in the case.
+            let reported = reported.and_then(|words| words.goal.as_ref());
+            words.goal = words
+                .goal
+                .filter(|goal| profile.goal_public || reported == Some(goal));
             let withheld = removed_fields(conn, account, &words)
                 .await
                 .map_err(lookup_error)?
@@ -158,6 +171,89 @@ impl PublishedProfiles for ProfileRecords {
                 }
             }
             Ok(())
+        })
+    }
+}
+
+impl GoalWordRecords for ProfileRecords {
+    fn read<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<GoalWords>> {
+        Box::pin(async move {
+            let Some(profile) = load_profile(conn, account).await.map_err(lookup_error)? else {
+                return Ok(None);
+            };
+            let withheld = removed_fields(conn, account, &profile.words()).await;
+            let withheld = withheld.map_err(lookup_error)?;
+            let removed = withheld
+                .iter()
+                .any(|(field, _)| *field == ProfileField::Goal);
+            Ok(profile.goal.map(|words| GoalWords {
+                words,
+                public: profile.goal_public,
+                removed,
+                shown: profile.goal_public && !removed && !withholds_handle(&withheld),
+            }))
+        })
+    }
+
+    fn save<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        goal: Option<(Option<&'a str>, bool)>,
+    ) -> LookupFuture<'a, Result<(), GoalWordsRefused>> {
+        Box::pin(async move {
+            lock_account(conn, account, false)
+                .await
+                .map_err(lookup_error)?;
+            let profile = load_profile(conn, account).await.map_err(lookup_error)?;
+            let Some((new, public)) = goal else {
+                sqlx::query(
+                    "UPDATE profiles.profiles SET goal = NULL, goal_public = false
+                     WHERE account = $1",
+                )
+                .bind(&account.as_bytes()[..])
+                .execute(conn)
+                .await?;
+                return Ok(Ok(()));
+            };
+            let Some(profile) = profile else {
+                let why = "The account has no profile.";
+                return Ok(Err(GoalWordsRefused::Invalid(why)));
+            };
+            let mut words = profile.words();
+            if let Some(new) = new {
+                words.goal = match Bio::parse(new) {
+                    Ok(new) => new.map(Bio::into_string),
+                    Err(refused) => return Ok(Err(GoalWordsRefused::Invalid(refused.detail()))),
+                };
+            }
+            if words.goal.is_none() {
+                return Ok(Err(GoalWordsRefused::Invalid("Say what the goal is for.")));
+            }
+            let removed = removed_fields(conn, account, &words).await;
+            let mut removed = removed.map_err(lookup_error)?.into_iter();
+            if new.is_some() && removed.any(|(field, _)| field == ProfileField::Goal) {
+                return Ok(Err(GoalWordsRefused::Removed));
+            }
+            if (&words.goal, public) == (&profile.goal, profile.goal_public) {
+                return Ok(Ok(()));
+            }
+            let now = module_clock(conn, &self.env).await.map_err(lookup_error)?;
+            sqlx::query(
+                "UPDATE profiles.profiles SET goal = $2, goal_public = $3, updated_at = $4
+                 WHERE account = $1",
+            )
+            .bind(&account.as_bytes()[..])
+            .bind(&words.goal)
+            .bind(public)
+            .bind(to_db(now).map_err(lookup_error)?)
+            .execute(conn)
+            .await?;
+            Ok(Ok(()))
         })
     }
 }

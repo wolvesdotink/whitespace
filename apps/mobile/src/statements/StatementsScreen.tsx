@@ -137,6 +137,7 @@ function RemovedProfile({
       {shows("display_name") && <Text {...UNKNOWN_LANGUAGE}>{words.display_name}</Text>}
       {shows("handle") && <Text tone="muted" {...UNKNOWN_LANGUAGE}>{`@${words.handle}`}</Text>}
       {shows("bio") && words.bio != null && <Text {...UNKNOWN_LANGUAGE}>{words.bio}</Text>}
+      {shows("goal") && words.goal != null && <Text {...UNKNOWN_LANGUAGE}>{words.goal}</Text>}
     </>
   );
 }

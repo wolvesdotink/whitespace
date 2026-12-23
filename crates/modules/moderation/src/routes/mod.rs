@@ -208,6 +208,7 @@ fn words_view(words: ProfileWords) -> CaseProfileWords {
         handle: words.handle,
         display_name: words.display_name,
         bio: words.bio,
+        goal: words.goal,
     }
 }
 

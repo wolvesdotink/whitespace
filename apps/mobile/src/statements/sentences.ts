@@ -285,7 +285,7 @@ export function statementText(statement: Statement): StatementText {
       }
     } else if (removedSome) {
       for (const field of parts) {
-        const named = field === "handle" || field === "display_name" || field === "bio";
+        const named = ["handle", "display_name", "bio", "goal"].includes(field);
         known.push(named);
         if (named) decision.push({ id: "statements.removedField", values: { date, field } });
       }

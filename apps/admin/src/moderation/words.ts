@@ -271,6 +271,7 @@ export const PROFILE_FIELDS = [
   "handle",
   "display_name",
   "bio",
+  "goal",
 ] as const satisfies readonly ProfileField[];
 
 /** The label of each part of a profile. */
@@ -278,6 +279,7 @@ export const FIELD_LABELS = {
   handle: "case.profile_handle",
   display_name: "case.profile_name",
   bio: "case.profile_bio",
+  goal: "case.profile_goal",
 } as const satisfies Record<ProfileField, AdminMessageId>;
 
 /** What the messages about `fields` of a profile take: their labels, and whether the handle is one. */

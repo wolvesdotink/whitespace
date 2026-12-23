@@ -255,6 +255,11 @@ impl Module for Profiles {
                 "values a decision removed",
                 include_str!("../migrations/0005_removed_values.sql"),
             ),
+            Migration::new(
+                6,
+                "the words of a goal",
+                include_str!("../migrations/0006_goal.sql"),
+            ),
         ]
     }
 

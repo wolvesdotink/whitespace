@@ -345,6 +345,8 @@ impl Content {
             (Named::Profile(Some(words)), Some(account)) => {
                 let bio = words.bio.as_deref().unwrap_or_default();
                 let texts = [&words.handle, &words.display_name, bio];
+                // Without a goal, the id stays what it was before there were any.
+                let texts: Vec<&str> = texts.into_iter().chain(words.goal.as_deref()).collect();
                 Some(words_id(account.as_bytes(), &texts))
             }
             (Named::Page { id, words, .. }, _) => {
@@ -380,7 +382,7 @@ fn words_id(whose: &[u8; 16], texts: &[&str]) -> ContentId {
 /// The columns of `moderation.cases c` that [`content`] reads.
 macro_rules! content_columns {
     () => {
-        "c.kind, c.author, c.content_id, c.post_id, c.handle, c.display_name, c.bio,
+        "c.kind, c.author, c.content_id, c.post_id, c.handle, c.display_name, c.bio, c.goal,
          c.organisation, c.project, c.page"
     };
 }
@@ -411,12 +413,12 @@ async fn open_case(
     let open: Vec<u8> = sqlx::query_scalar(
         "INSERT INTO moderation.cases
              (case_id, kind, author, content_id, post_id, state, opened_at, complaint_id,
-              handle, display_name, bio, organisation, page, project, sent_at)
+              handle, display_name, bio, organisation, page, project, sent_at, goal)
          VALUES ($1, $2, $3, $4, $5, $6, floor(extract(epoch FROM now()))::bigint, $7,
                  $8, $9, $10, $11, $12, $13,
                  coalesce($14, (SELECT w.sent_at FROM moderation.complaints k
                                 JOIN moderation.cases w USING (case_id)
-                                WHERE k.complaint_id = $7)))
+                                WHERE k.complaint_id = $7)), $15)
          ON CONFLICT (kind, content_id) WHERE state = 'open'
          DO UPDATE SET state = moderation.cases.state
          RETURNING case_id",
@@ -435,6 +437,7 @@ async fn open_case(
     .bind(page)
     .bind(project)
     .bind(sent_at)
+    .bind(words.and_then(|words| words.goal.as_ref()))
     .fetch_one(conn)
     .await?;
     id16(open)
@@ -475,6 +478,7 @@ fn content(row: &PgRow) -> Result<Content, Failure> {
             handle: row.try_get("handle")?,
             display_name: row.try_get("display_name")?,
             bio: row.try_get("bio")?,
+            goal: row.try_get("goal")?,
         })),
         (Some(ContentKind::Organisation), Some(_), None) => page(PageOf::Organisation)?,
         (Some(ContentKind::Project), Some(_), None) => page(PageOf::Project)?,

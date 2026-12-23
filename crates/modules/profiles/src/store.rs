@@ -143,6 +143,9 @@ pub(crate) struct Profile {
     pub(crate) handle: String,
     pub(crate) display_name: String,
     pub(crate) bio: Option<String>,
+    pub(crate) goal: Option<String>,
+    /// Whether the owner lets others see the goal.
+    pub(crate) goal_public: bool,
     pub(crate) created_at: u64,
     pub(crate) updated_at: u64,
 }
@@ -153,6 +156,7 @@ impl Profile {
             handle: self.handle.clone(),
             display_name: self.display_name.clone(),
             bio: self.bio.clone(),
+            goal: self.goal.clone(),
         }
     }
 }
@@ -203,6 +207,7 @@ impl NewProfile {
                 Some(bio) => bio.as_ref().map(|bio| bio.as_str().to_owned()),
                 None => current.and_then(|now| now.bio.clone()),
             },
+            goal: current.and_then(|now| now.goal.clone()),
         })
     }
 
@@ -212,6 +217,7 @@ impl NewProfile {
             ProfileField::Handle => self.handle.is_some(),
             ProfileField::DisplayName => self.display_name.is_some(),
             ProfileField::Bio => self.bio.is_some(),
+            ProfileField::Goal => false,
         }
     }
 }
@@ -357,7 +363,16 @@ async fn read_clock(conn: &mut PgConnection, env: &Env) -> Result<u64, Failure> 
     from_db(value)
 }
 
-type ProfileRow = (Vec<u8>, String, String, Option<String>, i64, i64);
+type ProfileRow = (
+    Vec<u8>,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    bool,
+    i64,
+    i64,
+);
 
 /// Whether a decision removed the value the profile has in the column
 /// `$field`.
@@ -378,7 +393,7 @@ pub(crate) use removed;
 
 /// The columns of every read that shows a profile to others, from a table
 /// named `profiles`: the handle in place of a removed display name, and no
-/// bio in place of a removed one.
+/// bio or goal in place of a removed or hidden one.
 macro_rules! shown_columns {
     () => {
         concat!(
@@ -386,7 +401,9 @@ macro_rules! shown_columns {
             removed!("display_name"),
             " THEN profiles.handle ELSE profiles.display_name END, CASE WHEN ",
             removed!("bio"),
-            " THEN NULL ELSE profiles.bio END, profiles.created_at, profiles.updated_at"
+            " THEN NULL ELSE profiles.bio END, CASE WHEN profiles.goal_public AND NOT ",
+            removed!("goal"),
+            " THEN profiles.goal END, profiles.goal_public, profiles.created_at, profiles.updated_at"
         )
     };
 }
@@ -416,12 +433,14 @@ macro_rules! select_shown {
 }
 
 fn profile_from_row(row: ProfileRow) -> Result<Profile, Failure> {
-    let (account, handle, display_name, bio, created_at, updated_at) = row;
+    let (account, handle, display_name, bio, goal, goal_public, created_at, updated_at) = row;
     Ok(Profile {
         account: text::account_from_db(&account)?,
         handle,
         display_name,
         bio,
+        goal,
+        goal_public,
         created_at: from_db(created_at)?,
         updated_at: from_db(updated_at)?,
     })
@@ -433,7 +452,7 @@ async fn load_profile(
     account: &AccountId,
 ) -> Result<Option<Profile>, Failure> {
     let row: Option<ProfileRow> = sqlx::query_as(
-        "SELECT account, handle, display_name, bio, created_at, updated_at
+        "SELECT account, handle, display_name, bio, goal, goal_public, created_at, updated_at
          FROM profiles.profiles WHERE account = $1",
     )
     .bind(&account.as_bytes()[..])
@@ -453,13 +472,15 @@ async fn removed_fields(
     let rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
         "SELECT DISTINCT ON (field) field, removed_by FROM profiles.removed_values
          WHERE account = $1
-           AND value = CASE field WHEN 'handle' THEN $2 WHEN 'display_name' THEN $3 ELSE $4 END
+           AND value = CASE field WHEN 'handle' THEN $2 WHEN 'display_name' THEN $3
+                                  WHEN 'bio' THEN $4 ELSE $5 END
          ORDER BY field, removed_by",
     )
     .bind(&account.as_bytes()[..])
     .bind(&words.handle)
     .bind(&words.display_name)
     .bind(&words.bio)
+    .bind(&words.goal)
     .fetch_all(&mut *conn)
     .await?;
     let mut removed = rows
@@ -896,7 +917,8 @@ fn removed_refusal(field: ProfileField) -> Failure {
             "A moderation decision removed this display name. Choose another one.",
             Field::DisplayName,
         ),
-        ProfileField::Bio => (
+        // No request to this module names a goal.
+        ProfileField::Bio | ProfileField::Goal => (
             Code::ValueRemoved,
             "A moderation decision removed this bio. Write another one, or none.",
             Field::Bio,

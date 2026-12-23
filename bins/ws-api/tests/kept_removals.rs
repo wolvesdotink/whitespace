@@ -243,6 +243,10 @@ async fn every_kind_of_content_is_kept_and_longer_when_a_court_asks(pool: PgPool
     };
     let profile = json!({"handle": "moss", "display_name": "Moss", "bio": "Join us."});
     made("PUT", "/profiles/me", profile).await;
+    sqlx::query("UPDATE profiles.profiles SET goal = 'A van.', goal_public = true")
+        .execute(&pool)
+        .await
+        .unwrap();
     let post = publish(&site.setup, owner, "A post.").await;
     let envelope = comment(owner, &post, "A comment.");
     send(&site.setup, owner, &envelope).await;
@@ -334,7 +338,9 @@ async fn every_kind_of_content_is_kept_and_longer_when_a_court_asks(pool: PgPool
     for (kind, case) in &cases {
         let (removal, _) = handed_out(&site, None, case).await.unwrap();
         let words = match kind.as_str() {
-            "profile" => json!({"handle": "moss", "name": "Moss", "bio": "Join us."}),
+            "profile" => {
+                json!({"handle": "moss", "name": "Moss", "bio": "Join us.", "goal": "A van."})
+            }
             "organisation" => page(Some("https://example.org")),
             "project" => page(None),
             signed => json!([format!("A {signed}.")]),

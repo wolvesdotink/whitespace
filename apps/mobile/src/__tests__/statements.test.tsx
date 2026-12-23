@@ -86,8 +86,11 @@ const COMMENT_REF = { kind: "comment", author: OWN, post_id: POST, comment_id: C
 const STORY_REF = { kind: "story", author: OWN, story_id: POST };
 const ABOUT_PROFILE = {
   content: { kind: "profile", author: OWN },
-  profile: { handle: "moss.eater", display_name: "Moss Eater", bio: "Eats moss." },
-  withheld_fields: ["display_name", "bio"],
+  profile: {
+    ...{ handle: "moss.eater", display_name: "Moss Eater", bio: "Eats moss." },
+    goal: "A moss bed.",
+  },
+  withheld_fields: ["display_name", "bio", "goal"],
   media_delisted: false,
 };
 const ABOUT_PAGE = {
@@ -460,9 +463,11 @@ describe("the page", () => {
       panels.map((panel) => within(panel).queryAllByText(words).length);
     expect(says("Moss Eater")).toEqual([1, 1, 1]);
     expect(says("Eats moss.")).toEqual([1, 1, 1]);
+    expect(says("A moss bed.")).toEqual([1, 1, 1]);
     // A decision that removed nothing shows all the words it was about.
     expect(says("@moss.eater")).toEqual([0, 1, 0]);
     expect(says(/^Whitespace removed the (name|bio) in your profile on/)).toEqual([2, 0, 2]);
+    expect(says(/^Whitespace removed the description of your goal/)).toEqual([1, 0, 1]);
     expect(says(/so nothing was removed\.$/)).toEqual([0, 1, 0]);
     expect(says(/^The removal (holds everywhere|has no end)/)).toEqual([2, 0, 0]);
     expect(says(/The rest of your profile still shows/)).toEqual([1, 0, 0]);

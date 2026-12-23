@@ -495,6 +495,7 @@ impl PublishedProfiles for NoProfiles {
         &'a self,
         _: &'a mut PgConnection,
         _: &'a AccountId,
+        _: Option<&'a ProfileWords>,
     ) -> LookupFuture<'a, Option<HeldProfile>> {
         Box::pin(async { Ok(None) })
     }

@@ -388,6 +388,10 @@ pub struct CaseProfileWords {
     pub display_name: String,
     /// The bio, or null.
     pub bio: Option<String>,
+    /// What the person collects money for. Absent if they hide it, unless
+    /// `now` still says what is reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<String>,
 }
 
 /// Whether the hub shows the profile a case names now.
@@ -768,8 +772,8 @@ pub struct NewDecision {
     pub close_account: Option<Closing>,
     /// For the removal of a profile only, and then required: the fields at
     /// fault. The hub withholds each that still says what the case is about,
-    /// and with the handle the whole profile. A profile without a bio has
-    /// none to name.
+    /// and with the handle the whole profile. A profile without a bio or a
+    /// goal has none to name.
     #[serde(default)]
     pub fields: Vec<ProfileField>,
 }
@@ -798,7 +802,7 @@ pub struct DecisionView {
     /// delisted nothing either.
     pub withheld: bool,
     /// For the removal of a profile only: the fields it names, in the order
-    /// `handle`, `display_name`, `bio`. Absent for every other decision.
+    /// `handle`, `display_name`, `bio`, `goal`. Absent for every other decision.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<ProfileField>,
     /// Those of `fields` it withheld: the ones the profile still had the
