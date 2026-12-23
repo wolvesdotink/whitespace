@@ -1,22 +1,35 @@
 //! The section `collaborations` of the account export and the handler of an
 //! account deletion.
 
+use serde::Serialize;
 use sqlx::PgConnection;
 use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, ExportError,
-    ExportFuture, ExportSink, Failure, Subscription,
+    ExportFuture, ExportSink, Failure, Subscription, hex,
 };
 use ws_protocol::AccountId;
 
 use crate::routes::{RequestsFromSetting, view};
-use crate::store::{self, List};
+use crate::store::{self, List, RequestState};
+use crate::terms;
+use crate::terms_routes::{CollaborationVersion, version_view};
 
 /// How many requests the export reads at once.
 const EXPORT_BATCH: i64 = 100;
 
 /// Writes the setting, if the account chose one, every request it sent, and of
-/// those it received the ones its own list shows.
+/// those it received the ones its own list shows, each followed by the versions
+/// of its terms.
 pub(crate) struct CollaborationsExport;
+
+/// One version of the terms in the export.
+#[derive(Serialize)]
+struct TermsRecord {
+    /// The request.
+    request: String,
+    #[serde(flatten)]
+    version: CollaborationVersion,
+}
 
 async fn write(
     conn: &mut PgConnection,
@@ -48,7 +61,18 @@ async fn write(
             )
             .await?;
             for request in requests {
+                let (id, state) = (request.id, request.state);
                 sink.record(kind, &view(list, request)).await?;
+                if state != RequestState::Accepted {
+                    continue;
+                }
+                let terms = terms::versions(conn, standing, account, &id, true).await?;
+                for version in terms.versions {
+                    let version = version_view(version);
+                    let request = hex(&id);
+                    sink.record("terms", &TermsRecord { request, version })
+                        .await?;
+                }
             }
             after = next;
             if after.is_none() {
@@ -85,7 +109,10 @@ pub(crate) fn erase_on_deletion() -> Subscription {
                 .event
                 .account_id()
                 .ok_or("the deletion event names no account")?;
-            store::erase(state.pool(), &account)
+            let standing = state
+                .account_standing()
+                .ok_or("the app has no account standing")?;
+            store::erase(state.pool(), standing, &account)
                 .await
                 .map_err(Failure::into_handler_error)
         },

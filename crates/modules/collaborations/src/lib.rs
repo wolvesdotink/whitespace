@@ -1,5 +1,6 @@
 //! The collaborations module: requests of one person to another to work
-//! together.
+//! together, the terms that both sides of an accepted one sign, and the
+//! project it then has.
 //!
 //! The crate's README holds the routes, the rules and the decisions.
 
@@ -29,6 +30,8 @@ mod error;
 mod export;
 mod routes;
 mod store;
+mod terms;
+mod terms_routes;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -42,6 +45,10 @@ pub use routes::{
     RequestsFromSetting,
 };
 pub use store::{RequestState, RequestsFrom};
+pub use terms_routes::{
+    CollaborationPartInput, CollaborationPartKind, CollaborationSide, CollaborationSignature,
+    CollaborationSignatureInput, CollaborationTerms, CollaborationTermsInput, CollaborationVersion,
+};
 
 /// How often the worker looks for requests that are kept no longer.
 const REMOVAL_INTERVAL: Duration = Duration::from_secs(3600);
@@ -70,11 +77,23 @@ impl Module for Collaborations {
     }
 
     fn migrations(&self) -> Vec<Migration> {
-        vec![Migration::new(
-            1,
-            "who may send requests, and the requests",
-            include_str!("../migrations/0001_requests.sql"),
-        )]
+        vec![
+            Migration::new(
+                1,
+                "who may send requests, and the requests",
+                include_str!("../migrations/0001_requests.sql"),
+            ),
+            Migration::new(
+                2,
+                "terms and signatures",
+                include_str!("../migrations/0002_terms.sql"),
+            ),
+            Migration::new(
+                3,
+                "the project of a request",
+                include_str!("../migrations/0003_project.sql"),
+            ),
+        ]
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {

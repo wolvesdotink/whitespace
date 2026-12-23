@@ -16,20 +16,22 @@
 use sqlx::{PgConnection, Postgres, Transaction};
 use time::OffsetDateTime;
 use ws_core::{
-    AppState, Event, Page, Position, ProjectAnnounced, ProjectDeleted, ProjectPlaceOffered,
-    begin_write, hex,
+    AppState, Event, LookupError, LookupFuture, Page, Position, ProjectAnnounced, ProjectDeleted,
+    ProjectFounder, ProjectFounding, ProjectPlaceOffered, begin_write, hex,
 };
 use ws_protocol::AccountId;
 
+use crate::PlaceRecords;
 use crate::acting::{Acting, public_organisations, standing};
 use crate::error::{Code, Failure};
 use crate::members::write_role;
 
-/// An account that owns this many projects creates no other: 25. A
-/// hand-over and the deletion handler can still make it the owner of more. A person may run
-/// more projects than organisations (which allows 10), since projects
-/// are lighter: a photographer, a musician or a studio may have many
-/// active ones at once. 25 is generous without being unbounded.
+/// An account that owns this many projects creates no other: 25. A hand-over,
+/// the deletion handler and terms that two accounts signed can still make it
+/// the owner of more. A person may run more projects than organisations (which
+/// allows 10), since projects are lighter: a photographer, a musician or a
+/// studio may have many active ones at once. 25 is generous without being
+/// unbounded.
 const OWNER_LIMIT: i64 = 25;
 
 /// The first key of every advisory lock of this module, "proj" in ASCII.
@@ -508,16 +510,8 @@ pub(crate) async fn create(
     }
 
     let project = random_id()?;
-    let created_at = sqlx::query_scalar(
-        "INSERT INTO projects.projects (id, name, description)
-         VALUES ($1, $2, $3)
-         RETURNING created_at",
-    )
-    .bind(&project[..])
-    .bind(name)
-    .bind(description)
-    .fetch_one(&mut *tx)
-    .await?;
+    let owner = [(caller, kind, ROLE_OWNER)];
+    let created_at = insert(&mut tx, &project, name, description, &owner).await?;
     sqlx::query(
         "INSERT INTO projects.creation_keys (account, client_key, project)
          VALUES ($1, $2, $3)",
@@ -525,16 +519,6 @@ pub(crate) async fn create(
     .bind(id(caller))
     .bind(&client_key[..])
     .bind(&project[..])
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        "INSERT INTO projects.members (project, member_kind, member, role)
-         VALUES ($1, $2, $3, $4)",
-    )
-    .bind(&project[..])
-    .bind(kind)
-    .bind(id(caller))
-    .bind(ROLE_OWNER)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -550,6 +534,63 @@ pub(crate) async fn create(
         role: Some(ROLE_OWNER),
     };
     Ok((created, true))
+}
+
+/// Inserts a private project with `members`, each with its kind and its role,
+/// and returns when it was made.
+async fn insert(
+    conn: &mut PgConnection,
+    project: &[u8; 16],
+    name: &str,
+    description: &str,
+    members: &[(&AccountId, i16, i16)],
+) -> Result<OffsetDateTime, sqlx::Error> {
+    let created_at = sqlx::query_scalar(
+        "INSERT INTO projects.projects (id, name, description)
+         VALUES ($1, $2, $3)
+         RETURNING created_at",
+    )
+    .bind(&project[..])
+    .bind(name)
+    .bind(description)
+    .fetch_one(&mut *conn)
+    .await?;
+    for (member, kind, role) in members {
+        sqlx::query(
+            "INSERT INTO projects.members (project, member_kind, member, role)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(&project[..])
+        .bind(kind)
+        .bind(id(member))
+        .bind(role)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(created_at)
+}
+
+impl ProjectFounding for PlaceRecords {
+    fn found<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        name: &'a str,
+        owner: ProjectFounder,
+        other: ProjectFounder,
+    ) -> LookupFuture<'a, [u8; 16]> {
+        Box::pin(async move {
+            let project =
+                random_id().map_err(|_| LookupError::Internal("the random source failed"))?;
+            // ORGANISATION is 1, and a person 0.
+            let kind = |founder: ProjectFounder| i16::from(founder.is_organisation);
+            let members = [
+                (&owner.account, kind(owner), ROLE_OWNER),
+                (&other.account, kind(other), ROLE_ADMIN),
+            ];
+            insert(conn, &project, name, "", &members).await?;
+            Ok(project)
+        })
+    }
 }
 
 /// The columns of a [`Project`] after its id, in its order.

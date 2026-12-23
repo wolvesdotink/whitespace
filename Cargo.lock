@@ -4704,6 +4704,7 @@ name = "ws-collaborations"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64",
  "getrandom 0.4.4",
  "serde",
  "serde_json",
@@ -4715,6 +4716,7 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "ws-core",
+ "ws-crypto",
  "ws-protocol",
 ]
 

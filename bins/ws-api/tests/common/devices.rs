@@ -318,6 +318,7 @@ impl Setup {
             )))
             .with_open_invitations(ws_organisations::InvitationRecords)
             .with_project_places(ws_projects::PlaceRecords)
+            .with_project_founding(ws_projects::PlaceRecords)
             .with_pages(ws_projects::ProjectPages(Box::new(ws_organisations::Roles)))
             .with_published_projects(ws_projects::PlaceRecords)
             .with_account_exports(registry.account_exports())

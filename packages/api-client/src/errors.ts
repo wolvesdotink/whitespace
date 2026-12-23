@@ -771,8 +771,9 @@ export const projectProblemCodes = [
 export type ProjectProblemCode = (typeof projectProblemCodes)[number];
 
 /**
- * Every `code` the hub's collaborations module sends, in the order of
- * `crates/modules/collaborations/src/error.rs`, checked against it by a test.
+ * Every `code` the hub's collaborations module sends: its own, in the order of
+ * `crates/modules/collaborations/src/error.rs`, then those of a signature under
+ * the terms, in the order of `crates/ws-protocol/src/error.rs`. A test checks both.
  */
 export const collaborationProblemCodes = [
   "malformed",
@@ -789,6 +790,22 @@ export const collaborationProblemCodes = [
   "request_not_found",
   "request_answered",
   "requests_closed",
+  "invalid_terms",
+  "invalid_note",
+  "terms_changed",
+  "version_limit_reached",
+  "last_day_passed",
+  "page_not_public",
+  "over_limit",
+  "unknown_version",
+  "unknown_critical_extension",
+  "unsupported_algorithm",
+  "wrong_structure_type",
+  "wrong_signer",
+  "bad_signature",
+  "not_yet_valid",
+  "terms_mismatch",
+  "wrong_account",
 ] as const;
 
 /** A `code` of the collaborations module, for `/collaborations/...`. */

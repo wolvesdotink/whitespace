@@ -2,9 +2,15 @@
 
 use axum::http::StatusCode;
 use ws_core::RefusalCode;
+use ws_protocol::Error;
 
 /// Everything a route can fail with.
 pub(crate) type Failure = ws_core::Failure<Code>;
+
+/// The refusal of a signature under the terms that does not verify.
+pub(crate) const fn unverified(error: Error) -> Failure {
+    Failure::refuse(Code::Unverified(error), "The signature does not verify.")
+}
 
 /// A machine-readable error code, the `code` member of a problem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -42,6 +48,23 @@ pub enum Code {
     /// `requests_closed`: this hub takes no requests from everyone or from
     /// followed accounts yet.
     RequestsClosed,
+    /// `invalid_terms`: the terms break a rule of section 6 of
+    /// `docs/protocol/collaborations.md`, or the hub finds them too long.
+    InvalidTerms,
+    /// `invalid_note`: the note breaks a rule, which the detail names.
+    InvalidNote,
+    /// `terms_changed`: another version of the terms is the newest.
+    TermsChanged,
+    /// `version_limit_reached`: the terms have 100 versions.
+    VersionLimitReached,
+    /// `last_day_passed`: the last day of a part has passed.
+    LastDayPassed,
+    /// `page_not_public`: the organisation the caller signs for has no public
+    /// page, so it owns and joins no project.
+    PageNotPublic,
+    /// The code of section 8 of `docs/protocol/collaborations.md` for a
+    /// signature that does not verify.
+    Unverified(Error),
 }
 
 impl RefusalCode for Code {
@@ -67,6 +90,13 @@ impl RefusalCode for Code {
             Self::RequestNotFound => "request_not_found",
             Self::RequestAnswered => "request_answered",
             Self::RequestsClosed => "requests_closed",
+            Self::InvalidTerms => "invalid_terms",
+            Self::InvalidNote => "invalid_note",
+            Self::TermsChanged => "terms_changed",
+            Self::VersionLimitReached => "version_limit_reached",
+            Self::LastDayPassed => "last_day_passed",
+            Self::PageNotPublic => "page_not_public",
+            Self::Unverified(error) => error.code(),
         }
     }
 
@@ -76,16 +106,30 @@ impl RefusalCode for Code {
             | Self::InvalidCursor
             | Self::InvalidLimit
             | Self::InvalidTitle
-            | Self::InvalidBrief => StatusCode::BAD_REQUEST,
+            | Self::InvalidBrief
+            | Self::InvalidTerms
+            | Self::InvalidNote => StatusCode::BAD_REQUEST,
             Self::AskedRecently
             | Self::RequestOpen
             | Self::OpenRequestLimitReached
             | Self::DailyRequestLimitReached
-            | Self::RequestAnswered => StatusCode::CONFLICT,
+            | Self::RequestAnswered
+            | Self::TermsChanged
+            | Self::VersionLimitReached
+            | Self::PageNotPublic => StatusCode::CONFLICT,
             Self::RequestsClosed => StatusCode::FORBIDDEN,
             Self::RequestNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
-            Self::NotReachable => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::NotReachable | Self::LastDayPassed => StatusCode::UNPROCESSABLE_ENTITY,
+            // As in the comments module: bytes that do not parse are 400, a
+            // signer or a signature that does not hold up is 403.
+            Self::Unverified(error) => match error {
+                Error::WrongSigner | Error::BadSignature | Error::WrongAccount => {
+                    StatusCode::FORBIDDEN
+                }
+                Error::TermsMismatch | Error::NotYetValid => StatusCode::UNPROCESSABLE_ENTITY,
+                _ => StatusCode::BAD_REQUEST,
+            },
         }
     }
 }

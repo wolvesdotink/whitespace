@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 use ws_collaborations::{Collaborations, RequestsOpen};
-use ws_core::{FollowGraph, LookupFuture};
+use ws_core::{AppState, FollowGraph, LookupFuture};
 use ws_protocol::AccountId;
 
 pub use site::*;
@@ -47,10 +47,18 @@ impl Site {
     /// The module, with the active accounts of the seeds 1 to `people`. All
     /// of them take requests from everyone.
     pub async fn start(pool: PgPool, people: u8) -> Self {
+        Self::start_with(pool, people, |state| state).await
+    }
+
+    /// The same with what else the module takes from the state.
+    pub async fn start_with(
+        pool: PgPool,
+        people: u8,
+        add: impl FnOnce(AppState) -> AppState,
+    ) -> Self {
         let site = Self::with_state(pool, Collaborations::new(), |state| {
-            state
-                .with_follow_graph(TestGraph)
-                .with_extension(RequestsOpen)
+            let state = state.with_follow_graph(TestGraph);
+            add(state.with_extension(RequestsOpen))
         })
         .await;
         for seed in 1..=people {

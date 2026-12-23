@@ -17,6 +17,7 @@ use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
 use crate::organisations::{ActsFor, OrganisationAccounts, VoicesOpen};
 use crate::pages::{PageKind, Pages};
+use crate::project_members::ProjectFounding;
 use crate::push::{PushKind, PushProvider};
 use crate::reading::ReadingAccess;
 use crate::record_signer::{DerivationSigner, HubRecordSigner};
@@ -52,6 +53,7 @@ pub struct AppState {
     block_check: Option<Arc<dyn BlockCheck>>,
     open_invitations: Option<Arc<dyn OpenInvitations>>,
     project_places: Option<Arc<dyn ProjectPlaces>>,
+    project_founding: Option<Arc<dyn ProjectFounding>>,
     account_standing: Option<Arc<dyn AccountStanding>>,
     reading_access: Option<Arc<dyn ReadingAccess>>,
     account_suspension: Option<Arc<dyn AccountSuspension>>,
@@ -95,6 +97,7 @@ impl AppState {
             block_check: None,
             open_invitations: None,
             project_places: None,
+            project_founding: None,
             account_standing: None,
             reading_access: None,
             account_suspension: None,
@@ -175,6 +178,12 @@ impl AppState {
     /// Sets the source of invitations to projects and of who owns them.
     pub fn with_project_places(mut self, places: impl ProjectPlaces) -> Self {
         self.project_places = Some(Arc::new(places));
+        self
+    }
+
+    /// Sets what makes the project that two accounts agreed on.
+    pub fn with_project_founding(mut self, founding: impl ProjectFounding) -> Self {
+        self.project_founding = Some(Arc::new(founding));
         self
     }
 
@@ -396,6 +405,11 @@ impl AppState {
         self.project_places.as_deref()
     }
 
+    /// What makes the project that two accounts agreed on, if one is set.
+    pub fn project_founding(&self) -> Option<&dyn ProjectFounding> {
+        self.project_founding.as_deref()
+    }
+
     /// The source of account standings, if one is set.
     pub fn account_standing(&self) -> Option<&dyn AccountStanding> {
         self.account_standing.as_deref()
@@ -547,6 +561,7 @@ impl fmt::Debug for AppState {
             .field("block_check", &self.block_check.is_some())
             .field("open_invitations", &self.open_invitations.is_some())
             .field("project_places", &self.project_places.is_some())
+            .field("project_founding", &self.project_founding.is_some())
             .field("account_standing", &self.account_standing.is_some())
             .field("reading_access", &self.reading_access.is_some())
             .field("account_suspension", &self.account_suspension.is_some())

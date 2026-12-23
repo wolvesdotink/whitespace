@@ -149,6 +149,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/collaborations/requests/{id}/signatures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign the newest version of the terms.
+         * @description The signature holds once the hub has it, and nobody takes it back. A new
+         *     version keeps the other side from signing this one. The version holds once
+         *     both sides signed it. The first one that holds creates the project, private
+         *     and with its title as the name: the side that the terms name owns it, and the
+         *     other is an admin.
+         */
+        post: operations["sign_collaboration_terms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaborations/requests/{id}/terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The terms of a request you sent or received.
+         * @description The newest version, the one before it and the one that holds.
+         */
+        get: operations["read_collaboration_terms"];
+        put?: never;
+        /**
+         * Write a new version of the terms.
+         * @description Either side writes one, and it takes the place of the newest. What both
+         *     signed goes on holding until both sign a newer one. A retry with the same
+         *     words finds the version.
+         */
+        post: operations["write_collaboration_terms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/comments/by-post/{post_id}": {
         parameters: {
             query?: never;
@@ -5362,6 +5412,27 @@ export interface components {
          * @enum {string}
          */
         Closing: "after_suspension" | "grave";
+        /** @description One part of the terms. */
+        CollaborationPartInput: {
+            /** @description Who delivers it. */
+            by: components["schemas"]["CollaborationSide"];
+            /** @description What it becomes. */
+            kind: components["schemas"]["CollaborationPartKind"];
+            /**
+             * Format: int32
+             * @description The last day on which it goes live, in days since 1970-01-01, in UTC. It
+             *     has not passed and is at most 366 days ahead, unless the version that
+             *     holds has the same part.
+             */
+            last_day: number;
+            /** @description What it shows, 1 to 500 grapheme clusters. */
+            shows: string;
+        };
+        /**
+         * @description What a part of the terms becomes.
+         * @enum {string}
+         */
+        CollaborationPartKind: "post" | "story";
         /** @description Whether the caller may send an account a request. */
         CollaborationReach: {
             /** @description Whether it may. */
@@ -5369,9 +5440,12 @@ export interface components {
         };
         /** @description A request to work together, as one of its two sides reads it. */
         CollaborationRequest: {
-            /** @description The other side. */
-            account: string;
-            /** @description What the work is about. */
+            /**
+             * @description The other side. Missing once the hub deleted its account: the request
+             *     stays if both sides signed terms.
+             */
+            account?: string | null;
+            /** @description What the work is about. Empty like the title. */
             brief: string;
             /**
              * Format: int64
@@ -5392,7 +5466,7 @@ export interface components {
             sent_at: number;
             /** @description Where it stands. */
             state: components["schemas"]["RequestState"];
-            /** @description The title. */
+            /** @description The title. Empty if the account that wrote it is deleted. */
             title: string;
         };
         /** @description The body of `POST /collaborations/requests`. */
@@ -5415,6 +5489,130 @@ export interface components {
             next_cursor?: string | null;
             /** @description The requests. */
             requests: components["schemas"]["CollaborationRequest"][];
+        };
+        /**
+         * @description One of the two sides of a request, as in the terms.
+         * @enum {string}
+         */
+        CollaborationSide: "first" | "second";
+        /** @description The signature of a side under a version. */
+        CollaborationSignature: {
+            /**
+             * @description The account of the person who signed: the side itself, or who signed for
+             *     the organisation that is the side.
+             */
+            account: string;
+            /**
+             * Format: int64
+             * @description When the hub received it, in seconds since the Unix epoch.
+             */
+            received_at: number;
+            /** @description The side. */
+            side: components["schemas"]["CollaborationSide"];
+            /** @description The envelope, in base64url without padding. */
+            signature: string;
+        };
+        /** @description The body of `POST /collaborations/requests/{id}/signatures`. */
+        CollaborationSignatureInput: {
+            /**
+             * Format: int32
+             * @description The number of the version, which is the newest.
+             */
+            number: number;
+            /**
+             * @description The envelope of section 7 of docs/protocol/collaborations.md, signed by
+             *     a device key of the caller, in base64url without padding.
+             */
+            signature: string;
+        };
+        /** @description The terms of a request. */
+        CollaborationTerms: {
+            /**
+             * Format: int32
+             * @description The number of the version that holds: the newest that both sides
+             *     signed. Null while there is none.
+             */
+            holds?: number | null;
+            /**
+             * @description The project that the second signature under the first version that held
+             *     created, 32 lowercase hex digits. Null while there is none. It names the
+             *     project also after that is gone.
+             */
+            project?: string | null;
+            /** @description The side that reads. */
+            side: components["schemas"]["CollaborationSide"];
+            /**
+             * @description The newest version, the one before it and the one that holds, newest
+             *     first, each once.
+             */
+            versions: components["schemas"]["CollaborationVersion"][];
+        };
+        /** @description The body of `POST /collaborations/requests/{id}/terms`. */
+        CollaborationTermsInput: {
+            /** @description What else they agree on, up to 2000 grapheme clusters. May be empty. */
+            agreed: string;
+            /**
+             * Format: int32
+             * @description In how many days the other side answers a draft, 3 to 14.
+             */
+            answer_days: number;
+            /**
+             * Format: int32
+             * @description How often it may ask for changes, 0 to 5.
+             */
+            change_rounds: number;
+            /**
+             * @description What the writer says about this version, up to 500 grapheme clusters.
+             *     May be empty. Both sides read it, and neither signs it.
+             */
+            note: string;
+            /**
+             * Format: int32
+             * @description The number of the new version: 1, or one more than the newest that the
+             *     caller read.
+             */
+            number: number;
+            /**
+             * @description The side that will own the project. Once the project is there, the side
+             *     that the version that holds names.
+             */
+            owner: components["schemas"]["CollaborationSide"];
+            /** @description 1 to 10 parts. */
+            parts: components["schemas"]["CollaborationPartInput"][];
+            /**
+             * Format: int32
+             * @description How many days a post stays public at least, 0 to 365.
+             */
+            public_days: number;
+            /** @description Whether the side that delivers a part shares its likes and views. */
+            shares_figures: boolean;
+            /** @description The title, by the rules of the name of a project, which it becomes. */
+            title: string;
+        };
+        /** @description One version of the terms. */
+        CollaborationVersion: {
+            /** @description What the writer said about it. Nobody signs it. */
+            note: string;
+            /**
+             * Format: int32
+             * @description Its number, from 1.
+             */
+            number: number;
+            /** @description The signatures under it, that of the first side first. */
+            signatures: components["schemas"]["CollaborationSignature"][];
+            /**
+             * @description The exact bytes that a side signs: section 5 of
+             *     docs/protocol/collaborations.md, in base64url without padding. An app
+             *     shows the terms from these bytes.
+             */
+            terms: string;
+            /**
+             * Format: int64
+             * @description When, in seconds since the Unix epoch.
+             */
+            written_at: number;
+            /** @description The side that wrote it. */
+            written_by: components["schemas"]["CollaborationSide"];
         };
         /**
          * @description The key directory's answers a viewer needs to verify the comments of a
@@ -10559,6 +10757,227 @@ export interface operations {
             };
             /** @description The request has a body. */
             413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sign_collaboration_terms: {
+        parameters: {
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The request, 32 lowercase hex digits. It was accepted. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollaborationSignatureInput"];
+            };
+        };
+        responses: {
+            /** @description The side signed this version, now or before. The terms as they stand now. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationTerms"];
+                };
+            };
+            /** @description `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature of the request is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `wrong_signer`: the key is no device key of the caller, or was revoked. `bad_signature`, `wrong_account`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_not_found`, `organisation_not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `terms_changed`, `page_not_public`. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_reachable`, `last_day_passed`, `terms_mismatch`, `not_yet_valid`. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_collaboration_terms: {
+        parameters: {
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The request, 32 lowercase hex digits. It was accepted. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The terms. Without a version while nobody wrote one. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationTerms"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_not_found`, `organisation_not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    write_collaboration_terms: {
+        parameters: {
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The request, 32 lowercase hex digits. It was accepted. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollaborationTermsInput"];
+            };
+        };
+        responses: {
+            /** @description The version was written before. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationTerms"];
+                };
+            };
+            /** @description The version is written. The terms as they stand now. */
+            201: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationTerms"];
+                };
+            };
+            /** @description `malformed`, `invalid_title`, `invalid_terms`, `invalid_note`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_not_found`, `organisation_not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `terms_changed`, `version_limit_reached`. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_reachable`, `last_day_passed`. */
+            422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

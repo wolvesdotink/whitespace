@@ -1,6 +1,6 @@
 [package]
 name = "ws-collaborations"
-description = "The collaborations module of Whitespace: requests to work together."
+description = "The collaborations module of Whitespace: requests to work together, and their terms."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 axum = { workspace = true, features = ["json"] }
+base64.workspace = true
 getrandom.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -19,6 +20,7 @@ tracing.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
 ws-core.workspace = true
+ws-crypto.workspace = true
 ws-protocol.workspace = true
 
 [dev-dependencies]

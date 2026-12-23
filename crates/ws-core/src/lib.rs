@@ -232,7 +232,7 @@ pub use page::{
 pub use pages::{PageKind, Pages, ProjectDeleted, ProjectsOpen};
 pub use posts::{ManifestReleased, PostDeleted};
 pub use problem::{PROBLEM_JSON, Problem};
-pub use project_members::{ProjectMember, ProjectMembers};
+pub use project_members::{ProjectFounder, ProjectFounding, ProjectMember, ProjectMembers};
 pub use push::{PushError, PushKind, PushProvider, Wake, WakeFuture};
 pub use reading::{
     READING_PASS_HEADER, READING_PASS_REFUSED, READING_PASS_SECURITY_SCHEME, Reader, ReadingAccess,

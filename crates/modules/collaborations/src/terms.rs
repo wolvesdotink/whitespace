@@ -1,0 +1,555 @@
+//! The versions of the terms and the signatures under them.
+//!
+//! Whoever writes a version or signs one locks, in this order: the accounts
+//! of both sides (shared, by the identity module), the block between them, the
+//! row of the request, and for a signature the device key. So of two that
+//! write or sign at once the second sees the version of the first.
+
+use sqlx::{PgConnection, Postgres, Transaction};
+use time::OffsetDateTime;
+use ws_core::{
+    AccountStanding, ActingRole, AppState, HubDirectory, KeyDirectory, PageKind, PageStanding,
+    ProjectFounder, SignedRequest, Standing, acting_account_on, begin_read_as, begin_write,
+    reading_account,
+};
+use ws_crypto::VerifyingKey;
+use ws_protocol::post::{DirectoryAnswers, KeyStatus};
+use ws_protocol::terms::{Side, SignedTerms, Terms, TermsFields};
+use ws_protocol::{AccountId, ContentId, UnixTime};
+
+use crate::error::{Code, Failure, unverified};
+use crate::store::{ACCEPTED, Others, id, not_found};
+
+/// How many versions the terms of one request have at most.
+const MAX_VERSIONS: u32 = 100;
+/// The most bytes of one version: above the longest texts of section 6 of the
+/// protocol with 4 bytes for each character.
+const MAX_TERMS_LEN: usize = 32_768;
+/// How many days ahead the last day of a part lies at most.
+const MAX_DAYS_AHEAD: u64 = 366;
+
+/// One of the two sides of a request, about to write or to sign.
+struct Party<'a> {
+    tx: Transaction<'static, Postgres>,
+    directory: &'a dyn KeyDirectory,
+    request: [u8; 16],
+    /// The sender of the request, then who was asked.
+    sides: [AccountId; 2],
+    side: Side,
+    /// Those of `sides` that are organisations.
+    organisations: Vec<AccountId>,
+}
+
+fn closed() -> Failure {
+    Failure::refuse(
+        Code::NotReachable,
+        "The caller cannot agree on anything with the other side now.",
+    )
+}
+
+/// Which side of `sides` is `account`.
+fn side_of(sides: &[AccountId; 2], account: &AccountId) -> Option<Side> {
+    let [first, second] = sides;
+    match account {
+        account if account == first => Some(Side::First),
+        account if account == second => Some(Side::Second),
+        _ => None,
+    }
+}
+
+const fn other_side(sides: &[AccountId; 2], side: Side) -> AccountId {
+    let [first, second] = sides;
+    match side {
+        Side::First => *second,
+        Side::Second => *first,
+    }
+}
+
+type Sides = ([AccountId; 2], Option<[u8; 16]>);
+
+/// The columns of [`Sides`].
+type SidesRow = ([u8; 16], [u8; 16], Option<[u8; 16]>);
+
+/// The two sides of `request`, if it was accepted, and the project they have.
+async fn sides(conn: &mut PgConnection, request: &[u8; 16]) -> Result<Option<Sides>, Failure> {
+    let sides: Option<SidesRow> = sqlx::query_as(
+        "SELECT sender, recipient, project FROM collaborations.requests
+         WHERE id = $1 AND state = $2",
+    )
+    .bind(&request[..])
+    .bind(ACCEPTED)
+    .fetch_optional(conn)
+    .await?;
+    Ok(sides.map(|(a, b, project)| {
+        let sides = [AccountId::from_bytes(a), AccountId::from_bytes(b)];
+        (sides, project)
+    }))
+}
+
+impl<'a> Party<'a> {
+    /// Begins a transaction of the side that `signed` acts for, with the
+    /// request locked. A block, and an account that is deleted or that a
+    /// moderator closed, end what the two can agree on, and answer alike.
+    async fn begin(
+        state: &'a AppState,
+        signed: &SignedRequest,
+        request: &[u8; 16],
+    ) -> Result<Self, Failure> {
+        let others = Others::of(state)?;
+        let directory = state
+            .key_directory()
+            .ok_or(Failure::Internal("the app has no key directory"))?;
+        let mut tx = begin_write(state.pool()).await?;
+        let sides = sides(&mut tx, request).await?.map(|(sides, _)| sides);
+        let locked = sides.as_ref().map_or(&[][..], |sides| &sides[..]);
+        let role = ActingRole::Admin;
+        let me = acting_account_on(state, &mut tx, signed, role, locked).await?;
+        let sides = sides.ok_or_else(not_found)?;
+        let side = side_of(&sides, &me).ok_or_else(not_found)?;
+        let other = other_side(&sides, side);
+        let standings = others.standing.lock_standing(&mut tx, &[me, other]).await?;
+        match standings.as_slice() {
+            [Standing::Deleted, _] => {
+                return Err(Failure::refuse(
+                    Code::AccountDeleted,
+                    "The hub deleted this account.",
+                ));
+            }
+            [_, Standing::Active | Standing::Organisation] => {}
+            _ => return Err(closed()),
+        }
+        let organisations = [me, other].into_iter().zip(standings);
+        let organisations = organisations
+            .filter(|(_, standing)| *standing == Standing::Organisation)
+            .map(|(account, _)| account)
+            .collect();
+        let blocked = others.blocks.lock_blocked_between(&mut tx, &me, &other);
+        if blocked.await?.contains(&true)
+            || !others.standing.hidden(&mut tx, &[other]).await?.is_empty()
+        {
+            return Err(closed());
+        }
+        sqlx::query("SELECT 1 FROM collaborations.requests WHERE id = $1 FOR UPDATE")
+            .bind(&request[..])
+            .execute(&mut *tx)
+            .await?;
+        Ok(Self {
+            tx,
+            directory,
+            request: *request,
+            sides,
+            side,
+            organisations,
+        })
+    }
+
+    /// The number of the newest version, or 0.
+    async fn newest(&mut self) -> Result<u32, Failure> {
+        let newest: Option<i32> =
+            sqlx::query_scalar("SELECT max(number) FROM collaborations.terms WHERE request = $1")
+                .bind(&self.request[..])
+                .fetch_one(&mut *self.tx)
+                .await?;
+        newest.map_or(Ok(0), read_number)
+    }
+
+    /// Refuses `terms` with a part whose last day has passed at `now` or lies
+    /// too far ahead. A part of the version that holds may stay as it is: it
+    /// may be done. The owner stays as it is too, because the project is there,
+    /// and its owner hands it over in the projects module.
+    async fn check_changes(&mut self, terms: &Terms, now: UnixTime) -> Result<(), Failure> {
+        let held: Option<Vec<u8>> = sqlx::query_scalar(
+            "SELECT terms FROM collaborations.terms JOIN collaborations.agreed USING (request, number)
+             WHERE request = $1 ORDER BY number DESC LIMIT 1",
+        )
+        .bind(&self.request[..])
+        .fetch_optional(&mut *self.tx)
+        .await?;
+        let held = held.map(|bytes| stored(&bytes)).transpose()?;
+        let owner = terms.fields().owner;
+        if held
+            .as_ref()
+            .is_some_and(|held| held.fields().owner != owner)
+        {
+            return Err(invalid_terms(
+                "The owner stays as agreed. The project itself is where it is handed over.",
+            ));
+        }
+        let today = now.as_secs() / 86_400;
+        for part in &terms.fields().parts {
+            let kept = held.as_ref();
+            if kept.is_some_and(|held| held.fields().parts.contains(part)) {
+                continue;
+            }
+            let last_day = u64::from(part.last_day);
+            if last_day < today {
+                return Err(Failure::refuse(
+                    Code::LastDayPassed,
+                    "The last day of a part has passed.",
+                ));
+            }
+            if last_day > today.saturating_add(MAX_DAYS_AHEAD) {
+                return Err(invalid_terms("A last day is at most 366 days ahead."));
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes the project once both sides signed `terms`, unless an earlier
+    /// version made it.
+    async fn found_project(&mut self, state: &AppState, terms: &Terms) -> Result<(), Failure> {
+        let due: bool = sqlx::query_scalar(
+            "SELECT project IS NULL AND EXISTS (
+                 SELECT 1 FROM collaborations.agreed a WHERE a.request = requests.id)
+             FROM collaborations.requests WHERE id = $1",
+        )
+        .bind(&self.request[..])
+        .fetch_one(&mut *self.tx)
+        .await?;
+        if !due {
+            return Ok(());
+        }
+        self.check_pages(state).await?;
+        let projects = state.project_founding();
+        let projects = projects.ok_or(Failure::Internal("the app makes no projects"))?;
+        let fields = terms.fields();
+        let owner = terms.account(fields.owner);
+        let founder = |account: AccountId| ProjectFounder {
+            account,
+            is_organisation: self.organisations.contains(&account),
+        };
+        let other = founder(other_side(&self.sides, fields.owner));
+        let owner = founder(owner);
+        let project = projects.found(&mut self.tx, &fields.title, owner, other);
+        let project = project.await?;
+        sqlx::query("UPDATE collaborations.requests SET project = $2 WHERE id = $1")
+            .bind(&self.request[..])
+            .bind(&project[..])
+            .execute(&mut *self.tx)
+            .await?;
+        Ok(())
+    }
+
+    /// Refuses a side that is an organisation whose page is not public: such a
+    /// one owns and joins no project.
+    async fn check_pages(&mut self, state: &AppState) -> Result<(), Failure> {
+        let mut public = Vec::new();
+        for pages in state.pages() {
+            if pages.kind() == PageKind::Organisation {
+                let known = pages.known(&mut self.tx, &self.organisations).await?;
+                let shown = known.iter().filter(|(_, s)| *s == PageStanding::Shown);
+                public.extend(shown.map(|(account, _)| *account));
+            }
+        }
+        let other = other_side(&self.sides, self.side);
+        let mut hidden = self.organisations.iter().filter(|o| !public.contains(o));
+        match hidden.next() {
+            None => Ok(()),
+            Some(account) if *account == other => Err(closed()),
+            Some(_) => Err(Failure::refuse(
+                Code::PageNotPublic,
+                "An organisation owns and joins projects while its page is public.",
+            )),
+        }
+    }
+}
+
+fn stored(bytes: &[u8]) -> Result<Terms, Failure> {
+    Terms::from_bytes(bytes).map_err(|_| Failure::Internal("stored terms do not parse"))
+}
+
+fn read_number(stored: i32) -> Result<u32, Failure> {
+    u32::try_from(stored).map_err(|_| Failure::Internal("a version has a negative number"))
+}
+
+fn read_side(stored: i16) -> Result<Side, Failure> {
+    let code = u8::try_from(stored).ok();
+    code.and_then(|code| Side::from_code(code).ok())
+        .ok_or(Failure::Internal("a side has an unknown code"))
+}
+
+fn invalid_terms(detail: &'static str) -> Failure {
+    Failure::refuse(Code::InvalidTerms, detail)
+}
+
+fn changed() -> Failure {
+    Failure::refuse(
+        Code::TermsChanged,
+        "Another version is the newest. Read it first.",
+    )
+}
+
+/// A side writes the version `fields.number` with `note`: the one after the
+/// newest it read, so that nobody replaces words they have not seen. The
+/// sides in `fields` count for nothing, those of the request do. Returns
+/// whether the version is new. A repeat with the same words finds it.
+pub(crate) async fn write(
+    state: &AppState,
+    signed: &SignedRequest,
+    mut fields: TermsFields,
+    note: &str,
+) -> Result<bool, Failure> {
+    let mut party = Party::begin(state, signed, &fields.request).await?;
+    fields.sides = party.sides;
+    let new = fields.number;
+    let terms = Terms::new(fields)
+        .map_err(|_| invalid_terms("The number counts from 1, and terms have 1 to 10 parts, each of which says what it shows."))?;
+    terms.check_agreeable().map_err(|_| {
+        invalid_terms("A number is out of its range, or a text is too long or oddly spaced.")
+    })?;
+    if terms.as_bytes().len() > MAX_TERMS_LEN {
+        return Err(invalid_terms("The terms are longer than 32768 bytes."));
+    }
+    let newest = party.newest().await?;
+    if new == newest {
+        let same: bool = sqlx::query_scalar(
+            "SELECT side = $3 AND note = $4 AND terms = $5 FROM collaborations.terms
+             WHERE request = $1 AND number = $2",
+        )
+        .bind(&party.request[..])
+        .bind(i64::from(new))
+        .bind(i16::from(party.side.code()))
+        .bind(note)
+        .bind(terms.as_bytes())
+        .fetch_one(&mut *party.tx)
+        .await?;
+        return if same { Ok(false) } else { Err(changed()) };
+    }
+    if newest.checked_add(1) != Some(new) {
+        return Err(changed());
+    }
+    if new > MAX_VERSIONS {
+        return Err(Failure::refuse(
+            Code::VersionLimitReached,
+            "These terms have 100 versions, the most there can be.",
+        ));
+    }
+    let now = party.directory.peek_hub_clock(&mut party.tx).await?;
+    party.check_changes(&terms, now).await?;
+    sqlx::query(
+        "INSERT INTO collaborations.terms (request, number, side, note, terms)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(&party.request[..])
+    .bind(i64::from(new))
+    .bind(i16::from(party.side.code()))
+    .bind(note)
+    .bind(terms.as_bytes())
+    .execute(&mut *party.tx)
+    .await?;
+    party.tx.commit().await?;
+    Ok(true)
+}
+
+/// A side signs the version `number`, the newest: section 8 of the protocol,
+/// with the account of the signed request as the person and the hub clock as
+/// the receipt. A side that signed a version already finds that, also when a
+/// newer one came since. The second signature under the first terms that hold
+/// makes the project.
+pub(crate) async fn sign(
+    state: &AppState,
+    signed: &SignedRequest,
+    request: &[u8; 16],
+    number: u32,
+    signature: &SignedTerms,
+) -> Result<(), Failure> {
+    let hub = state
+        .hub_directory()
+        .ok_or(Failure::Internal("the app has no hub directory"))?;
+    let mut party = Party::begin(state, signed, request).await?;
+    let person = signed.caller().account();
+    let bytes: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT terms FROM collaborations.terms WHERE request = $1 AND number = $2",
+    )
+    .bind(&request[..])
+    .bind(i64::from(number))
+    .fetch_optional(&mut *party.tx)
+    .await?;
+    let terms = stored(&bytes.ok_or_else(changed)?)?;
+    let received_at = verify(&mut party, hub, &person, signature, &terms.id()).await?;
+    let is_signed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM collaborations.signatures
+                        WHERE request = $1 AND number = $2 AND side = $3)",
+    )
+    .bind(&request[..])
+    .bind(i64::from(number))
+    .bind(i16::from(party.side.code()))
+    .fetch_one(&mut *party.tx)
+    .await?;
+    if is_signed {
+        return Ok(());
+    }
+    if number != party.newest().await? {
+        return Err(changed());
+    }
+    party.check_changes(&terms, received_at).await?;
+    let stamp = i64::try_from(received_at.as_secs());
+    sqlx::query(
+        "INSERT INTO collaborations.signatures
+             (request, number, side, signer, envelope, received_at)
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(&request[..])
+    .bind(i64::from(number))
+    .bind(i16::from(party.side.code()))
+    .bind(id(&person))
+    .bind(signature.as_bytes())
+    .bind(stamp.map_err(|_| Failure::Internal("the hub clock is out of range"))?)
+    .execute(&mut *party.tx)
+    .await?;
+    party.found_project(state, &terms).await?;
+    let clock = party.directory;
+    clock.hub_clock_at_least(&mut party.tx, received_at).await?;
+    party.tx.commit().await?;
+    Ok(())
+}
+
+/// Verifies `signature` of `person` for the side of `party` under the terms
+/// `expected`. Returns the receipt.
+async fn verify(
+    party: &mut Party<'_>,
+    hub: &dyn HubDirectory,
+    person: &AccountId,
+    signature: &SignedTerms,
+    expected: &ContentId,
+) -> Result<UnixTime, Failure> {
+    let signer = signature.signer_key_id();
+    // Refuses a person who was suspended after the check of the request.
+    let record = party
+        .directory
+        .lock_publishing_key(&mut party.tx, person, &signer)
+        .await?;
+    // A verifier leaves out a device key that is a key of the hub too.
+    let record = record.filter(|_| hub.certified_hub_keys(&[signer]).is_empty());
+    let key = record
+        .as_ref()
+        .map(|record| VerifyingKey::from_bytes(&record.key))
+        .transpose()
+        .map_err(|_| Failure::Internal("a recorded device key does not parse"))?;
+    let mut directory = DirectoryAnswers::from_hub_records();
+    if let Some((record, key)) = record.as_ref().zip(key.as_ref()) {
+        let status = record.revoked_at;
+        let status = status.map_or(KeyStatus::Active, KeyStatus::RevokedAt);
+        directory = directory.with_device_key(key, record.account, status);
+    }
+    let now = party.directory.peek_hub_clock(&mut party.tx).await?;
+    signature
+        .verify(&directory, person, (expected, party.side), now, now)
+        .map_err(unverified)?;
+    Ok(now)
+}
+
+/// A signature as the hub received it.
+pub(crate) struct Received {
+    pub(crate) side: Side,
+    pub(crate) signer: AccountId,
+    pub(crate) envelope: Vec<u8>,
+    pub(crate) received_at: i64,
+}
+
+/// One version of the terms.
+pub(crate) struct Version {
+    pub(crate) number: u32,
+    pub(crate) written_by: Side,
+    pub(crate) written_at: OffsetDateTime,
+    pub(crate) note: String,
+    pub(crate) terms: Vec<u8>,
+    /// That of the first side first.
+    pub(crate) signatures: Vec<Received>,
+}
+
+impl Version {
+    /// Whether both sides signed it.
+    fn is_agreed(&self) -> bool {
+        self.signatures.len() == 2
+    }
+}
+
+/// The versions of a request, as one of its sides reads them.
+pub(crate) struct Versions {
+    /// The side that reads.
+    pub(crate) side: Side,
+    /// The number of the version that holds.
+    pub(crate) holds: Option<u32>,
+    /// The project that the first of them created.
+    pub(crate) project: Option<[u8; 16]>,
+    /// Newest first.
+    pub(crate) versions: Vec<Version>,
+}
+
+/// The versions of `request` for `account`: the newest, the one before it and
+/// the one that holds, or with `all` every one. Of a side that the hub
+/// deleted, the other reads what both signed, without its notes.
+pub(crate) async fn versions(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    account: &AccountId,
+    request: &[u8; 16],
+    all: bool,
+) -> Result<Versions, Failure> {
+    let (sides, project) = sides(conn, request).await?.ok_or_else(not_found)?;
+    let side = side_of(&sides, account).ok_or_else(not_found)?;
+    let other = other_side(&sides, side);
+    let other_gone = !standing.deleted(conn, &[other]).await?.is_empty();
+    let rows: Vec<(i32, i16, OffsetDateTime, String, Vec<u8>)> = sqlx::query_as(
+        "SELECT number, side, written_at, note, terms FROM collaborations.terms
+         WHERE request = $1 AND ($2
+             OR number > (SELECT max(number) - 2 FROM collaborations.terms WHERE request = $1)
+             OR number = (SELECT max(number) FROM collaborations.agreed WHERE request = $1))
+         ORDER BY number DESC",
+    )
+    .bind(&request[..])
+    .bind(all)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut versions = Vec::new();
+    for (stored, writer, written_at, note, terms) in rows {
+        let signatures: Vec<(i16, [u8; 16], Vec<u8>, i64)> = sqlx::query_as(
+            "SELECT side, signer, envelope, received_at FROM collaborations.signatures
+             WHERE request = $1 AND number = $2 ORDER BY side",
+        )
+        .bind(&request[..])
+        .bind(stored)
+        .fetch_all(&mut *conn)
+        .await?;
+        let received = |(side, signer, envelope, received_at)| {
+            Ok(Received {
+                side: read_side(side)?,
+                signer: AccountId::from_bytes(signer),
+                envelope,
+                received_at,
+            })
+        };
+        let signatures = signatures.into_iter().map(received);
+        let written_by = read_side(writer)?;
+        let hidden = other_gone && written_by != side;
+        versions.push(Version {
+            number: read_number(stored)?,
+            written_by,
+            written_at,
+            note: if hidden { String::new() } else { note },
+            terms,
+            signatures: signatures.collect::<Result<_, Failure>>()?,
+        });
+    }
+    versions.retain(|version| !other_gone || version.is_agreed());
+    let holds = versions.iter().find(|version| version.is_agreed());
+    Ok(Versions {
+        side,
+        holds: holds.map(|version| version.number),
+        project,
+        versions,
+    })
+}
+
+/// [`versions`] for the side that `signed` acts for.
+pub(crate) async fn read(
+    state: &AppState,
+    signed: &SignedRequest,
+    request: &[u8; 16],
+) -> Result<Versions, Failure> {
+    let standing = Others::of(state)?.standing;
+    let account = reading_account(state, signed, ActingRole::Admin).await?;
+    let mut tx = begin_read_as::<Code>(state.pool(), standing, &account).await?;
+    versions(&mut tx, standing, &account, request, false).await
+}
