@@ -283,8 +283,8 @@ class ViewerState extends Owned implements wasm.ViewerState {
     run(() => this.#state.addHubKeyCertificate(envelope, BigInt(at)));
   }
 
-  pinRootKey(account: Uint8Array, envelope: Uint8Array, changes: Uint8Array[], at: number): void {
-    run(() => this.#state.pinRootKey(account, envelope, changes, BigInt(at)));
+  pinRootKey(account: Uint8Array, envelope: Uint8Array, changes: Uint8Array[], at: number): number {
+    return Number(run(() => this.#state.pinRootKey(account, envelope, changes, BigInt(at))));
   }
 
   pinOwnRootKey(account: Uint8Array, key: Uint8Array): void {
@@ -295,8 +295,28 @@ class ViewerState extends Owned implements wasm.ViewerState {
     return run(() => this.#state.pinnedRootKey(account));
   }
 
-  verifyStanding(envelope: Uint8Array, at: number): void {
-    run(() => this.#state.verifyStanding(envelope, BigInt(at)));
+  rootKeyChanges(account: Uint8Array): Uint8Array[] {
+    return run(() => this.#state.rootKeyChanges(account));
+  }
+
+  rootKeyReplacedAt(account: Uint8Array, key: Uint8Array): number | undefined {
+    const at = run(() => this.#state.rootKeyReplacedAt(account, key));
+    return at === undefined ? undefined : Number(at);
+  }
+
+  rootKeyChangesNaming(account: Uint8Array, id: Uint8Array, ended: boolean): Float64Array {
+    const at = run(() => this.#state.rootKeyChangesNaming(account, id, ended));
+    return Float64Array.from(at, Number);
+  }
+
+  verifyStanding(
+    account: Uint8Array,
+    id: Uint8Array,
+    envelope: Uint8Array,
+    at: number,
+  ): number | undefined {
+    const recorded = run(() => this.#state.verifyStanding(account, id, envelope, BigInt(at)));
+    return recorded === undefined ? undefined : Number(recorded);
   }
 
   knowsRevocation(account: Uint8Array, id: Uint8Array): boolean {

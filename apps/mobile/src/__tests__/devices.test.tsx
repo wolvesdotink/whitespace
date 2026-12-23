@@ -1,17 +1,18 @@
-// The notice of a sign-in: which devices it is about, and that it stays
-// until the person dismisses it on this device.
+// The notices about the account's keys: what each is about, that it stays
+// until the person dismisses it on this device, and the block of a device.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { act, fireEvent, screen } from "expo-router/testing-library";
+import { useLocalSearchParams } from "expo-router";
+import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { AppState, Linking } from "react-native";
 import { AccountNotices } from "../devices/AccountNotices";
 import { DevicesScreen } from "../devices/DevicesScreen";
-import { type Device, noticeOf } from "../devices/devices";
+import { blockableFrom, type Device, noticesOf } from "../devices/devices";
 import { PushControl } from "../push/PushControl";
 import { NO_PUSH, type PushMessage } from "../push/push";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
-import { memoryApi } from "../testing/memoryApi";
+import { memoryApi, refused } from "../testing/memoryApi";
 import { memoryStorage } from "../testing/memoryStorage";
 import { renderScreens } from "../testing/screens";
 
@@ -24,10 +25,13 @@ const device = (id: string, signedInAt: number, more: Partial<Device> = {}): Dev
   own: false,
   signedInAt,
   newUntil: null,
+  pausedUntil: null,
   endedAt: null,
   ...more,
 });
 const own = device("own", AT, { own: true });
+
+const onStopped = jest.fn();
 
 it.each<[string, Device[], string[], string[]]>([
   ["this device's own sign-in", [own], [], []],
@@ -41,8 +45,29 @@ it.each<[string, Device[], string[], string[]]>([
   ],
   ["a dismissed device", [own, device("a", AT + 1), device("b", AT + 2)], ["a"], ["b"]],
   ["a list without this device", [device("a", AT + 1)], [], []],
+  [
+    "blocked devices, and one signed out since",
+    [
+      own,
+      device("a", AT - 1, { pausedUntil: AT + DAY }),
+      device("b", AT - 1, { pausedUntil: AT + DAY }),
+      device("c", AT - 1, { pausedUntil: AT + DAY, endedAt: AT + DAY }),
+    ],
+    [`blocked:a:${AT + DAY}`, `blocked:b:${AT}`],
+    [`blocked:b:${AT + DAY}`],
+  ],
 ])("the notice of %s names the right keys", (_, devices, dismissed, ids) => {
-  expect(noticeOf(devices, dismissed)?.ids ?? []).toEqual(ids);
+  expect(noticesOf(devices, null, dismissed).flatMap((notice) => notice.ids)).toEqual(ids);
+});
+
+it.each<[string, Device, Partial<Device>, number | null]>([
+  ["a new one before it", device("b", AT - 1, { newUntil: 8 }), { newUntil: 9 }, 8],
+  ["one of the same second", device("a", AT, { newUntil: 9 }), { newUntil: 9 }, 9],
+  ["one after it", device("z", AT, { newUntil: AT + DAY }), { newUntil: 9 }, null],
+  ["one that is not new", device("b", AT - 1), { newUntil: 9 }, null],
+  ["one before it, once it is not new", device("b", AT - 1, { newUntil: AT + DAY }), {}, null],
+])("a device can block %s from the right time", (_, other, mine, from) => {
+  expect(blockableFrom(other, { ...own, ...mine })).toBe(from);
 });
 
 /** Brings the app to the front. The Jest preset records who listens for it. */
@@ -55,7 +80,7 @@ it("tells of a sign-in found when the app comes to the front, until it is dismis
   const storage = memoryStorage();
   const memory = memoryApi({ devices: [own] }, { storage });
   const routes = {
-    index: () => <AccountNotices api={memory.api} />,
+    index: () => <AccountNotices api={memory.api} onStopped={onStopped} />,
     "signed-in-devices": () => null,
   };
   const { unmount } = await renderScreens(memory.api, routes);
@@ -67,7 +92,6 @@ it("tells of a sign-in found when the app comes to the front, until it is dismis
       "Someone signed in to your account with your recovery words on January 16, 2027.",
     ),
   ).toBeOnTheScreen();
-  expect(screen.getByText(en["devices.limits"])).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: en["devices.dismiss"] }));
   expect(screen.queryByTestId("account-notice")).toBeNull();
   await unmount();
@@ -76,8 +100,77 @@ it("tells of a sign-in found when the app comes to the front, until it is dismis
   memory.world.devices.push(device("b", AT + 2 * DAY));
   await renderScreens(memory.api, routes);
   expect(await screen.findByText(/recovery words on January 17, 2027\.$/)).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("link", { name: en["devices.title"] }));
-  expect(screen).toHavePathname("/signed-in-devices");
+});
+
+it("someone else's device is blocked with the words, and the app says so until new words", async () => {
+  const storage = memoryStorage();
+  const memory = memoryApi({ devices: [own, device("a", AT + 1)] }, { storage });
+  const notices = () => <AccountNotices api={memory.api} onStopped={onStopped} />;
+  const page = () => {
+    const { block } = useLocalSearchParams<{ block: string }>();
+    return (
+      <>
+        {notices()}
+        <DevicesScreen api={memory.api} block={block} />
+      </>
+    );
+  };
+  const routes = { index: notices, "signed-in-devices": page };
+  const { unmount } = await renderScreens(memory.api, routes);
+  await fireEvent.press(await screen.findByRole("button", { name: en["devices.someoneElse"] }));
+  expect(await screen.findByText(en["devices.blockConfirm"])).toBeOnTheScreen();
+  const confirm = () => fireEvent.press(screen.getByRole("button", { name: en["devices.block"] }));
+  memory.queue("blockDevice", refused({ kind: "sign_in", why: "other_root_key" }));
+  await fireEvent.changeText(screen.getByTestId("phrase"), "other words");
+  await confirm();
+  expect(await screen.findByText(en["signIn.error.other_root_key"])).toBeOnTheScreen();
+  await fireEvent.changeText(screen.getByTestId("phrase"), "the words");
+  await confirm();
+  expect(await screen.findByText(/^Blocked, and signed out for good from/)).toBeOnTheScreen();
+  expect(memory.requests).toContain("block a with the words");
+  // This device is not new, so it can also end the pause for good.
+  expect(screen.getByRole("button", { name: en["devices.block"] })).toBeOnTheScreen();
+  // Neither the sign-in nor the own block shows as a notice.
+  expect(screen.queryByTestId("account-notice")).toBeNull();
+  await unmount();
+
+  const next = await renderScreens(memory.api, routes);
+  expect(await screen.findByText(en["devices.reminder"])).toBeOnTheScreen();
+  await next.unmount();
+  memory.world.replacements = { kept: [AT + DAY], endedAt: null };
+  await renderScreens(memory.api, routes);
+  expect(await screen.findByText(en["devices.wordsReplaced"])).toBeOnTheScreen();
+  expect(screen.queryByText(en["devices.reminder"])).toBeNull();
+});
+
+it("keeps a notice that the person answers before the replacements are read", async () => {
+  const memory = memoryApi({ devices: [own, device("a", AT + 1)] });
+  memory.world.replacements = { kept: [AT - DAY], endedAt: null };
+  memory.queue("readReplacements", refused({ kind: "unreachable" }));
+  const page = () => <AccountNotices api={memory.api} onStopped={onStopped} />;
+  await renderScreens(memory.api, { index: page, "signed-in-devices": page });
+  const answer = async () =>
+    fireEvent.press(await screen.findByRole("button", { name: en["devices.someoneElse"] }));
+  await answer();
+  await toFront();
+  await answer();
+  // The older replacement did not take the words from them.
+  expect(memory.api.dismissedStorage().read()).toEqual(["a", `someone:${AT - DAY}`]);
+});
+
+it("says that the words were replaced to a device they signed out", async () => {
+  const replacements = { kept: [], endedAt: AT + DAY };
+  const memory = memoryApi({ devices: [own], replacements });
+  memory.queue("readDevices", refused({ kind: "device_not_accepted" }));
+  const index = () => <AccountNotices api={memory.api} onStopped={onStopped} />;
+  await renderScreens(memory.api, { index });
+  await waitFor(() =>
+    expect(onStopped).toHaveBeenLastCalledWith({ kind: "ended", replaced: true }),
+  );
+  onStopped.mockClear();
+  memory.queue("readDevices", refused({ kind: "unreachable" }));
+  await toFront();
+  expect(onStopped).not.toHaveBeenCalledWith(null);
 });
 
 it("tells of a sign-in that the page does not show yet, and shows it with the rest", async () => {
@@ -87,7 +180,7 @@ it("tells of a sign-in that the page does not show yet, and shows it with the re
   const memory = memoryApi({ devices: [own, ...acting, ended] });
   const list = () => (
     <>
-      <AccountNotices api={memory.api} />
+      <AccountNotices api={memory.api} onStopped={onStopped} />
       <DevicesScreen api={memory.api} />
     </>
   );
@@ -108,7 +201,7 @@ it("follows the browser's settings when the app comes to the front", async () =>
   };
   const index = () => (
     <>
-      <AccountNotices api={api} />
+      <AccountNotices api={api} onStopped={onStopped} />
       <PushControl push={storesFor(api).push} />
     </>
   );
@@ -135,7 +228,7 @@ it("reads an open list again when the person presses the notification", async ()
     },
   };
   const api = { ...memory.api, push };
-  const list = () => <AccountNotices api={api} />;
+  const list = () => <AccountNotices api={api} onStopped={onStopped} />;
   await renderScreens(api, { "signed-in-devices": list }, "/signed-in-devices");
   memory.world.devices.push(device("a", AT + 1));
   await act(async () => press("open_devices"));

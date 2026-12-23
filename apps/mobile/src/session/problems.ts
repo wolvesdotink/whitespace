@@ -207,6 +207,8 @@ export type Problem =
    * (the codes of `creation_refused`).
    */
   | { readonly kind: "sign_in"; readonly why: SignInFault }
+  /** Newer words replaced these ones, at `at` in seconds since the Unix epoch. */
+  | { readonly kind: "phrase_replaced"; readonly at: number }
   /** The hub deleted the account. */
   | { readonly kind: "account_deleted" }
   /**
@@ -612,6 +614,8 @@ export function problemOfSignIn(
       return { kind: "phrase", fault: result.fault };
     case "lookup":
       return problemOf(result.error);
+    case "replaced":
+      return { kind: "phrase_replaced", at: result.at };
     case "no_account":
     case "other_root_key":
     case "unverified":
@@ -687,6 +691,8 @@ export function messageOf(problem: Problem): {
       return problem.fault.kind === "wrong_word"
         ? { id: "signIn.error.wrong_word", values: { number: problem.fault.position } }
         : { id: `signIn.error.${problem.fault.kind}` };
+    case "phrase_replaced":
+      return { id: "signIn.error.replaced", values: { date: new Date(problem.at * 1000) } };
     case "sign_in":
       return { id: `signIn.error.${problem.why}` };
     case "account_deleted":

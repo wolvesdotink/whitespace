@@ -95,6 +95,14 @@ it("reads every page of the account's devices, those that act first", async () =
   expect(asked.map(({ query }) => query)).toEqual([undefined, "cursor=b"]);
 });
 
+it("ends the read of a list of devices that does not end", async () => {
+  const { hub, state } = await signedInDevice();
+  const body = { devices: [], next_cursor: "b" };
+  const pages = Array.from({ length: 101 }, () => ({ status: 200, body }));
+  hub.queue("GET /identity/accounts/{account}/keys", ...pages);
+  expect(await state.api.readDevices()).toEqual({ ok: false, problem: { kind: "server" } });
+});
+
 describe("deleting the account", () => {
   it("ends signed out with the reason, keeps the root key, forgets the opened stories, and stays so after a restart", async () => {
     const { device, hub, controller, state } = await signedInDevice();

@@ -10,8 +10,8 @@ use ws_protocol::directory::SignedProviderEntry;
 use ws_protocol::directory::{
     DirectoryState, HubKeyring, RootKeyChain, RootKeyPins, SignedRootKeyStatement,
 };
-use ws_protocol::identity::{Audience, ROOT_KEY_ALGORITHM};
-use ws_protocol::post::Block;
+use ws_protocol::identity::{Audience, DeviceState, ROOT_KEY_ALGORITHM};
+use ws_protocol::post::{Block, KeyStatus};
 use ws_protocol::story::{PublishedStory, StoryContent};
 use ws_protocol::{ContentId, KeyId, Manifest, ObjectEntry, ProviderId, TimeFloor, UnixTime};
 
@@ -222,7 +222,8 @@ impl ViewerState {
     /// names for `account`, checks it against the pin, or follows `changes`
     /// to it from the pin (directory sections 8.2 and 8.6). `account` is the
     /// account the viewer asked about, and `changes` are the root key change
-    /// envelopes the hub served with the statement, oldest first.
+    /// envelopes the hub served with the statement, oldest first. Returns
+    /// when the hub signed the statement.
     ///
     /// Persist the state afterwards as one: the pin, its changes and the
     /// revocation evidence that still holds under it belong together.
@@ -248,14 +249,14 @@ impl ViewerState {
         envelope: &[u8],
         changes: Vec<Vec<u8>>,
         system_time: u64,
-    ) -> Result<()> {
+    ) -> Result<u64> {
         let account = encoding::account(account)?;
         let statement = SignedRootKeyStatement::from_bytes(envelope)?;
         let changes: Vec<&[u8]> = changes.iter().map(Vec::as_slice).collect();
         let mut inner = self.lock();
         let now = inner.now(system_time);
-        inner.state.pin(&account, &statement, &changes, now)?;
-        Ok(())
+        let verified = inner.state.pin(&account, &statement, &changes, now)?;
+        Ok(verified.contents().answered_at().as_secs())
     }
 
     /// Pins `root_key` for `account` without a statement: for the account's
@@ -294,17 +295,94 @@ impl ViewerState {
             .map(|key| key.as_bytes().to_vec()))
     }
 
-    /// Verifies a key standing answer (directory section 11.3) and keeps
-    /// it as revocation evidence if it carries a revocation.
+    /// The root key changes that lead to the pinned root key of `account`, as
+    /// this state verified them, oldest first. Empty without a pin.
     ///
     /// # Errors
     ///
-    /// The envelope and verification errors of directory section 11.3.
-    pub fn verify_standing(&self, envelope: &[u8], system_time: u64) -> Result<()> {
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+    /// 16 bytes.
+    pub fn root_key_changes(&self, account: &[u8]) -> Result<Vec<Vec<u8>>> {
+        let account = encoding::account(account)?;
+        let inner = self.lock();
+        let changes = inner.state.pins().chain(&account).map(|c| c.changes());
+        let changes = changes.unwrap_or_default().iter();
+        Ok(changes.map(|c| c.as_bytes().to_vec()).collect())
+    }
+
+    /// The signed at of the verified change that replaced `root_key` as the
+    /// root key of `account`, or `None` if the pin shows no such change.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+    /// 16 bytes.
+    pub fn root_key_replaced_at(&self, account: &[u8], root_key: &[u8]) -> Result<Option<u64>> {
+        let account = encoding::account(account)?;
+        let inner = self.lock();
+        let changes = inner.state.pins().chain(&account).map(|c| c.changes());
+        let mut changes = changes.unwrap_or_default().iter().map(|c| c.contents());
+        let replaced = changes.find(|c| c.old_root_key().as_bytes() == root_key);
+        Ok(replaced.map(|c| c.fields().signed_at.as_secs()))
+    }
+
+    /// The signed at of each verified change of `account` that lists
+    /// `device_key_id` as going on, or with `ended` as ended, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for ids of the wrong length.
+    pub fn root_key_changes_naming(
+        &self,
+        account: &[u8],
+        device_key_id: &[u8],
+        ended: bool,
+    ) -> Result<Vec<u64>> {
+        let account = encoding::account(account)?;
+        let state = if ended {
+            DeviceState::Ended
+        } else {
+            DeviceState::GoesOn
+        };
+        let entry = (encoding::key_id(device_key_id)?, state);
+        let inner = self.lock();
+        let changes = inner.state.pins().chain(&account).map(|c| c.changes());
+        let changes = changes.unwrap_or_default().iter();
+        let fields = changes.map(|c| c.contents().fields());
+        let naming = fields.filter(|f| f.devices.contains(&entry));
+        Ok(naming.map(|f| f.signed_at.as_secs()).collect())
+    }
+
+    /// Verifies a key standing answer (directory section 11.3) and keeps
+    /// it as revocation evidence if it carries a revocation. Returns when
+    /// the hub recorded the key's certificate, or `None` if the answer does
+    /// not say that `device_key_id` acts for `account`: the key is revoked,
+    /// also by what the state learned before from another answer, or the
+    /// answer is about another one.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for ids of the wrong
+    /// length, and the envelope and verification errors of directory section
+    /// 11.3.
+    pub fn verify_standing(
+        &self,
+        account: &[u8],
+        device_key_id: &[u8],
+        envelope: &[u8],
+        system_time: u64,
+    ) -> Result<Option<u64>> {
+        let asked = (
+            encoding::account(account)?,
+            encoding::key_id(device_key_id)?,
+        );
         let mut inner = self.lock();
         let now = inner.now(system_time);
-        inner.state.verify_standing(envelope, now)?;
-        Ok(())
+        let standing = inner.state.verify_standing(envelope, now)?;
+        let acts = standing.status() == KeyStatus::Active
+            && !inner.state.knows_revocation(&asked.0, &asked.1)
+            && (standing.account(), standing.device_key_id()) == asked;
+        Ok(acts.then(|| standing.contents().certified_at().as_secs()))
     }
 
     /// Whether the state knows that the device key with key id

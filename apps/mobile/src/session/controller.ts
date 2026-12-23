@@ -44,7 +44,7 @@ import type {
 } from "@whitespace/crypto";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
 import { problemOfImageStory } from "../compose/refusals";
-import type { Device } from "../devices/devices";
+import type { Device, Replacements } from "../devices/devices";
 import { type ImageRead, type PostImage, readImage } from "../images/read";
 import { MINIMUM_AGE } from "../legal/routes";
 import type { LegalText } from "../legal/useLegalText";
@@ -701,7 +701,19 @@ export interface AccountApi {
    * ended, newest first.
    */
   readDevices(): Promise<Outcome<readonly Device[]>>;
-  /** The keys whose sign-in the person dismissed on this device (`devices/devices.ts`). */
+  /**
+   * What the replacements of the recovery phrase say of this device,
+   * verified. `kept`: when each one was signed that left it signed in.
+   * `endedAt`: when the one was signed that signed it out, or `null`.
+   */
+  readReplacements(): Promise<Outcome<Replacements>>;
+  /**
+   * Signs another device out with the recovery phrase as the person typed
+   * it: for good, with `null`, or while this device is new paused until the
+   * time that this answers, and then for good.
+   */
+  blockDevice(device: string, phrase: string): Promise<Outcome<number | null>>;
+  /** What the person dismissed on this device (`devices/devices.ts`). */
   dismissedStorage(): AccountValue<readonly string[]>;
   /** What the hub can wake, and whether it wakes this device. */
   readPush(): Promise<Outcome<components["schemas"]["PushSettings"]>>;
@@ -2039,7 +2051,9 @@ export class SessionController {
       try {
         const viewer = await this.#viewerFor(env, crypto, account);
         addCertificates(env.core, viewer, page);
-        const posts = verifyPage(env.core, viewer, lookupOf(viewer), account, page);
+        const posts = await env.core.checkWithPins(hub, viewer, undefined, (failed) =>
+          verifyPage(env.core, viewer, lookupOf(viewer), account, page, failed),
+        );
         // Not after the record left this tab or the store: the slot then
         // belongs to another account, or to none. Another tab can still
         // replace the record between this read and the save; the new
@@ -2768,29 +2782,57 @@ export class SessionController {
           return { ok: false, problem: { kind: "unexpected" } };
         }
         const own = env.core.toHex(session.deviceKeyId);
-        const devices: Device[] = [];
-        let cursor: string | null = null;
-        do {
-          const query: { cursor?: string } = cursor === null ? {} : { cursor };
-          const answer = await hub.get("/identity/accounts/{account}/keys", {
-            path: { account },
-            query,
-          });
-          if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-          for (const { key_id, recorded_at, new_until, revoked_at } of answer.data.devices) {
-            devices.push({
-              id: key_id,
-              own: key_id === own,
-              signedInAt: recorded_at,
-              newUntil: new_until ?? null,
-              endedAt: revoked_at ?? null,
-            });
-          }
-          cursor = answer.data.next_cursor ?? null;
-        } while (cursor !== null);
+        const listed = await env.core.listDevices(hub, account, live);
+        if (!listed.ok) {
+          const problem: Problem =
+            listed.error === null ? { kind: "server" } : problemOf(listed.error, "signed");
+          return { ok: false, problem };
+        }
+        const devices = listed.devices.map(
+          (device): Device => ({
+            id: device.key_id,
+            own: device.key_id === own,
+            signedInAt: device.recorded_at,
+            newUntil: device.new_until ?? null,
+            pausedUntil: device.revocation_due_at ?? null,
+            endedAt: device.revoked_at ?? null,
+          }),
+        );
         const group = (device: Device) => (device.own ? 0 : device.endedAt === null ? 1 : 2);
         devices.sort((a, b) => group(a) - group(b) || b.signedInAt - a.signedInAt);
         return { ok: true, value: devices };
+      },
+      readReplacements: async () => {
+        if (!live() || !(await stored())) return { ok: false, problem: { kind: "unexpected" } };
+        const read = await env.core.readReplacements(crypto, this.#options(env));
+        if (!read.ok) {
+          const problem: Problem =
+            read.step === "read" ? problemOf(read.error) : { kind: "unexpected" };
+          return { ok: false, problem };
+        }
+        // The core stored a newer viewer state, which this one must not replace.
+        const viewer = this.#viewer;
+        if (live() && viewer !== undefined) {
+          if (viewer.rootKeyChanges(env.core.fromHex(account)).length < read.changes) {
+            this.#viewer = undefined;
+            viewer.dispose();
+          }
+        }
+        return { ok: true, value: { kept: read.kept, endedAt: read.endedAt } };
+      },
+      blockDevice: async (device, phrase) => {
+        if (!live() || !(await stored())) return { ok: false, problem: { kind: "unexpected" } };
+        const options = { ...this.#options(env), device, phrase };
+        const blocked = await env.core.blockDevice(crypto, options);
+        if (blocked.ok) return { ok: true, value: "dueAt" in blocked ? blocked.dueAt : null };
+        switch (blocked.step) {
+          case "not_signed_in":
+            return { ok: false, problem: { kind: "unexpected" } };
+          case "revocation":
+            return { ok: false, problem: problemOf(blocked.error, "signed") };
+          default:
+            return { ok: false, problem: problemOfSignIn(blocked) };
+        }
       },
       dismissedStorage: () => whileLive(env.dismissed.of(account)),
       readPush: async () => {
@@ -3148,7 +3190,10 @@ export class SessionController {
       authors.delete(own);
       await Promise.all([...authors].map((author) => this.#pin(env, viewer, hub, author)));
       if (!live() || this.#othersPins !== viewer) return unexpected;
-      const posts = verifyPage(env.core, viewer, lookupOf(viewer), list, page);
+      const posts = await env.core.checkWithPins(hub, viewer, undefined, (failed) =>
+        verifyPage(env.core, viewer, lookupOf(viewer), list, page, failed),
+      );
+      if (!live() || this.#othersPins !== viewer) return unexpected;
       return { ok: true, value: { posts, nextCursor: page.next_cursor ?? null } };
     } catch {
       return unexpected;
@@ -3411,8 +3456,8 @@ function addCertificates(core: CryptoCore, viewer: ViewerState, page: PostsToVer
  * stays in its place as `unverified`, so the order of the list stays the
  * hub's and nothing is hidden without a trace. `account` is the account
  * whose list the page is, or `null` for the feed, whose posts name their
- * own authors. `addresses` is the directory lookup of `viewer`, and each
- * image of a verified post keeps it.
+ * own authors. `failed` hears why a post did not verify. `addresses` is the
+ * directory lookup of `viewer`, and each image of a verified post keeps it.
  */
 function verifyPage(
   core: CryptoCore,
@@ -3420,6 +3465,7 @@ function verifyPage(
   addresses: ProviderAddresses,
   account: string | null,
   page: PostsToVerify,
+  failed: (author: string, error: unknown) => void,
 ): Post[] {
   const accountBytes = account === null ? undefined : core.fromHex(account);
   let standings: Uint8Array[] | undefined;
@@ -3469,7 +3515,9 @@ function verifyPage(
         paidPartnership: post.paidPartnership,
         publishedAt: post.publishedAt,
       };
-    } catch {
+    } catch (error: unknown) {
+      const author = account ?? claimedAuthorOf(core, view.post);
+      if (author !== null) failed(author, error);
       return { id: view.post_id, kind: "unverified" };
     }
   });

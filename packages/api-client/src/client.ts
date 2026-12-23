@@ -87,6 +87,7 @@ interface UntypedOptions {
   query?: Record<string, unknown>;
   body?: unknown;
   signal?: AbortSignal;
+  cache?: "reload";
   onSealedBytes?: unknown;
 }
 
@@ -286,6 +287,7 @@ interface Prepared {
   readonly url: URL;
   readonly body: Uint8Array<ArrayBuffer> | undefined;
   readonly signal: AbortSignal | undefined;
+  readonly reload: boolean;
   readonly onSealedBytes: ((bytes: Uint8Array) => void) | undefined;
 }
 
@@ -304,6 +306,7 @@ function prepare(
   const queryValues = input.query;
   const bodyValue = input.body;
   const signal = input.signal;
+  const reload = input.cache === "reload";
   const sealedCallback = input.onSealedBytes;
   if (sealedCallback !== undefined && typeof sealedCallback !== "function") {
     return new ApiRequestError("invalid_options");
@@ -347,7 +350,7 @@ function prepare(
     if (json === undefined) return new ApiRequestError("invalid_body");
     body = encoder.encode(json);
   }
-  return { url, body, signal, onSealedBytes };
+  return { url, body, signal, reload, onSealedBytes };
 }
 
 /**
@@ -472,7 +475,7 @@ function clientOver<S>(config: ApiClientConfig, operations: OperationTable): Api
   async function send(
     { signed, success }: OperationEntry,
     method: HttpMethod,
-    { url, body, signal, onSealedBytes }: Prepared,
+    { url, body, signal, reload, onSealedBytes }: Prepared,
     pass?: string,
   ): Promise<Answer> {
     // An operation that answers a sealed export, the account export, asks for
@@ -528,9 +531,10 @@ function clientOver<S>(config: ApiClientConfig, operations: OperationTable): Api
       // it points, another origin included: fetch keeps custom headers
       // across redirects. So a request with either never follows one.
       redirect: secret ? "manual" : "follow",
-      // No `cache` option: the fetch of React Native adds a `_=<time>` query
-      // parameter for `no-store` and `no-cache`, which would change a signed
-      // query after signing.
+      // No `cache` option but `reload`: the fetch of React Native adds a
+      // `_=<time>` query parameter for `no-store` and `no-cache`, which would
+      // change a signed query after signing.
+      ...(reload && { cache: "reload" }),
     };
     if (body !== undefined) init.body = body;
     if (signal !== undefined) init.signal = signal;

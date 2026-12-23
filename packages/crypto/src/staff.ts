@@ -22,7 +22,7 @@ import {
 import { fromBase64, fromHex } from "./bytes.ts";
 import { type PublishedComment, verifyComments } from "./comments.ts";
 import type { StaffSigner, VerifiedStory, ViewerState } from "./core.ts";
-import { addCertificates, pinAccount } from "./directory.ts";
+import { addCertificates, checkWithPins, pinAccount } from "./directory.ts";
 import { CryptoError } from "./errors.ts";
 import { type PostRead, verifyGivenPost } from "./post.ts";
 
@@ -311,21 +311,24 @@ export class StaffClient {
     addCertificates(viewer, directory.hub_key_certificates);
     const error = await pinAccount(options.directory, viewer, author, signal);
     if (error?.kind === "network") return { ok: false, error };
-    try {
-      const verified = viewer.verifyStoryForCase({
-        record: fromBase64(record),
-        story: fromBase64(story),
-        ...(manifest != null && { manifest: fromBase64(manifest) }),
-        standings: directory.key_standings.map(fromBase64),
-        requestedStory: fromHex(options.storyId),
-        requestedAccount: fromHex(author),
-      });
-      return { ...unshown, story: verified };
-    } catch (failure: unknown) {
-      // The manifest is the last check, so everything else of the story passed.
-      const last = failure instanceof CryptoError && failure.code === "manifest_mismatch";
-      return { ...unshown, withoutManifest: last && manifest == null };
-    }
+    return checkWithPins(options.directory, viewer, signal, (failed): CaseStoryRead => {
+      try {
+        const verified = viewer.verifyStoryForCase({
+          record: fromBase64(record),
+          story: fromBase64(story),
+          ...(manifest != null && { manifest: fromBase64(manifest) }),
+          standings: directory.key_standings.map(fromBase64),
+          requestedStory: fromHex(options.storyId),
+          requestedAccount: fromHex(author),
+        });
+        return { ...unshown, story: verified };
+      } catch (failure: unknown) {
+        failed(author, failure);
+        // The manifest is the last check, so everything else of the story passed.
+        const last = failure instanceof CryptoError && failure.code === "manifest_mismatch";
+        return { ...unshown, withoutManifest: last && manifest == null };
+      }
+    });
   }
 
   /**

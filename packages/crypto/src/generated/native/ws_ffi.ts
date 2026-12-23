@@ -3871,7 +3871,8 @@ export class ViewerState extends UniffiAbstractObject {
  * names for `account`, checks it against the pin, or follows `changes`
  * to it from the pin (directory sections 8.2 and 8.6). `account` is the
  * account the viewer asked about, and `changes` are the root key change
- * envelopes the hub served with the statement, oldest first.
+ * envelopes the hub served with the statement, oldest first. Returns
+ * when the hub signed the statement.
  *
  * Persist the state afterwards as one: the pin, its changes and the
  * revocation evidence that still holds under it belong together.
@@ -3888,9 +3889,11 @@ export class ViewerState extends UniffiAbstractObject {
  * [`RootKeyChanged`](ErrorCode::RootKeyChanged) if another root key is
  * pinned and they do not lead on from it. On an error no pin changes.
  */
-    pinRootKey(account: Uint8Array, envelope: Uint8Array, changes: Array<Uint8Array>, systemTime: bigint): void /*throws*/ {uniffiCaller.rustCallWithError(
+    pinRootKey(account: Uint8Array, envelope: Uint8Array, changes: Array<Uint8Array>, systemTime: bigint): bigint /*throws*/ {
+    return FfiConverterUInt64.lift(uniffiCaller.rustCallWithError(
             /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_viewerstate_pin_root_key(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_pin_root_key(
                 uniffiTypeViewerStateObjectFactory.clonePointer(this),
         FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
         FfiConverterUint8Array.lower(envelope, nativeModule().rustbuffer_alloc),
@@ -3899,7 +3902,7 @@ export class ViewerState extends UniffiAbstractObject {
                 callStatus);
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
+    ));
     }
     
 /**
@@ -3923,6 +3926,89 @@ export class ViewerState extends UniffiAbstractObject {
     );
     try {
         return FfiConverterOptionalBytes.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The root key changes that lead to the pinned root key of `account`, as
+ * this state verified them, oldest first. Empty without a pin.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+ * 16 bytes.
+ */
+    rootKeyChanges(account: Uint8Array): Array<Uint8Array> /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_root_key_changes(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceBytes.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The signed at of each verified change of `account` that lists
+ * `device_key_id` as going on, or with `ended` as ended, oldest first.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for ids of the wrong length.
+ */
+    rootKeyChangesNaming(account: Uint8Array, deviceKeyId: Uint8Array, ended: boolean): Array<bigint> /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_root_key_changes_naming(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(deviceKeyId, nativeModule().rustbuffer_alloc),
+        FfiConverterBool.lower(ended, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceUInt64.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The signed at of the verified change that replaced `root_key` as the
+ * root key of `account`, or `None` if the pin shows no such change.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+ * 16 bytes.
+ */
+    rootKeyReplacedAt(account: Uint8Array, rootKey: Uint8Array): bigint | undefined /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_root_key_replaced_at(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(rootKey, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalUInt64.lift(__rb);
     } finally {
         nativeModule().rustbuffer_free(__rb);
     }
@@ -4056,22 +4142,37 @@ export class ViewerState extends UniffiAbstractObject {
     
 /**
  * Verifies a key standing answer (directory section 11.3) and keeps
- * it as revocation evidence if it carries a revocation.
+ * it as revocation evidence if it carries a revocation. Returns when
+ * the hub recorded the key's certificate, or `None` if the answer does
+ * not say that `device_key_id` acts for `account`: the key is revoked,
+ * also by what the state learned before from another answer, or the
+ * answer is about another one.
  *
  * # Errors
  *
- * The envelope and verification errors of directory section 11.3.
+ * [`InvalidInput`](ErrorCode::InvalidInput) for ids of the wrong
+ * length, and the envelope and verification errors of directory section
+ * 11.3.
  */
-    verifyStanding(envelope: Uint8Array, systemTime: bigint): void /*throws*/ {uniffiCaller.rustCallWithError(
+    verifyStanding(account: Uint8Array, deviceKeyId: Uint8Array, envelope: Uint8Array, systemTime: bigint): bigint | undefined /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
             /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_standing(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_standing(
                 uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(deviceKeyId, nativeModule().rustbuffer_alloc),
         FfiConverterUint8Array.lower(envelope, nativeModule().rustbuffer_alloc),
         FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
                 callStatus);
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
     );
+    try {
+        return FfiConverterOptionalUInt64.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
     }
     
 /**
@@ -4278,6 +4379,9 @@ const FfiConverterOptionalBytes = new FfiConverterOptional(FfiConverterUint8Arra
 // FfiConverter for Array<Uint8Array>
 const FfiConverterSequenceBytes = new FfiConverterArray(FfiConverterUint8Array);
 
+// FfiConverter for Array<bigint>
+const FfiConverterSequenceUInt64 = new FfiConverterArray(FfiConverterUInt64);
+
 // FfiConverter for DraftFault | undefined
 const FfiConverterOptionalTypeDraftFault = new FfiConverterOptional(FfiConverterTypeDraftFault);
 
@@ -4438,11 +4542,20 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_pin_own_root_key() !== 43175) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_pin_own_root_key");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_pin_root_key() !== 25411) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_pin_root_key() !== 21880) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_pin_root_key");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_pinned_root_key() !== 35296) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_pinned_root_key");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_root_key_changes() !== 17396) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_root_key_changes");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_root_key_changes_naming() !== 29399) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_root_key_changes_naming");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_root_key_replaced_at() !== 55590) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_root_key_replaced_at");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_comment() !== 43891) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_comment");
@@ -4453,7 +4566,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_provider_entry() !== 64406) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_provider_entry");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_standing() !== 52264) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_standing() !== 44743) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_standing");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_story() !== 8984) {
