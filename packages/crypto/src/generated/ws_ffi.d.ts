@@ -220,6 +220,10 @@ export class RootKey {
      */
     certifyDevice(account: Uint8Array | number[], device_key: Uint8Array | number[], issued_at: number): Uint8Array;
     /**
+     * Signs a root key change to `new_root_key`.
+     */
+    change(account: Uint8Array | number[], hub_root_key: Uint8Array | number[], new_root_key: RootKey, previous_change: Uint8Array | number[] | null | undefined, keep: Uint8Array[], end: Uint8Array[], signed_at: number): Uint8Array;
+    /**
      * Signs an account deletion.
      */
     deleteAccount(account: Uint8Array | number[], hub_root_key: Uint8Array | number[], signed_at: number): SignedStatement;
@@ -310,10 +314,6 @@ export class Session {
      * Whether the session signed out.
      */
     isSignedOut(): boolean;
-    /**
-     * Opens a comment this device signed.
-     */
-    openOwnComment(envelope: Uint8Array | number[], device_time: number): VerifiedComment;
     /**
      * Loads a session from its stored form. The buffer is wiped.
      *
@@ -713,9 +713,10 @@ export class ViewerState {
      */
     pinOwnRootKey(account: Uint8Array | number[], root_key: Uint8Array | number[]): void;
     /**
-     * Pins a root key from a root key statement.
+     * Pins a root key from a root key statement and the root key changes
+     * served with it.
      */
-    pinRootKey(account: Uint8Array | number[], envelope: Uint8Array | number[], system_time: number): void;
+    pinRootKey(account: Uint8Array | number[], envelope: Uint8Array | number[], changes: Uint8Array[], system_time: number): number;
     /**
      * The pinned root key of `account`, if any.
      */
@@ -728,9 +729,25 @@ export class ViewerState {
      */
     static restore(hub_root_key: Uint8Array | number[], stored: Uint8Array | number[], system_time: number): ViewerState;
     /**
+     * When each root key change that lists the device key was signed.
+     */
+    rootKeyChangesNaming(account: Uint8Array | number[], device_key_id: Uint8Array | number[], ended: boolean): Float64Array;
+    /**
+     * The verified root key changes that lead to the pinned root key.
+     */
+    rootKeyChanges(account: Uint8Array | number[]): Uint8Array[];
+    /**
+     * When the change that replaced the root key was signed, if one did.
+     */
+    rootKeyReplacedAt(account: Uint8Array | number[], root_key: Uint8Array | number[]): number | undefined;
+    /**
      * Verifies a published comment.
      */
     verifyComment(record: Uint8Array | number[], comment: Uint8Array | number[], standings: Uint8Array[], requested_post: Uint8Array | number[], system_time: number): VerifiedComment;
+    /**
+     * Verifies a comment of the viewer's own account.
+     */
+    verifyOwnComment(comment: Uint8Array | number[], standings: Uint8Array[], account: Uint8Array | number[], received_at: number, system_time: number): VerifiedComment;
     /**
      * Verifies a published post.
      */
@@ -740,9 +757,10 @@ export class ViewerState {
      */
     verifyProviderEntry(provider: Uint8Array | number[], envelope: Uint8Array | number[], system_time: number): string[];
     /**
-     * Verifies a key standing answer.
+     * When the hub recorded the device key, if the key standing answer says
+     * that it acts for the account.
      */
-    verifyStanding(envelope: Uint8Array | number[], system_time: number): void;
+    verifyStanding(account: Uint8Array | number[], device_key_id: Uint8Array | number[], envelope: Uint8Array | number[], system_time: number): number | undefined;
     /**
      * Verifies the story a moderation case names, also after its end.
      */
@@ -885,6 +903,7 @@ export interface InitOutput {
     readonly postdraft_addText: (a: number, b: number, c: number) => void;
     readonly postdraft_new: (a: number, b: number, c: number) => number;
     readonly rootkey_certifyDevice: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly rootkey_change: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number, number, number];
     readonly rootkey_deleteAccount: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly rootkey_exportForDeviceStorage: (a: number) => any;
     readonly rootkey_fromPhrase: (a: number, b: number) => [number, number, number];
@@ -905,7 +924,6 @@ export interface InitOutput {
     readonly session_exportForDeviceStorage: (a: number) => [number, number, number];
     readonly session_generate: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly session_isSignedOut: (a: number) => number;
-    readonly session_openOwnComment: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly session_restore: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly session_signComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly session_signImageStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number];
@@ -983,13 +1001,17 @@ export interface InitOutput {
     readonly viewerstate_knowsRevocation: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly viewerstate_new: (a: number, b: number) => [number, number, number];
     readonly viewerstate_pinOwnRootKey: (a: number, b: number, c: number, d: number, e: number) => [number, number];
-    readonly viewerstate_pinRootKey: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
+    readonly viewerstate_pinRootKey: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly viewerstate_pinnedRootKey: (a: number, b: number, c: number) => [number, number, number, number];
     readonly viewerstate_restore: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly viewerstate_rootKeyChanges: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly viewerstate_rootKeyChangesNaming: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly viewerstate_rootKeyReplacedAt: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly viewerstate_verifyComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
+    readonly viewerstate_verifyOwnComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
     readonly viewerstate_verifyPost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly viewerstate_verifyProviderEntry: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
-    readonly viewerstate_verifyStanding: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly viewerstate_verifyStanding: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly viewerstate_verifyStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number];
     readonly viewerstate_verifyStoryForCase: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly __wbindgen_exn_store: (a: number) => void;

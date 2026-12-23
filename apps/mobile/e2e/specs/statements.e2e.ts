@@ -302,7 +302,15 @@ test("the account page marks a notification of a removal until the author opened
 
   const mine = { method: "GET", path: "/notifications/mine", signed: true };
   const link = (id: MessageId) => page.getByRole("link", { name: text(id), exact: true });
-  await openApp(page, "/profile");
+  // The page can be used before it asks for its posts and stories.
+  const openWholeProfile = async () => {
+    const asked = ["posts", "stories"].map((list) =>
+      page.waitForRequest((request) => request.url().includes(`/${list}/by-account/${account}`)),
+    );
+    await openApp(page, "/profile");
+    await Promise.all(asked);
+  };
+  await openWholeProfile();
   // The tab bar asked as it opened: the tab and the gear carry the mark.
   await expect(
     page.getByRole("tab", { name: new RegExp(`^${text("tabs.profileNew")}`) }),
@@ -326,7 +334,7 @@ test("the account page marks a notification of a removal until the author opened
 
   // The page moved the remembered id: the hub holds nothing newer.
   const answered = page.waitForResponse((r) => new URL(r.url()).pathname === mine.path);
-  await openApp(page, "/profile");
+  await openWholeProfile();
   expect(new URL((await answered).url()).search).toBe("?newer_than=1");
   await openAccount(page);
   await expect(link("notifications.link")).toBeVisible();

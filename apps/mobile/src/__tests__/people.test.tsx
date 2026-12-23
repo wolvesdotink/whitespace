@@ -173,6 +173,21 @@ describe("the following list", () => {
     expect(memory.requests[0]).toBe("GET /social/following");
   });
 
+  it("unfollows an account without a page from its row, and says so", async () => {
+    const memory = memoryApi({ ...world(), following: [C, D] });
+    await renderList(memory, "following");
+    const moved = jest.spyOn(AccessibilityInfo, "sendAccessibilityEvent").mockClear();
+    await fireEvent.press(await screen.findByRole("button", { name: en["follow.unfollow"] }));
+    expect(await screen.findByTestId("announcements")).toHaveTextContent(
+      `You no longer follow ${inSentence(en["people.noProfile"])}.`,
+    );
+    expect(memory.world.following).toEqual([C]);
+    expect(screen.getByText(RTL_NAME)).toBeOnTheScreen();
+    expect(screen.queryByTestId("follow-control")).toBeNull();
+    expect(moved).toHaveBeenCalledTimes(1);
+    moved.mockRestore();
+  });
+
   const listReads = (memory: ReturnType<typeof memoryApi>) =>
     memory.requests.filter((request) => request === "GET /social/following").length;
 

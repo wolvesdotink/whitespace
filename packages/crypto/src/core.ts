@@ -216,8 +216,8 @@ export interface SignedComment {
 
 /**
  * A comment that passed its checks: every check of comments protocol
- * section 9 for a published one (`ViewerState.verifyComment`), or this
- * device's signature for one of its own (`Session.openOwnComment`).
+ * section 9 for a published one (`ViewerState.verifyComment`), or of section
+ * 9.1 for one of the viewer's own (`ViewerState.verifyOwnComment`).
  */
 export interface VerifiedComment {
   readonly commentIdText: string;
@@ -226,7 +226,7 @@ export interface VerifiedComment {
   readonly signerKeyId: Uint8Array;
   /** What the writer's device says. */
   readonly createdAt: UnixSeconds;
-  /** When the hub first received it, from its signed record; `null` for one of this device's own. */
+  /** When the hub first received it, from its signed record; `null` for one of the viewer's own. */
   readonly receivedAt: UnixSeconds | null;
   readonly language: string | null;
   readonly text: string;
@@ -242,6 +242,18 @@ export interface CommentToVerify {
   readonly standings: readonly Uint8Array[];
   /** The post id whose comments the viewer asked for, 33 bytes. */
   readonly requestedPost: Uint8Array;
+}
+
+/** What `ViewerState.verifyOwnComment` checks. */
+export interface OwnCommentToVerify {
+  /** The comment envelope, decoded. */
+  readonly comment: Uint8Array;
+  /** The key standing answers the hub served beside the comment. */
+  readonly standings: readonly Uint8Array[];
+  /** The viewer's own account, 16 bytes. */
+  readonly account: Uint8Array;
+  /** When the hub says it received the comment, outside every signature. */
+  readonly receivedAt: UnixSeconds;
 }
 
 /** A signed story and the body of `PUT /stories/{story_id}`. */
@@ -703,6 +715,24 @@ function verifiedPost(module: Module, made: wasm.VerifiedPost): VerifiedPost {
   }
 }
 
+/** What `RootKey.change` signs. */
+export interface RootKeyChange {
+  readonly account: Uint8Array;
+  readonly hubRootKey: Uint8Array;
+  /** The root key that takes over. It signs the change too. */
+  readonly newRootKey: RootKey;
+  /** The envelope of the account's change before this one, or `null`. */
+  readonly previous: Uint8Array | null;
+  /** The key ids of the devices that go on, at least one. */
+  readonly keep: readonly Uint8Array[];
+  /**
+   * The key ids of the devices that end but whose earlier posts stay valid.
+   * Nothing that a device in neither list signed verifies any more.
+   */
+  readonly end: readonly Uint8Array[];
+  readonly signedAt: UnixSeconds;
+}
+
 /**
  * An account root key. It reserves the account, certifies device keys and
  * revokes them. Its secret stays in WebAssembly memory: the only ways out are
@@ -774,6 +804,25 @@ export class RootKey {
     const time = unixSeconds(signedAt);
     const made = call(() => this.#key.revokeDevice(account, deviceKeyId, time));
     return statement<NewRevocationBody>(made, ["revocation"]);
+  }
+
+  /**
+   * Signs, with this root key and `newRootKey`, that `newRootKey` takes over
+   * `account` (identity protocol section 9.6). Returns the envelope.
+   */
+  change(input: RootKeyChange): Uint8Array {
+    const time = unixSeconds(input.signedAt);
+    return call(() =>
+      this.#key.change(
+        input.account,
+        input.hubRootKey,
+        input.newRootKey.#key,
+        input.previous ?? undefined,
+        [...input.keep],
+        [...input.end],
+        time,
+      ),
+    );
   }
 
   /**
@@ -1146,17 +1195,6 @@ export class Session {
   }
 
   /**
-   * Opens a comment envelope this device signed for this account, such as
-   * one of `GET /comments/mine`. One another device signed fails with
-   * `wrong_signer`: this session knows no other device key.
-   */
-  openOwnComment(envelope: Uint8Array, deviceTime: UnixSeconds): VerifiedComment {
-    const time = unixSeconds(deviceTime);
-    const bytes = plainCopy(envelope);
-    return verifiedComment(call(() => this.#session.openOwnComment(bytes, time)));
-  }
-
-  /**
    * Signs the sign-out statement. The result is the body of
    * `POST /identity/accounts/{account}/sign-outs`.
    *
@@ -1230,10 +1268,20 @@ export class ViewerState {
     call(() => this.#state.addHubKeyCertificate(envelope, now));
   }
 
-  /** Pins the root key of `account` from a root key statement. */
-  pinRootKey(account: Uint8Array, envelope: Uint8Array): void {
+  /**
+   * Pins the root key of `account` from a root key statement, or follows
+   * `changes`, the root key changes the hub served with it, from the pin
+   * (directory protocol section 8.6). Without them, a statement that names
+   * another root key than the pinned one fails with `root_key_changed`.
+   * Returns when the hub signed the statement.
+   */
+  pinRootKey(
+    account: Uint8Array,
+    envelope: Uint8Array,
+    changes: readonly Uint8Array[],
+  ): UnixSeconds {
     const now = this.#now();
-    call(() => this.#state.pinRootKey(account, envelope, now));
+    return unixSeconds(call(() => this.#state.pinRootKey(account, envelope, [...changes], now)));
   }
 
   /** Pins the viewer's own root key, which it knows first hand. */
@@ -1245,10 +1293,47 @@ export class ViewerState {
     return call(() => this.#state.pinnedRootKey(account)) ?? null;
   }
 
-  /** Checks a key standing answer and keeps any revocation it carries. */
-  verifyStanding(envelope: Uint8Array): void {
+  /**
+   * The root key changes that lead to the pinned root key, as this state
+   * verified them, oldest first. Empty without a pin.
+   */
+  rootKeyChanges(account: Uint8Array): Uint8Array[] {
+    return call(() => this.#state.rootKeyChanges(account));
+  }
+
+  /** When the change that replaced `rootKey` was signed, or `null` if the pin shows none. */
+  rootKeyReplacedAt(account: Uint8Array, rootKey: Uint8Array): UnixSeconds | null {
+    const at = call(() => this.#state.rootKeyReplacedAt(account, rootKey));
+    return at === undefined ? null : unixSeconds(at);
+  }
+
+  /**
+   * When each root key change was signed that lists the device `deviceKeyId`
+   * as going on, or with `ended` as ended, oldest first.
+   */
+  rootKeyChangesNaming(
+    account: Uint8Array,
+    deviceKeyId: Uint8Array,
+    ended: boolean,
+  ): UnixSeconds[] {
+    const at = call(() => this.#state.rootKeyChangesNaming(account, deviceKeyId, ended));
+    return Array.from(at, unixSeconds);
+  }
+
+  /**
+   * Checks a key standing answer and keeps any revocation it carries.
+   * Returns when the hub recorded the key's certificate, or `null` if the
+   * answer does not say that `deviceKeyId` acts for `account`, or the state
+   * knows from another one that it was revoked.
+   */
+  verifyStanding(
+    account: Uint8Array,
+    deviceKeyId: Uint8Array,
+    envelope: Uint8Array,
+  ): UnixSeconds | null {
     const now = this.#now();
-    call(() => this.#state.verifyStanding(envelope, now));
+    const at = call(() => this.#state.verifyStanding(account, deviceKeyId, envelope, now));
+    return at === undefined ? null : unixSeconds(at);
   }
 
   knowsRevocation(account: Uint8Array, deviceKeyId: Uint8Array): boolean {
@@ -1281,6 +1366,27 @@ export class ViewerState {
         input.comment,
         [...input.standings],
         input.requestedPost,
+        now,
+      ),
+    );
+    return verifiedComment(made);
+  }
+
+  /**
+   * Verifies a comment of the viewer's own account, which the hub serves
+   * without a record, whichever device of the account signed it (comments
+   * protocol section 9.1). Pin the account's root key with `pinOwnRootKey`
+   * first: under one the hub stated, the hub could make a comment its own.
+   */
+  verifyOwnComment(input: OwnCommentToVerify): VerifiedComment {
+    const receivedAt = unixSeconds(input.receivedAt);
+    const now = this.#now();
+    const made = call(() =>
+      this.#state.verifyOwnComment(
+        input.comment,
+        [...input.standings],
+        input.account,
+        receivedAt,
         now,
       ),
     );

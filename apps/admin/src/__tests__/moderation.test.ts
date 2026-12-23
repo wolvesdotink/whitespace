@@ -27,7 +27,8 @@ function summary(
 ): CaseSummary {
   const comment_id = kind === "comment" ? "02".repeat(33) : null;
   const story_id = kind === "story" ? "03".repeat(33) : null;
-  const ids = { post_id: "01".repeat(33), comment_id, story_id };
+  const organisation_id = kind === "organisation" ? "04".repeat(16) : null;
+  const ids = { post_id: "01".repeat(33), comment_id, story_id, organisation_id };
   return {
     case_id: "9a3e8d7b41c2a6e0f1d2c3b4a5965f0c",
     content: { author: "5f".repeat(16), ...ids, kind } as ContentRef,
@@ -74,6 +75,11 @@ test.each([
     "a report of a profile",
     summary(1, false, "profile"),
     "Profile. Opened Jan 1, 2026, 12:00 AM. 1 report. Reported as: spam.",
+  ],
+  [
+    "a report of an organisation",
+    summary(1, false, "organisation"),
+    "Organisation. Opened Jan 1, 2026, 12:00 AM. 1 report. Reported as: spam.",
   ],
   [
     "a report of a kind this version does not know",

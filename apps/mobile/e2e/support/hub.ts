@@ -1,7 +1,8 @@
 // Network conditions between the page and the hub.
 
+import { randomBytes } from "node:crypto";
 import type { Page, Route } from "@playwright/test";
-import { type components, createApiClient } from "@whitespace/api-client";
+import { type ApiClient, type components, createApiClient } from "@whitespace/api-client";
 import {
   loadSession,
   MemorySecretStore,
@@ -249,4 +250,31 @@ export async function decideComplaint(
   });
   if (!answer.ok) throw new Error(answer.error.message);
   return answer.data;
+}
+
+/**
+ * Creates an organisation of `words` through `client`, whose account then
+ * owns it, and answers its id. Its page is public once the hub runs with
+ * `WS_TEST_HUB_PROVES_WEBSITES`.
+ */
+export async function createOrganisation(
+  client: ApiClient,
+  words: Required<components["schemas"]["OrganisationWords"]> & {
+    readonly website: string;
+    readonly legal_notice: components["schemas"]["LegalNotice"];
+  },
+): Promise<string> {
+  const { name, description, website, legal_notice } = words;
+  const creation_key = randomBytes(16).toString("hex");
+  const made = await client.post("/organisations", { body: { name, description, creation_key } });
+  if (!made.ok) throw new Error(made.error.message);
+  const path = { id: made.data.id };
+  const noticed = await client.put("/organisations/{id}/legal-notice", {
+    path,
+    body: legal_notice,
+  });
+  if (!noticed.ok) throw new Error(noticed.error.message);
+  const named = await client.put("/organisations/{id}/website", { path, body: { website } });
+  if (!named.ok) throw new Error(named.error.message);
+  return made.data.id;
 }

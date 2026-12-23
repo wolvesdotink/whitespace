@@ -44,10 +44,11 @@ import type {
 } from "@whitespace/crypto";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
 import { problemOfImageStory } from "../compose/refusals";
-import type { Device } from "../devices/devices";
+import type { Device, Replacements } from "../devices/devices";
 import { type ImageRead, type PostImage, readImage } from "../images/read";
 import { MINIMUM_AGE } from "../legal/routes";
 import type { LegalText } from "../legal/useLegalText";
+import { isPageId } from "../members/api";
 import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
 import {
@@ -73,6 +74,7 @@ import type { CryptoCore, SessionEnvironment, Unavailable } from "./environment-
 import {
   isCommentTextCode,
   isPostTextCode,
+  mayBeDeleted,
   type Problem,
   problemOf,
   problemOfDeletion,
@@ -160,6 +162,8 @@ export type StatementsPage = {
   readonly storyStatements: readonly Statement[];
   /** The statements about this account's profile on the same page, newest first. */
   readonly profileStatements: readonly Statement[];
+  /** The statements about the pages of this account's organisations on the same page, newest first. */
+  readonly organisationStatements: readonly Statement[];
   readonly nextCursor: string | null;
 };
 
@@ -171,7 +175,8 @@ export type StatementsPage = {
 export type OwnReport =
   | components["schemas"]["OwnReport"]
   | components["schemas"]["OwnStoryReport"]
-  | components["schemas"]["OwnProfileReport"];
+  | components["schemas"]["OwnProfileReport"]
+  | components["schemas"]["OwnOrganisationReport"];
 
 export type ReportsPage = {
   /** The reports of posts, newest first. */
@@ -182,6 +187,8 @@ export type ReportsPage = {
   readonly storyReports: readonly OwnReport[];
   /** The reports of profiles on the same page, newest first, each with `account`. */
   readonly profileReports: readonly OwnReport[];
+  /** The reports of organisations on the same page, newest first, each with `organisation_id`. */
+  readonly organisationReports: readonly OwnReport[];
   readonly nextCursor: string | null;
 };
 
@@ -211,11 +218,11 @@ export type WithheldPost = {
 
 /**
  * One of this account's comments that a moderation decision withheld,
- * opened with this device's key as the own comments are.
+ * verified as the own comments are.
  */
 export type WithheldComment =
   | { readonly kind: "text"; readonly text: string; readonly language: string | null }
-  /** It did not open with this device's key: another device signed it, or it is not the one asked for. */
+  /** No device of the account signed it, or it is not the one asked for. */
   | { readonly kind: "unverified" };
 
 /** A page of search results, as `GET /profiles/search` answers. */
@@ -299,9 +306,9 @@ export type OwnComment = {
 };
 
 /**
- * The own comments under a post that are not published, and whether the
- * hub listed any, under this post or another, that did not open with this
- * device's key, as one another device of the account signed.
+ * The own comments under a post that are not published, from any device of
+ * the account, and whether the hub listed any, under this post or another,
+ * that did not verify against the account's root key on this device.
  */
 export type OwnComments = {
   readonly comments: readonly OwnComment[];
@@ -624,8 +631,8 @@ export interface AccountApi {
    * The account's own comments under the post `postId` that are not
    * published, newest first. The hub lists them for every post at once,
    * so this reads each page of that list, up to `OWN_COMMENTS_PAGES`, and
-   * keeps the ones under this post. A comment that does not open with this
-   * device's key is left out and sets `failed`.
+   * keeps the ones under this post. A comment that no device of the account
+   * signed is left out and sets `failed`.
    */
   readOwnComments(postId: string, signal: AbortSignal): Promise<Outcome<OwnComments>>;
   /**
@@ -695,11 +702,24 @@ export interface AccountApi {
   /** The highest notification id this device showed the account (`notifications/seen.ts`). */
   seenStorage(): SeenStorage;
   /**
-   * The account's device keys as the hub lists them, which nothing signs:
-   * this device's, then those that act, then those that ended, newest first.
+   * All device keys of the account from every page of the hub's list, which
+   * nothing signs: this device's, then those that act, then those that
+   * ended, newest first.
    */
   readDevices(): Promise<Outcome<readonly Device[]>>;
-  /** The keys whose sign-in the person dismissed on this device (`devices/devices.ts`). */
+  /**
+   * What the replacements of the recovery phrase say of this device,
+   * verified. `kept`: when each one was signed that left it signed in.
+   * `endedAt`: when the one was signed that signed it out, or `null`.
+   */
+  readReplacements(): Promise<Outcome<Replacements>>;
+  /**
+   * Signs another device out with the recovery phrase as the person typed
+   * it: for good, with `null`, or while this device is new paused until the
+   * time that this answers, and then for good.
+   */
+  blockDevice(device: string, phrase: string): Promise<Outcome<number | null>>;
+  /** What the person dismissed on this device (`devices/devices.ts`). */
   dismissedStorage(): AccountValue<readonly string[]>;
   /** What the hub can wake, and whether it wakes this device. */
   readPush(): Promise<Outcome<components["schemas"]["PushSettings"]>>;
@@ -1122,7 +1142,7 @@ export class SessionController {
       // tab that still showed "none" would otherwise delete the viewer state
       // of an account another tab had just made. A failed reservation wrote
       // no record, so it deletes nothing either.
-      if (result.ok || result.step === "account") await forgetViewerState(env.store);
+      if (result.ok || result.step === "account") await forgetViewerState(env);
       await this.#afterCreation(env, crypto, result);
     });
   }
@@ -1148,7 +1168,7 @@ export class SessionController {
         return;
       }
       // As in `create`: this call holds the record slot now.
-      await forgetViewerState(env.store);
+      await forgetViewerState(env);
       await this.#afterCreation(env, crypto, result);
     });
     return problem;
@@ -1195,7 +1215,7 @@ export class SessionController {
           record.attempts === state.attempts
         ) {
           if (await env.core.discardPendingAccount(env.store, record)) {
-            await forgetViewerState(env.store);
+            await forgetViewerState(env);
             env.progress.clear(record.account);
           }
         }
@@ -1245,7 +1265,7 @@ export class SessionController {
               (await env.store.replace("account", snapshot, null));
           }
           if (removed) {
-            await forgetViewerState(env.store);
+            await forgetViewerState(env);
             // A record whose header still reads names its account. Of one
             // that does not read, the step and the other values stay; they
             // name an account no record holds, so nothing reads them again.
@@ -1318,7 +1338,7 @@ export class SessionController {
             : null;
         if (left === "removed") {
           env.progress.clear(state.account);
-          await forgetViewerState(env.store);
+          await forgetViewerState(env);
           const gone = state.status === "signed_out" ? state.gone : null;
           await this.#settle({ ended: gone ?? "signed_out", resumePending: false });
         } else if (left === null) await this.#settle({ resumePending: false });
@@ -1439,7 +1459,7 @@ export class SessionController {
         marked = await env.core.markSignedOut(env.store, record);
         if (marked === "removed") {
           env.progress.clear(state.account);
-          await forgetViewerState(env.store);
+          await forgetViewerState(env);
         }
       } catch (error: unknown) {
         await this.#settle({ problem: problemOfThrown(error), resumePending: false });
@@ -1490,7 +1510,7 @@ export class SessionController {
           read.state === "signed_out" &&
           (await env.store.replace("account", snapshot, null))
         ) {
-          await forgetViewerState(env.store);
+          await forgetViewerState(env);
           env.progress.clear(state.account);
         }
         await this.#settle({ resumePending: false });
@@ -1504,27 +1524,30 @@ export class SessionController {
 
   /**
    * Deletes the account at the hub, as identity protocol section 9.5 says:
-   * the root key signs a deletion that names the hub, and the hub records
-   * it at once and for good. It comes from `phrase`, or from this device
-   * while that still has it, and then `phrase` is `null`.
+   * the root key signs a deletion that names the hub, this device signs the
+   * request, and the hub records it at once and for good. The root key comes
+   * from `phrase`, or from this device while that still has it, and then
+   * `phrase` is `null`.
    *
-   * Once the hub took it (202, or 200 for an account it deleted before) or
-   * answers 404 `unknown_account`, the record goes as after a sign-out. A
-   * device that still holds the root key keeps it, signed out, with the
-   * hub's answer beside it as the reason, until the person removes it: the
-   * signed-out screen then names the deletion and not a sign-out. The other
-   * tabs hear it on the channel and read the record.
+   * Once the hub took it, or its deletion status says that it deleted the
+   * account, the record goes as after a sign-out. A device that still holds
+   * the root key keeps it, signed out, with the hub's answer beside it as the
+   * reason, until the person removes it: the signed-out screen then names the
+   * deletion and not a sign-out. The other tabs hear it on the channel and
+   * read the record.
    *
    * Any other answer leaves the device signed in, with the problem, and the
    * same account API, so the screens keep what they show. Nothing is sent
    * again by itself. A deletion is valid for 300 seconds after it is
    * signed, so a retry signs a new one; if the first one arrived, the hub
-   * answers the new one with the deletion it recorded.
+   * refuses the new one, whose device key it no longer knows, and the status
+   * says so.
    */
   deleteAccount(phrase: string | null = null): Promise<void> {
     return this.#action("signed_in", async (env, crypto) => {
       const state = this.#state;
-      if (state.status !== "signed_in") return;
+      const session = this.#session;
+      if (state.status !== "signed_in" || session === undefined) return;
       this.#set({ ...state, busy: "delete", problem: null });
       const stay = (problem: Problem) => {
         const now = this.#state;
@@ -1551,7 +1574,6 @@ export class SessionController {
         await this.#settle({ resumePending: false });
         return;
       }
-      let gone: GoneReason;
       let rootKey: RootKey | null = null;
       try {
         if (phrase === null) {
@@ -1573,23 +1595,16 @@ export class SessionController {
           env.hub.hubRootKey,
           env.core.unixSecondsFromMillis(this.#now()),
         );
-        // The route is not signed: the body holds the root key's signature.
-        const hub = createApiClient({ baseUrl: env.hub.baseUrl, fetch: env.fetch });
-        const answer = await hub.post("/identity/accounts/{account}/deletion", {
-          path: { account: state.account },
-          body: statement.body,
-        });
-        if (answer.ok) {
-          gone = "deletion_accepted";
-        } else if (
-          answer.error.kind === "problem" &&
-          answer.error.status === 404 &&
-          answer.error.is("unknown_account")
-        ) {
-          gone = "deletion_unknown";
-        } else {
-          stay(problemOfDeletion(answer.error));
-          return;
+        const hub = this.#signing(env, session);
+        const route = "/identity/accounts/{account}/deletion";
+        const path = { account: state.account };
+        const answer = await hub.post(route, { path, body: statement.body });
+        if (!answer.ok) {
+          const read = mayBeDeleted(answer.error) && (await hub.get(route, { path }));
+          if (read === false || !read.ok) {
+            stay(problemOfDeletion(answer.error));
+            return;
+          }
         }
       } catch (error: unknown) {
         stay(problemOfThrown(error));
@@ -1602,17 +1617,17 @@ export class SessionController {
         marked = await env.core.markSignedOut(env.store, record);
         if (marked === "removed") {
           env.progress.clear(state.account);
-          await forgetViewerState(env.store);
+          await forgetViewerState(env);
         }
       } catch (error: unknown) {
         await this.#settle({ problem: problemOfThrown(error), resumePending: false });
         return;
       }
       if (marked === null || marked === "removed") {
-        await this.#settle({ ended: gone, resumePending: false });
+        await this.#settle({ ended: "deletion_accepted", resumePending: false });
         return;
       }
-      env.progress.setGone(state.account, gone);
+      env.progress.setGone(state.account, "deletion_accepted");
       await this.#settle({ resumePending: false });
     });
   }
@@ -1931,13 +1946,7 @@ export class SessionController {
       return;
     }
     this.#session = session;
-    const client: ApiClient = createApiClient({
-      baseUrl: env.hub.baseUrl,
-      fetch: env.fetch,
-      readingPasses: new ReadingPasses(() => client.get("/identity/reading-pass")),
-      signer: session.signer(() => env.core.unixSecondsFromMillis(this.#now())),
-      allowCleartextSigning: env.hub.allowCleartextSigning,
-    });
+    const client = this.#signing(env, session);
     const phraseDue = record.rootKey === "held";
     const step = this.#stepOf(record.account);
     const kept = this.#kept?.record === record.id ? this.#kept.value : null;
@@ -1953,6 +1962,18 @@ export class SessionController {
       problem,
     });
     if (this.#kept?.record !== record.id) void this.#askToKeep(env, record.id);
+  }
+
+  /** A client whose requests `session`'s device key signs. */
+  #signing(env: Available, session: Session): ApiClient {
+    const client: ApiClient = createApiClient({
+      baseUrl: env.hub.baseUrl,
+      fetch: env.fetch,
+      readingPasses: new ReadingPasses(() => client.get("/identity/reading-pass")),
+      signer: session.signer(() => env.core.unixSecondsFromMillis(this.#now())),
+      allowCleartextSigning: env.hub.allowCleartextSigning,
+    });
+    return client;
   }
 
   /**
@@ -2036,7 +2057,9 @@ export class SessionController {
       try {
         const viewer = await this.#viewerFor(env, crypto, account);
         addCertificates(env.core, viewer, page);
-        const posts = verifyPage(env.core, viewer, lookupOf(viewer), account, page);
+        const posts = await env.core.checkWithPins(hub, viewer, undefined, (failed) =>
+          verifyPage(env.core, viewer, lookupOf(viewer), account, page, failed),
+        );
         // Not after the record left this tab or the store: the slot then
         // belongs to another account, or to none. Another tab can still
         // replace the record between this read and the save; the new
@@ -2069,6 +2092,12 @@ export class SessionController {
         lookups.set(viewer, lookup);
       }
       return lookup;
+    };
+    /** The viewer state that holds this device's root key for the account, for its own comments. */
+    const ownPins = async (): Promise<ViewerState | null> => {
+      if (!live()) return null;
+      if (this.#othersPins !== undefined) return this.#othersPins;
+      return this.#newOthersPins(env, crypto, account, live, stored).catch(() => null);
     };
     /** Verifies a page of other accounts' posts: the list of one account, or `null` for a mix. */
     const verifyOthers = (page: PostsToVerify, list: string | null) =>
@@ -2127,6 +2156,7 @@ export class SessionController {
           comment_statements,
           story_statements,
           profile_statements,
+          organisation_statements,
           next_cursor,
         } = answer.data;
         return {
@@ -2134,9 +2164,10 @@ export class SessionController {
           value: {
             statements,
             commentStatements: comment_statements,
-            // A hub from before reports of stories or profiles sends no such list.
+            // A hub from before reports of stories, profiles or organisations sends no such list.
             storyStatements: story_statements ?? [],
             profileStatements: profile_statements ?? [],
+            organisationStatements: organisation_statements ?? [],
             nextCursor: next_cursor ?? null,
           },
         };
@@ -2146,16 +2177,23 @@ export class SessionController {
           query: cursor === null ? {} : { cursor },
         });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        const { reports, comment_reports, story_reports, profile_reports, next_cursor } =
-          answer.data;
+        const {
+          reports,
+          comment_reports,
+          story_reports,
+          profile_reports,
+          organisation_reports,
+          next_cursor,
+        } = answer.data;
         return {
           ok: true,
           value: {
             reports,
             commentReports: comment_reports,
-            // As for the statements about stories and profiles.
+            // As for the statements.
             storyReports: story_reports ?? [],
             profileReports: profile_reports ?? [],
+            organisationReports: organisation_reports ?? [],
             nextCursor: next_cursor ?? null,
           },
         };
@@ -2188,13 +2226,18 @@ export class SessionController {
         // Comment and story ids have the form of a post id (moderation protocol section 1).
         const story = report.story_id ?? null;
         const profile = report.account ?? null;
+        const organisation = report.organisation_id ?? null;
         if (story !== null && !isPostId(story)) {
           return { ok: false, problem: { kind: "story_gone" } };
         }
         if (profile !== null && !isAccountId(profile)) {
           return { ok: false, problem: { kind: "profile_gone" } };
         }
-        if (story === null && profile === null && !isPostId(report.post_id ?? "")) {
+        if (organisation !== null && !isPageId(organisation)) {
+          return { ok: false, problem: { kind: "organisation_gone" } };
+        }
+        const other = story ?? profile ?? organisation;
+        if (other === null && !isPostId(report.post_id ?? "")) {
           return { ok: false, problem: { kind: "post_gone" } };
         }
         const comment = report.comment_id ?? null;
@@ -2236,10 +2279,8 @@ export class SessionController {
       readWithheldComment: async (commentId) => {
         // A comment id has the form of a post id (moderation protocol section 1).
         if (!isPostId(commentId)) return { ok: true, value: null };
-        const session = this.#session;
-        if (!live() || session === undefined || session.accountText !== account) {
-          return { ok: false, problem: { kind: "unexpected" } };
-        }
+        const viewer = await ownPins();
+        if (viewer === null) return { ok: false, problem: { kind: "unexpected" } };
         const answer = await hub.get("/comments/withheld/{comment_id}", {
           path: { comment_id: commentId },
         });
@@ -2251,16 +2292,23 @@ export class SessionController {
             ? { ok: true, value: null }
             : { ok: false, problem: problemOf(error, "signed") };
         }
+        if (!live() || this.#othersPins !== viewer) {
+          return { ok: false, problem: { kind: "unexpected" } };
+        }
         try {
-          const comment = session.openOwnComment(
-            env.core.fromBase64(answer.data.comment),
-            this.#clock(env)(),
-          );
-          // Only the comment asked for stands for it.
-          if (comment.commentIdText !== commentId) throw new Error("another comment");
-          const { text, language } = comment;
+          const { comments } = env.core.verifyOwnComments({
+            viewer,
+            account,
+            directory: answer.data.directory,
+            // Only the comment asked for stands for it.
+            entries: [{ ...answer.data, comment_id: commentId }],
+          });
+          const [read] = comments;
+          if (read === undefined) return { ok: true, value: { kind: "unverified" } };
+          const { text, language } = read.comment;
           return { ok: true, value: { kind: "text", text, language } };
         } catch {
+          // An answer without the shape of one shows nothing of the comment.
           return { ok: true, value: { kind: "unverified" } };
         }
       },
@@ -2639,25 +2687,31 @@ export class SessionController {
       },
       readOwnComments: async (postId, signal) => {
         if (!isPostId(postId)) return { ok: true, value: { comments: [], failed: false } };
-        const session = this.#session;
-        if (!live() || session === undefined || session.accountText !== account) {
-          return { ok: false, problem: { kind: "unexpected" } };
-        }
+        const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
+        const viewer = await ownPins();
+        if (viewer === null) return unexpected;
         const own: OwnComment[] = [];
         let failed = false;
         let cursor: string | null = null;
         for (let pages = 0; ; pages += 1) {
           // A hub that never ends the list gets no more requests than this.
           if (pages === OWN_COMMENTS_PAGES) return { ok: false, problem: { kind: "server" } };
-          const page: CommentPage<CryptoOwnComment> = await env.core.readOwnComments({
-            client: hub,
-            session,
-            clock: this.#clock(env),
-            limit: OWN_COMMENTS_PAGE,
-            signal,
-            ...(cursor !== null && { cursor }),
-          });
+          let page: CommentPage<CryptoOwnComment>;
+          try {
+            page = await env.core.readOwnComments({
+              client: hub,
+              viewer,
+              account,
+              limit: OWN_COMMENTS_PAGE,
+              signal,
+              ...(cursor !== null && { cursor }),
+            });
+          } catch {
+            // The answer has not the shape of a page.
+            return unexpected;
+          }
           if (!page.ok) return { ok: false, problem: problemOf(page.error, "signed") };
+          if (!live() || this.#othersPins !== viewer) return unexpected;
           failed ||= page.failed > 0;
           for (const { comment, state, reason, appeal } of page.comments) {
             if (comment.postIdText !== postId || state === "published") continue;
@@ -2765,17 +2819,57 @@ export class SessionController {
           return { ok: false, problem: { kind: "unexpected" } };
         }
         const own = env.core.toHex(session.deviceKeyId);
-        const answer = await hub.get("/identity/accounts/{account}/keys", { path: { account } });
-        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
-        const devices = answer.data.devices.map(({ key_id, recorded_at, revocation: end }) => ({
-          id: key_id,
-          own: key_id === own,
-          signedInAt: recorded_at,
-          ended: end ? { at: end.recorded_at, signedOut: end.kind === "sign_out" } : null,
-        }));
-        const group = (device: Device) => (device.own ? 0 : device.ended === null ? 1 : 2);
+        const listed = await env.core.listDevices(hub, account, live);
+        if (!listed.ok) {
+          const problem: Problem =
+            listed.error === null ? { kind: "server" } : problemOf(listed.error, "signed");
+          return { ok: false, problem };
+        }
+        const devices = listed.devices.map(
+          (device): Device => ({
+            id: device.key_id,
+            own: device.key_id === own,
+            signedInAt: device.recorded_at,
+            newUntil: device.new_until ?? null,
+            pausedUntil: device.revocation_due_at ?? null,
+            endedAt: device.revoked_at ?? null,
+          }),
+        );
+        const group = (device: Device) => (device.own ? 0 : device.endedAt === null ? 1 : 2);
         devices.sort((a, b) => group(a) - group(b) || b.signedInAt - a.signedInAt);
         return { ok: true, value: devices };
+      },
+      readReplacements: async () => {
+        if (!live() || !(await stored())) return { ok: false, problem: { kind: "unexpected" } };
+        const read = await env.core.readReplacements(crypto, this.#options(env));
+        if (!read.ok) {
+          const problem: Problem =
+            read.step === "read" ? problemOf(read.error) : { kind: "unexpected" };
+          return { ok: false, problem };
+        }
+        // The core stored a newer viewer state, which this one must not replace.
+        const viewer = this.#viewer;
+        if (live() && viewer !== undefined) {
+          if (viewer.rootKeyChanges(env.core.fromHex(account)).length < read.changes) {
+            this.#viewer = undefined;
+            viewer.dispose();
+          }
+        }
+        return { ok: true, value: { kept: read.kept, endedAt: read.endedAt } };
+      },
+      blockDevice: async (device, phrase) => {
+        if (!live() || !(await stored())) return { ok: false, problem: { kind: "unexpected" } };
+        const options = { ...this.#options(env), device, phrase };
+        const blocked = await env.core.blockDevice(crypto, options);
+        if (blocked.ok) return { ok: true, value: "dueAt" in blocked ? blocked.dueAt : null };
+        switch (blocked.step) {
+          case "not_signed_in":
+            return { ok: false, problem: { kind: "unexpected" } };
+          case "revocation":
+            return { ok: false, problem: problemOf(blocked.error, "signed") };
+          default:
+            return { ok: false, problem: problemOfSignIn(blocked) };
+        }
       },
       dismissedStorage: () => whileLive(env.dismissed.of(account)),
       readPush: async () => {
@@ -3058,8 +3152,9 @@ export class SessionController {
    * comments or stories. It pins the own root key first hand, from this device's store,
    * before any read uses it, so a post or comment that claims the own
    * account never takes its key from the hub, whatever was read first.
-   * `null` once the session ended, or the store holds another account's
-   * record, whose root key is not this account's.
+   * `null` once the session ended, or the store holds no record or another
+   * account's, whose root key is not this account's. A visitor's state holds no
+   * own key.
    */
   async #newOthersPins(
     env: Available,
@@ -3068,18 +3163,17 @@ export class SessionController {
     live: () => boolean,
     stored: () => Promise<boolean>,
   ): Promise<ViewerState | null> {
-    if (!(await stored())) return null;
+    const rootKey = await env.core.loadRootPublicKey(crypto, env.store);
+    // Asked after the key was read: another tab can replace the record at any time.
+    if (!(await stored()) || !live()) return null;
+    // Only a visitor, whose account id is empty, has no root key of their own to pin.
+    if (rootKey === null && account !== "") return null;
     const made = crypto.createViewerState(env.hub.hubRootKey, this.#clock(env));
     try {
-      const rootKey = await env.core.loadRootPublicKey(crypto, env.store);
       if (rootKey !== null) made.pinOwnRootKey(env.core.fromHex(account), rootKey);
     } catch (error: unknown) {
       made.dispose();
       throw error;
-    }
-    if (!live()) {
-      made.dispose();
-      return null;
     }
     // Two first reads at once keep the state of the one that ended first.
     this.#othersPins ??= made;
@@ -3133,7 +3227,10 @@ export class SessionController {
       authors.delete(own);
       await Promise.all([...authors].map((author) => this.#pin(env, viewer, hub, author)));
       if (!live() || this.#othersPins !== viewer) return unexpected;
-      const posts = verifyPage(env.core, viewer, lookupOf(viewer), list, page);
+      const posts = await env.core.checkWithPins(hub, viewer, undefined, (failed) =>
+        verifyPage(env.core, viewer, lookupOf(viewer), list, page, failed),
+      );
+      if (!live() || this.#othersPins !== viewer) return unexpected;
       return { ok: true, value: { posts, nextCursor: page.next_cursor ?? null } };
     } catch {
       return unexpected;
@@ -3142,7 +3239,8 @@ export class SessionController {
 
   /**
    * Pins the root key of `author` in `viewer` from the hub's signed root
-   * key statement, once per author. A statement that does not verify pins
+   * key statement and the changes that led to it, once per author. An
+   * answer that does not verify pins
    * nothing, and the author's posts then fail to verify on their own.
    */
   async #pin(env: Available, viewer: ViewerState, hub: ApiClient, author: string): Promise<void> {
@@ -3156,7 +3254,7 @@ export class SessionController {
         });
         if (!answer.ok || this.#othersPins !== viewer) return;
         try {
-          viewer.pinRootKey(bytes, env.core.fromBase64(answer.data.statement));
+          env.core.pinServedRootKey(viewer, bytes, answer.data);
         } catch {
           // Nothing pinned: the author's posts show as unverified.
         }
@@ -3302,8 +3400,8 @@ async function withinTime<T>(limit: number, run: () => Promise<T>): Promise<T> {
 }
 
 /** Deletes the stored viewer state, which belongs to the account that was removed. */
-async function forgetViewerState(store: SecretStore): Promise<void> {
-  await store.delete("viewer-state").catch(() => {});
+async function forgetViewerState(env: Available): Promise<void> {
+  await env.core.deleteViewerState(env.store).catch(() => {});
 }
 
 /**
@@ -3395,8 +3493,8 @@ function addCertificates(core: CryptoCore, viewer: ViewerState, page: PostsToVer
  * stays in its place as `unverified`, so the order of the list stays the
  * hub's and nothing is hidden without a trace. `account` is the account
  * whose list the page is, or `null` for the feed, whose posts name their
- * own authors. `addresses` is the directory lookup of `viewer`, and each
- * image of a verified post keeps it.
+ * own authors. `failed` hears why a post did not verify. `addresses` is the
+ * directory lookup of `viewer`, and each image of a verified post keeps it.
  */
 function verifyPage(
   core: CryptoCore,
@@ -3404,6 +3502,7 @@ function verifyPage(
   addresses: ProviderAddresses,
   account: string | null,
   page: PostsToVerify,
+  failed: (author: string, error: unknown) => void,
 ): Post[] {
   const accountBytes = account === null ? undefined : core.fromHex(account);
   let standings: Uint8Array[] | undefined;
@@ -3453,7 +3552,9 @@ function verifyPage(
         paidPartnership: post.paidPartnership,
         publishedAt: post.publishedAt,
       };
-    } catch {
+    } catch (error: unknown) {
+      const author = account ?? claimedAuthorOf(core, view.post);
+      if (author !== null) failed(author, error);
       return { id: view.post_id, kind: "unverified" };
     }
   });

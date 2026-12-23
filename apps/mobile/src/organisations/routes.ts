@@ -10,6 +10,11 @@ export function organisationPageHref(id: string): Href {
   return { pathname: "/organisation-page/[organisation]", params: { organisation: id } };
 }
 
+/** The form that reports the public page of an organisation, by id. */
+export function reportOrganisationHref(id: string): Href {
+  return { pathname: "/report/organisation/[organisation]", params: { organisation: id } };
+}
+
 /** One organisation as its members see it, by id. */
 export function organisationHref(id: string): Href {
   return { pathname: "/organisation/[organisation]", params: { organisation: id } };

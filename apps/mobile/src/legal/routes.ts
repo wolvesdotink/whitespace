@@ -25,6 +25,9 @@ export function legalDocumentOf(param: string | undefined) {
 // front of the app forward to the hub.
 export const LEGAL_PATH = "/legal-texts/";
 
+/** The page of our licence and those of the free software in the app. */
+export const FREE_SOFTWARE_PATH = "/free-software" satisfies Href;
+
 export function legalHref(document: LegalDocument): Href {
   return { pathname: "/legal-texts/[document]", params: { document } };
 }

@@ -7,6 +7,8 @@
 #
 # Needs the toolchain of rust-toolchain.toml, Node 24 and `pnpm install`.
 # CARGO wraps cargo and pnpm if set, such as in a queue for a shared machine.
+# EXPO_PUBLIC_SOURCE_URL, if set, is where the apps say the source is: set it
+# if you changed Whitespace.
 set -euo pipefail
 hub=${1:?hub origin, such as https://hub.example.org} root=$(realpath "${2:?root.public}") out=$(realpath "${3:?output folder}")
 cd "$(dirname "$0")/.."
@@ -27,7 +29,7 @@ for bin in ws-api ws-worker ws-ops ws-rootkey; do
 done
 
 EXPO_PUBLIC_HUB_ROOT_KEY=$(basenc --base64url -w0 "$root" | tr -d =)
-export EXPO_PUBLIC_HUB_ROOT_KEY EXPO_PUBLIC_HUB_URL=$hub EXPO_NO_TELEMETRY=1 CI=1
+export EXPO_PUBLIC_HUB_ROOT_KEY EXPO_PUBLIC_HUB_URL=$hub EXPO_PUBLIC_VERSION=$version EXPO_NO_TELEMETRY=1 CI=1
 # --clear: Metro's cache does not know that an EXPO_PUBLIC_ value changed.
 ${CARGO:-} pnpm --filter @whitespace/mobile exec expo export --platform web --clear --output-dir "$to/app"
 ${CARGO:-} pnpm --filter @whitespace/admin exec expo export --platform web --clear --output-dir "$to/admin"
@@ -38,6 +40,7 @@ done
 
 cp "$root" "$to/root.public"
 cp LICENSE "$to/"
+node scripts/notices.mjs --hub "$to"
 cp -r deploy "$to/deploy"
 rm -r "$to/deploy/prove"
 echo "$version" >"$to/VERSION"

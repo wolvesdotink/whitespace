@@ -46,8 +46,11 @@ function missing(): never {
   throw new Error("the phone build does not have this");
 }
 
+/** The native key of each root key that this module made, for a call that takes two. */
+const nativeKeys = new WeakMap<object, native.RootKey>();
+
 function rootKey(key: native.RootKey): wasm.RootKey {
-  return owned(
+  const made: wasm.RootKey = owned(
     {
       verifyingKey: () => key.verifyingKey(),
       keyId: () => key.keyId(),
@@ -60,9 +63,18 @@ function rootKey(key: native.RootKey): wasm.RootKey {
         owned(run(() => key.revokeDevice(account, id, BigInt(at)))),
       deleteAccount: (account: Uint8Array, hub: Uint8Array, at: number) =>
         owned(run(() => key.deleteAccount(account, hub, BigInt(at)))),
+      change: (...given: Given<Parameters<wasm.RootKey["change"]>>) => {
+        const [account, hub, next, previous, keep, end, at] = given;
+        const newKey = nativeKeys.get(next);
+        if (newKey === undefined) throw new TypeError("a root key of another module");
+        const before = previous ?? undefined;
+        return run(() => key.change(account, hub, newKey, before, keep, end, BigInt(at)));
+      },
     },
     key,
   );
+  nativeKeys.set(made, key);
+  return made;
 }
 
 class Owned {
@@ -181,8 +193,6 @@ function session(key: native.Session): wasm.Session {
         const tag = language ?? undefined;
         return owned(run(() => key.signImageStory(image, manifest, tag, paid, BigInt(at))));
       },
-      openOwnComment: (envelope: Uint8Array, at: number) =>
-        comment(run(() => key.openOwnComment(envelope, BigInt(at)))),
       signOut: (at: number) => owned(run(() => key.signOut(BigInt(at)))),
     },
     key,
@@ -271,8 +281,8 @@ class ViewerState extends Owned implements wasm.ViewerState {
     run(() => this.#state.addHubKeyCertificate(envelope, BigInt(at)));
   }
 
-  pinRootKey(account: Uint8Array, envelope: Uint8Array, at: number): void {
-    run(() => this.#state.pinRootKey(account, envelope, BigInt(at)));
+  pinRootKey(account: Uint8Array, envelope: Uint8Array, changes: Uint8Array[], at: number): number {
+    return Number(run(() => this.#state.pinRootKey(account, envelope, changes, BigInt(at))));
   }
 
   pinOwnRootKey(account: Uint8Array, key: Uint8Array): void {
@@ -283,8 +293,28 @@ class ViewerState extends Owned implements wasm.ViewerState {
     return run(() => this.#state.pinnedRootKey(account));
   }
 
-  verifyStanding(envelope: Uint8Array, at: number): void {
-    run(() => this.#state.verifyStanding(envelope, BigInt(at)));
+  rootKeyChanges(account: Uint8Array): Uint8Array[] {
+    return run(() => this.#state.rootKeyChanges(account));
+  }
+
+  rootKeyReplacedAt(account: Uint8Array, key: Uint8Array): number | undefined {
+    const at = run(() => this.#state.rootKeyReplacedAt(account, key));
+    return at === undefined ? undefined : Number(at);
+  }
+
+  rootKeyChangesNaming(account: Uint8Array, id: Uint8Array, ended: boolean): Float64Array {
+    const at = run(() => this.#state.rootKeyChangesNaming(account, id, ended));
+    return Float64Array.from(at, Number);
+  }
+
+  verifyStanding(
+    account: Uint8Array,
+    id: Uint8Array,
+    envelope: Uint8Array,
+    at: number,
+  ): number | undefined {
+    const recorded = run(() => this.#state.verifyStanding(account, id, envelope, BigInt(at)));
+    return recorded === undefined ? undefined : Number(recorded);
   }
 
   knowsRevocation(account: Uint8Array, id: Uint8Array): boolean {
@@ -310,6 +340,15 @@ class ViewerState extends Owned implements wasm.ViewerState {
     return comment(
       run(() => this.#state.verifyComment(record, envelope, standings, id, BigInt(at))),
     );
+  }
+
+  verifyOwnComment(
+    ...given: Given<Parameters<wasm.ViewerState["verifyOwnComment"]>>
+  ): wasm.VerifiedComment {
+    const [envelope, standings, account, received, at] = given;
+    const verify = () =>
+      this.#state.verifyOwnComment(envelope, standings, account, BigInt(received), BigInt(at));
+    return comment(run(verify));
   }
 
   verifyStory(...given: Given<Parameters<wasm.ViewerState["verifyStory"]>>): wasm.VerifiedStory {

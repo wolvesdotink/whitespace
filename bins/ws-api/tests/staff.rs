@@ -21,9 +21,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{Dispatcher, DispatcherConfig};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_protocol::identity::{
-    AccountDeletion, HttpRequest, RequestDomain, RequestNonce, RequestSignature,
-};
+use ws_protocol::identity::{HttpRequest, RequestDomain, RequestNonce, RequestSignature};
 use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post};
 use ws_protocol::{AccountId, ContentId};
 use ws_staff::{Chain, FirstOwner};
@@ -220,14 +218,7 @@ async fn the_first_owner_enrols_a_moderator_who_removes_a_reported_post_and_the_
     );
     // The author's account is deleted and every module erases it before
     // the removal reaches the media module.
-    let account = hex(author.account.as_bytes());
-    let erasure =
-        ws_protocol::identity::AccountDeletion::new(author.account, setup.audience, now())
-            .sign(&author.root)
-            .unwrap_or_else(|err| panic!("{err}"));
-    let body = json!({"deletion": URL_SAFE_NO_PAD.encode(erasure.as_bytes())}).to_string();
-    let path = format!("/identity/accounts/{account}/deletion");
-    let reply = setup.send(request("POST", &path, body, None)).await;
+    let reply = setup.send(setup.deletion(&author)).await;
     assert!(reply.status.is_success(), "{:?}", reply.body);
     assert_eq!(statements().await.status, StatusCode::UNAUTHORIZED);
     let delivery = |due: &'static str| {
@@ -478,12 +469,7 @@ async fn a_moderator_reads_the_post_of_a_case_in_each_state_with_the_bytes_every
                       "directory": {"key_standings": [], "hub_key_certificates": []}});
     assert_eq!(read(&deleted.1).await, gone);
     // The author's account goes, and no handler has erased the posts yet.
-    let deletion = AccountDeletion::new(author.account, setup.audience, now())
-        .sign(&author.root)
-        .unwrap_or_else(|err| panic!("{err}"));
-    let body = json!({ "deletion": URL_SAFE_NO_PAD.encode(deletion.as_bytes()) }).to_string();
-    let path = format!("/identity/accounts/{account}/deletion");
-    let reply = setup.send(request("POST", &path, body, None)).await;
+    let reply = setup.send(setup.deletion(&author)).await;
     assert_eq!(reply.status, StatusCode::ACCEPTED);
     assert_eq!(read(&left.1).await, gone);
     let (_, log) = staff_call(&setup, by_owner, "GET", "/staff/log", None).await;
@@ -523,13 +509,8 @@ async fn a_moderator_reads_the_comment_of_a_deleted_account_as_gone_before_it_is
     let (_, before) = staff_call(&setup, by_owner, "GET", &path, None).await;
     assert_eq!(before["state"], json!("published"));
 
-    let deletion = AccountDeletion::new(writer.account, setup.audience, now())
-        .sign(&writer.root)
-        .unwrap_or_else(|err| panic!("{err}"));
-    let body = json!({ "deletion": URL_SAFE_NO_PAD.encode(deletion.as_bytes()) }).to_string();
     let account = hex(writer.account.as_bytes());
-    let target = format!("/identity/accounts/{account}/deletion");
-    let deleted = setup.send(request("POST", &target, body, None)).await;
+    let deleted = setup.send(setup.deletion(&writer)).await;
     assert_eq!(deleted.status, StatusCode::ACCEPTED);
     // No handler ran: the comments module still holds the row.
     let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM comments.comments")

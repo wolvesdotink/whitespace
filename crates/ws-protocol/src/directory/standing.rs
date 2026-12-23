@@ -40,6 +40,29 @@ pub enum Revocation {
 }
 
 impl Revocation {
+    /// Parses the envelope as the revocation its structure type names. It
+    /// does not verify it.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Signed::from_bytes`], and
+    /// [`Error::WrongStructureType`] if it is none of the three.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        // The layout does not depend on the structure type, so parse it
+        // once and look at the type afterwards.
+        let layout = SignedSignOut::from_bytes(bytes)?;
+        match layout.structure_type_code() {
+            c if c == StructureType::DeviceRevocation.code() => {
+                Ok(Self::Device(SignedDeviceRevocation::from_bytes(bytes)?))
+            }
+            c if c == StructureType::SignOut.code() => Ok(Self::SignOut(layout)),
+            c if c == StructureType::RootKeyChange.code() => {
+                Ok(Self::RootKeyChange(SignedRootKeyChange::from_bytes(bytes)?))
+            }
+            _ => Err(Error::WrongStructureType),
+        }
+    }
+
     /// The envelope bytes.
     pub fn as_bytes(&self) -> &[u8] {
         match self {
@@ -152,6 +175,17 @@ impl KeyStanding {
         &self.extensions
     }
 
+    /// Checks the certificate and the revocation inside the answer as a
+    /// verifier with the pins `pins` does at `now`, for a hub that is about
+    /// to sign it: a verifier refuses the answer if this fails.
+    ///
+    /// # Errors
+    ///
+    /// Those of the steps 6 to 8 of [`SignedKeyStanding::verify`].
+    pub fn check_evidence(&self, pins: &RootKeyPins, now: UnixTime) -> Result<(), Error> {
+        check_embedded(self, pins, now).map(|_| ())
+    }
+
     /// The unsigned payload bytes, as they appear inside the envelope.
     ///
     /// # Errors
@@ -242,20 +276,7 @@ impl Codec for KeyStanding {
             1 => {
                 let revoked_at = UnixTime::from_secs(r.u64()?);
                 check_times(answered_at, certified_at, Some(revoked_at))?;
-                let bytes = read_embedded(&mut r)?;
-                // The layout does not depend on the structure type, so
-                // parse it once and look at the type afterwards.
-                let layout = SignedSignOut::from_bytes(bytes)?;
-                let revocation = match layout.structure_type_code() {
-                    c if c == StructureType::DeviceRevocation.code() => {
-                        Revocation::Device(SignedDeviceRevocation::from_bytes(bytes)?)
-                    }
-                    c if c == StructureType::SignOut.code() => Revocation::SignOut(layout),
-                    c if c == StructureType::RootKeyChange.code() => {
-                        Revocation::RootKeyChange(SignedRootKeyChange::from_bytes(bytes)?)
-                    }
-                    _ => return Err(Error::WrongStructureType),
-                };
+                let revocation = Revocation::from_bytes(read_embedded(&mut r)?)?;
                 Some((revoked_at, revocation))
             }
             _ => return Err(Error::Malformed),

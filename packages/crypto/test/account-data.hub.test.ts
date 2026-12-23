@@ -19,7 +19,6 @@ import {
   systemClock,
   toHex,
   type UnixSeconds,
-  unixSeconds,
   type WhitespaceCrypto,
 } from "../src/index.ts";
 import { startHub, stopAllHubs, type TestHub } from "./hub.ts";
@@ -214,12 +213,11 @@ test("an export answer does not open for another request", async () => {
   ).toThrow("wrong_signer");
 });
 
-test("the root key deletes the account, and a deletion signed again gets the same time", async () => {
+test("the root key deletes the account, and the status says so", async () => {
   const { rootKey, session, client } = await newAccount();
-  const unsigned = createApiClient({ baseUrl: running().url });
   const path = { account: session.accountText };
 
-  const first = await unsigned.post("/identity/accounts/{account}/deletion", {
+  const first = await client.post("/identity/accounts/{account}/deletion", {
     path,
     body: rootKey.deleteAccount(session.account, running().rootKey, systemClock()).body,
   });
@@ -227,16 +225,8 @@ test("the root key deletes the account, and a deletion signed again gets the sam
   expect(first.status).toBe(202);
   expect(first.data.account).toBe(session.accountText);
 
-  // A retry is signed anew, as after a lost answer, and the hub answers it
-  // with the deletion it recorded.
-  const again = await unsigned.post("/identity/accounts/{account}/deletion", {
-    path,
-    body: rootKey.deleteAccount(session.account, running().rootKey, unixSeconds(systemClock() + 1))
-      .body,
-  });
-  if (!again.ok) throw new Error(again.error.message);
-  expect(again.status).toBe(200);
-  expect(again.data.deleted_at).toBe(first.data.deleted_at);
+  const status = await client.get("/identity/accounts/{account}/deletion", { path });
+  expect(status.ok && status.data.deleted_at).toBe(first.data.deleted_at);
 
   // The device key acts no more.
   const read = await client.get("/profiles/me");
@@ -247,13 +237,10 @@ test("the root key deletes the account, and a deletion signed again gets the sam
 test("a deletion for another hub is refused and deletes nothing", async () => {
   const { rootKey, session, client } = await newAccount();
   const otherHub = crypto.generateRootKey();
-  const refused = await createApiClient({ baseUrl: running().url }).post(
-    "/identity/accounts/{account}/deletion",
-    {
-      path: { account: session.accountText },
-      body: rootKey.deleteAccount(session.account, otherHub.verifyingKey, systemClock()).body,
-    },
-  );
+  const refused = await client.post("/identity/accounts/{account}/deletion", {
+    path: { account: session.accountText },
+    body: rootKey.deleteAccount(session.account, otherHub.verifyingKey, systemClock()).body,
+  });
   otherHub.dispose();
   expect(refused.ok).toBe(false);
   if (!refused.ok) {

@@ -9,6 +9,7 @@ it.each([
   [`${WEB}/u/anna`, "/u/anna"],
   [`${WEB}/u/@anna?account=${"b".repeat(32)}`, `/u/@anna?account=${"b".repeat(32)}`],
   [`${WEB}/post-comments/${POST}`, `/post-comments/${POST}`],
+  [`${WEB}/organisation-page/${"c".repeat(32)}`, `/organisation-page/${"c".repeat(32)}`],
   [`${WEB}/u/../delete-account`, null],
   [`${WEB}/u/%2e%2e/export-data`, null],
   [`${WEB}/u/a%2F..%2F..%2Frecovery-phrase`, null],

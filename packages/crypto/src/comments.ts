@@ -6,8 +6,8 @@
 
 import type { ApiClient, ApiError, components } from "@whitespace/api-client";
 import { claimedAccount, fromBase64, fromHex } from "./bytes.ts";
-import type { Clock, Session, SignedComment, VerifiedComment, ViewerState } from "./core.ts";
-import { addCertificates, pinAccount } from "./directory.ts";
+import { type SignedComment, unixSeconds, type VerifiedComment, type ViewerState } from "./core.ts";
+import { addCertificates, checkWithPins, pinAccount, readableStandings } from "./directory.ts";
 
 type Schemas = components["schemas"];
 
@@ -22,7 +22,7 @@ export type CommentReason = Schemas["CommentReason"];
 /** Where a comment's appeal stands, as the hub says. */
 export type AppealState = Schemas["Appeal"];
 
-/** One of the writer's own comments: what this device checked, and the hub's word on its review. */
+/** One of the writer's own comments: what the viewer checked, and the hub's word on its review. */
 export interface OwnComment {
   readonly comment: VerifiedComment;
   /** Hub data, unsigned, as are the reason, the receipt time and `replaces`. */
@@ -81,14 +81,16 @@ function pageRequest(options: PageOptions) {
 function checkEach<E extends { readonly comment_id: string }, C>(
   entries: readonly E[],
   check: (entry: E) => C,
+  failed?: (entry: E, error: unknown) => void,
 ) {
   const comments: C[] = [];
   const failedIds: string[] = [];
   for (const entry of entries) {
     try {
       comments.push(check(entry));
-    } catch {
+    } catch (error: unknown) {
       failedIds.push(entry.comment_id);
+      failed?.(entry, error);
     }
   }
   return { comments: Object.freeze(comments), failedIds };
@@ -141,33 +143,61 @@ export async function deleteComment(options: {
 }
 
 /**
- * Reads a page of the caller's comments that are not published, newest
- * first. Each is opened with `session`, which checks this device's
- * signature and that the hub's comment id is the envelope's. A comment
- * another device of the account signed fails that check and is counted in
- * `failed`.
+ * Verifies `entries`, comments of the viewer's own `account` (hex) that the
+ * hub serves without a record (`ViewerState.verifyOwnComment`). Asks the
+ * hub for no root key: `viewer` must hold the account's (`pinOwnRootKey`).
+ * An entry whose comment id is not the signed comment's fails.
+ */
+export function verifyOwnComments<
+  E extends Pick<Schemas["OwnComment"], "comment_id" | "comment" | "received_at">,
+>(options: {
+  readonly viewer: ViewerState;
+  readonly account: string;
+  readonly directory: Schemas["CommentDirectory"];
+  readonly entries: readonly E[];
+}) {
+  const { viewer, directory } = options;
+  addCertificates(viewer, directory.hub_key_certificates);
+  const standings = readableStandings(directory.key_standings);
+  const account = fromHex(options.account);
+  return checkEach(options.entries, (entry) => {
+    const comment = viewer.verifyOwnComment({
+      comment: fromBase64(entry.comment),
+      standings,
+      account,
+      receivedAt: unixSeconds(entry.received_at),
+    });
+    if (comment.commentIdText !== entry.comment_id) throw new Error("another comment id");
+    return { entry, comment };
+  });
+}
+
+/**
+ * Reads a page of the comments of the caller, `account` (hex), that are not
+ * published, newest first, and verifies them (`verifyOwnComments`).
  */
 export async function readOwnComments(
-  options: PageOptions & { readonly session: Session; readonly clock: Clock },
+  options: PageOptions & { readonly viewer: ViewerState; readonly account: string },
 ): Promise<CommentPage<OwnComment>> {
   const answer = await options.client.get("/comments/mine", pageRequest(options));
   if (!answer.ok) return { ok: false, error: answer.error };
-  const now = options.clock();
-  const { comments, failedIds } = checkEach(answer.data.comments, (entry): OwnComment => {
-    const comment = options.session.openOwnComment(fromBase64(entry.comment), now);
-    if (comment.commentIdText !== entry.comment_id) throw new Error("another comment id");
-    return Object.freeze({
-      comment,
-      state: entry.state,
-      reason: entry.reason ?? null,
-      receivedAt: entry.received_at,
-      replaces: entry.replaces ?? null,
-      appeal: entry.appeal ?? null,
-    });
+  const { comments, failedIds } = verifyOwnComments({
+    ...options,
+    directory: answer.data.directory,
+    entries: answer.data.comments,
   });
   return {
     ok: true,
-    comments,
+    comments: comments.map(({ entry, comment }) =>
+      Object.freeze({
+        comment,
+        state: entry.state,
+        reason: entry.reason ?? null,
+        receivedAt: entry.received_at,
+        replaces: entry.replaces ?? null,
+        appeal: entry.appeal ?? null,
+      }),
+    ),
     failed: failedIds.length,
     failedIds,
     nextCursor: answer.data.next_cursor ?? null,
@@ -313,7 +343,7 @@ export async function verifyComments(options: {
 > {
   const { viewer, entries } = options;
   addCertificates(viewer, options.directory.hub_key_certificates);
-  const writers = new Set<string>();
+  const writers = new Map<Schemas["PublishedComment"], string>();
   for (const entry of entries) {
     let writer: string | null = null;
     try {
@@ -321,11 +351,11 @@ export async function verifyComments(options: {
     } catch {
       // Not base64url: the comment fails on its own.
     }
-    if (writer !== null) writers.add(writer);
+    if (writer !== null) writers.set(entry, writer);
   }
   const aborts: ApiError[] = [];
   await Promise.all(
-    [...writers].map(async (account) => {
+    [...new Set(writers.values())].map(async (account) => {
       const error = await pinAccount(options.client, viewer, account, options.signal);
       if (error?.kind === "network" && error.aborted) aborts.push(error);
     }),
@@ -335,7 +365,7 @@ export async function verifyComments(options: {
   if (abort !== undefined) return { ok: false, error: abort };
   const requestedPost = fromHex(options.postId);
   let standings: Uint8Array[] | undefined;
-  const { comments, failedIds } = checkEach(entries, (entry): PublishedComment => {
+  const check = (entry: Schemas["PublishedComment"]): PublishedComment => {
     // Decoded inside the check: standings that do not decode fail the
     // comments, not the page.
     standings ??= options.directory.key_standings.map(fromBase64);
@@ -347,6 +377,16 @@ export async function verifyComments(options: {
     });
     if (comment.commentIdText !== entry.comment_id) throw new Error("another comment id");
     return Object.freeze({ comment, publishedAt: entry.published_at });
-  });
+  };
+  const { comments, failedIds } = await checkWithPins(
+    options.client,
+    viewer,
+    options.signal,
+    (failed) =>
+      checkEach(entries, check, (entry, error) => {
+        const writer = writers.get(entry);
+        if (writer !== undefined) failed(writer, error);
+      }),
+  );
   return { ok: true, comments, failedIds };
 }

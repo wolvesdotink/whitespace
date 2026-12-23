@@ -80,7 +80,9 @@ mkdir -p ~/releases
 deploy/release.sh https://hub.example.org /media/stick/root.public ~/releases
 ```
 
-The web apps carry the hub's address and root key, so an archive serves this hub alone.
+The web apps carry the hub's address and root key, so an archive serves this hub alone. It holds the hub's programs, the two apps, the scripts of `deploy`, the public root key, Whitespace's licence and, in `NOTICES.txt`, the licence texts of the free software in the programs.
+
+If you changed Whitespace, run `export EXPO_PUBLIC_SOURCE_URL=<address of your source>` before you pack. The page "Free software" of both apps names the packed version and links to that address, by default the repository of Whitespace. Section 13 of the AGPL asks you to offer your users the source of the version you run.
 
 ## 5. Fill in the site file
 
@@ -265,7 +267,7 @@ This works as long as the new release brought no migration. An older hub refuses
 
 ## When somebody who cannot sign in asks
 
-Somebody without their 24 words and devices still has a right to a copy of their data and to its deletion, and an answer within a month. So may a parent, an heir or an authority. Whoever has the 24 words does both in the app, on the account screen, after signing in with them if need be: send them there. Whoever is signed in without the words exports in the app, but the app asks for the words before it deletes: that deletion is yours to do.
+Somebody without their 24 words and devices still has a right to a copy of their data and to its deletion, and an answer within a month. So may a parent, an heir or an authority. Whoever has the 24 words does both in the app, on the account screen, after signing in with them if need be: send them there. A device that signed in with the words exports at once, and can delete the account 14 days later. The app names the day. Whoever is signed in without the words exports in the app, but the app asks for the words before it deletes: that deletion is yours to do.
 
 **Know who is asking.** This is the hard part, and the hub helps little: it knows no phone number, no legal name and no email address of an account.
 

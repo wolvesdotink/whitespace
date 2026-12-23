@@ -8,13 +8,14 @@ import {
   type ApiClient,
   type ApiError,
   ApiProblem,
+  type components,
   knownCode,
   type StoryProblemCode,
   storyProblemCodes,
 } from "@whitespace/api-client";
 import { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 import type { DraftImage, SignedStory, UnixSeconds, VerifiedStory, ViewerState } from "./core.ts";
-import { addCertificates, pinAccount } from "./directory.ts";
+import { addCertificates, checkWithPins, pinAccount } from "./directory.ts";
 import { checkedHints, type HubHints } from "./download.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
 import { headerSize, withinScanLimit } from "./imageHeader.ts";
@@ -140,6 +141,17 @@ export async function readAccountStories(options: {
     // An abort is the caller's answer, not stories that failed.
     if (error?.kind === "network" && error.aborted) return { ok: false, error };
   }
+  return checkWithPins(client, viewer, options.signal, (wrong) =>
+    checkStories(viewer, account, list, (error) => wrong(options.account, error)),
+  );
+}
+
+function checkStories(
+  viewer: ViewerState,
+  account: Uint8Array,
+  list: components["schemas"]["StoryPage"],
+  wrong: (error: unknown) => void,
+): StoryList {
   const stories: ShownStory[] = [];
   const seen = new Set<string>();
   let failed = 0;
@@ -196,6 +208,7 @@ export async function readAccountStories(options: {
       const code = error instanceof CryptoError ? error.code : null;
       if (code === "unsupported_block") unsupported++;
       else if (code !== "expired") failed++;
+      wrong(error);
     }
   }
   return {

@@ -23,14 +23,20 @@ const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Sets up the global `tracing` subscriber that writes to standard output.
 ///
-/// Text output uses colours only when standard output is a terminal. Fails
+/// A line that cannot be written is lost, and the process goes on. Text
+/// output uses colours only when standard output is a terminal. Fails
 /// if the filter is invalid or a global subscriber is already set.
 pub fn init_logging(
     format: LogFormat,
     filter: &str,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let filter = EnvFilter::try_new(filter)?;
-    let builder = tracing_subscriber::fmt().with_env_filter(filter);
+    // By default a failed write is reported on standard error, and that panics
+    // where standard error is gone too: in the task that waits for SIGTERM,
+    // the process would never stop.
+    let builder = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .log_internal_errors(false);
     match format {
         LogFormat::Text => builder.with_ansi(io::stdout().is_terminal()).try_init()?,
         LogFormat::Json => builder.json().try_init()?,

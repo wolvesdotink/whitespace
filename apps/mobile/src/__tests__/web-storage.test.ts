@@ -26,7 +26,7 @@ describe("IndexedDbSecretStore", () => {
     await new IndexedDbSecretStore(factory).set("account", bytes(1, 2, 3));
     const again = new IndexedDbSecretStore(factory);
     expect(list(await again.get("account"))).toEqual([1, 2, 3]);
-    expect(await again.get("viewer-state")).toBeNull();
+    expect(await again.get("viewer-state-2")).toBeNull();
     await again.delete("account");
     expect(await new IndexedDbSecretStore(factory).get("account")).toBeNull();
   });
@@ -254,7 +254,7 @@ describe("localStorageProgress", () => {
     expect(localStorageProgress(backing).get("a1")).toBeNull();
   });
 
-  it.each(["account_deleted", "unknown_account", "deletion_accepted", "deletion_unknown"] as const)(
+  it.each(["account_deleted", "unknown_account", "deletion_accepted"] as const)(
     "keeps why the device is signed out (%s) across a reload, in place of the step",
     (reason) => {
       const backing = storage();

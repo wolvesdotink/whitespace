@@ -3,9 +3,8 @@
 use axum::Json;
 use axum::extract::{RawQuery, State};
 use serde::{Deserialize, Serialize};
-use unicode_normalization::UnicodeNormalization;
 use utoipa::ToSchema;
-use ws_core::{AppState, Problem, Reader};
+use ws_core::{AppState, Problem, Reader, search_text};
 use ws_protocol::identity::CanonicalQuery;
 
 use super::{ProfileView, profile_view, standing};
@@ -41,37 +40,6 @@ fn pick<'a, const N: usize>(
         }
     }
     Ok(values)
-}
-
-/// The `q` parameter, NFC-normalised and trimmed: 2 to 100 characters, none
-/// of them a control character.
-fn query_text(bytes: Option<&[u8]>) -> Result<String, Failure> {
-    let malformed = |detail: &'static str| Failure::refuse(Code::Malformed, detail);
-    let bytes = bytes.ok_or_else(|| malformed("The q parameter is required."))?;
-    let text = std::str::from_utf8(bytes).map_err(|_| malformed("The query is not valid text."))?;
-    if text.chars().any(char::is_control) {
-        return Err(malformed("The query holds a control character."));
-    }
-    let text = text.nfc().collect::<String>().trim().to_owned();
-    if text.chars().nth(store::MIN_QUERY_LEN - 1).is_none() {
-        return Err(Failure::refuse(
-            Code::QueryTooShort,
-            format!(
-                "The query must be at least {} characters.",
-                store::MIN_QUERY_LEN
-            ),
-        ));
-    }
-    if text.chars().nth(store::MAX_QUERY_LEN).is_some() {
-        return Err(Failure::refuse(
-            Code::Malformed,
-            format!(
-                "The query must be at most {} characters.",
-                store::MAX_QUERY_LEN
-            ),
-        ));
-    }
-    Ok(text)
 }
 
 /// The `sort` parameter: `newest`, which is the default, or `handle`.
@@ -166,7 +134,7 @@ pub(super) async fn search_profiles(
     let query = CanonicalQuery::parse(raw_query.0.as_deref().unwrap_or_default())
         .map_err(|_| Failure::refuse(Code::Malformed, "The query does not parse."))?;
     let [q, sort, cursor, limit] = pick(query.pairs(), [b"q", b"sort", b"cursor", b"limit"])?;
-    let q = query_text(q)?;
+    let q = search_text(q).map_err(store::refused_query)?;
     let sort = sort_order(sort)?;
     let limit = page_limit(limit)?;
     let after = cursor

@@ -7,12 +7,13 @@ use std::sync::{Mutex, PoisonError};
 
 use ws_crypto::{ContentHash, VerifyingKey};
 use ws_protocol::directory::SignedProviderEntry;
-use ws_protocol::directory::{DirectoryState, HubKeyring, RootKeyPins, SignedRootKeyStatement};
-use ws_protocol::post::Block;
-use ws_protocol::story::{PublishedStory, StoryContent};
-use ws_protocol::{
-    AccountId, ContentId, KeyId, Manifest, ObjectEntry, ProviderId, TimeFloor, UnixTime,
+use ws_protocol::directory::{
+    DirectoryState, HubKeyring, RootKeyChain, RootKeyPins, SignedRootKeyStatement,
 };
+use ws_protocol::identity::{Audience, DeviceState, ROOT_KEY_ALGORITHM};
+use ws_protocol::post::{Block, KeyStatus};
+use ws_protocol::story::{PublishedStory, StoryContent};
+use ws_protocol::{ContentId, KeyId, Manifest, ObjectEntry, ProviderId, TimeFloor, UnixTime};
 
 use self::stored::{MAGIC, Stored, VERSION, put_len, write_list};
 use crate::encoding::{self, hex};
@@ -31,8 +32,8 @@ use crate::{
 /// type leaves to its caller:
 ///
 /// - It keeps the bytes the protocol says to store: every hub key
-///   certificate it added, every pin, the floor and the revocation
-///   evidence. [`export_for_device_storage`](Self::export_for_device_storage)
+///   certificate it added, every pin with its root key changes, the floor
+///   and the revocation evidence. [`export_for_device_storage`](Self::export_for_device_storage)
 ///   writes them as one byte string and [`restore`](Self::restore) reads
 ///   them back in the order directory section 10.4 asks for: keyring,
 ///   pins, floor, evidence.
@@ -60,7 +61,6 @@ struct Inner {
     state: DirectoryState,
     floor: TimeFloor,
     certificates: Vec<Vec<u8>>,
-    pins: Vec<(AccountId, Vec<u8>)>,
 }
 
 impl Inner {
@@ -89,7 +89,6 @@ impl ViewerState {
                 state: DirectoryState::new(HubKeyring::new(&root)?, RootKeyPins::new()),
                 floor: TimeFloor::new(UnixTime::from_secs(0)),
                 certificates: Vec::new(),
-                pins: Vec::new(),
             },
         ))
     }
@@ -115,11 +114,13 @@ impl ViewerState {
 impl ViewerState {
     /// Loads a state from the bytes that
     /// [`export_for_device_storage`](Self::export_for_device_storage)
-    /// returned, for the hub whose root key is `hub_root_key`.
+    /// returned, in this version of the crate or an earlier one, for the hub
+    /// whose root key is `hub_root_key`.
     ///
     /// Each hub key certificate is verified again with the hub root key,
-    /// and the embedded certificate and revocation of each piece of
-    /// evidence again against the pins (directory section 10.4). The pins,
+    /// the root key changes of each pin again up to its root key, and the
+    /// embedded certificate and revocation of each piece of evidence again
+    /// against the pins (directory section 10.4). The root keys of the pins,
     /// the floor, and the roles and bounds of the evidence are taken as
     /// stored.
     ///
@@ -145,12 +146,12 @@ impl ViewerState {
             keyring.add(certificate, now)?;
         }
         let mut pins = RootKeyPins::new();
-        let mut pin_list = Vec::with_capacity(parsed.pins.len());
-        for (account, key) in &parsed.pins {
-            let account = encoding::account(account)?;
-            let key = encoding::verifying_key(key, ws_protocol::identity::ROOT_KEY_ALGORITHM)?;
-            pins.insert(account, &key)?;
-            pin_list.push((account, key.as_bytes().to_vec()));
+        let audience = Audience::of(&root);
+        for pin in &parsed.pins {
+            let account = encoding::account(pin.account)?;
+            let key = encoding::verifying_key(pin.root_key, ROOT_KEY_ALGORITHM)?;
+            let chain = RootKeyChain::verify(&account, &key, &pin.changes, &audience, now)?;
+            pins.insert_chain(account, chain)?;
         }
         let mut state = DirectoryState::new(keyring, pins).with_clock_floor(now);
         for record in &parsed.evidence {
@@ -162,7 +163,6 @@ impl ViewerState {
                 state,
                 floor,
                 certificates: parsed.certificates.iter().map(|c| c.to_vec()).collect(),
-                pins: pin_list,
             },
         ))
     }
@@ -179,11 +179,14 @@ impl ViewerState {
         out.extend_from_slice(self.hub.as_bytes());
         out.extend_from_slice(&inner.floor.value().as_secs().to_be_bytes());
         write_list(&mut out, inner.certificates.iter().map(Vec::as_slice));
-        put_len(&mut out, inner.pins.len());
-        for (account, key) in &inner.pins {
+        let pins = inner.state.pins().iter();
+        put_len(&mut out, pins.len());
+        for (account, chain) in pins {
+            let key = chain.root_key().as_bytes();
             out.extend_from_slice(account.as_bytes());
             put_len(&mut out, key.len());
             out.extend_from_slice(key);
+            write_list(&mut out, chain.changes().iter().map(|c| c.as_bytes()));
         }
         write_list(&mut out, evidence.iter().map(Vec::as_slice));
         let checksum = ContentHash::of(&out);
@@ -216,26 +219,44 @@ impl ViewerState {
     }
 
     /// Pins the root key that the hub's root key statement `envelope`
-    /// names for `account`, or checks it against the pin (directory
-    /// section 8.2). `account` is the account the viewer asked about.
+    /// names for `account`, checks it against the pin, or follows `changes`
+    /// to it from the pin (directory sections 8.2 and 8.6). `account` is the
+    /// account the viewer asked about, and `changes` are the root key change
+    /// envelopes the hub served with the statement, oldest first. Returns
+    /// when the hub signed the statement.
+    ///
+    /// Persist the state afterwards as one: the pin, its changes and the
+    /// revocation evidence that still holds under it belong together.
     ///
     /// # Errors
     ///
     /// The envelope and verification errors of directory section 11.4,
     /// [`WrongAccount`](ErrorCode::WrongAccount) for a statement about
-    /// another account, and [`RootKeyChanged`](ErrorCode::RootKeyChanged)
-    /// if another root key is pinned. On an error no pin changes.
-    pub fn pin_root_key(&self, account: &[u8], envelope: &[u8], system_time: u64) -> Result<()> {
+    /// another account, [`Expired`](ErrorCode::Expired) for one that names
+    /// a root key the pin shows as replaced, the errors of a change,
+    /// [`OverLimit`](ErrorCode::OverLimit) for too many of them,
+    /// [`BrokenChain`](ErrorCode::BrokenChain) if they do not lead to the
+    /// statement's root key, and
+    /// [`RootKeyChanged`](ErrorCode::RootKeyChanged) if another root key is
+    /// pinned and they do not lead on from it. On an error no pin changes.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "bindings pass lists of byte strings by value"
+    )]
+    pub fn pin_root_key(
+        &self,
+        account: &[u8],
+        envelope: &[u8],
+        changes: Vec<Vec<u8>>,
+        system_time: u64,
+    ) -> Result<u64> {
         let account = encoding::account(account)?;
         let statement = SignedRootKeyStatement::from_bytes(envelope)?;
+        let changes: Vec<&[u8]> = changes.iter().map(Vec::as_slice).collect();
         let mut inner = self.lock();
         let now = inner.now(system_time);
-        let verified = inner.state.pin(&account, &statement, &[], now)?;
-        let key = verified.contents().root_key().as_bytes().to_vec();
-        if !inner.pins.iter().any(|(a, _)| *a == account) {
-            inner.pins.push((account, key));
-        }
-        Ok(())
+        let verified = inner.state.pin(&account, &statement, &changes, now)?;
+        Ok(verified.contents().answered_at().as_secs())
     }
 
     /// Pins `root_key` for `account` without a statement: for the account's
@@ -253,12 +274,8 @@ impl ViewerState {
     /// pinned.
     pub fn pin_own_root_key(&self, account: &[u8], root_key: &[u8]) -> Result<()> {
         let account = encoding::account(account)?;
-        let key = encoding::verifying_key(root_key, ws_protocol::identity::ROOT_KEY_ALGORITHM)?;
-        let mut inner = self.lock();
-        inner.state.insert_pin(account, &key)?;
-        if !inner.pins.iter().any(|(a, _)| *a == account) {
-            inner.pins.push((account, key.as_bytes().to_vec()));
-        }
+        let key = encoding::verifying_key(root_key, ROOT_KEY_ALGORITHM)?;
+        self.lock().state.insert_pin(account, &key)?;
         Ok(())
     }
 
@@ -278,17 +295,94 @@ impl ViewerState {
             .map(|key| key.as_bytes().to_vec()))
     }
 
-    /// Verifies a key standing answer (directory section 11.3) and keeps
-    /// it as revocation evidence if it carries a revocation.
+    /// The root key changes that lead to the pinned root key of `account`, as
+    /// this state verified them, oldest first. Empty without a pin.
     ///
     /// # Errors
     ///
-    /// The envelope and verification errors of directory section 11.3.
-    pub fn verify_standing(&self, envelope: &[u8], system_time: u64) -> Result<()> {
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+    /// 16 bytes.
+    pub fn root_key_changes(&self, account: &[u8]) -> Result<Vec<Vec<u8>>> {
+        let account = encoding::account(account)?;
+        let inner = self.lock();
+        let changes = inner.state.pins().chain(&account).map(|c| c.changes());
+        let changes = changes.unwrap_or_default().iter();
+        Ok(changes.map(|c| c.as_bytes().to_vec()).collect())
+    }
+
+    /// The signed at of the verified change that replaced `root_key` as the
+    /// root key of `account`, or `None` if the pin shows no such change.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+    /// 16 bytes.
+    pub fn root_key_replaced_at(&self, account: &[u8], root_key: &[u8]) -> Result<Option<u64>> {
+        let account = encoding::account(account)?;
+        let inner = self.lock();
+        let changes = inner.state.pins().chain(&account).map(|c| c.changes());
+        let mut changes = changes.unwrap_or_default().iter().map(|c| c.contents());
+        let replaced = changes.find(|c| c.old_root_key().as_bytes() == root_key);
+        Ok(replaced.map(|c| c.fields().signed_at.as_secs()))
+    }
+
+    /// The signed at of each verified change of `account` that lists
+    /// `device_key_id` as going on, or with `ended` as ended, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for ids of the wrong length.
+    pub fn root_key_changes_naming(
+        &self,
+        account: &[u8],
+        device_key_id: &[u8],
+        ended: bool,
+    ) -> Result<Vec<u64>> {
+        let account = encoding::account(account)?;
+        let state = if ended {
+            DeviceState::Ended
+        } else {
+            DeviceState::GoesOn
+        };
+        let entry = (encoding::key_id(device_key_id)?, state);
+        let inner = self.lock();
+        let changes = inner.state.pins().chain(&account).map(|c| c.changes());
+        let changes = changes.unwrap_or_default().iter();
+        let fields = changes.map(|c| c.contents().fields());
+        let naming = fields.filter(|f| f.devices.contains(&entry));
+        Ok(naming.map(|f| f.signed_at.as_secs()).collect())
+    }
+
+    /// Verifies a key standing answer (directory section 11.3) and keeps
+    /// it as revocation evidence if it carries a revocation. Returns when
+    /// the hub recorded the key's certificate, or `None` if the answer does
+    /// not say that `device_key_id` acts for `account`: the key is revoked,
+    /// also by what the state learned before from another answer, or the
+    /// answer is about another one.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for ids of the wrong
+    /// length, and the envelope and verification errors of directory section
+    /// 11.3.
+    pub fn verify_standing(
+        &self,
+        account: &[u8],
+        device_key_id: &[u8],
+        envelope: &[u8],
+        system_time: u64,
+    ) -> Result<Option<u64>> {
+        let asked = (
+            encoding::account(account)?,
+            encoding::key_id(device_key_id)?,
+        );
         let mut inner = self.lock();
         let now = inner.now(system_time);
-        inner.state.verify_standing(envelope, now)?;
-        Ok(())
+        let standing = inner.state.verify_standing(envelope, now)?;
+        let acts = standing.status() == KeyStatus::Active
+            && !inner.state.knows_revocation(&asked.0, &asked.1)
+            && (standing.account(), standing.device_key_id()) == asked;
+        Ok(acts.then(|| standing.contents().certified_at().as_secs()))
     }
 
     /// Whether the state knows that the device key with key id
@@ -417,6 +511,37 @@ impl ViewerState {
             published.comment(),
             Some(published.record().contents().received_at()),
         ))
+    }
+
+    /// Verifies a comment of the viewer's own `account`, 16 bytes, which
+    /// the hub serves without a record (comments section 9.1).
+    /// `received_at` is the hub's unsigned word. Pin the root key with
+    /// [`pin_own_root_key`](Self::pin_own_root_key) first: under one the hub
+    /// stated, the hub could call its words the account's.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+    /// 16 bytes, then the errors of comments section 9.1.
+    pub fn verify_own_comment(
+        &self,
+        comment: &[u8],
+        standings: Vec<Vec<u8>>,
+        account: &[u8],
+        received_at: u64,
+        system_time: u64,
+    ) -> Result<VerifiedComment> {
+        let account = encoding::account(account)?;
+        let mut inner = self.lock();
+        let now = inner.now(system_time);
+        let verified = inner.state.verify_own_comment(
+            comment,
+            standings.iter().map(Vec::as_slice),
+            &account,
+            UnixTime::from_secs(received_at),
+            now,
+        )?;
+        Ok(comment_view(&verified, None))
     }
 
     /// Verifies one story of an account's list from the bytes the hub
@@ -592,7 +717,7 @@ fn story_view(published: &PublishedStory) -> Result<VerifiedStory> {
 
 /// What a client shows of a verified comment, with the receipt time of its
 /// verified record if it has one.
-pub(crate) fn comment_view(
+fn comment_view(
     verified: &ws_protocol::comment::VerifiedComment,
     received_at: Option<UnixTime>,
 ) -> VerifiedComment {
