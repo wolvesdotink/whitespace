@@ -1,5 +1,5 @@
 import { expect, test } from "../fixtures";
-import { expectWelcome } from "../support/app";
+import { expectWelcome, openComposer, openProfile, signedInAccount } from "../support/app";
 import { holdCore } from "../support/hub";
 import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
@@ -54,15 +54,29 @@ test("a client core that arrives after 15 seconds lifts the cover, says so, and 
   await page.clock.resume();
 
   await page.getByRole("tab", { name: new RegExp(`^${text("tabs.profile")}`) }).click();
+  // Home lies under the open tab and says the same.
+  const profile = page.locator("#tabpanel-profile");
   await expect(
-    page.getByRole("heading", { name: text("unavailable.coreSlowTitle") }),
+    profile.getByRole("heading", { name: text("unavailable.coreSlowTitle") }),
   ).toBeVisible();
-  await expect(page.getByText(text("unavailable.coreSlowBody"))).toBeVisible();
-  await expect(page.getByRole("button", { name: text("common.tryAgain") })).toBeVisible();
+  await expect(profile.getByText(text("unavailable.coreSlowBody"))).toBeVisible();
+  await expect(profile.getByRole("button", { name: text("common.tryAgain") })).toBeVisible();
   await shoot(page, "still loading");
   await walkScreen(page, "still loading");
 
   core.release();
   await expectWelcome(page);
   await shoot(page, "welcome after the core arrived");
+});
+
+// React keeps an empty page on screen for 300 ms once a screen waits for a script.
+test("a screen that opens for the first time waits for no script", async ({ page }) => {
+  await signedInAccount(page);
+  const scripts: string[] = [];
+  page.on("request", (request) => {
+    if (request.resourceType() === "script") scripts.push(request.url());
+  });
+  await openComposer(page);
+  await openProfile(page);
+  expect(scripts).toEqual([]);
 });

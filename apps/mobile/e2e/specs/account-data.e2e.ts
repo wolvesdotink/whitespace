@@ -127,6 +127,8 @@ test("the export downloads one checked file and keeps nothing in the browser @de
       records: typeof end?.records === "number" ? end.records : -1,
     }),
   );
+  // The press that made the file leaves its answer in view.
+  await expect(saved).toBeInViewport({ ratio: 1 });
   await expectAnnounced(page, "announcements", text("exportData.announced", { name }));
   await check(page, shoot, "export saved");
 

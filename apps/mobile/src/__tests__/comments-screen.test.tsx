@@ -113,13 +113,14 @@ it("offers the like and the report on another account's post, and says so when t
   await renderComments(memoryApi(world()), OWN_POST);
   await screen.findByText("My own post.");
   expect(screen.queryByTestId("like-control")).toBeNull();
-  expect(screen.queryByTestId("report-link")).toBeNull();
+  expect(screen.queryByRole("button", { name: en["postMenu.label"] })).toBeNull();
   await screen.unmount();
 
   const memory = memoryApi(world());
   await renderComments(memory);
   const report = { name: `Report the post by ${inSentence(LONG_NAME)}` };
-  expect(await screen.findByRole("link", report)).toBeOnTheScreen();
+  await fireEvent.press(await screen.findByRole("button", { name: en["postMenu.label"] }));
+  expect(screen.getByRole("link", report)).toBeOnTheScreen();
   expect(await screen.findByText("The light is lovely.")).toBeOnTheScreen();
   const like = await screen.findByRole("button", { name: en["like.toggle"] });
   memory.world.posts.set(B, []);

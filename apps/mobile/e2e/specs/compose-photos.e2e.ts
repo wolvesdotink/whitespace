@@ -449,9 +449,7 @@ test("closing the tab after Stop, with the photos' manifest registered and the p
   }
 });
 
-test("closing the tab asks first while the draft holds a photo, and not for text alone", async ({
-  page,
-}) => {
+test("closing the tab asks first while the draft holds a photo or text", async ({ page }) => {
   await signedInAccount(page);
   await openComposer(page);
   await pick(page, [RIDGE]);
@@ -462,11 +460,15 @@ test("closing the tab asks first while the draft holds a photo, and not for text
   expect(page.isClosed()).toBe(false);
 
   await page.getByRole("button", { name: /^Remove/ }).click();
-  await page.getByTestId("compose-text").fill("Quick to write again.");
+  await page.getByTestId("compose-text").fill("Slow to write again.");
+  await page.close({ runBeforeUnload: true });
+  await expect.poll(() => asked).toEqual(["beforeunload", "beforeunload"]);
+
+  await page.getByTestId("compose-text").fill("");
   const closed = page.waitForEvent("close");
   await page.close({ runBeforeUnload: true });
   await closed;
-  expect(asked).toEqual(["beforeunload"]);
+  expect(asked).toHaveLength(2);
 });
 
 test("the frame choices work by keyboard, and each photo's buttons name their photo", async ({

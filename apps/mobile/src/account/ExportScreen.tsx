@@ -70,12 +70,29 @@ export function ExportScreen({ api }: { api: AccountApi }) {
       testID="export-data"
       back={leave}
       actions={
-        <PillButton
-          variant="primary"
-          label={intl.formatMessage({ id: busy ? "exportData.exporting" : "exportData.export" })}
-          onPress={start}
-          disabled={busy}
-        />
+        <>
+          {/* Here and not under the long text above, where it would lie out of view. */}
+          {busy && (
+            <Text tone="muted" aria-live="polite" testID="export-running">
+              {intl.formatMessage({ id: "exportData.wait" })}
+            </Text>
+          )}
+          {state.kind === "saved" && (
+            <Text testID="export-saved">
+              {intl.formatMessage(
+                { id: "exportData.saved" },
+                { name: state.summary.name, records: state.summary.records },
+              )}
+            </Text>
+          )}
+          {state.kind === "failed" && <ProblemNotice problem={state.problem} />}
+          <PillButton
+            variant="primary"
+            label={intl.formatMessage({ id: busy ? "exportData.exporting" : "exportData.export" })}
+            onPress={start}
+            disabled={busy}
+          />
+        </>
       }
     >
       <Panel gap="lg">
@@ -86,20 +103,6 @@ export function ExportScreen({ api }: { api: AccountApi }) {
         <Text>{intl.formatMessage({ id: "exportData.leavesOut" })}</Text>
         <Text>{intl.formatMessage({ id: "exportData.notBackup" })}</Text>
         <Text tone="muted">{intl.formatMessage({ id: "exportData.checks" })}</Text>
-        {busy && (
-          <Text tone="muted" aria-live="polite" testID="export-running">
-            {intl.formatMessage({ id: "exportData.wait" })}
-          </Text>
-        )}
-        {state.kind === "saved" && (
-          <Text testID="export-saved">
-            {intl.formatMessage(
-              { id: "exportData.saved" },
-              { name: state.summary.name, records: state.summary.records },
-            )}
-          </Text>
-        )}
-        {state.kind === "failed" && <ProblemNotice problem={state.problem} />}
       </Panel>
     </ActionScreen>
   );

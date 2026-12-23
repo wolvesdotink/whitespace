@@ -284,6 +284,12 @@ export function TabBar({
           pointerEvents: "box-none",
           width: "100%",
           maxWidth: theme.layout.maxContentWidth,
+          // On a screen too narrow for the side padding, such as a phone
+          // zoomed to 200 percent, the bar grows into it on both sides
+          // rather than push its last tab out of the capsule.
+          minWidth:
+            items.length * theme.touch.min +
+            2 * (theme.space[CAPSULE_PADDING] + theme.borderWidth.thin),
           alignSelf: "center",
         }}
       >

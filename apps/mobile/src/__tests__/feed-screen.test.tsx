@@ -87,6 +87,17 @@ it("shows the posts newest first with their authors, and reads each author once"
   expect(memory.count("GET /profiles/by-account/")).toBe(3);
 });
 
+it("holds the report of each post in its menu", async () => {
+  await renderFeed(memoryApi(world()).api);
+  await screen.findByText("Morning light on the harbour.");
+  const report = { name: `Report the post by ${inSentence(LONG_NAME)}` };
+  expect(screen.queryByRole("link", report)).toBeNull();
+  const [menu] = screen.getAllByRole("button", { name: en["postMenu.label"] });
+  if (menu === undefined) throw new Error("no menu");
+  await fireEvent.press(menu);
+  expect(screen.getByRole("link", report)).toBeOnTheScreen();
+});
+
 it.each(["light", "dark"] as const)(
   "draws the author in the panel's text color in %s",
   async (scheme) => {

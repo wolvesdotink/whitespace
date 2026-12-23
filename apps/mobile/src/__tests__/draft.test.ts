@@ -389,11 +389,13 @@ describe("before a sign-out", () => {
 describe("unfinished work", () => {
   const ask = (draft: DraftStore) => unfinished(draft.getSnapshot());
 
-  it("is none for an empty draft, text alone, and a published post", async () => {
+  it("is text, and none for an empty draft, white space and a published post", async () => {
     const { draft } = setup();
     expect(ask(draft)).toBe(false);
-    draft.setText("Quick to write again");
+    draft.setText(" \n");
     expect(ask(draft)).toBe(false);
+    draft.setText("Slow to write again");
+    expect(ask(draft)).toBe(true);
     await draft.publish(null);
     expect(draft.getSnapshot().publishing.kind).toBe("published");
     expect(ask(draft)).toBe(false);
@@ -407,29 +409,7 @@ describe("unfinished work", () => {
     expect(ask(draft)).toBe(false);
   });
 
-  it("is a run, its wait, and a kept post", async () => {
-    const { memory, draft } = setup();
-    memory.publishSteps(
-      { kind: "hang" },
-      { kind: "retry", reason: "network", after: null },
-      { kind: "refused", code: "unexpected", signed: true },
-    );
-    draft.setText("On its way");
-    void draft.publish(null);
-    await flush();
-    expect(draft.getSnapshot().publishing.kind).toBe("sending");
-    expect(ask(draft)).toBe(true);
-    draft.stop();
-    await flush();
-    await draft.publish(null);
-    expect(draft.getSnapshot().publishing.kind).toBe("waiting");
-    expect(ask(draft)).toBe(true);
-    await draft.tryNow();
-    expect(draft.getSnapshot().publishing.kind).toBe("kept");
-    expect(ask(draft)).toBe(true);
-  });
-
-  it("is a pending post in an open draft, after Stop and after a refusal", async () => {
+  it("is a pending post in a draft emptied after Stop and after a refusal", async () => {
     const stopped = setup();
     stopped.memory.publishSteps({ kind: "hang" });
     stopped.draft.setText("Stopped");
@@ -441,6 +421,7 @@ describe("unfinished work", () => {
       publishing: { kind: "open" },
       pending: "unsigned",
     });
+    stopped.draft.setText("");
     expect(ask(stopped.draft)).toBe(true);
 
     const refused = setup();
@@ -451,6 +432,7 @@ describe("unfinished work", () => {
       publishing: { kind: "open" },
       pending: "unsigned",
     });
+    refused.draft.setText("");
     expect(ask(refused.draft)).toBe(true);
   });
 });

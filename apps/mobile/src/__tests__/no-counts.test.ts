@@ -398,16 +398,6 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     reason: "The value of the author's total in the sentence of its list.",
   },
   {
-    file: "apps/mobile/src/profile/PostMenu.tsx",
-    name: "likers",
-    reason: "The menu of an own post links to the author's list; it carries no number.",
-  },
-  {
-    file: "apps/mobile/src/profile/OwnProfileScreen.tsx",
-    name: "likers",
-    reason: "The own profile gives each own post's menu the way to the author's list.",
-  },
-  {
     file: "apps/mobile/src/compose/ComposeScreen.tsx",
     name: "total",
     reason:

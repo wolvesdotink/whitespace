@@ -177,18 +177,15 @@ export const platformClock: DraftClock = {
 };
 
 /**
- * Whether closing the tab would lose work or leave something behind: a
- * pending post in any state, also an open draft after Stop or a refusal,
- * whose manifest may be registered at the hub; a run or its wait; or
- * photos the person picked, with their frames and descriptions. A draft of
- * text alone is not: it is quick to write again, and nothing of it left
- * the device. The tab's unload guard asks before closing while this holds.
+ * Whether closing the tab would lose work or leave something behind: text;
+ * photos the person picked, with their frames and descriptions; or a
+ * pending post in any state, also in a draft emptied after Stop or a
+ * refusal, whose manifest may be registered at the hub. A run and its wait
+ * keep the text and the photos they send. The tab's unload guard asks
+ * before closing while this holds.
  */
 export function unfinished(draft: Draft): boolean {
-  const { kind } = draft.publishing;
-  return (
-    draft.pending !== "none" || (kind !== "open" && kind !== "published") || draft.photos.length > 0
-  );
+  return draft.pending !== "none" || draft.photos.length > 0 || draft.text.trim() !== "";
 }
 
 /** Whether the pending post was given up, so only finishing the abandon goes on. */

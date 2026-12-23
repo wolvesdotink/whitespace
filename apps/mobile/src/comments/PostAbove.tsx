@@ -7,7 +7,7 @@ import { postItem } from "../page/lists";
 import { SinglePost } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
-import { ReportLink } from "../report/ReportLink";
+import { ReportMenu } from "../report/ReportLink";
 import type { AccountApi } from "../session/controller";
 import { ShareButton } from "../share/ShareButton";
 import { type FeedEntry, storesFor } from "../state/accountStores";
@@ -71,7 +71,7 @@ function WholePost({
       <>
         {api !== undefined && other && <Like api={api} post={post.id} />}
         <ShareButton post={post.id} />
-        {api !== undefined && other && <ReportLink postId={post.id} author={byline.name} />}
+        {api !== undefined && other && <ReportMenu postId={post.id} author={byline.name} />}
       </>
     ),
   });

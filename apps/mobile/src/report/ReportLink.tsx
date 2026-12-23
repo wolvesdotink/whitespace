@@ -5,12 +5,27 @@ import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { commentsHref, reportHref } from "../people/routes";
+import { PostMenu } from "../profile/PostMenu";
 import { openReportHref } from "./openReport";
 
+/** The menu of another account's post, with the way to the form that reports it. */
+export function ReportMenu({ postId, author }: { postId: string; author: string }) {
+  const intl = useIntl();
+  const { label, name } = NAMED_LABELS.report;
+  return (
+    <PostMenu
+      link={{
+        href: reportHref(postId),
+        label: intl.formatMessage({ id: label }),
+        name: intl.formatMessage({ id: name }, { name: isolate(author) }),
+      }}
+    />
+  );
+}
+
 /**
- * The way from another account's post, or with `commentId` from its
- * comment under the post, to the form that reports it. Its name says
- * whose post or comment, so a list's "Report" buttons differ in a screen
+ * The way from another account's comment to the form that reports it. Its
+ * name says whose comment, so a list's "Report" buttons differ in a screen
  * reader's list of controls. Following it sends nothing. A `visitor` gets
  * the form for people without an account.
  */
@@ -21,7 +36,7 @@ export function ReportLink({
   visitor = false,
 }: {
   postId: string;
-  commentId?: string;
+  commentId: string;
   author: string;
   visitor?: boolean;
 }) {
@@ -32,7 +47,7 @@ export function ReportLink({
           ? openReportHref(commentsHref(postId, undefined, commentId))
           : reportHref(postId, commentId)
       }
-      labels={commentId === undefined ? "report" : "reportComment"}
+      labels="reportComment"
       name={author}
     />
   );
@@ -45,7 +60,7 @@ export function ReportPageLink({
   name,
 }: {
   href: Href;
-  labels: "report" | "reportComment" | "reportProfile" | "reportOrganisation";
+  labels: "reportComment" | "reportProfile" | "reportOrganisation";
   name: string;
 }) {
   const intl = useIntl();
