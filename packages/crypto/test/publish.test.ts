@@ -100,7 +100,11 @@ interface Harness {
   ) => Promise<PublishResult>;
 }
 
-function harness(images: readonly Uint8Array[] = [first, second], hubClock: number = now): Harness {
+function harness(
+  images: readonly Uint8Array[] = [first, second],
+  hubClock: number = now,
+  file?: Blob,
+): Harness {
   const world = new World(hubClock);
   const drafts = new Drafts();
   let time: number = now;
@@ -119,7 +123,7 @@ function harness(images: readonly Uint8Array[] = [first, second], hubClock: numb
       fetch: world.fetch,
       clock: device,
       pending,
-      bytes: async (id) => byId.get(id) ?? new Uint8Array(),
+      bytes: async (id) => byId.get(id) ?? file ?? new Uint8Array(),
       save,
       ...(signal !== undefined && { signal }),
     });
@@ -214,6 +218,80 @@ test("every upload goes to the provider with no credentials, referrer or redirec
     expect([...headers.keys()].sort()).toEqual(["content-type", "whitespace-grant"]);
     expect(headers.get("content-type")).toBe("application/octet-stream");
   }
+});
+
+describe("a video and a sound", () => {
+  const tone = picture(3);
+  const film = new Blob([picture(4, 900).slice()]);
+  const recordings = async (): Promise<PostDraft> => ({
+    blocks: [
+      {
+        kind: "video",
+        video: {
+          contentId: crypto.contentId(new Uint8Array(await film.arrayBuffer())),
+          size: film.size,
+          width: 1280,
+          height: 720,
+          durationMillis: 1500,
+          altText: "A harbour.",
+          poster: crypto.contentId(first),
+          posterSize: first.length,
+        },
+      },
+      {
+        kind: "sound",
+        sound: {
+          contentId: crypto.contentId(tone),
+          size: tone.length,
+          durationMillis: 900,
+          title: "Bells",
+        },
+      },
+    ],
+  });
+  const uploads = (world: World) => world.sent("POST provider:/v1/uploads");
+
+  test("the file goes as it lies on the disk, and nothing goes twice while the hub checks it", async () => {
+    const { world, run, again } = harness([first, tone], now, film);
+    world.once("PUT /media/manifests/", () =>
+      problem(409, "scan_pending", {}, { "Retry-After": "4" }),
+    );
+    expect(await run(prepared(await recordings()))).toMatchObject({
+      kind: "retry",
+      reason: "scan_pending",
+      after: 4,
+      pending: { manifest: { registered: false, sentAt: null } },
+    });
+    expectPublished(await again());
+    expect(uploads(world)).toHaveLength(3);
+    expect(uploads(world)[0]?.init.body).toBe(film);
+  });
+
+  test("after a broken line the file starts again under a grant with all its time", async () => {
+    const { world, run, again } = harness([first, tone], now, film);
+    world.once("POST provider:/v1/uploads", () => Promise.reject(new TypeError("broken")));
+    expect(await run(prepared(await recordings()))).toMatchObject({ reason: "network" });
+    expectPublished(await again());
+    const [broken, whole] = uploads(world).map(({ init }) => new Headers(init.headers));
+    expect(whole?.get("whitespace-grant")).not.toBe(broken?.get("whitespace-grant"));
+    expect(world.objects.size).toBe(3);
+  });
+
+  test.each([
+    ["the line breaks", () => Promise.reject(new TypeError("broken"))],
+    ["the provider refuses it", () => problem(403, "expired")],
+  ])("a file that outlasts its grant is not sent again by itself: %s", async (_, answer) => {
+    const { world, run, advance } = harness([first, tone], now, film);
+    world.once("POST provider:/v1/uploads", () => {
+      advance(900);
+      return answer();
+    });
+    expect(await run(prepared(await recordings()))).toMatchObject({
+      kind: "refused",
+      refusal: { code: "upload_too_slow" },
+    });
+    expect(uploads(world)).toHaveLength(1);
+  });
 });
 
 describe("a lost answer at any step converges on the next run", () => {

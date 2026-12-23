@@ -342,7 +342,7 @@ impl Session {
     /// the envelope, the manifest id and the JSON body of
     /// `PUT /media/manifests/{manifest_id}`.
     ///
-    /// The manifest lists each original of the draft's image blocks once,
+    /// The manifest lists each original of the draft's blocks once,
     /// in block order, and does not expire. Sign it once per draft and
     /// keep the envelope: a resent registration must carry the same bytes,
     /// and [`sign_post`](Self::sign_post) takes them.
@@ -352,7 +352,7 @@ impl Session {
     /// [`SignedOut`](ErrorCode::SignedOut), the first fault of
     /// [`check_post_draft`](crate::check_post_draft),
     /// [`InvalidInput`](ErrorCode::InvalidInput) for a draft without
-    /// images or a provider id that is not 32 bytes, and the signing
+    /// originals or a provider id that is not 32 bytes, and the signing
     /// errors.
     pub fn sign_manifest(
         &self,
@@ -381,7 +381,7 @@ impl Session {
     /// and returns the envelope, the post id and the JSON body of
     /// `PUT /posts/{post_id}`. This is the one way to sign a post.
     ///
-    /// A draft with image blocks needs `manifest`: the envelope
+    /// A draft with originals needs `manifest`: the envelope
     /// [`sign_manifest`](Self::sign_manifest) of this session returned for
     /// the same originals. The post names it. A draft of text alone takes
     /// `None`. `created_at` is the device's clock.

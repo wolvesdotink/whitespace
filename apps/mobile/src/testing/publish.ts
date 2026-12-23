@@ -40,6 +40,7 @@ export async function publishText(api: AccountApi, text: string, language = "en"
     language,
     paidPartnership: false,
     photos: [],
+    recording: null,
   });
   if (result.kind !== "published") throw new Error(`not published: ${result.kind}`);
   return result.postId;

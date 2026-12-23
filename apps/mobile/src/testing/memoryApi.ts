@@ -28,6 +28,7 @@ import type { ImageRead, PostImage } from "../images/read";
 import type { MoneyApi, Receiving } from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import { NO_PUSH, storedPushChoice } from "../push/push";
+import type { RecordingKit } from "../recordings/prepare";
 import { subjectOf } from "../reports/reports";
 import { type ExportSummary, exportFileName } from "../session/accountExport";
 import {
@@ -83,6 +84,7 @@ type Method = Exclude<
   | "organisations"
   | "projects"
   | "photos"
+  | "recordings"
   | "preparePost"
   | "publishPost"
   | "publishImageStory"
@@ -289,6 +291,7 @@ export function memoryApi(
   options: {
     readonly pageSize?: number;
     readonly photos?: PhotoKit;
+    readonly recordings?: RecordingKit;
     /**
      * The local storage of the opened stories and the remembered
      * notification id; a new one in memory by default.
@@ -1096,15 +1099,12 @@ export function memoryApi(
       const own = state.posts.get(OWN) ?? [];
       if (!own.some((existing) => existing.id === post.id)) {
         const newest = Math.max(1_800_000_000, ...own.map(publishedOf)) + 60;
-        const parts = pending.blocks.map((block) =>
-          block.kind === "text"
-            ? block.text
-            : photo(
-                block.image.contentId,
-                block.image.width / block.image.height,
-                block.image.altText,
-              ),
-        );
+        const parts = pending.blocks.flatMap((block) => {
+          if (block.kind === "text") return block.text;
+          if (block.kind !== "image") return [];
+          const { contentId, width, height, altText } = block.image;
+          return photo(contentId, width / height, altText);
+        });
         const { paidPartnership } = pending;
         const stored = { ...imagePost(post.id, OWN, parts, newest), paidPartnership };
         state.posts.set(OWN, [stored, ...own]);
@@ -1176,6 +1176,7 @@ export function memoryApi(
     pushChoice: () => pushChoice.of(OWN),
     push: NO_PUSH,
     ...(options.photos !== undefined && { photos: options.photos }),
+    ...(options.recordings !== undefined && { recordings: options.recordings }),
     deletePost: async (postId) => {
       requests.push(`DELETE /posts/${postId}`);
       const answer = queued<null>("deletePost");

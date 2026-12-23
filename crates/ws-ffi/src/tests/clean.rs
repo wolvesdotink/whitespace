@@ -121,6 +121,7 @@ fn a_copy_says_what_it_plays() {
             width,
             height,
             has_sound,
+            hidden_start: false,
         };
         assert_eq!(made, Ok(right));
     }

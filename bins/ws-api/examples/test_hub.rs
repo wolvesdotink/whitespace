@@ -473,6 +473,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
         rate: RateLimits::off().read_classes(&vars)?,
         ..Limits::default()
     };
+    let scans = tokio::spawn(ws_api::scan_videos(state.clone()));
     let app = ws_api::mount_storage(
         ws_api::app(&registry, state, limits)?,
         stored.router.clone(),
@@ -522,6 +523,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
         shutdown,
     )
     .await;
+    scans.abort();
     if let Some(dispatcher) = dispatcher {
         stop(dispatcher).await;
     }

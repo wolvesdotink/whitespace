@@ -1,7 +1,7 @@
-//! Posts with images: the draft a device signs from, the checks it runs
+//! Posts with images, videos and sound: the draft a device signs from, the checks it runs
 //! before anything leaves the device, and the check of downloaded bytes.
 //!
-//! A [`PostDraft`] is the one input of both signatures a post with images
+//! A [`PostDraft`] is the one input of both signatures a post with originals
 //! needs: [`Session::sign_manifest`](crate::Session::sign_manifest) signs
 //! the media manifest of its originals, and
 //! [`Session::sign_post`](crate::Session::sign_post) signs the post that
@@ -9,9 +9,12 @@
 //! a key, so an app learns every fault it can know before it uploads a
 //! byte.
 
+use core::num::{NonZeroU16, NonZeroU32};
 use std::sync::{Mutex, PoisonError};
 
-use ws_protocol::post::{AspectRatio, Block, ImageBlock, LanguageTag, Post, TextBlock};
+use ws_protocol::post::{
+    AspectRatio, AudioBlock, Block, ImageBlock, LanguageTag, Post, TextBlock, VideoBlock,
+};
 use ws_protocol::{
     AccountId, ContentId, Manifest, MediaType, ObjectEntry, ObjectRole, ObjectVerifier, ProviderId,
     UnixTime,
@@ -82,6 +85,45 @@ pub struct DraftImage {
     pub alt_text: String,
 }
 
+/// A video of a draft: its clean copy, as [`clean_video`](crate::clean_video)
+/// describes it, and its poster.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct DraftVideo {
+    /// The content id of the clean copy, 33 bytes.
+    pub content_id: Vec<u8>,
+    /// Its size in bytes.
+    pub size: u64,
+    /// The width in pixels as the video is shown.
+    pub width: u32,
+    /// The height in pixels as the video is shown.
+    pub height: u32,
+    /// How long it plays, in milliseconds.
+    pub duration_millis: u32,
+    /// The alt text, empty for none.
+    pub alt_text: String,
+    /// The content id of the poster, 33 bytes: a JPEG of exactly `width` by
+    /// `height` pixels.
+    pub poster: Vec<u8>,
+    /// The poster's size in bytes.
+    pub poster_size: u64,
+}
+
+/// A file of sound of a draft: its clean copy, as
+/// [`clean_sound`](crate::clean_sound) describes it, and its title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct DraftSound {
+    /// The content id of the clean copy, 33 bytes.
+    pub content_id: Vec<u8>,
+    /// Its size in bytes.
+    pub size: u64,
+    /// How long it plays, in milliseconds.
+    pub duration_millis: u32,
+    /// The title, never empty.
+    pub title: String,
+}
+
 /// One block of a draft.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
@@ -96,6 +138,16 @@ pub enum DraftBlock {
     Image {
         /// The image.
         image: DraftImage,
+    },
+    /// A video block.
+    Video {
+        /// The video.
+        video: DraftVideo,
+    },
+    /// An audio block, without a cover.
+    Sound {
+        /// The file of sound.
+        sound: DraftSound,
     },
 }
 
@@ -178,7 +230,12 @@ impl From<DraftFault> for ClientError {
 ///    not match the ratio (posts section 10.5); the size rules of storage
 ///    section 6.2; [`OverLimit`](ErrorCode::OverLimit) for an original the
 ///    hub's scan would refuse as too large ([`HUB_IMAGE_MAX_BYTES`],
-///    [`HUB_IMAGE_MAX_PIXELS`]); the alt text construction rules.
+///    [`HUB_IMAGE_MAX_PIXELS`]); the alt text construction rules. A video
+///    block and an audio block: `InvalidInput` for a content id, a size in
+///    pixels or a duration that no block can hold, `AspectMismatch` for a
+///    video narrower than 9:16 or wider than 16:9, `Malformed` for a sound
+///    without a title, and the same rules of size, repetition and text. What
+///    the file plays is the clean copy's to check.
 /// 3. The publish rules of posts section 12, with the block at fault:
 ///    the text rules of each block, [`TooLong`](ErrorCode::TooLong) for an
 ///    alt text of more than 1500 grapheme clusters or all text together of
@@ -205,7 +262,7 @@ pub(crate) struct Built {
 }
 
 /// Builds the post of `draft` for `account`, naming `manifest` if the
-/// draft has images. Without a manifest id it names a stand-in, for the
+/// draft has originals. Without a manifest id it names a stand-in, for the
 /// checks alone.
 pub(crate) fn build(
     draft: &PostDraft,
@@ -235,12 +292,19 @@ pub(crate) fn build(
             }
             DraftBlock::Image { image } => {
                 let (entry, block) = image_entry(image).map_err(DraftFault::at(i))?;
-                // Posts section 7.3: each original shows in one block.
-                if originals.iter().any(|o| o.id() == entry.id()) {
-                    return Err(DraftFault::at(i)(ErrorCode::Malformed.into()));
-                }
-                originals.push(entry);
+                add(&mut originals, entry).map_err(DraftFault::at(i))?;
                 Block::Image(block)
+            }
+            DraftBlock::Video { video } => {
+                let ([file, poster], block) = video_entries(video).map_err(DraftFault::at(i))?;
+                add(&mut originals, file).map_err(DraftFault::at(i))?;
+                add(&mut originals, poster).map_err(DraftFault::at(i))?;
+                Block::Video(block)
+            }
+            DraftBlock::Sound { sound } => {
+                let (entry, block) = sound_entry(sound).map_err(DraftFault::at(i))?;
+                add(&mut originals, entry).map_err(DraftFault::at(i))?;
+                Block::Audio(block)
             }
         };
         blocks.push(block);
@@ -297,6 +361,60 @@ pub(crate) fn image_entry(image: &DraftImage) -> Result<(ObjectEntry, ImageBlock
         return Err(ErrorCode::OverLimit.into());
     }
     let block = ImageBlock::new(id, ratio, &image.alt_text)?;
+    Ok((entry, block))
+}
+
+/// Adds `entry` to `originals`: each original shows in one block (posts
+/// section 7.3).
+fn add(originals: &mut Vec<ObjectEntry>, entry: ObjectEntry) -> Result<()> {
+    if originals.iter().any(|o| o.id() == entry.id()) {
+        return Err(ErrorCode::Malformed.into());
+    }
+    originals.push(entry);
+    Ok(())
+}
+
+/// The manifest entry of an original without its locations.
+fn original(content_id: &[u8], size: u64, media_type: MediaType) -> Result<ObjectEntry> {
+    let id = ContentId::from_bytes(content_id).map_err(|_| ErrorCode::InvalidInput)?;
+    Ok(ObjectEntry::new(
+        id,
+        size,
+        media_type,
+        ObjectRole::Original,
+        Vec::new(),
+    )?)
+}
+
+/// The two originals of `video`, the file and the poster, and the block.
+fn video_entries(video: &DraftVideo) -> Result<([ObjectEntry; 2], VideoBlock)> {
+    let side = |pixels: u32| {
+        let pixels = u16::try_from(pixels).ok().and_then(NonZeroU16::new);
+        pixels.ok_or(ErrorCode::InvalidInput)
+    };
+    let file = original(&video.content_id, video.size, MediaType::Mp4)?;
+    let poster = original(&video.poster, video.poster_size, MediaType::Jpeg)?;
+    if video.poster_size > HUB_IMAGE_MAX_BYTES {
+        return Err(ErrorCode::OverLimit.into());
+    }
+    let block = VideoBlock::new(
+        file.id(),
+        [side(video.width)?, side(video.height)?],
+        NonZeroU32::new(video.duration_millis).ok_or(ErrorCode::InvalidInput)?,
+        Some(poster.id()),
+        &video.alt_text,
+    )?;
+    if !block.has_publishable_ratio() {
+        return Err(ErrorCode::AspectMismatch.into());
+    }
+    Ok(([file, poster], block))
+}
+
+/// The original of `sound` and the block.
+fn sound_entry(sound: &DraftSound) -> Result<(ObjectEntry, AudioBlock)> {
+    let entry = original(&sound.content_id, sound.size, MediaType::AudioMp4)?;
+    let duration = NonZeroU32::new(sound.duration_millis).ok_or(ErrorCode::InvalidInput)?;
+    let block = AudioBlock::new(entry.id(), duration, &sound.title)?;
     Ok((entry, block))
 }
 

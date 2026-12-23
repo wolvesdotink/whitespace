@@ -4,6 +4,7 @@
 // decoder, turned by the file's orientation, and writes a new JPEG from the
 // pixels, so the copy carries no byte of the picked file.
 
+import type { Crop } from "./plan";
 import { PUBLISH_QUALITY, PUBLISH_TYPE, withoutMetadata } from "./plan";
 import type { EncodedPhoto, PhotoEncoder, PickedPhoto } from "./prepare";
 
@@ -14,21 +15,28 @@ import type { EncodedPhoto, PhotoEncoder, PickedPhoto } from "./prepare";
  */
 const ACCEPT = "image/jpeg,image/png,image/webp";
 
+/** Opens the browser's file picker for photos, or with `multiple` false for one. */
+export function webPickPhotos(multiple = true): Promise<readonly PickedPhoto[]> {
+  return pickFiles(ACCEPT, multiple);
+}
+
+/** A picked file, which the browser reads from the disk only as the page asks for its bytes. */
+type PickedFile = { readonly name: string; readonly blob: File };
+
 /**
- * Opens the browser's file picker for photos, or with `multiple` false for
- * one, and resolves the files chosen, in their order, or none when the
+ * Opens the browser's file picker for the types `accept` names, and resolves the files chosen, in their order, or none when the
  * person cancels. The input
  * is attached while it is open, since some browsers open no picker for a
  * detached one, and removed once it answered.
  */
-export function webPickPhotos(multiple = true): Promise<readonly PickedPhoto[]> {
+export function pickFiles(accept: string, multiple: boolean): Promise<readonly PickedFile[]> {
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = ACCEPT;
+    input.accept = accept;
     input.multiple = multiple;
     input.hidden = true;
-    const done = (files: readonly PickedPhoto[]) => {
+    const done = (files: readonly PickedFile[]) => {
       input.remove();
       resolve(files);
     };
@@ -63,54 +71,61 @@ export const webPhotoEncoder: PhotoEncoder = async (source, mediaType, crop) => 
     return null;
   }
   try {
-    const plan = crop(bitmap.width, bitmap.height);
-    const canvas = document.createElement("canvas");
-    canvas.width = plan.outWidth;
-    canvas.height = plan.outHeight;
-    const context = canvas.getContext("2d", { alpha: false });
-    if (context === null) return null;
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, plan.outWidth, plan.outHeight);
-    context.imageSmoothingEnabled = true;
-    context.imageSmoothingQuality = "high";
-    context.drawImage(
-      bitmap,
-      plan.x,
-      plan.y,
-      plan.width,
-      plan.height,
-      0,
-      0,
-      plan.outWidth,
-      plan.outHeight,
-    );
-    const written = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, PUBLISH_TYPE, PUBLISH_QUALITY),
-    );
-    // A canvas of no size gives its pixels back at once rather than at
-    // the next collection.
-    canvas.width = 0;
-    canvas.height = 0;
-    const bytes = written && withoutMetadata(new Uint8Array(await written.arrayBuffer()));
-    if (bytes === null) return null;
-    const blob = new Blob([bytes], { type: PUBLISH_TYPE });
-    const uri = URL.createObjectURL(blob);
-    let released = false;
-    const encoded: EncodedPhoto = {
-      blob,
-      width: plan.outWidth,
-      height: plan.outHeight,
-      uri,
-      release: () => {
-        if (released) return;
-        released = true;
-        URL.revokeObjectURL(uri);
-      },
-    };
-    return encoded;
+    return await writeJpeg(bitmap, crop(bitmap.width, bitmap.height));
   } catch {
     return null;
   } finally {
     bitmap.close();
   }
 };
+
+/** Draws the part of `source` that `plan` names, and writes it as `webPhotoEncoder` says. */
+export async function writeJpeg(
+  source: CanvasImageSource,
+  plan: Crop,
+): Promise<EncodedPhoto | null> {
+  const canvas = document.createElement("canvas");
+  canvas.width = plan.outWidth;
+  canvas.height = plan.outHeight;
+  const context = canvas.getContext("2d", { alpha: false });
+  if (context === null) return null;
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, plan.outWidth, plan.outHeight);
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = "high";
+  context.drawImage(
+    source,
+    plan.x,
+    plan.y,
+    plan.width,
+    plan.height,
+    0,
+    0,
+    plan.outWidth,
+    plan.outHeight,
+  );
+  const written = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob(resolve, PUBLISH_TYPE, PUBLISH_QUALITY),
+  );
+  // A canvas of no size gives its pixels back at once rather than at
+  // the next collection.
+  canvas.width = 0;
+  canvas.height = 0;
+  const bytes = written && withoutMetadata(new Uint8Array(await written.arrayBuffer()));
+  if (bytes === null) return null;
+  const blob = new Blob([bytes], { type: PUBLISH_TYPE });
+  const uri = URL.createObjectURL(blob);
+  let released = false;
+  const encoded: EncodedPhoto = {
+    blob,
+    width: plan.outWidth,
+    height: plan.outHeight,
+    uri,
+    release: () => {
+      if (released) return;
+      released = true;
+      URL.revokeObjectURL(uri);
+    },
+  };
+  return encoded;
+}

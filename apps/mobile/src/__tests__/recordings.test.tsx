@@ -1,0 +1,161 @@
+// The video or the sound of a post being written: which files its draft
+// holds and lets go, what it says of a picture it cannot take, and where a
+// refusal of it belongs. The browser suite picks real files.
+
+import { MESSAGES } from "@whitespace/i18n";
+import { screen } from "expo-router/testing-library";
+import { ComposeScreen } from "../compose/ComposeScreen";
+import { placeOf } from "../compose/refusals";
+import type { Poster, RecordingCopy, RecordingKit } from "../recordings/prepare";
+import { shapeFits } from "../recordings/prepare";
+import { endStores, storesFor } from "../state/accountStores";
+import { MAX_PHOTOS, unfinished } from "../state/draft";
+import { flush } from "../testing/manualClock";
+import { memoryApi } from "../testing/memoryApi";
+import { memoryPhotos } from "../testing/memoryPhotos";
+import { renderScreens } from "../testing/screens";
+
+const PICKED = { name: "walk.mp4", blob: new Blob(["walk"]) };
+
+/** A kit whose copy ends when the test says so, with the addresses still in use. */
+function setup() {
+  const held = new Set<string>();
+  const file = (uri: string) => {
+    held.add(uri);
+    return { uri, contentId: uri, blob: new Blob([uri]), release: () => held.delete(uri) };
+  };
+  const picture = { width: 320, height: 240 };
+  const facts = { size: 4, durationMillis: 20_000, picture, hiddenStart: false };
+  let done = (_: RecordingCopy | "hdr") => {};
+  const poster = jest.fn(
+    async (_: RecordingCopy, seconds: number): Promise<Poster | null> => ({
+      ...file(`picture at ${seconds}`),
+      ...picture,
+    }),
+  );
+  const kit: RecordingKit = {
+    pick: async () => PICKED,
+    copy: () =>
+      new Promise((resolve) => {
+        done = resolve;
+      }),
+    poster,
+  };
+  const { api } = memoryApi({}, { photos: memoryPhotos().kit, recordings: kit });
+  const { draft } = storesFor(api);
+  return {
+    api,
+    draft,
+    poster,
+    held: () => [...held],
+    finish: async () => {
+      done({ ...facts, ...file("copy") });
+      await flush();
+    },
+    refuse: async () => {
+      done("hdr");
+      await flush();
+    },
+  };
+}
+
+it("suggests a picture from a tenth of the video, and lets go of the one it replaces", async () => {
+  const { draft, held, finish, poster } = setup();
+  draft.setText("A walk");
+  void draft.addRecording(PICKED);
+  expect(await draft.publish(null)).toBe(false);
+  await finish();
+  expect(held()).toEqual(["copy", "picture at 2"]);
+  draft.setWords("A walk.");
+  const chosen = draft.choosePicture(7);
+  // The post waits for the picture the person chose.
+  expect(await draft.publish(null)).toBe(false);
+  await chosen;
+  expect(held()).toEqual(["copy", "picture at 7"]);
+  // The platform makes no picture there: the video keeps the one it has.
+  poster.mockResolvedValueOnce(null);
+  await draft.choosePicture(8);
+  expect(held()).toEqual(["copy", "picture at 7"]);
+  expect(draft.getSnapshot().recording).toMatchObject({
+    words: "A walk.",
+    copy: { poster: { uri: "picture at 7" } },
+  });
+  expect(unfinished(draft.getSnapshot())).toBe(true);
+});
+
+it("leaves no file behind once the recording is out of the draft, also in the middle of a copy", async () => {
+  const { draft, held, finish, api } = setup();
+  void draft.addRecording(PICKED);
+  draft.removeRecording();
+  await finish();
+  expect(draft.getSnapshot()).toMatchObject({ recording: null, refused: [] });
+  expect(held()).toEqual([]);
+
+  void draft.addRecording(PICKED);
+  await finish();
+  expect(held()).toHaveLength(2);
+  endStores(api);
+  expect(held()).toEqual([]);
+});
+
+it("keeps the text and names the file and the reason when the copy is refused", async () => {
+  const { draft, refuse } = setup();
+  draft.setText("Kept");
+  void draft.addRecording(PICKED);
+  await refuse();
+  expect(draft.getSnapshot()).toMatchObject({
+    text: "Kept",
+    recording: null,
+    refused: [{ name: "walk.mp4", refusal: { kind: "recording", why: "hdr" } }],
+  });
+});
+
+it("counts a recording as one of the files a post holds", async () => {
+  const { draft, finish } = setup();
+  void draft.addRecording(PICKED);
+  await finish();
+  await draft.addPhotos(
+    Array.from({ length: MAX_PHOTOS }, (_, i) => ({ name: `${i}`, blob: new Blob([`${i}`]) })),
+  );
+  expect(draft.getSnapshot().leftOut).toBe(1);
+});
+
+it("places a refusal at the recording, or at its words, which come before the photos", () => {
+  const blocks = [
+    { key: "recording-1", contentId: "a" },
+    { key: "photo-1", contentId: "b" },
+  ];
+  expect(placeOf("video_too_long", 0, [], blocks)).toEqual({
+    at: "recording",
+    refusal: "too_long",
+  });
+  expect(placeOf("unsupported_ratio", 0, [], blocks)).toEqual({
+    at: "recording",
+    refusal: "shape",
+  });
+  expect(placeOf("too_long", 0, [], blocks)).toMatchObject({ at: "alt", photo: "recording-1" });
+  expect(placeOf("too_long", 1, [], blocks)).toMatchObject({ at: "alt", photo: "photo-1" });
+});
+
+it.each([
+  [1920, 1080, true],
+  [1080, 1920, true],
+  [1920, 1000, false],
+  [1000, 1920, false],
+])("publishes a video of %i by %i: %s", (width, height, fits) => {
+  expect(shapeFits(width, height)).toBe(fits);
+});
+
+it("offers a video or a sound only where the session has a kit for it", async () => {
+  const name = MESSAGES.en["compose.recording.add"];
+  const { api } = setup();
+  const show = (shown: typeof api) =>
+    renderScreens(shown, { index: () => <ComposeScreen api={shown} /> }, "/");
+  await show(api);
+  expect(screen.getByRole("button", { name })).toBeEnabled();
+  endStores(api);
+  const { api: without } = memoryApi({}, { photos: memoryPhotos().kit });
+  await show(without);
+  expect(screen.queryByRole("button", { name })).toBeNull();
+  endStores(without);
+});

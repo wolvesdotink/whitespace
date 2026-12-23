@@ -230,6 +230,9 @@ pub struct VideoDesc {
     pub level: u8,
     /// Audio track parameters, or `None` if no audio track.
     pub audio: Option<AudioInfo>,
+    /// Whether it holds pictures that end by the start of its edit: players
+    /// skip them, and whoever seeks back or downloads it sees them.
+    pub hidden_start: bool,
     /// Number of video samples.
     pub sample_count: u32,
     /// Number of sync (key) samples in the video track.

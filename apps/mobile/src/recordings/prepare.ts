@@ -1,0 +1,99 @@
+// What the composer asks of a platform to publish a video or a file of
+// sound, and what it says of a file it does not take.
+
+import type { CopyFacts, CopyRefusal } from "@whitespace/crypto/clean-copy";
+import { matches } from "../photos/plan";
+import type { EncodedPhoto } from "../photos/prepare";
+
+/** The longest video of a post, in seconds: the hub's limit (`POST_MAX_DURATION_SECS` of `ws-video`). A sound has none. */
+export const MAX_SECONDS = 600;
+
+/** The most grapheme clusters the title of a sound may hold (posts protocol section 9.5). */
+export const TITLE_MAX = 200;
+
+/** A file the person picked, which stays on the disk. */
+export type PickedRecording = { readonly name: string; readonly blob: Blob };
+
+/** The clean copy of a picked file, on the disk until `release`. */
+export type RecordingCopy = CopyFacts & {
+  /** The size a video shows at, or `null` for sound. */
+  readonly picture: { readonly width: number; readonly height: number } | null;
+  /** Whether it holds pictures from before the start a trim gave the video, which a download shows. */
+  readonly hiddenStart: boolean;
+  readonly blob: Blob;
+  /** An address in this page that plays the copy. */
+  readonly uri: string;
+  readonly release: () => void;
+};
+
+/** The picture a video shows before it plays: a JPEG of exactly the video's size. */
+export type Poster = EncodedPhoto & { readonly contentId: string };
+
+/** Why a video or a sound is not published, one for each thing a person can do about it. */
+export type RecordingRefusal =
+  | "format"
+  | "codec"
+  | "hdr"
+  | "sound"
+  | "too_long"
+  | "too_large"
+  | "quality"
+  | "shape"
+  | "layout"
+  | "damaged"
+  | "no_room"
+  /** The browser makes no picture of the video. */
+  | "no_picture"
+  /** The time of an upload passed before the file was there. */
+  | "too_slow";
+
+export type RecordingKit = {
+  /** Lets the person pick one file, or `null`. */
+  readonly pick: () => Promise<PickedRecording | null>;
+  /** Writes the clean copy, and tells the share of the work that is done. `null` once `signal` aborted. */
+  readonly copy: (
+    source: Blob,
+    signal: AbortSignal,
+    onShare: (share: number) => void,
+  ) => Promise<RecordingCopy | RecordingRefusal | null>;
+  /** The picture of the video at `seconds`, or `null` if the platform makes none. */
+  readonly poster: (copy: RecordingCopy, seconds: number) => Promise<Poster | null>;
+};
+
+const COPY_REFUSALS: Readonly<Record<CopyRefusal, RecordingRefusal>> = {
+  unreadable: "damaged",
+  not_written: "no_room",
+  changed: "damaged",
+  truncated: "damaged",
+  // The file is an MP4, whose boxes do not fit what the copy can carry over.
+  malformed: "layout",
+  over_file_size: "too_large",
+  over_duration: "too_long",
+  over_bitrate: "quality",
+  over_sync_gap: "layout",
+  over_dimensions: "quality",
+  over_moov_size: "layout",
+  over_unit_size: "quality",
+  over_segments: "layout",
+  fragmented: "layout",
+  no_video_track: "format",
+  no_audio_track: "format",
+  multiple_video_tracks: "layout",
+  multiple_audio_tracks: "layout",
+  unsupported_codec: "codec",
+  unsupported_profile: "hdr",
+  unsupported_rotation: "layout",
+  unsupported_edit_list: "layout",
+  unsupported_audio: "sound",
+  unexpected: "damaged",
+};
+
+export function refusalOfCopy(code: CopyRefusal): RecordingRefusal {
+  return COPY_REFUSALS[code];
+}
+
+/** Whether the hub publishes a video of this size: from 9:16 to 16:9 (posts protocol section 12.1). */
+export function shapeFits(width: number, height: number): boolean {
+  const between = width * 16 >= height * 9 && width * 9 <= height * 16;
+  return between || matches(width, height, 4) || matches(width, height, 6);
+}

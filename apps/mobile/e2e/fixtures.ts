@@ -3,6 +3,7 @@
 // - `stack`: the hub and the app's server. The shared one by default; a
 //   file that sets `test.use({ hubEnv: {...} })` or
 //   `test.use({ hubOrigin: "other" })` or `test.use({ hubHandlers: true })`
+//   or `test.use({ recordings: true })`
 //   gets a stack of its own.
 // - `shoot(page, name)`: screenshots of the screen in light and dark.
 // - `newContext()`: another browser profile with the same viewport and
@@ -79,6 +80,8 @@ export interface WorkerFixtures {
   hubOrigin: HubOrigin;
   /** Whether the hub runs the modules' event handlers. `true` gets a stack of its own. */
   hubHandlers: boolean;
+  /** Whether the composer offers videos and sound. `true` gets a stack of its own. */
+  recordings: boolean;
   stack: Stack;
 }
 
@@ -165,13 +168,14 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   hubEnv: [{}, { scope: "worker", option: true }],
   hubOrigin: ["same", { scope: "worker", option: true }],
   hubHandlers: [false, { scope: "worker", option: true }],
+  recordings: [false, { scope: "worker", option: true }],
   stack: [
-    async ({ hubEnv, hubOrigin, hubHandlers }, use) => {
-      if (Object.keys(hubEnv).length === 0 && hubOrigin === "same" && !hubHandlers) {
+    async ({ hubEnv, hubOrigin, hubHandlers, recordings }, use) => {
+      if (Object.keys(hubEnv).length === 0 && hubOrigin === "same" && !hubHandlers && !recordings) {
         await use(sharedStack());
         return;
       }
-      const stack = await startStack({ hubEnv, hubOrigin, handlers: hubHandlers });
+      const stack = await startStack({ hubEnv, hubOrigin, handlers: hubHandlers, recordings });
       try {
         await use(stack);
       } finally {

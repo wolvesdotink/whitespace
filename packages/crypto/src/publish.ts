@@ -1,6 +1,6 @@
-// Publishing a post with images: upload each original to the hub's hosted
-// provider over the storage HTTP binding, register the media manifest,
-// publish the post. One value, `PendingPost`, holds everything a retry
+// Publishing a post with images, videos and sound: upload each original to
+// the hub's hosted provider over the storage HTTP binding, register the media
+// manifest, publish the post. One value, `PendingPost`, holds everything a retry
 // needs, and `publishPost` advances it from wherever it stopped, so running
 // it again, or after any lost answer, ends with one manifest, one post and
 // no upload of an object the provider holds. Every new value is one
@@ -26,7 +26,10 @@ import { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 import type {
   AspectRatioCode,
   Clock,
+  DraftBlock,
   DraftFault,
+  DraftSound,
+  DraftVideo,
   PostDraft,
   Session,
   UnixSeconds,
@@ -36,6 +39,10 @@ import { CryptoError } from "./errors.ts";
 
 /** The role code of an original (storage protocol section 7.2). */
 const ORIGINAL = 1;
+
+/** The media types of the clean copies of a video and of a file of sound. */
+const VIDEO = "video/mp4";
+const SOUND = "audio/mp4";
 
 /** Upload rounds of `grant_in_use` then `404` before a new grant (binding section 5.5). */
 const MAX_ROUNDS = 3;
@@ -135,9 +142,17 @@ export interface PendingImage {
   readonly altText: string;
 }
 
+/** What a draft states of a file, with its content ids as 66 lowercase hex digits. */
+type Stored<T> = { readonly [K in keyof T]: T[K] extends Uint8Array ? string : T[K] };
+
 export type PendingBlock =
   | { readonly kind: "text"; readonly text: string }
-  | { readonly kind: "image"; readonly image: PendingImage };
+  | { readonly kind: "image"; readonly image: PendingImage }
+  | { readonly kind: "video"; readonly video: Stored<DraftVideo> }
+  | { readonly kind: "sound"; readonly sound: Stored<DraftSound> };
+
+/** One file to upload. */
+type Original = Pick<PendingImage, "contentId" | "size" | "mediaType">;
 
 /**
  * Where one original stands. `altered` counts the uploads of it the
@@ -243,50 +258,89 @@ export type Prepared =
       readonly fault: DraftFault | { readonly code: "post_signed" | "abandoned" };
     };
 
+function draftBlock(block: PendingBlock): DraftBlock {
+  switch (block.kind) {
+    case "text":
+      return block;
+    case "image":
+      return { ...block, image: { ...block.image, contentId: fromHex(block.image.contentId) } };
+    case "video": {
+      const { video } = block;
+      const ids = { contentId: fromHex(video.contentId), poster: fromHex(video.poster) };
+      return { ...block, video: { ...video, ...ids } };
+    }
+    case "sound":
+      return { ...block, sound: { ...block.sound, contentId: fromHex(block.sound.contentId) } };
+  }
+}
+
 function draftOf({
   blocks,
   language,
   paidPartnership,
 }: Pick<PendingPost, "blocks" | "language" | "paidPartnership">): PostDraft {
-  const draft = blocks.map((block) =>
-    block.kind === "text"
-      ? block
-      : {
-          kind: "image" as const,
-          image: { ...block.image, contentId: fromHex(block.image.contentId) },
-        },
-  );
+  const draft = blocks.map(draftBlock);
   return { blocks: draft, paidPartnership, ...(language !== null && { language }) };
 }
 
-function pendingBlocks(draft: PostDraft): readonly PendingBlock[] {
-  return Object.freeze(
-    draft.blocks.map((block) =>
-      block.kind === "text"
-        ? Object.freeze({ kind: "text" as const, text: block.text })
-        : Object.freeze({
-            kind: "image" as const,
-            image: Object.freeze({
-              contentId: toHex(block.image.contentId),
-              size: block.image.size,
-              mediaType: block.image.mediaType,
-              width: block.image.width,
-              height: block.image.height,
-              aspectRatio: block.image.aspectRatio,
-              altText: block.image.altText ?? "",
-            }),
-          }),
-    ),
-  );
+function pendingBlock(block: DraftBlock): PendingBlock {
+  switch (block.kind) {
+    case "text":
+      return Object.freeze({ kind: "text", text: block.text });
+    case "image":
+      return Object.freeze({
+        kind: "image",
+        image: Object.freeze({
+          contentId: toHex(block.image.contentId),
+          size: block.image.size,
+          mediaType: block.image.mediaType,
+          width: block.image.width,
+          height: block.image.height,
+          aspectRatio: block.image.aspectRatio,
+          altText: block.image.altText ?? "",
+        }),
+      });
+    case "video": {
+      const { video } = block;
+      const ids = { contentId: toHex(video.contentId), poster: toHex(video.poster) };
+      return Object.freeze({ kind: "video", video: Object.freeze({ ...video, ...ids }) });
+    }
+    case "sound": {
+      const contentId = toHex(block.sound.contentId);
+      return Object.freeze({
+        kind: "sound",
+        sound: Object.freeze({ ...block.sound, contentId }),
+      });
+    }
+  }
 }
 
-function images(blocks: readonly PendingBlock[]): PendingImage[] {
-  return blocks.flatMap((block) => (block.kind === "image" ? [block.image] : []));
+/** The files a block names, a poster after its video. */
+function originalsOf(block: PendingBlock): Original[] {
+  switch (block.kind) {
+    case "text":
+      return [];
+    case "image":
+      return [block.image];
+    case "video": {
+      const { contentId, size, poster, posterSize } = block.video;
+      return [
+        { contentId, size, mediaType: VIDEO },
+        { contentId: poster, size: posterSize, mediaType: "image/jpeg" },
+      ];
+    }
+    case "sound":
+      return [{ ...block.sound, mediaType: SOUND }];
+  }
+}
+
+function originals(blocks: readonly PendingBlock[]): Original[] {
+  return blocks.flatMap(originalsOf);
 }
 
 /** Whether two lists name the same originals with the same sizes and types. */
-function sameOriginals(a: readonly PendingImage[], b: readonly PendingImage[]): boolean {
-  const key = (image: PendingImage) => `${image.contentId}/${image.size}/${image.mediaType}`;
+function sameOriginals(a: readonly Original[], b: readonly Original[]): boolean {
+  const key = (one: Original) => `${one.contentId}/${one.size}/${one.mediaType}`;
   const left = a.map(key).sort();
   const right = b.map(key).sort();
   return left.length === right.length && left.every((item, i) => item === right[i]);
@@ -300,10 +354,10 @@ function sameOriginals(a: readonly PendingImage[], b: readonly PendingImage[]): 
 export function preparePost(crypto: WhitespaceCrypto, draft: PostDraft): Prepared {
   const fault = crypto.checkPostDraft(draft);
   if (fault !== null) return { ok: false, fault };
-  const blocks = pendingBlocks(draft);
+  const blocks = Object.freeze(draft.blocks.map(pendingBlock));
   const uploads: Record<string, UploadState> = {};
-  for (const image of images(blocks))
-    uploads[image.contentId] = { step: "needs_grant", altered: 0 };
+  for (const { contentId } of originals(blocks))
+    uploads[contentId] = { step: "needs_grant", altered: 0 };
   return {
     ok: true,
     pending: Object.freeze({
@@ -326,7 +380,7 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PostDraft): Prepare
  * `pending` with `draft` as what the person means to publish now.
  *
  * Text, alt text, language and label may change at any step before the post is
- * signed: the manifest stays. A change of the images keeps the uploads of
+ * signed: the manifest stays. A change of the files keeps the uploads of
  * the originals that stay, and gives up the manifest, which `abandonPost`
  * or the next `publishPost` deletes at the hub. Once the post is signed it
  * may be published, so a revision fails with `post_signed` until an answer
@@ -344,7 +398,7 @@ export function revisePost(
   const prepared = preparePost(crypto, draft);
   if (!prepared.ok) return prepared;
   const next = prepared.pending;
-  if (sameOriginals(images(pending.blocks), images(next.blocks))) {
+  if (sameOriginals(originals(pending.blocks), originals(next.blocks))) {
     return {
       ok: true,
       pending: Object.freeze({
@@ -395,6 +449,8 @@ export type RetryReason =
   | "unavailable"
   /** An earlier upload under the same grant may still be running (binding section 5.5). */
   | "upload_running"
+  /** The hub still checks a video or a file of sound (`scan_pending`). This is no failure. */
+  | "scan_pending"
   /** An answer that should not come, such as an object missing again right after its upload. */
   | "unexpected"
   /**
@@ -433,6 +489,8 @@ export type ProviderCode = "delisted" | "account_not_served" | "too_large" | "un
  *   `hash_mismatch` to `MAX_ALTERED` uploads of an original whose bytes
  *   matched here: something between the device and the provider changes
  *   them, such as a proxy.
+ * - `upload_too_slow`: the time of a grant, up to 65 minutes, passed before
+ *   a video or a file of sound was at the provider. Another try takes as long.
  * - `unsafe_address`: a provider address this module does not send to
  *   (`isSafeAddress`).
  * - `device_not_accepted`: the hub no longer accepts this device's key, for
@@ -450,6 +508,7 @@ export type ProviderCode = "delisted" | "account_not_served" | "too_large" | "un
 export type LocalCode =
   | "bytes_changed"
   | "bytes_altered"
+  | "upload_too_slow"
   | "unsafe_address"
   | "device_not_accepted"
   | "device_clock"
@@ -583,7 +642,12 @@ export interface PublishOptions {
   readonly clock: Clock;
   /** The value as the store holds it now. */
   readonly pending: PendingPost;
-  /** The bytes of the original with this content id, as the person picked them. */
+  /**
+   * The bytes of the original with this content id. A clean copy goes to the
+   * provider from the `Blob` it is, never whole in memory, so nothing here
+   * hashes it again: its content id was made as it was written, and the
+   * provider checks what arrives.
+   */
   readonly bytes: (contentId: string) => Promise<Uint8Array | Pick<Blob, "arrayBuffer">>;
   /**
    * Keeps each new value. The run calls it before its first request, to
@@ -834,7 +898,8 @@ function neverRegisters(error: ApiProblem): boolean {
     code === "expired" ||
     code === "unsupported_location" ||
     code === "media_type_not_supported" ||
-    (code?.startsWith("image_") ?? false)
+    (code?.startsWith("image_") ?? false) ||
+    (code?.startsWith("video_") ?? false)
   );
 }
 
@@ -988,6 +1053,7 @@ export function hubHalt<C extends string>(
     case "problem": {
       const data = error.read();
       if (error.is("rate_limited")) return retry("rate_limited", retryAfter(data.headers));
+      if (error.is("scan_pending")) return retry("scan_pending", retryAfter(data.headers));
       if (
         error.status >= 500 ||
         error.is("unavailable") ||
@@ -1153,31 +1219,45 @@ export class OriginalUpload {
   async #send(
     state: Extract<UploadState, { step: "granted" }>,
   ): Promise<Halt<UploadRefusalCode> | null> {
-    const { contentId: id, size, onProgress } = this.#o;
+    const { contentId: id, size, mediaType, onProgress } = this.#o;
+    const recording = mediaType === VIDEO || mediaType === SOUND;
     if (state.sent) {
       // An earlier attempt may have completed: ask before sending again.
       const asked = await this.#ask();
       if (asked !== "missing") return asked === "held" ? null : asked;
+      if (recording) {
+        // It starts again from its first byte and may need all the time of a grant.
+        await this.#o.setState({ step: "needs_grant", altered: state.altered });
+        return null;
+      }
     }
-    // A copy of the original's bytes, checked against the draft.
     const given = await this.#o.bytes(id);
-    const bytes = new Uint8Array(given instanceof Uint8Array ? given : await given.arrayBuffer());
-    if (bytes.length !== size || this.#o.crypto.contentIdText(bytes) !== id) {
-      return refused("bytes_changed", [id]);
+    let body: Blob | Uint8Array<ArrayBuffer>;
+    if (recording && given instanceof Blob) {
+      if (given.size !== size) return refused("bytes_changed", [id]);
+      body = given;
+    } else {
+      // A copy of the original's bytes, checked against the draft.
+      body = new Uint8Array(given instanceof Uint8Array ? given : await given.arrayBuffer());
+      if (body.length !== size || this.#o.crypto.contentIdText(body) !== id) {
+        return refused("bytes_changed", [id]);
+      }
     }
     if (!state.sent) await this.#o.setState({ ...state, sent: true });
     onProgress?.();
     const response = await this.#provider("/v1/uploads", {
       method: "POST",
       headers: { "Whitespace-Grant": state.grant, "Content-Type": "application/octet-stream" },
-      body: bytes,
+      body,
     });
+    const late = recording && this.#o.clock() >= state.expiresAt;
     if ("kind" in response) {
       if (response.kind === "aborted") return response;
       // No answer. The provider may have stored the bytes: ask it.
       const asked = await this.#ask();
       if (asked === "held") return null;
-      return asked === "missing" ? retry("network") : asked;
+      if (asked !== "missing") return asked;
+      return late ? refused("upload_too_slow", [id]) : retry("network");
     }
     if (response.status === 204) {
       await this.#o.setState({ step: "held" });
@@ -1221,6 +1301,7 @@ export class OriginalUpload {
         // Expired, refused or unknown grants: binding section 5.5, step 4,
         // asks the hub for a new grant, which `#grant` bounds.
         if (response.status >= 500) return retry("unavailable", retryAfter(response.headers));
+        if (late || (recording && code === "expired")) return refused("upload_too_slow", [id]);
     }
     await this.#o.setState({ step: "needs_grant", altered: state.altered });
     return null;
@@ -1283,14 +1364,14 @@ class Run {
   }
 
   progress(stage: PublishProgress["stage"]): void {
-    const all = images(this.pending.blocks);
-    const held = all.filter((image) => this.pending.uploads[image.contentId]?.step === "held");
+    const all = originals(this.pending.blocks);
+    const held = all.filter(({ contentId }) => this.pending.uploads[contentId]?.step === "held");
     this.#o.onProgress?.({
       stage,
       held: held.length,
       total: all.length,
-      heldBytes: held.reduce((sum, image) => sum + image.size, 0),
-      totalBytes: all.reduce((sum, image) => sum + image.size, 0),
+      heldBytes: held.reduce((sum, { size }) => sum + size, 0),
+      totalBytes: all.reduce((sum, { size }) => sum + size, 0),
     });
   }
 
@@ -1352,8 +1433,7 @@ class Run {
   }
 
   /** Brings one original to `held`. */
-  async upload(image: PendingImage): Promise<void> {
-    const { contentId, size, mediaType } = image;
+  async upload({ contentId, size, mediaType }: Original): Promise<void> {
     const upload =
       this.#uploads.get(contentId) ??
       new OriginalUpload({
@@ -1431,7 +1511,7 @@ class Run {
           }
         }
         await this.set({ uploads: Object.freeze(uploads) });
-        for (const image of images(this.pending.blocks)) await this.upload(image);
+        for (const one of originals(this.pending.blocks)) await this.upload(one);
         continue;
       }
       if (error instanceof ApiProblem && error.is("manifest_deleted")) {
@@ -1518,10 +1598,10 @@ export async function publishPost(options: PublishOptions): Promise<PublishResul
     if (run.pending.abandoned) return { kind: "abandoned" };
     await run.set({});
     await run.deleteRetired();
-    const all = images(run.pending.blocks);
+    const all = originals(run.pending.blocks);
     run.progress("uploading");
     // Each original once: a draft shows an original in one block.
-    for (const image of all) await run.upload(image);
+    for (const one of all) await run.upload(one);
     if (all.length > 0) await run.register();
     return await run.publish();
   } catch (error: unknown) {

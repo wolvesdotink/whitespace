@@ -207,6 +207,26 @@ describe("the schedule after a retry", () => {
     expect(draft.getSnapshot().publishing).toEqual({ kind: "published" });
   });
 
+  it("asks again until the hub has checked a video, as one try that the person can stop", async () => {
+    const { memory, draft, time, said } = setup();
+    const checks: PublishStep = { kind: "retry", reason: "scan_pending", after: 5 };
+    memory.publishSteps(...Array.from({ length: 8 }, () => checks));
+    draft.setText("A video");
+    const stopped = draft.publish(null);
+    await flush();
+    expect(draft.getSnapshot().publishing).toMatchObject({ kind: "sending", checking: true });
+    draft.stop();
+    expect(await stopped).toBe(false);
+    expect(draft.getSnapshot()).toMatchObject({ text: "A video", publishing: { kind: "open" } });
+
+    const sent = draft.publish(null);
+    await flush();
+    // Longer than the tries after a failure.
+    for (let ask = 0; ask < 7; ask += 1) await time.advance(5_000);
+    expect(await sent).toBe(true);
+    expect(said.filter((message) => message === "compose.wait.scan")).toHaveLength(2);
+  });
+
   it("schedules no wait longer than 15 minutes", async () => {
     const { memory, draft, time } = setup();
     memory.publishSteps({ kind: "retry", reason: "rate_limited", after: 15 * 60 + 1 });

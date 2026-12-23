@@ -12,7 +12,13 @@ import {
 } from "./cleanCopyJob.ts";
 import type { WhitespaceCrypto } from "./core.ts";
 
-export { type CopyFacts, type CopyRefusal, copyRefusals, type VideoFacts } from "./cleanCopyJob.ts";
+export {
+  type CopyFacts,
+  type CopyRefusal,
+  copyRefusals,
+  removeLeftovers,
+  type VideoFacts,
+} from "./cleanCopyJob.ts";
 
 /** A whole clean copy. */
 export type CleanCopy<Facts extends CopyFacts> = Facts & {

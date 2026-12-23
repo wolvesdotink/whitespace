@@ -15,7 +15,13 @@ import type {
 import type { MessageId } from "@whitespace/i18n";
 import { type ComposeProblem, type NamedPhoto, placeOf } from "../compose/refusals";
 import type { FileBytes, PhotoPrep, PhotoRefusal, PickedPhoto } from "../photos/prepare";
-import type { AccountApi, ComposedPhoto } from "../session/controller";
+import type {
+  PickedRecording,
+  Poster,
+  RecordingCopy,
+  RecordingRefusal,
+} from "../recordings/prepare";
+import type { AccountApi, ComposedPhoto, ComposedRecording } from "../session/controller";
 import { type Problem, problemOf } from "../session/problems";
 
 /**
@@ -87,19 +93,54 @@ export type DraftPhoto = {
   readonly copy: PhotoCopy;
 };
 
-/** A picked file that did not become a photo of the post. */
+/** The video or the sound of the post. */
+export type DraftRecording = {
+  /** Its own name in this draft, for focus. */
+  readonly key: string;
+  /** The picked file's name. */
+  readonly name: string;
+  /** A video's description or a sound's title, as typed. */
+  readonly words: string;
+  /** The copy the post publishes, and the video's picture; `null` for sound. */
+  readonly copy:
+    | { readonly kind: "making"; readonly percent: number }
+    | {
+        readonly kind: "ready";
+        readonly size: number;
+        readonly durationMillis: number;
+        /** As `RecordingCopy` says. */
+        readonly hiddenStart: boolean;
+        /** Where the screen plays the copy, until it leaves the draft. */
+        readonly uri: string;
+        readonly poster: Pick<Poster, "uri" | "width" | "height"> | null;
+        /** Whether the video gets another picture, which the post waits for. */
+        readonly drawing: boolean;
+      };
+};
+
+/** A picked file that did not become a photo or the recording of the post. */
 export type PickRefusal = {
   /** The key the file had as a photo of the draft. */
   readonly key: string;
   readonly name: string;
-  readonly refusal: PhotoRefusal | { readonly kind: "duplicate" };
+  readonly refusal:
+    | PhotoRefusal
+    | { readonly kind: "duplicate" }
+    | { readonly kind: "recording"; readonly why: RecordingRefusal };
 };
 
 export type Publishing =
   /** Nothing runs, and the draft is open. `problem` is why the last try ended, until the draft changes. */
   | { readonly kind: "open"; readonly problem: ComposeProblem | null }
-  /** A run of `publishPost` is under way. */
-  | { readonly kind: "sending"; readonly progress: PublishProgress | null }
+  /**
+   * A run of `publishPost` is under way, or with `checking` the hub checks
+   * the recording, and the store asks again and again whether it is done.
+   */
+  | {
+      readonly kind: "sending";
+      readonly progress: PublishProgress | null;
+      readonly checking: boolean;
+    }
   /**
    * A run stopped and can go on unchanged. The store starts the next one
    * by itself at `dueAt` (milliseconds of its clock), or, once `dueAt` is
@@ -135,6 +176,8 @@ export type Draft = {
   readonly paidPartnership: boolean;
   /** The photos in the post's order. */
   readonly photos: readonly DraftPhoto[];
+  /** At most one: an upload has to end within the time of a grant, and each fills up to 1 GiB. */
+  readonly recording: DraftRecording | null;
   /** The files of the last pick that did not become photos. */
   readonly refused: readonly PickRefusal[];
   /** How many files of the last pick were left out past `MAX_PHOTOS`. */
@@ -178,14 +221,19 @@ export const platformClock: DraftClock = {
 
 /**
  * Whether closing the tab would lose work or leave something behind: text;
- * photos the person picked, with their frames and descriptions; or a
+ * photos or a recording the person picked, with their descriptions; or a
  * pending post in any state, also in a draft emptied after Stop or a
  * refusal, whose manifest may be registered at the hub. A run and its wait
  * keep the text and the photos they send. The tab's unload guard asks
  * before closing while this holds.
  */
 export function unfinished(draft: Draft): boolean {
-  return draft.pending !== "none" || draft.photos.length > 0 || draft.text.trim() !== "";
+  return (
+    draft.pending !== "none" ||
+    draft.photos.length > 0 ||
+    draft.recording !== null ||
+    draft.text.trim() !== ""
+  );
 }
 
 /** Whether the pending post was given up, so only finishing the abandon goes on. */
@@ -198,6 +246,7 @@ const EMPTY: Omit<Draft, "pending"> = {
   language: undefined,
   paidPartnership: false,
   photos: [],
+  recording: null,
   refused: [],
   leftOut: 0,
   publishing: { kind: "open", problem: null },
@@ -221,6 +270,10 @@ export class DraftStore {
   readonly #copies = new Map<string, { readonly blob: FileBytes; readonly release: () => void }>();
   /** The copy each photo waits for: a newer request for the same photo wins. */
   readonly #making = new Map<string, number>();
+  /** The files of the recording, once they are ready. */
+  #recording: { readonly copy: RecordingCopy; readonly poster: Poster | null } | null = null;
+  /** Stops the work on the recording's copy, as it leaves the draft. */
+  #copying: AbortController | null = null;
   #copyQueue: Promise<void> = Promise.resolve();
   #made = 0;
   #keys = 0;
@@ -312,7 +365,8 @@ export class DraftStore {
       for (const { blob } of picked) blob.release?.();
       return Promise.resolve();
     }
-    const room = Math.max(0, MAX_PHOTOS - this.#draft.photos.length);
+    const { photos, recording } = this.#draft;
+    const room = Math.max(0, MAX_PHOTOS - photos.length - (recording === null ? 0 : 1));
     const taken = picked.slice(0, room);
     for (const { blob } of picked.slice(room)) blob.release?.();
     const added = taken.map((file): DraftPhoto => {
@@ -322,7 +376,7 @@ export class DraftStore {
       return { key, name: file.name, aspect: null, altText: "", copy: { kind: "making" } };
     });
     this.#edit({
-      photos: [...this.#draft.photos, ...added],
+      photos: [...photos, ...added],
       refused: [],
       leftOut: picked.length - taken.length,
     });
@@ -365,6 +419,107 @@ export class DraftStore {
     this.#forget(key);
     this.#making.delete(key);
     this.#edit({ photos: this.#draft.photos.filter((p) => p.key !== key) });
+  }
+
+  /**
+   * Makes `picked` the recording of the post: its clean copy, and for a
+   * video a picture from a tenth of its length, past a fade from black. A
+   * file the post cannot have joins `refused`. Nothing is sent.
+   */
+  async addRecording({ name, blob }: PickedRecording): Promise<void> {
+    const kit = this.#api.recordings;
+    const { recording, photos } = this.#draft;
+    const full = recording !== null || photos.length >= MAX_PHOTOS;
+    if (!this.#open() || kit === undefined || full) return;
+    this.#keys += 1;
+    const key = `recording-${this.#keys}`;
+    const stop = new AbortController();
+    this.#copying = stop;
+    const making = (percent: number): DraftRecording => ({
+      key,
+      name,
+      words: "",
+      copy: { kind: "making", percent },
+    });
+    this.#edit({ recording: making(0), refused: [], leftOut: 0 });
+    let last = 0;
+    let made = await kit
+      .copy(blob, stop.signal, (share) => {
+        const percent = Math.floor(share * 100);
+        if (stop.signal.aborted || percent === last) return;
+        last = percent;
+        this.#set({ ...this.#draft, recording: making(percent) });
+      })
+      .catch((): RecordingRefusal => "damaged");
+    let poster: Poster | null = null;
+    if (made !== null && typeof made === "object" && made.picture !== null) {
+      poster = await kit.poster(made, made.durationMillis / 10_000);
+      if (poster === null) {
+        made.release();
+        made = "no_picture";
+      }
+    }
+    if (stop.signal.aborted || made === null) {
+      if (typeof made === "object") made?.release();
+      poster?.release();
+      return;
+    }
+    if (typeof made === "string") {
+      const refusal = { key, name, refusal: { kind: "recording" as const, why: made } };
+      this.#set({ ...this.#draft, recording: null, refused: [...this.#draft.refused, refusal] });
+      return;
+    }
+    this.#recording = { copy: made, poster };
+    const { size, durationMillis, hiddenStart, uri } = made;
+    const facts = { size, durationMillis, hiddenStart, uri, poster };
+    const copy = { kind: "ready" as const, ...facts, drawing: false };
+    this.#set({ ...this.#draft, recording: { key, name, words: "", copy } });
+    this.#events.say("compose.recording.ready");
+  }
+
+  setWords(words: string): void {
+    const { recording } = this.#draft;
+    if (this.#open() && recording !== null) this.#edit({ recording: { ...recording, words } });
+  }
+
+  /** Takes the picture of the video at `seconds` in place of the one it has. */
+  async choosePicture(seconds: number): Promise<void> {
+    const files = this.#recording;
+    const before = this.#draft.recording;
+    if (files === null || !this.#open() || before?.copy.kind !== "ready") return;
+    if (before.copy.drawing) return;
+    this.#edit({ recording: { ...before, copy: { ...before.copy, drawing: true } } });
+    const poster = await this.#api.recordings?.poster(files.copy, seconds);
+    const { recording } = this.#draft;
+    // The person removed the video or posted it meanwhile.
+    if (this.#recording !== files || !this.#open() || recording?.copy.kind !== "ready") {
+      poster?.release();
+      return;
+    }
+    const copy = { ...recording.copy, drawing: false };
+    if (!poster) {
+      this.#edit({ recording: { ...recording, copy } });
+      this.#events.say("compose.recording.pictureKept");
+      return;
+    }
+    files.poster?.release();
+    this.#recording = { copy: files.copy, poster };
+    this.#edit({ recording: { ...recording, copy: { ...copy, poster } } });
+    this.#events.say("compose.recording.pictureChosen");
+  }
+
+  removeRecording(): void {
+    if (!this.#open()) return;
+    this.#dropRecording();
+    this.#edit({ recording: null });
+  }
+
+  /** Stops the work on the recording's files and deletes them. */
+  #dropRecording(): void {
+    this.#copying?.abort();
+    this.#recording?.copy.release();
+    this.#recording?.poster?.release();
+    this.#recording = null;
   }
 
   #queueCopy(key: string): Promise<void> {
@@ -459,13 +614,30 @@ export class DraftStore {
         if (copy !== undefined) return copy.blob;
       }
     }
+    const { copy, poster } = this.#recording ?? {};
+    if (copy?.contentId === contentId) return copy.blob;
+    if (poster?.contentId === contentId) return poster.blob;
     throw new Error("no copy holds these bytes");
   };
 
   #named(): NamedPhoto[] {
-    return this.#draft.photos.flatMap((p) =>
-      p.copy.kind === "ready" ? [{ key: p.key, contentId: p.copy.contentId }] : [],
-    );
+    const { recording, photos } = this.#draft;
+    const contentId = this.#recording?.copy.contentId;
+    return [
+      ...(recording !== null && contentId ? [{ key: recording.key, contentId }] : []),
+      ...photos.flatMap((p) =>
+        p.copy.kind === "ready" ? [{ key: p.key, contentId: p.copy.contentId }] : [],
+      ),
+    ];
+  }
+
+  #composedRecording(): ComposedRecording | null {
+    const { recording } = this.#draft;
+    if (recording === null || this.#recording === null) return null;
+    const { copy, poster } = this.#recording;
+    const { contentId, size, durationMillis } = copy;
+    const picture = poster && { ...poster, size: poster.blob.size };
+    return { contentId, size, durationMillis, words: recording.words, poster: picture };
   }
 
   #composed(): ComposedPhoto[] {
@@ -500,12 +672,20 @@ export class DraftStore {
       case "open":
       case "published": {
         if (!this.#open()) return false;
-        if (this.#draft.photos.some((p) => p.copy.kind === "making")) return false;
+        const { photos, recording } = this.#draft;
+        if ([...photos, recording].some((one) => one?.copy.kind === "making")) return false;
+        if (recording?.copy.kind === "ready" && recording.copy.drawing) return false;
         const held = this.#pending.value;
         const from = held !== null && !held.abandoned ? held : null;
         const { text, paidPartnership } = this.#draft;
         const prepared = this.#api.preparePost(
-          { text, language, paidPartnership, photos: this.#composed() },
+          {
+            text,
+            language,
+            paidPartnership,
+            photos: this.#composed(),
+            recording: this.#composedRecording(),
+          },
           from,
         );
         if (!prepared.ok) {
@@ -551,20 +731,20 @@ export class DraftStore {
   stop(): void {
     const { publishing } = this.#draft;
     if (this.#draft.pending === "signed") return;
-    if (publishing.kind === "sending") this.#abort?.abort();
-    if (publishing.kind === "waiting") {
+    if (this.#abort !== null) this.#abort.abort();
+    else if (publishing.kind === "waiting" || publishing.kind === "sending") {
       this.#stopTimer();
       this.#publishing(OPEN);
     }
   }
 
-  async #run(): Promise<boolean> {
+  async #run(checking = false): Promise<boolean> {
     const pending = this.#pending.value;
     if (pending === null) return false;
     this.#stopTimer();
     const controller = new AbortController();
     this.#abort = controller;
-    this.#publishing({ kind: "sending", progress: null });
+    this.#publishing({ kind: "sending", progress: null, checking });
     const run = this.#api.publishPost({
       pending,
       save: this.#pending.save,
@@ -572,7 +752,7 @@ export class DraftStore {
       signal: controller.signal,
       onProgress: (progress) => {
         if (this.#abort === controller && !this.#ended) {
-          this.#publishing({ kind: "sending", progress });
+          this.#publishing({ kind: "sending", progress, checking });
         }
       },
     });
@@ -596,12 +776,30 @@ export class DraftStore {
     return this.#after(result);
   }
 
-  #after(result: PublishResult): boolean {
+  #after(result: PublishResult): boolean | Promise<boolean> {
     switch (result.kind) {
       case "published":
         this.#published();
         return true;
       case "retry": {
+        if (result.reason === "scan_pending") {
+          const { publishing } = this.#draft;
+          if (publishing.kind !== "sending" || !publishing.checking) {
+            this.#events.say("compose.wait.scan");
+          }
+          this.#publishing({ kind: "sending", progress: null, checking: true });
+          // Still the same try of the person: it ends when the check does.
+          return new Promise((resolve) => {
+            const cancel = this.#clock.after((result.after ?? 5) * 1000, () => {
+              this.#cancelTimer = null;
+              resolve(this.#run(true));
+            });
+            this.#cancelTimer = () => {
+              cancel();
+              resolve(false);
+            };
+          });
+        }
         if (result.pending.post !== null) this.#events.mayHold();
         this.#streak += 1;
         const wait = autoWait(this.#streak, result.after);
@@ -656,6 +854,7 @@ export class DraftStore {
   /** Empties the draft and frees every copy, keeping the language the person chose. */
   #clear(): void {
     this.#pending.clear();
+    this.#dropRecording();
     for (const key of this.#copies.keys()) this.#release(key);
     for (const key of this.#sources.keys()) this.#forget(key);
     this.#making.clear();
@@ -820,6 +1019,7 @@ export class DraftStore {
     this.#ended = true;
     this.#stopTimer();
     this.#abort?.abort();
+    this.#dropRecording();
     for (const key of this.#copies.keys()) this.#release(key);
     for (const key of this.#sources.keys()) this.#forget(key);
     this.#making.clear();

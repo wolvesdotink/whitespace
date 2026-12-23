@@ -162,6 +162,8 @@ pub struct CleanVideo {
     pub height: u32,
     /// Whether it has sound.
     pub has_sound: bool,
+    /// Whether it holds pictures from before the start a trim gave it.
+    pub hidden_start: bool,
 }
 
 /// Writes the clean copy of the video the host holds. The video may last
@@ -191,6 +193,7 @@ pub fn clean_video(host: &dyn CopyHost, max_duration_secs: u32) -> Result<CleanV
         width,
         height,
         has_sound: desc.audio.is_some(),
+        hidden_start: desc.hidden_start,
     })
 }
 

@@ -130,6 +130,7 @@ it("refuses the picked file with GPS data as it is, and takes the composer's cop
       text: "",
       language: null,
       paidPartnership: false,
+      recording: null,
       photos: [
         {
           contentId: crypto.contentIdText(WITH_LOCATION),

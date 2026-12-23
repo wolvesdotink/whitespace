@@ -42,7 +42,12 @@ const uniffiIsDebug =
  * not match the ratio (posts section 10.5); the size rules of storage
  * section 6.2; [`OverLimit`](ErrorCode::OverLimit) for an original the
  * hub's scan would refuse as too large ([`HUB_IMAGE_MAX_BYTES`],
- * [`HUB_IMAGE_MAX_PIXELS`]); the alt text construction rules.
+ * [`HUB_IMAGE_MAX_PIXELS`]); the alt text construction rules. A video
+ * block and an audio block: `InvalidInput` for a content id, a size in
+ * pixels or a duration that no block can hold, `AspectMismatch` for a
+ * video narrower than 9:16 or wider than 16:9, `Malformed` for a sound
+ * without a title, and the same rules of size, repetition and text. What
+ * the file plays is the clean copy's to check.
  * 3. The publish rules of posts section 12, with the block at fault:
  * the text rules of each block, [`TooLong`](ErrorCode::TooLong) for an
  * alt text of more than 1500 grapheme clusters or all text together of
@@ -821,6 +826,169 @@ const FfiConverterTypeDraftImage = (() => {
 })();
 
 /**
+ * A file of sound of a draft: its clean copy, as
+ * [`clean_sound`](crate::clean_sound) describes it, and its title.
+ */
+export type DraftSound = {
+    /**
+     * The content id of the clean copy, 33 bytes.
+     */
+    contentId: Uint8Array,
+    /**
+     * Its size in bytes.
+     */
+    size: bigint,
+    /**
+     * How long it plays, in milliseconds.
+     */
+    durationMillis: number,
+    /**
+     * The title, never empty.
+     */
+    title: string
+}
+
+/**
+ * Generated factory for {@link DraftSound} record objects.
+ */
+export const DraftSound = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<DraftSound, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<DraftSound>,
+    });
+})();
+
+const FfiConverterTypeDraftSound = (() => {
+    type TypeName = DraftSound;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                contentId: FfiConverterUint8Array.readFromCursor(c), 
+                size: FfiConverterUInt64.readFromCursor(c), 
+                durationMillis: FfiConverterUInt32.readFromCursor(c), 
+                title: FfiConverterString.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterUint8Array.writeIntoCursor(value.contentId, c);
+            FfiConverterUInt64.writeIntoCursor(value.size, c);
+            FfiConverterUInt32.writeIntoCursor(value.durationMillis, c);
+            FfiConverterString.writeIntoCursor(value.title, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterUint8Array.allocationSize(value.contentId) +
+             FfiConverterUInt64.allocationSize(value.size) +
+             FfiConverterUInt32.allocationSize(value.durationMillis) +
+             FfiConverterString.allocationSize(value.title);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * A video of a draft: its clean copy, as [`clean_video`](crate::clean_video)
+ * describes it, and its poster.
+ */
+export type DraftVideo = {
+    /**
+     * The content id of the clean copy, 33 bytes.
+     */
+    contentId: Uint8Array,
+    /**
+     * Its size in bytes.
+     */
+    size: bigint,
+    /**
+     * The width in pixels as the video is shown.
+     */
+    width: number,
+    /**
+     * The height in pixels as the video is shown.
+     */
+    height: number,
+    /**
+     * How long it plays, in milliseconds.
+     */
+    durationMillis: number,
+    /**
+     * The alt text, empty for none.
+     */
+    altText: string,
+    /**
+     * The content id of the poster, 33 bytes: a JPEG of exactly `width` by
+     * `height` pixels.
+     */
+    poster: Uint8Array,
+    /**
+     * The poster's size in bytes.
+     */
+    posterSize: bigint
+}
+
+/**
+ * Generated factory for {@link DraftVideo} record objects.
+ */
+export const DraftVideo = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<DraftVideo, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<DraftVideo>,
+    });
+})();
+
+const FfiConverterTypeDraftVideo = (() => {
+    type TypeName = DraftVideo;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                contentId: FfiConverterUint8Array.readFromCursor(c), 
+                size: FfiConverterUInt64.readFromCursor(c), 
+                width: FfiConverterUInt32.readFromCursor(c), 
+                height: FfiConverterUInt32.readFromCursor(c), 
+                durationMillis: FfiConverterUInt32.readFromCursor(c), 
+                altText: FfiConverterString.readFromCursor(c), 
+                poster: FfiConverterUint8Array.readFromCursor(c), 
+                posterSize: FfiConverterUInt64.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterUint8Array.writeIntoCursor(value.contentId, c);
+            FfiConverterUInt64.writeIntoCursor(value.size, c);
+            FfiConverterUInt32.writeIntoCursor(value.width, c);
+            FfiConverterUInt32.writeIntoCursor(value.height, c);
+            FfiConverterUInt32.writeIntoCursor(value.durationMillis, c);
+            FfiConverterString.writeIntoCursor(value.altText, c);
+            FfiConverterUint8Array.writeIntoCursor(value.poster, c);
+            FfiConverterUInt64.writeIntoCursor(value.posterSize, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterUint8Array.allocationSize(value.contentId) +
+             FfiConverterUInt64.allocationSize(value.size) +
+             FfiConverterUInt32.allocationSize(value.width) +
+             FfiConverterUInt32.allocationSize(value.height) +
+             FfiConverterUInt32.allocationSize(value.durationMillis) +
+             FfiConverterString.allocationSize(value.altText) +
+             FfiConverterUint8Array.allocationSize(value.poster) +
+             FfiConverterUInt64.allocationSize(value.posterSize);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
  * What a block of a verified post is.
  */
 export enum BlockKind {
@@ -1024,7 +1192,9 @@ const FfiConverterTypePostBlock = (() => {
 // Enum: DraftBlock
 export enum DraftBlock_Tags {
     Text = "Text",
-    Image = "Image"
+    Image = "Image",
+    Video = "Video",
+    Sound = "Sound"
 }
 /**
  * One block of a draft.
@@ -1100,6 +1270,74 @@ inner: {image: DraftImage }): Image_ {
 
     }
 
+    type Video__interface = {
+        tag: DraftBlock_Tags.Video;
+        inner: 
+Readonly<{video: DraftVideo}>
+    };
+    /**
+     * A video block.
+     */
+    class Video_ extends UniffiEnum implements Video__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "DraftBlock";
+        readonly tag = DraftBlock_Tags.Video;
+        readonly inner: 
+Readonly<{video: DraftVideo}>;
+        constructor(
+inner: {video: DraftVideo }) {
+            super("DraftBlock", "Video");
+
+            this.inner = Object.freeze(inner);
+        }
+        static new(
+inner: {video: DraftVideo }): Video_ {
+            return new Video_(inner);
+        }
+
+        static instanceOf(obj: any): obj is Video_ {
+            return obj.tag === DraftBlock_Tags.Video;
+        }
+
+    }
+
+    type Sound__interface = {
+        tag: DraftBlock_Tags.Sound;
+        inner: 
+Readonly<{sound: DraftSound}>
+    };
+    /**
+     * An audio block, without a cover.
+     */
+    class Sound_ extends UniffiEnum implements Sound__interface {
+        /**
+         * @private
+         * This field is private and should not be used, use `tag` instead.
+         */
+        readonly [uniffiTypeNameSymbol] = "DraftBlock";
+        readonly tag = DraftBlock_Tags.Sound;
+        readonly inner: 
+Readonly<{sound: DraftSound}>;
+        constructor(
+inner: {sound: DraftSound }) {
+            super("DraftBlock", "Sound");
+
+            this.inner = Object.freeze(inner);
+        }
+        static new(
+inner: {sound: DraftSound }): Sound_ {
+            return new Sound_(inner);
+        }
+
+        static instanceOf(obj: any): obj is Sound_ {
+            return obj.tag === DraftBlock_Tags.Sound;
+        }
+
+    }
+
     function instanceOf(obj: any): obj is DraftBlock {
         return obj[uniffiTypeNameSymbol] === "DraftBlock";
     }
@@ -1107,7 +1345,9 @@ inner: {image: DraftImage }): Image_ {
     return Object.freeze({
         instanceOf,
   Text: Text_, 
-  Image: Image_
+  Image: Image_, 
+  Video: Video_, 
+  Sound: Sound_
     });
 
 })();
@@ -1115,7 +1355,7 @@ inner: {image: DraftImage }): Image_ {
  * One block of a draft.
  */
 export type DraftBlock = InstanceType<
-    typeof DraftBlock['Text' | 'Image']
+    typeof DraftBlock['Text' | 'Image' | 'Video' | 'Sound']
 >;
 
 // FfiConverter for enum DraftBlock
@@ -1126,6 +1366,8 @@ const FfiConverterTypeDraftBlock = (() => {
             switch (c.readI32()) {
                 case 1: return new DraftBlock.Text({text: FfiConverterString.readFromCursor(c) });
                 case 2: return new DraftBlock.Image({image: FfiConverterTypeDraftImage.readFromCursor(c) });
+                case 3: return new DraftBlock.Video({video: FfiConverterTypeDraftVideo.readFromCursor(c) });
+                case 4: return new DraftBlock.Sound({sound: FfiConverterTypeDraftSound.readFromCursor(c) });
                 default: throw new UniffiInternalError.UnexpectedEnumCase();
             }
         }
@@ -1141,6 +1383,18 @@ const FfiConverterTypeDraftBlock = (() => {
                     c.writeI32(2);
                     const inner = value.inner;
                     FfiConverterTypeDraftImage.writeIntoCursor(inner.image, c);
+                    return;
+                }
+                case DraftBlock_Tags.Video: {
+                    c.writeI32(3);
+                    const inner = value.inner;
+                    FfiConverterTypeDraftVideo.writeIntoCursor(inner.video, c);
+                    return;
+                }
+                case DraftBlock_Tags.Sound: {
+                    c.writeI32(4);
+                    const inner = value.inner;
+                    FfiConverterTypeDraftSound.writeIntoCursor(inner.sound, c);
                     return;
                 }
                 default:
@@ -1160,6 +1414,18 @@ const FfiConverterTypeDraftBlock = (() => {
                     const inner = value.inner;
                     let size = 4;
                     size += FfiConverterTypeDraftImage.allocationSize(inner.image);
+                    return size;
+                }
+                case DraftBlock_Tags.Video: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterTypeDraftVideo.allocationSize(inner.video);
+                    return size;
+                }
+                case DraftBlock_Tags.Sound: {
+                    const inner = value.inner;
+                    let size = 4;
+                    size += FfiConverterTypeDraftSound.allocationSize(inner.sound);
                     return size;
                 }
                 default: throw new UniffiInternalError.UnexpectedEnumCase();
@@ -3466,7 +3732,7 @@ private constructor(pointer: UniffiHandle) {
  * the envelope, the manifest id and the JSON body of
  * `PUT /media/manifests/{manifest_id}`.
  *
- * The manifest lists each original of the draft's image blocks once,
+ * The manifest lists each original of the draft's blocks once,
  * in block order, and does not expire. Sign it once per draft and
  * keep the envelope: a resent registration must carry the same bytes,
  * and [`sign_post`](Self::sign_post) takes them.
@@ -3476,7 +3742,7 @@ private constructor(pointer: UniffiHandle) {
  * [`SignedOut`](ErrorCode::SignedOut), the first fault of
  * [`check_post_draft`](crate::check_post_draft),
  * [`InvalidInput`](ErrorCode::InvalidInput) for a draft without
- * images or a provider id that is not 32 bytes, and the signing
+ * originals or a provider id that is not 32 bytes, and the signing
  * errors.
  */
     signManifest(draft: PostDraft, provider: Uint8Array, createdAt: bigint): SignedManifest /*throws*/ {
@@ -4571,7 +4837,7 @@ function uniffiEnsureInitialized() {
     if (bindingsContractVersion !== scaffoldingContractVersion) {
         throw new UniffiInternalError.ContractVersionMismatch(scaffoldingContractVersion, bindingsContractVersion);
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_func_check_post_draft() !== 28947) {
+    if (nativeModule().uniffi_ws_ffi_checksum_func_check_post_draft() !== 6030) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_check_post_draft");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_func_content_id() !== 42747) {
@@ -4670,7 +4936,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_image_story() !== 44571) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_image_story");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_manifest() !== 44891) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_manifest() !== 59704) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_manifest");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_out() !== 14916) {
@@ -4758,6 +5024,8 @@ export default Object.freeze({
     FfiConverterTypeDraftBlock,
     FfiConverterTypeDraftFault,
     FfiConverterTypeDraftImage,
+    FfiConverterTypeDraftSound,
+    FfiConverterTypeDraftVideo,
     FfiConverterTypeErrorCode,
     FfiConverterTypeExportRequest,
     FfiConverterTypeObjectCheck,

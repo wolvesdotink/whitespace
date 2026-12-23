@@ -36,8 +36,14 @@ const ALLOWED: Record<string, readonly string[]> = {
   // Saving an export, the decoder and the composer's encoder make object
   // URLs; nothing else does. The composer's copies are its own photos, not
   // images of posts: its draft store frees each address (state/draft.ts). The
-  // player's address names a media source and holds no bytes itself.
-  createObjectURL: ["session/environment.ts", "photos/webPhotos.ts", "player/feed.ts"],
+  // player's address names a media source and holds no bytes itself. That of
+  // a draft's video or sound names its copy on the disk.
+  createObjectURL: [
+    "session/environment.ts",
+    "photos/webPhotos.ts",
+    "player/feed.ts",
+    "recordings/webRecordings.ts",
+  ],
 };
 
 function sources(directory: string): string[] {

@@ -2,7 +2,15 @@
 // page, with the browser's own media element and our controls below it.
 
 import type { MessageId } from "@whitespace/i18n";
-import { IconButton, Notice, Photo, SurfaceProvider, Text, useTheme } from "@whitespace/ui";
+import {
+  IconButton,
+  Notice,
+  Photo,
+  PillButton,
+  SurfaceProvider,
+  Text,
+  useTheme,
+} from "@whitespace/ui";
 import {
   type ComponentRef,
   useEffect,
@@ -13,7 +21,7 @@ import {
 } from "react";
 import { useIntl } from "react-intl";
 import { type Pressable, View } from "react-native";
-import { refocus } from "../components/focus";
+import { focus, refocus } from "../components/focus";
 import { PostPhoto, usePhotoMaxHeight, Wanted } from "../page/PostImages";
 import type { ImageStore } from "../state/images";
 import { attach } from "./feed";
@@ -60,6 +68,8 @@ export type RecordingPlayerProps = {
   store: ImageStore;
   /** Whether the post is on screen or near it, on a screen that is open. */
   near: boolean;
+  /** Offers the picture on screen for a choice, and hears its position in seconds. */
+  onMoment?: (seconds: number) => void;
   testID?: string;
 };
 
@@ -69,7 +79,13 @@ export type RecordingPlayerProps = {
  * Another one that starts pauses it. Once its post is no longer near, it
  * neither plays nor loads, and goes on from there at the next press.
  */
-export function RecordingPlayer({ recording, store, near, testID }: RecordingPlayerProps) {
+export function RecordingPlayer({
+  recording,
+  store,
+  near,
+  onMoment,
+  testID,
+}: RecordingPlayerProps) {
   const theme = useTheme();
   const intl = useIntl();
   const { medium, title, altText, ratio, picture } = recording;
@@ -328,6 +344,19 @@ export function RecordingPlayer({ recording, store, near, testID }: RecordingPla
               )}
             </View>
           )}
+          {onMoment !== undefined && now !== null && !full && (
+            <View style={{ flexDirection: "row" }}>
+              <PillButton
+                label={intl.formatMessage({ id: "recording.choosePicture" })}
+                onPress={() => {
+                  onMoment(now.at);
+                  // The picture shows again, and this button goes.
+                  stop();
+                  focus(button.current);
+                }}
+              />
+            </View>
+          )}
           {video && altText !== "" && failure !== "removed" && (
             // The picture carries the same words as its name.
             <Text variant="caption" tone="muted" numberOfLines={3} aria-hidden>
@@ -349,7 +378,7 @@ function enterFullScreen(box: HTMLElement | null, media: HTMLVideoElement | null
   }
 }
 
-type PictureProps = Omit<RecordingPlayerProps, "recording"> & {
+type PictureProps = Omit<RecordingPlayerProps, "recording" | "onMoment"> & {
   recording: PostRecording;
   maxHeight: number;
   /** Starts it, before it plays for the first time. */
@@ -367,8 +396,8 @@ function Picture({ recording, store, near, maxHeight, play, testID }: PicturePro
     ...(play !== undefined && { press: { label: "", icon: "play" as const, onPress: play } }),
     ...(testID !== undefined && { testID }),
   };
-  return picture === null ? (
-    <Photo ratio={ratio} {...frame} />
+  return picture === null || typeof picture === "string" ? (
+    <Photo ratio={ratio} fit="cover" {...(picture !== null && { uri: picture })} {...frame} />
   ) : (
     <Wanted store={store} image={picture} wanted={near}>
       <PostPhoto store={store} image={picture} {...frame} />

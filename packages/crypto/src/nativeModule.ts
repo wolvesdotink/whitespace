@@ -124,6 +124,26 @@ class PostDraft extends Owned implements wasm.PostDraft {
   addImage(...image: Parameters<typeof draftImage>): void {
     this.draft.blocks.push(native.DraftBlock.Image.new({ image: draftImage(...image) }));
   }
+
+  addVideo(
+    contentId: Uint8Array,
+    size: number,
+    width: number,
+    height: number,
+    durationMillis: number,
+    altText: string,
+    poster: Uint8Array,
+    posterSize: number,
+  ): void {
+    const sizes = { size: BigInt(size), posterSize: BigInt(posterSize) };
+    const video = { contentId, width, height, durationMillis, altText, poster, ...sizes };
+    this.draft.blocks.push(native.DraftBlock.Video.new({ video }));
+  }
+
+  addSound(contentId: Uint8Array, size: number, durationMillis: number, title: string): void {
+    const sound = { contentId, size: BigInt(size), durationMillis, title };
+    this.draft.blocks.push(native.DraftBlock.Sound.new({ sound }));
+  }
 }
 
 function draftImage(

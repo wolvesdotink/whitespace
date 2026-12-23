@@ -71,6 +71,7 @@ import {
 } from "../player/read";
 import { type ProjectsApi, projectsApi } from "../projects/api";
 import { NO_PUSH, type PushPlatform } from "../push/push";
+import type { RecordingCopy, RecordingKit } from "../recordings/prepare";
 import type { OpenedStorage } from "../stories/opened";
 import {
   checkBundle,
@@ -410,7 +411,7 @@ export type ComposedPhoto = {
 };
 
 /**
- * A post as the composer holds it. Its blocks are the photos in their
+ * A post as the composer holds it. Its blocks are the recording, the photos in their
  * order, then the text, if any is left after construction.
  */
 export type ComposedPost = {
@@ -419,6 +420,21 @@ export type ComposedPost = {
   readonly language: string | null;
   readonly paidPartnership: boolean;
   readonly photos: readonly ComposedPhoto[];
+  /** The video or the sound, which comes first in the post, or `null`. */
+  readonly recording: ComposedRecording | null;
+};
+
+/** A video or a sound of a post as the composer holds it: its clean copy, described. */
+export type ComposedRecording = Pick<RecordingCopy, "contentId" | "size" | "durationMillis"> & {
+  /** A video's description or a sound's title, as the person typed it. */
+  readonly words: string;
+  /** A video's picture of exactly its size, or `null` for sound. */
+  readonly poster: {
+    readonly contentId: string;
+    readonly size: number;
+    readonly width: number;
+    readonly height: number;
+  } | null;
 };
 
 /** Why the client core does not take a post: its code, and the block at fault counted from 0. */
@@ -771,6 +787,8 @@ export interface AccountApi {
    * web build. The native builds have neither yet, and offer text alone.
    */
   readonly photos?: PhotoKit;
+  /** Picking a video or a sound and writing its copy, where the platform can and the build offers it. */
+  readonly recordings?: RecordingKit;
   /** Deletes one of the account's posts. Deleting it twice is safe. */
   deletePost(postId: string): Promise<Outcome<null>>;
   /**
@@ -1005,6 +1023,7 @@ export class SessionController {
     this.#ready?.seen.clear(account);
     this.#ready?.dismissed.clear(account);
     this.#ready?.pushChoice.clear(account);
+    this.#ready?.removeRecordings?.().catch(() => {});
   }
 
   /** Loads the client core and reads the stored record. Safe to call more than once. */
@@ -2922,9 +2941,15 @@ export class SessionController {
       },
       preparePost: (post, from) => {
         const blocks: DraftBlock[] = [];
-        for (const [index, photo] of post.photos.entries()) {
+        if (post.recording !== null) {
+          const block = draftRecording(env.core, post.recording);
+          if (block === null) return { ok: false, fault: { code: "too_long", block: 0 } };
+          blocks.push(block);
+        }
+        for (const photo of post.photos) {
           const image = draftImage(env.core, photo);
-          if (image === null) return { ok: false, fault: { code: "too_long", block: index } };
+          const block = blocks.length;
+          if (image === null) return { ok: false, fault: { code: "too_long", block } };
           blocks.push({ kind: "image", image });
         }
         const text = constructText(post.text);
@@ -3186,6 +3211,7 @@ export class SessionController {
         env.encodePhoto !== undefined && {
           photos: photoKit(env.pickPhotos, env.encodePhoto, (bytes) => crypto.contentIdText(bytes)),
         }),
+      ...(env.recordings !== undefined && { recordings: env.recordings(crypto) }),
       readImage: (image, signal, gate) => {
         if (!live()) return Promise.resolve({ kind: "aborted" });
         return readImage(
@@ -3948,6 +3974,19 @@ function draftImage(core: CryptoCore, photo: ComposedPhoto): DraftImage | null {
     aspectRatio: photo.aspect,
     ...(altText !== "" && { altText }),
   };
+}
+
+/** `recording` as a block to sign, or `null` for words over the byte limit. */
+function draftRecording(core: CryptoCore, recording: ComposedRecording): DraftBlock | null {
+  const words = constructText(recording.words);
+  if (new TextEncoder().encode(words).length > MAX_TEXT_BYTES) return null;
+  const { size, durationMillis, poster } = recording;
+  const file = { contentId: core.fromHex(recording.contentId), size, durationMillis };
+  if (poster === null) return { kind: "sound", sound: { ...file, title: words } };
+  const { width, height } = poster;
+  const picture = { poster: core.fromHex(poster.contentId), posterSize: poster.size };
+  const altText = words !== "" && { altText: words };
+  return { kind: "video", video: { ...file, width, height, ...picture, ...altText } };
 }
 
 /** The platform's picker and encoder, with the content id of the client core. */

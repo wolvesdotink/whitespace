@@ -6,8 +6,8 @@ mod support;
 use support::{Fixture, ManifestSigner, NOW, PROVIDER, hex};
 use ws_crypto::VerifyingKey;
 use ws_ffi::{
-    BlockKind, DraftBlock, DraftFault, DraftImage, ErrorCode, ObjectCheck, PostDraft, Session,
-    ViewerState, check_post_draft, content_id,
+    BlockKind, DraftBlock, DraftFault, DraftImage, DraftSound, DraftVideo, ErrorCode, ObjectCheck,
+    PostDraft, Session, ViewerState, check_post_draft, content_id,
 };
 use ws_protocol::post::{DirectoryAnswers, KeyStatus, Receipts, SignedPost};
 use ws_protocol::{AccountId, ContentId, UnixTime};
@@ -249,6 +249,68 @@ fn the_faults_of_one_image_come_in_order() {
             i.alt_text = " padded".into();
         })),
         fault(ErrorCode::OverLimit, Some(1))
+    );
+}
+
+/// A video of 1280 by 720 pixels and a file of sound, each changed.
+fn recordings(
+    video: impl FnOnce(&mut DraftVideo),
+    sound: impl FnOnce(&mut DraftSound),
+) -> PostDraft {
+    let mut film = DraftVideo {
+        content_id: content_id(b"a video"),
+        size: 7,
+        width: 1280,
+        height: 720,
+        duration_millis: 1500,
+        alt_text: "A harbour.".into(),
+        poster: content_id(b"a poster"),
+        poster_size: 8,
+    };
+    let mut tone = DraftSound {
+        content_id: content_id(b"a tone"),
+        size: 6,
+        duration_millis: 900,
+        title: "Bells".into(),
+    };
+    video(&mut film);
+    sound(&mut tone);
+    draft(vec![
+        DraftBlock::Video { video: film },
+        DraftBlock::Sound { sound: tone },
+    ])
+}
+
+#[test]
+fn a_video_and_a_sound_are_signed_with_what_the_hub_asks_for() {
+    let good = recordings(|_| {}, |_| {});
+    let session = session([5; 16]);
+    let manifest = session.sign_manifest(&good, &PROVIDER, NOW).unwrap();
+    session
+        .sign_post(&good, Some(&manifest.envelope), NOW)
+        .unwrap();
+
+    let video = |change: fn(&mut DraftVideo)| check_post_draft(&recordings(change, |_| {}));
+    let sound = |change: fn(&mut DraftSound)| check_post_draft(&recordings(|_| {}, change));
+    let at = |block, code| fault(code, Some(block));
+    assert_eq!(video(|v| v.width = 1281), at(0, ErrorCode::AspectMismatch));
+    assert_eq!(video(|v| v.height = 0), at(0, ErrorCode::InvalidInput));
+    assert_eq!(
+        video(|v| v.alt_text = "a".repeat(1501)),
+        at(0, ErrorCode::TooLong)
+    );
+    assert_eq!(
+        video(|v| v.poster = v.content_id.clone()),
+        at(0, ErrorCode::Malformed)
+    );
+    assert_eq!(sound(|s| s.title.clear()), at(1, ErrorCode::Malformed));
+    assert_eq!(
+        sound(|s| s.title = "two\nlines".into()),
+        at(1, ErrorCode::InvalidFormat)
+    );
+    assert_eq!(
+        sound(|s| s.content_id = content_id(b"a poster")),
+        at(1, ErrorCode::Malformed)
     );
 }
 

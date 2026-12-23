@@ -8,10 +8,12 @@ import { Platform, View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { formatBytes } from "../footprint/format";
 import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
 import { usePhotoMaxHeight } from "../page/PostImages";
 import { PUBLISH_SHORT_SIDE } from "../photos/plan";
+import { MAX_SECONDS } from "../recordings/prepare";
 import type { AccountApi } from "../session/controller";
 import { messageOf } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -25,6 +27,7 @@ import {
 import { AdvertisingChoice } from "./AdvertisingChoice";
 import { LanguageChoice } from "./LanguageChoice";
 import { PhotoDraft } from "./PhotoDraft";
+import { RecordingDraft, recordingRefusalText, wordsProblem } from "./RecordingDraft";
 import type { ComposeProblem, PhotoFault } from "./refusals";
 import { altRoomOf, deviceLanguages, roomOf } from "./rules";
 import { useStanding } from "./standing";
@@ -37,6 +40,7 @@ const WAIT_REASONS: Record<Extract<Draft["publishing"], { kind: "waiting" }>["re
     upload_running: "compose.wait.uploadRunning",
     unexpected: "compose.wait.unexpected",
     in_flight: "compose.wait.inFlight",
+    scan_pending: "compose.wait.scan",
   };
 
 const FAULTS: Record<PhotoFault, MessageId> = {
@@ -89,6 +93,8 @@ export function refusalText(intl: IntlShape, refused: Omit<PickRefusal, "key">):
       return intl.formatMessage({ id: "compose.refused.undecodable" }, { name });
     case "duplicate":
       return intl.formatMessage({ id: "compose.refused.duplicate" }, { name });
+    case "recording":
+      return recordingRefusalText(intl, name, refusal.why);
   }
 }
 
@@ -130,10 +136,10 @@ function heldMessage(publishing: Draft["publishing"], pending: PendingKind): Mes
 }
 
 /**
- * Writes a post of text, photos or both. The draft lives in the account's
+ * Writes a post of text, photos and a video or a sound. The draft lives in the account's
  * `DraftStore`, so leaving the tab keeps it. Nothing leaves the device
- * before "Post": picked photos become copies here, and the copies wait.
- * The text and its language come first, then the photos. The post button
+ * before "Post": picked files become copies here, and the copies wait.
+ * The text and its language come first, then the video or the sound and the photos. The post button
  * sits at the bottom, above the tab bar, with the sentence of what is
  * happening (progress, a pause, a kept post, a problem) right above it,
  * so both stay in view however many photos the post has. After the hub
@@ -149,7 +155,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   const scroll = useTabBarScroll();
   const locales = useLocales();
   const maxHeight = usePhotoMaxHeight();
-  const { draft } = storesFor(api);
+  const { draft, images } = storesFor(api);
   const state = useSnapshot(draft);
   const standing = useStanding(api);
   // Whether a pick is open or its copies are being made. A press of "Add
@@ -172,7 +178,8 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   // turns off: the README's section "The composer by keyboard". Controls
   // are named "text", "language", "languages" for the language block,
   // "advertising" for the block of that choice,
-  // "add", "bar:<control>" for the action bar with "bar:status" for the
+  // "add", "addRecording", "recording:card" for the video or the sound,
+  // "bar:<control>" for the action bar with "bar:status" for the
   // sentence above its buttons, and "<photo key>:<control>", with
   // "<photo key>:card" for a photo's card. Every control of the composer
   // that can hold focus is one of these or inside one.
@@ -245,11 +252,16 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   // Until the person chooses, the post carries the device's first language.
   const language = state.language === undefined ? (offered[0] ?? null) : state.language;
   const room = roomOf(state.text);
-  const { publishing, photos } = state;
+  const { publishing, photos, recording } = state;
   const editable = publishing.kind === "open" || publishing.kind === "published";
   const making = photos.some((photo) => photo.copy.kind === "making");
-  const altOver = photos.some((photo) => altRoomOf(photo.altText).kind === "over");
-  const nothing = room.kind === "empty" && photos.length === 0;
+  const copying = recording?.copy.kind === "making";
+  const drawing = recording?.copy.kind === "ready" && recording.copy.drawing;
+  const words = recording === null ? null : wordsProblem(recording);
+  const maxPhotos = recording === null ? MAX_PHOTOS : MAX_PHOTOS - 1;
+  const altOver =
+    words === "over" || photos.some((photo) => altRoomOf(photo.altText).kind === "over");
+  const nothing = room.kind === "empty" && photos.length === 0 && recording === null;
   const withoutAlt = photos.filter((photo) => photo.altText.trim() === "").length;
   // Why Post is off, said beside it in words, so a disabled button does not
   // read as a broken one, to a screen reader or to anyone.
@@ -260,9 +272,15 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
         ? "compose.blocked.empty"
         : making
           ? "compose.blocked.making"
-          : room.kind === "over" || altOver
-            ? "compose.blocked.over"
-            : null;
+          : copying
+            ? "compose.blocked.recording"
+            : drawing
+              ? "compose.blocked.picture"
+              : room.kind === "over" || altOver
+                ? "compose.blocked.over"
+                : words === "title"
+                  ? "compose.blocked.title"
+                  : null;
 
   // The rule of the README's "The composer by keyboard", the one place that
   // applies it, after every render: while the composer is on screen, the
@@ -270,6 +288,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   // falls to the page. When the control that holds it leaves or turns off,
   // focus goes, for a photo's card that left the draft, to the description
   // of the next photo of its pick still in the draft, else to "Add photos";
+  // for the card of a video or a sound, to the button that adds one;
   // for everything else to the status sentence if it shows, else to the
   // text field. So a control of the action bar never hands focus to
   // another one, which a second Enter would press. Focus on the status
@@ -280,6 +299,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     const card = names.find((name) => name.endsWith(":card"));
     if (card === undefined) return null;
     const gone = card.slice(0, -":card".length);
+    if (gone === "recording") return recording === null ? "addRecording" : null;
     const kept = (key: string) => photos.some((photo) => photo.key === key);
     if (kept(gone)) return null;
     const pick = lastPick.current;
@@ -324,22 +344,32 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   const screenProblem =
     problem?.at === "screen" && problem.problem.kind !== standing?.kind ? problem.problem : null;
   // Said above "Post" and not at the photo, which can be out of sight there.
+  const recordingRefusal =
+    problem?.at === "recording"
+      ? problem.refusal
+      : problem?.at === "photo" && problem.photo === recording?.key
+        ? problem.fault === "too_large"
+          ? "too_large"
+          : "damaged"
+        : null;
   const fault =
-    problem?.at === "photo"
-      ? intl.formatMessage(
-          { id: "compose.photo.label" },
-          {
-            position: intl.formatMessage(
-              { id: "compose.photo.position" },
-              {
-                place: photos.findIndex((photo) => photo.key === problem.photo) + 1,
-                photos: photos.length,
-              },
-            ),
-            alt: intl.formatMessage({ id: FAULTS[problem.fault] }),
-          },
-        )
-      : null;
+    recordingRefusal !== null
+      ? recordingRefusalText(intl, recording?.name ?? "", recordingRefusal)
+      : problem?.at === "photo"
+        ? intl.formatMessage(
+            { id: "compose.photo.label" },
+            {
+              position: intl.formatMessage(
+                { id: "compose.photo.position" },
+                {
+                  place: photos.findIndex((photo) => photo.key === problem.photo) + 1,
+                  photos: photos.length,
+                },
+              ),
+              alt: intl.formatMessage({ id: FAULTS[problem.fault] }),
+            },
+          )
+        : null;
   const fieldError =
     textProblem !== null
       ? intl.formatMessage(messageOf(textProblem))
@@ -371,13 +401,24 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
         .photos.slice(before)
         .map((photo) => photo.key);
       const first = lastPick.current[0];
-      if (first !== undefined && before + picked.length >= MAX_PHOTOS) {
+      if (first !== undefined && before + picked.length >= maxPhotos) {
         setFocusNext(`${first}:alt`);
       }
       await adding;
     } finally {
       picking.current = false;
     }
+  };
+
+  const pickRecording = async (kit: NonNullable<AccountApi["recordings"]>) => {
+    if (picking.current) return;
+    picking.current = true;
+    const picked = await kit.pick().finally(() => {
+      picking.current = false;
+    });
+    if (picked === null) return;
+    void draft.addRecording(picked);
+    setFocusNext("recording:card");
   };
 
   // Stop is there while no signed post exists; once one may be at the hub,
@@ -477,6 +518,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   const progress = publishing.kind === "sending" ? publishing.progress : null;
   const held = heldMessage(publishing, state.pending);
   const kit = api.photos;
+  const recordingKit = api.recordings;
 
   // What is happening now, said where the person looks when it matters:
   // right above the buttons that act on it, which stay in view. It takes
@@ -507,14 +549,23 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
         // a line read at each upload would talk over the person. Before
         // the first report, and for a post without photos, it publishes.
         <Text testID="compose-progress" tone="muted">
-          {progress?.stage === "uploading"
-            ? intl.formatMessage(
-                { id: "compose.progress.uploading" },
-                // The core reports how many the provider holds, before
-                // and after each upload: the one on its way is the next.
-                { place: Math.min(progress.held + 1, progress.total), photos: progress.total },
-              )
-            : intl.formatMessage({ id: "compose.progress.publishing" })}
+          {publishing.checking && progress?.stage !== "publishing"
+            ? intl.formatMessage({ id: "compose.wait.scan" })
+            : progress?.stage === "uploading" && recording !== null
+              ? intl.formatMessage(
+                  { id: "compose.progress.recording" },
+                  {
+                    size: formatBytes(intl, BigInt(progress.totalBytes - progress.heldBytes)),
+                  },
+                )
+              : progress?.stage === "uploading"
+                ? intl.formatMessage(
+                    { id: "compose.progress.uploading" },
+                    // The core reports how many the provider holds, before
+                    // and after each upload: the one on its way is the next.
+                    { place: Math.min(progress.held + 1, progress.total), photos: progress.total },
+                  )
+                : intl.formatMessage({ id: "compose.progress.publishing" })}
         </Text>
       )}
       {publishing.kind === "waiting" && <WaitingStatus {...publishing} />}
@@ -573,6 +624,22 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           onChange={(paid) => draft.setPaidPartnership(paid)}
           blockRef={focusRef("advertising")}
         />
+        {recording !== null && (
+          <RecordingDraft
+            key={recording.key}
+            recording={recording}
+            editable={editable}
+            store={images}
+            problem={problem?.at === "alt" && problem.photo === recording.key ? problem : null}
+            onWords={(words) => draft.setWords(words)}
+            onMoment={(seconds) => void draft.choosePicture(seconds)}
+            onRemove={() => {
+              draft.removeRecording();
+              setFocusNext("addRecording");
+            }}
+            cardRef={focusRef("recording:card")}
+          />
+        )}
         {photos.map((photo, index) => {
           const photoProblem =
             problem?.at === "alt" && problem.photo === photo.key ? problem : null;
@@ -618,19 +685,38 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
                   label={intl.formatMessage({
                     id: photos.length === 0 ? "compose.addPhotos" : "compose.addMorePhotos",
                   })}
-                  disabled={photos.length >= MAX_PHOTOS}
+                  disabled={photos.length >= maxPhotos}
                   onPress={() => void pick(kit)}
                 />
               </View>
             )}
             <Text variant="caption" tone="muted">
-              {intl.formatMessage({ id: "compose.photosPrivacy" }, { max: MAX_PHOTOS })}
+              {intl.formatMessage({ id: "compose.photosPrivacy" }, { max: maxPhotos })}
             </Text>
             {withoutAlt > 0 && editable && (
               <Text variant="caption" tone="muted">
                 {intl.formatMessage({ id: "compose.altMissing" }, { photos: withoutAlt })}
               </Text>
             )}
+          </View>
+        )}
+        {recordingKit !== undefined && editable && recording === null && (
+          <View style={{ gap: theme.space.sm }}>
+            <View style={{ flexDirection: "row" }}>
+              <PillButton
+                ref={focusRef("addRecording")}
+                testID="compose-add-recording"
+                label={intl.formatMessage({ id: "compose.recording.add" })}
+                disabled={photos.length >= MAX_PHOTOS}
+                onPress={() => void pickRecording(recordingKit)}
+              />
+            </View>
+            <Text variant="caption" tone="muted">
+              {intl.formatMessage(
+                { id: "compose.recording.privacy" },
+                { minutes: MAX_SECONDS / 60 },
+              )}
+            </Text>
           </View>
         )}
         {(state.refused.length > 0 || state.leftOut > 0) && (
@@ -646,7 +732,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
                 ? [
                     intl.formatMessage(
                       { id: "compose.leftOut" },
-                      { photos: state.leftOut, max: MAX_PHOTOS },
+                      { photos: state.leftOut, max: maxPhotos },
                     ),
                   ]
                 : []),

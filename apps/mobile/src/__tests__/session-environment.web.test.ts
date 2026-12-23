@@ -13,6 +13,13 @@ jest.mock("../session/config", () => ({
   buildHubSettings: () => mockSettings,
 }));
 
+let mockOffered = false;
+jest.mock("../recordings/offered", () => ({
+  get RECORDINGS_OFFERED() {
+    return mockOffered;
+  },
+}));
+
 let hubRootKey: string;
 
 beforeAll(async () => {
@@ -45,6 +52,16 @@ it("uses the page's own origin for a hub at /, which the dev server forwards", (
     kind: "available",
     hub: { baseUrl: location.origin, allowCleartextSigning: true },
   });
+});
+
+it("offers videos and sound in a post only in a build that asks for it", () => {
+  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
+  mockSettings = { url: "/", rootKey: hubRootKey };
+  expect(jest.requireActual("../recordings/offered").RECORDINGS_OFFERED).toBe(false);
+  expect(defaultEnvironment()).not.toHaveProperty("environment.recordings");
+  mockOffered = true;
+  expect(defaultEnvironment()).toHaveProperty("recordings");
+  mockOffered = false;
 });
 
 it("refuses a cleartext hub that is not on this machine", () => {

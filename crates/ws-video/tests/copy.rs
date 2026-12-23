@@ -185,6 +185,9 @@ fn what_an_edit_list_cuts_away_is_not_in_the_copy() {
             "{label}: audio"
         );
         assert_eq!(desc.duration_ticks, video.len() as u64 * 512, "{label}");
+        // The copies whose edit starts a picture or more after their first one.
+        let hides = ["the start, in the middle of a picture", "both"].contains(label);
+        assert_eq!(desc.hidden_start, hides, "{label}");
         let mut file = Node::file(&copy);
         let starts = ["trak/elst", "trak:1/elst"].map(|path| word(&file.at(path).data, 12));
         assert_eq!(starts, [*video_start, *audio_start], "{label}");

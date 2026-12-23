@@ -28,15 +28,17 @@ export const PUBLISH_TIMEOUT_MS = 35_000;
 export const EXPORT_TIMEOUT_MS = 16 * 60_000;
 
 /**
- * How long an upload of a photo to a provider, `POST {base}/v1/uploads`,
+ * How long an upload to a provider, `POST {base}/v1/uploads`,
  * may take: 30 seconds, and the body's size at 8 KiB/s on top, the rule the
  * client's downloads follow (`downloadLimits` in `packages/crypto`). 8 KiB/s
  * is 64 kbit/s, so a copy of 1.5 MB gets about 3.6 minutes. The upload
  * finds out after a lost answer whether the provider holds the object, so
- * a limit that ends a slow upload costs only the time it ran.
+ * a limit that ends a slow upload costs only the time it ran. A video gets
+ * no longer than a provider receives it: until 5 minutes after its upload
+ * grant, which lasts 65 minutes at most, ended.
  */
 export function uploadTimeout(bytes: number): number {
-  return 30_000 + Math.ceil((bytes / (8 * 1024)) * 1000);
+  return 30_000 + Math.min(Math.ceil((bytes / (8 * 1024)) * 1000), 4_200_000);
 }
 
 /** The size of a request body, where it is bytes. */

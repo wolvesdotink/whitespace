@@ -248,6 +248,55 @@ impl PostDraft {
         });
         Ok(())
     }
+
+    /// Adds a video block with its poster.
+    #[wasm_bindgen(js_name = addVideo)]
+    #[expect(clippy::too_many_arguments, reason = "the fields of one video")]
+    pub fn add_video(
+        &mut self,
+        content_id: Vec<u8>,
+        size: f64,
+        width: u32,
+        height: u32,
+        duration_millis: u32,
+        alt_text: String,
+        poster: Vec<u8>,
+        poster_size: f64,
+    ) -> JsResult<()> {
+        self.0.blocks.push(crate::DraftBlock::Video {
+            video: crate::DraftVideo {
+                content_id,
+                size: byte_count(size)?,
+                width,
+                height,
+                duration_millis,
+                alt_text,
+                poster,
+                poster_size: byte_count(poster_size)?,
+            },
+        });
+        Ok(())
+    }
+
+    /// Adds an audio block.
+    #[wasm_bindgen(js_name = addSound)]
+    pub fn add_sound(
+        &mut self,
+        content_id: Vec<u8>,
+        size: f64,
+        duration_millis: u32,
+        title: String,
+    ) -> JsResult<()> {
+        self.0.blocks.push(crate::DraftBlock::Sound {
+            sound: crate::DraftSound {
+                content_id,
+                size: byte_count(size)?,
+                duration_millis,
+                title,
+            },
+        });
+        Ok(())
+    }
 }
 
 /// Why a draft cannot be published.
