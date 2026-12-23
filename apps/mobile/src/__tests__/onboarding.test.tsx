@@ -76,7 +76,7 @@ async function createAccount() {
 
 /** Onboarding ends on the home tab; this opens the profile tab. */
 async function openProfile() {
-  await fireEvent.press(await button("Profile, tab, 5 of 5"));
+  await fireEvent.press(await button("Profile, tab, 4 of 4"));
 }
 
 async function fillProfile(handle: string, name: string) {
@@ -171,6 +171,30 @@ it("explains a refusal at creation without codes", async () => {
   expect(await screen.findByText(en["problem.server"])).toBeOnTheScreen();
   expect(screen.queryByText(/503|unavailable/)).toBeNull();
   expect(await heading(en["welcome.title"])).toBeOnTheScreen();
+});
+
+it("takes the code of an invitation link to the hub, and tells a member that it is still good", async () => {
+  const hub = fakeHub(crypto);
+  // The app cannot read here that this hub asks for a code, so the hub says it.
+  hub.queue("POST /identity/reservations", problem(403, "invitation_unknown"));
+  hub.queue("POST /identity/reservations", problem(503, "busy"));
+  const link = "/invitation#10AB-CDEF-GH23";
+  await renderApp(newDevice(), hub, { url: link });
+  await fireEvent.press(await button(en["welcome.create"]));
+  expect(await screen.findByText(en["problem.invitation.unknown"])).toBeOnTheScreen();
+  // Another error on the next try takes neither the field nor the code away.
+  await fireEvent.press(await button(en["welcome.create"]));
+  await waitFor(() => expect(screen.queryByText(en["problem.invitation.unknown"])).toBeNull());
+  await button(en["welcome.create"]);
+  expect(screen.getByLabelText(en["welcome.invitation"])).toHaveDisplayValue("10AB-CDEF-GH23");
+  await createAccount();
+  expect(hub.invitations).toEqual(Array(3).fill("10AB-CDEF-GH23"));
+  await fillProfile("quill", "Quill");
+  await button("Home, tab, 1 of 5");
+  await act(async () => router.push(link));
+  expect(await heading(en["invitation.title"])).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("link", { name: en["notFound.home"] }));
+  expect(await button("Home, tab, 1 of 5")).toBeOnTheScreen();
 });
 
 it("keeps the device signed in when the hub does not take the sign-out", async () => {

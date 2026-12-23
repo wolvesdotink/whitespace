@@ -357,8 +357,8 @@ export function reversedOf(view: CaseView): boolean {
  * complaint reversed it, and that it orders its media delisted,
  * which a reversal leaves; or, for a removal of content already gone
  * (`withheld` false), that it withheld and delisted nothing, whatever it
- * chose. Last, until when it suspended the author, and that a reversal
- * ended that.
+ * chose. Last, until when it suspended the author, or that it closed their
+ * account and why, and that a reversal ended that.
  */
 export function decisionNotes(
   t: (id: AdminMessageId) => string,
@@ -370,11 +370,13 @@ export function decisionNotes(
   if (outcome === "no_action") return reversed ? [["case.reversed_no_action", { kind }]] : [];
   if (outcome !== "removed") return [];
   const notes: [AdminMessageId, Record<string, string | number>][] = [];
+  const basis = decision.account_closed ?? null;
   if (!decision.withheld) {
     notes.push(["case.not_withheld", { kind, delist: decision.delist_media ? "yes" : "no" }]);
   } else {
+    const closed = basis === null ? "no" : "yes";
     const hidden = fieldValues(t, decision.withheld_fields ?? []);
-    notes.push([reversed ? "case.reversed" : "case.withheld", { kind, ...hidden }]);
+    notes.push([reversed ? "case.reversed" : "case.withheld", { kind, ...hidden, closed }]);
     if (decision.delist_media) notes.push(["case.delist_media", { kind }]);
   }
   const kept = decision.fields?.filter((field) => !decision.withheld_fields?.includes(field)) ?? [];
@@ -383,6 +385,8 @@ export function decisionNotes(
     const until = decision.suspended_until * 1000;
     notes.push([reversed ? "case.suspension_reversed" : "case.suspended", { kind, until }]);
   }
+  if (basis !== null)
+    notes.push([reversed ? "case.closing_reversed" : "case.account_closed", { kind, basis }]);
   return notes;
 }
 

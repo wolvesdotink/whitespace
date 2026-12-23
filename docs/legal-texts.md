@@ -93,7 +93,11 @@ curl -s "$HUB/legal/terms/de" | sha256sum
   - Posts, profiles and stories are not reviewed before they show. A moderator looks at them after a report and decides.
   - A removed post, comment, story or profile comes with a statement of reasons, in the app.
 - **How a complaint works.** The person affected, and the person who reported, can contest a decision in the app, free of charge. A person decides, not a model. The code sets no last day for it. The law may ask for at least six months, so the terms must not promise less.
-- What happens to an account that breaks the terms. The code cannot suspend or close an account yet, so the terms have to say how the operator does it.
+- **What happens to an account that breaks the terms.** The code holds two measures, both only for content that breaks the law, and the terms must name both and when each comes:
+  - A suspension for 1 to 184 days, after an earlier removal of illegal content that stands.
+  - Closing the account for good, after an earlier suspension that stands, or without one where the content is so grave that no warning is due. The terms must say what counts as grave, because the moderator's word is all the code asks for.
+  - What closing means: nobody sees the profile, posts, comments and stories any more, and the handle stays taken. The person can still sign in, read the decision, contest it, export their data and delete the account. The closing itself deletes nothing. If it is reversed, the account shows again, except stories whose 24 hours are over and images the decision blocked, and unless another decision keeps it closed.
+  - How long the operator keeps the data of a closed account that its owner does not delete. The code sets no time.
 - An account's keys live on the person's device. Whoever loses them loses the account, and the operator cannot restore it.
 - What creators and supporters agree to where payments are on. [Decision 0006](decisions/0006-money.md) holds the open questions.
 - How the terms change. The app has no step for a new consent yet, and the hub records only the acceptance an account was made with.

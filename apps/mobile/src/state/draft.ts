@@ -744,8 +744,8 @@ export class DraftStore {
    * deletions and a registered manifest would stay at the hub. Answers
    * whether the sign-out may go on: it may when nothing is pending, when
    * the abandon ended, when the hub has the post, and when the hub no
-   * longer accepts this device, which then can give up nothing anyway. A
-   * copy that may still arrive, or an abandon that failed, stops the
+   * longer accepts this device or closed the account, which then can give up
+   * nothing anyway. A copy that may still arrive, or an abandon that failed, stops the
    * sign-out with the reason, and the composer keeps the post.
    *
    * Without `withdraw`, as after "Sign out anyway", it only stops the run
@@ -786,10 +786,11 @@ export class DraftStore {
           return go();
         case "in_flight":
           return stay(this.#settling(answer.after));
-        case "retry":
-          return stay(
-            answer.error === null ? { kind: "unreachable" } : problemOf(answer.error, "signed"),
-          );
+        case "retry": {
+          const problem: Problem =
+            answer.error === null ? { kind: "unreachable" } : problemOf(answer.error, "signed");
+          return problem.kind === "account_closed" ? go() : stay(problem);
+        }
         case "superseded":
           break;
       }

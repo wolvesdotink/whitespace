@@ -1063,7 +1063,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         state = with_hosted_media(state, hosted.media.clone());
     }
     state = with_nodes(state, &config.root_key);
-    state = config.push.install(state);
+    state = config.push.install(state).with_extension(config.sign_up);
     match config.legal_texts {
         Some(texts) => state = texts.publish(state),
         None => warn!(

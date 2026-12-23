@@ -197,7 +197,7 @@ The account helpers:
 
 | Function | What it does |
 |---|---|
-| `createAccount(crypto, options)` | Creates an account and its record, see "Creating an account safely". `terms`, the hub's parsed answer to `GET /legal/terms/{language}` as the person saw it and the age they confirmed, goes into the signed request as its SHA-256. A hub that publishes terms refuses the request without it. |
+| `createAccount(crypto, options)` | Creates an account and its record, see "Creating an account safely". `terms`, the hub's parsed answer to `GET /legal/terms/{language}` as the person saw it and the age they confirmed, goes into the signed request as its SHA-256. A hub that publishes terms refuses the request without it. `invitation` is the code as the person typed it, for a hub that asks for one; it goes into the reservation. |
 | `resumeAccount(crypto, options)` | Sends the enrolment of a `pending` or `acknowledged` record again. `null` without such a record. |
 | `signInWithPhrase(crypto, options)` | Signs in to an existing account, see "Signing in with the recovery phrase". |
 | `finalizeAccount(crypto, store, hubRootKey, record)` | Checks the keys, marks a `pending` or `acknowledged` record `finalized` and drops the enrolment body. Returns the finalized record, including an already finalized record with the same ID, or `null` if the requested version is unavailable. |
@@ -288,6 +288,7 @@ Each answer and the result it gives. "Fake" names a test of `test/publish.test.t
 |---|---|---|---|
 | any hub request | 401 or 403 `wrong_signer`: the request's key, or the key that signed the manifest or post | `refused`, `device_not_accepted`: the device was signed out or revoked | fake |
 | any hub request but a read and a deletion | 403 `account_suspended` | `refused`, `account_suspended`: a moderator suspended the account for a time | fake |
+| any hub request of this package but a deletion | 403 `account_closed` | `refused`, `account_closed`: a moderator closed the account | fake |
 | any hub request | 401 `expired` or `not_yet_valid`, 422 `not_yet_valid`: a time outside the hub's window of 300 seconds | `refused`, `device_clock` | fake |
 | any hub request | 429 `rate_limited` | `retry`, `rate_limited`, with the `Retry-After` seconds | fake; real (grants) |
 | any hub request | 5xx, `unavailable`, `busy`, `hub_key_unusable` | `retry`, `unavailable` | fake |
