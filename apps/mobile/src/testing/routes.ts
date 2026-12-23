@@ -34,6 +34,7 @@ import OwnComputersScreen from "../app/own-computers";
 import PhotoComputerRoute from "../app/photo-computer";
 import CostsScreen from "../app/platform-costs";
 import CommentsScreen from "../app/post-comments/[post]";
+import PostPagesScreen from "../app/post-pages/[post]";
 import ProjectScreen from "../app/project/[project]";
 import ProjectPageScreen from "../app/project-page/[project]";
 import RecoveryPhraseScreen from "../app/recovery-phrase";
@@ -71,6 +72,7 @@ export const ROUTES = {
   "u/[handle]": AccountPageScreen,
   "likes/[post]": LikersScreen,
   "post-comments/[post]": CommentsScreen,
+  "post-pages/[post]": PostPagesScreen,
   "hidden-comments/[post]": HiddenCommentsScreen,
   "report/[post]": ReportScreen,
   "report/organisation/[organisation]": ReportOrganisationScreen,

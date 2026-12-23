@@ -67,6 +67,14 @@ describe("following", () => {
 
 it.each([
   ["a page that is not public any more", 404, "page_not_found", "signed", "follow.pageGone"],
+  [
+    "a page that takes no post of the account",
+    404,
+    "page_not_found",
+    "place",
+    "places.error.member",
+  ],
+  ["an organisation without a public page", 409, "page_not_public", "place", "places.error.public"],
   ["a hub that publishes no project", 403, "projects_closed", "project", "projects.error.closed"],
   ["a project that is public", 409, "project_public", "project", "projects.error.public"],
 ] as const)("has words for %s", async (_, status, code, context, words) => {

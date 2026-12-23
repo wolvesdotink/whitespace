@@ -17,6 +17,11 @@ export function likersHref(postId: string): Href {
   return { pathname: "/likes/[post]", params: { post: postId } };
 }
 
+/** Where one of the account's own posts shows. */
+export function postPagesHref(postId: string): Href {
+  return { pathname: "/post-pages/[post]", params: { post: postId } };
+}
+
 /**
  * The published comments under a post. `author`, when the app knows it,
  * lets the screen offer the post's author what only the author can do.

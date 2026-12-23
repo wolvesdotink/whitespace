@@ -10,3 +10,6 @@ export const PROJECTS_OFFERED = process.env.EXPO_PUBLIC_PROJECTS === "on";
  * decision, as at the hub. A build turns it on with `EXPO_PUBLIC_VOICES=on`.
  */
 export const VOICES_OFFERED = process.env.EXPO_PUBLIC_VOICES === "on";
+
+/** Whether posts can show on a page beside their author's. */
+export const PLACES_OFFERED = PROJECTS_OFFERED || VOICES_OFFERED;

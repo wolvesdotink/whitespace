@@ -12,7 +12,9 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
 import { Timeline } from "../page/Timeline";
-import { likersHref } from "../people/routes";
+import { likersHref, postPagesHref } from "../people/routes";
+import { PlacesLine } from "../places/PlacesLine";
+import { showsNowhere } from "../places/pages";
 import type { AccountApi } from "../session/controller";
 import { ShareButton } from "../share/ShareButton";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -68,12 +70,15 @@ export function OwnProfileScreen({
 
   const items = useMemo(
     () =>
-      posts.items.map((post) =>
-        postItem(post, intl, {
+      posts.items.map((post) => {
+        // Where nobody else reads the post, the hub serves it no address, comments or likes.
+        const alone =
+          post.kind === "text" && post.places !== undefined && showsNowhere(post.places);
+        return postItem(post, intl, {
           menu: (
             <>
-              <CommentsLink postId={post.id} author={api.account} />
-              {post.kind === "text" && <ShareButton post={post.id} />}
+              {!alone && <CommentsLink postId={post.id} author={api.account} />}
+              {post.kind === "text" && !alone && <ShareButton post={post.id} />}
               <PostMenu
                 onDelete={async () => {
                   const answer = await api.deletePost(post.id);
@@ -85,16 +90,31 @@ export function OwnProfileScreen({
                   return { ok: true };
                 }}
                 {...(post.kind === "text" && {
-                  link: {
-                    href: likersHref(post.id),
-                    label: intl.formatMessage({ id: "likers.open" }),
-                  },
+                  links: [
+                    ...(alone
+                      ? []
+                      : [
+                          {
+                            href: likersHref(post.id),
+                            label: intl.formatMessage({ id: "likers.open" }),
+                          },
+                        ]),
+                    ...(post.places !== undefined
+                      ? [
+                          {
+                            href: postPagesHref(post.id),
+                            label: intl.formatMessage({ id: "places.title" }),
+                          },
+                        ]
+                      : []),
+                  ],
                 })}
               />
+              {post.kind === "text" && <PlacesLine places={post.places} />}
             </>
           ),
-        }),
-      ),
+        });
+      }),
     [posts.items, intl, api, ownPosts, announcer],
   );
 
