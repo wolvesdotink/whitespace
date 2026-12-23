@@ -14,6 +14,7 @@ import {
   type ApiClient,
   type ApiError,
   ApiProblem,
+  DEVICE_PAUSED,
   type FetchFunction,
   knownCode,
   type MediaProblemCode,
@@ -443,6 +444,7 @@ export type ProviderCode = "delisted" | "account_not_served" | "too_large" | "un
  *   device clock already.
  * - `account_suspended`: a moderator suspended the account for a time.
  * - `account_closed`: a moderator closed the account.
+ * - `device_paused`: another device of the account blocked this one.
  * - `unexpected`: an answer no rule of the binding or the API gives.
  */
 export type LocalCode =
@@ -453,6 +455,7 @@ export type LocalCode =
   | "device_clock"
   | typeof ACCOUNT_SUSPENDED
   | typeof ACCOUNT_CLOSED
+  | typeof DEVICE_PAUSED
   | "unexpected";
 
 /** Why a step ended the run of a post or of a story, see `PublishResult`. */
@@ -1004,6 +1007,7 @@ export function hubHalt<C extends string>(
       }
       if (error.is(ACCOUNT_SUSPENDED)) return refused(ACCOUNT_SUSPENDED);
       if (error.is(ACCOUNT_CLOSED)) return refused(ACCOUNT_CLOSED);
+      if (error.is(DEVICE_PAUSED)) return refused(DEVICE_PAUSED);
       const code = knownCode(error, mediaProblemCodes) ?? knownCode(error, codes) ?? "unexpected";
       return refused(code, data.objects ?? [], data.block);
     }

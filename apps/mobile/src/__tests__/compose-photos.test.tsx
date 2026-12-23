@@ -57,7 +57,7 @@ it("shows each picked photo as the post will, and sends nothing before Post", as
   expect(screen.getByLabelText("Photo 1 of 2, no description yet")).toBeOnTheScreen();
   expect(screen.getByLabelText("Photo 2 of 2, no description yet")).toBeOnTheScreen();
   expect(screen.getByText(/2 photos have no description yet/)).toBeOnTheScreen();
-  expect(memory.requests).toEqual([]);
+  expect(memory.requests).toEqual(["GET /moderation/statements"]);
   expect(memory.uploaded).toEqual([]);
   expect(memory.calls()).toEqual({ runs: 0, abandons: 0 });
   // A post of photos alone is a post.

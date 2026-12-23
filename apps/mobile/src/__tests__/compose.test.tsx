@@ -4,12 +4,12 @@
 // Photos are in compose-photos.test.tsx.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { router } from "expo-router";
+import { router, Stack } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { ComposeScreen } from "../compose/ComposeScreen";
 import { POST_MAX } from "../compose/rules";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
-import type { AccountApi } from "../session/controller";
+import type { AccountApi, Statement } from "../session/controller";
 import { endStores, storesFor } from "../state/accountStores";
 import { LONGEST_POST, RTL_TEXT } from "../testing/fixtures";
 import { type AbandonStep, deferred, memoryApi, OWN, type PublishStep } from "../testing/memoryApi";
@@ -58,7 +58,7 @@ it("posts the text and opens the profile, where it is the newest post", async ()
   await fireEvent.changeText(field(), "  Hello\r\n\r\n\r\nthere  ");
   await fireEvent.press(post());
   expect(await screen.findByText("profile screen")).toBeOnTheScreen();
-  expect(memory.requests).toEqual(["PUT /posts/post-1"]);
+  expect(memory.requests).toEqual(["GET /moderation/statements", "PUT /posts/post-1"]);
   expect(sent(memory)).toEqual([{ text: "Hello\n\nthere" }]);
 });
 
@@ -144,7 +144,7 @@ it("says how much is too much at the field and keeps the button off", async () =
   await fireEvent.changeText(field(), `${LONGEST_POST}ü`);
   expect(screen.getByText("1 character too many. Make the post shorter.")).toBeOnTheScreen();
   expect(post()).toBeDisabled();
-  expect(memory.requests).toEqual([]);
+  expect(memory.requests).toEqual(["GET /moderation/statements"]);
 });
 
 it.each([
@@ -164,6 +164,72 @@ it.each([
   expect(screen.queryByText("profile screen")).toBeNull();
 });
 
+/** The decision to remove a post, with what else it did to the account. */
+const decision = (more: Partial<Statement>): Statement => ({
+  case_id: "9".repeat(32),
+  content: { kind: "post", author: OWN, post_id: `01${"1".repeat(64)}` },
+  outcome: "removed",
+  reach: "platform",
+  decided_at: 1_800_000_000,
+  started_by: "report",
+  automated: false,
+  explanation: "It calls for violence.",
+  media_delisted: false,
+  complaint: { state: "possible" },
+  ...more,
+});
+/** Later than any clock this test runs on. */
+const LATER = 32_000_000_000;
+
+it.each([
+  ["account_closed", { account_closed: "grave" }, /^A moderator closed your account/],
+  ["account_suspended", { suspended_until: LATER }, /^A moderator suspended your account until/],
+] as const)("says %s once, at the top, and keeps the text", async (code, more, words) => {
+  const memory = memoryApi({ statements: [decision({}), decision(more)] });
+  const { draft } = storesFor(memory.api);
+  draft.setText("Written before");
+  memory.publishSteps({ kind: "refused", code });
+  await draft.publish(null);
+  await renderCompose(memory.api);
+  const top = await screen.findByTestId("compose-standing");
+  expect(within(top).getByText(words)).toBeOnTheScreen();
+  expect(screen.getAllByText(/^A moderator/)).toHaveLength(1);
+  expect(field()).toHaveDisplayValue("Written before");
+  expect(post()).toBeDisabled();
+  expect(screen.getByText(en["compose.blocked.account"])).toBeOnTheScreen();
+});
+
+it("says nothing at the top of a suspension that is over or was taken back", async () => {
+  const end = { ended_at: 1_800_000_100, reasons: "Enough." };
+  const over: Partial<Statement>[] = [
+    { suspended_until: 1 },
+    { suspended_until: LATER, suspension_end: end },
+    { suspended_until: LATER, reversed_at: 1_800_000_100 },
+    { account_closed: "grave", reversed_at: 1_800_000_100 },
+  ];
+  const memory = memoryApi({ statements: over.map(decision) });
+  await renderCompose(memory.api);
+  await fireEvent.changeText(field(), "Hello");
+  await waitFor(() => expect(memory.requests).toEqual(["GET /moderation/statements"]));
+  expect(screen.queryByTestId("compose-standing")).toBeNull();
+  expect(post()).toBeEnabled();
+});
+
+it("lets the person post again when a later read of the decisions fails", async () => {
+  const memory = memoryApi({ statements: [decision({ suspended_until: LATER })] });
+  const index = () => <ComposeScreen api={memory.api} />;
+  rendered.push(memory.api);
+  // The tab stays mounted while the person is elsewhere.
+  await renderScreens(memory.api, { _layout: () => <Stack />, index });
+  await fireEvent.changeText(field(), "Hello");
+  await waitFor(() => expect(post()).toBeDisabled());
+  memory.queue("readStatements", { ok: false, problem: { kind: "unreachable" } });
+  await act(() => router.push("/profile"));
+  await act(() => router.back());
+  await waitFor(() => expect(post()).toBeEnabled());
+  expect(screen.queryByTestId("compose-standing")).toBeNull();
+});
+
 it("shows the client core's refusal at the field, and sends nothing", async () => {
   const memory = memoryApi();
   memory.prepareAnswer({ ok: false, fault: { code: "invalid_characters", block: 0 } });
@@ -171,7 +237,7 @@ it("shows the client core's refusal at the field, and sends nothing", async () =
   await fireEvent.changeText(field(), "Tab\there");
   await fireEvent.press(post());
   expect(await screen.findByText(en["compose.error.characters"])).toBeOnTheScreen();
-  expect(memory.requests).toEqual([]);
+  expect(memory.requests).toEqual(["GET /moderation/statements"]);
 });
 
 it("after a lost answer says so once, locks the text, and sends the same post again", async () => {

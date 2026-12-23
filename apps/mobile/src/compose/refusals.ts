@@ -55,12 +55,14 @@ const PHOTO_FAULTS: Readonly<Record<string, PhotoFault>> = {
 const SCREEN_PROBLEMS: Readonly<Record<string, Problem>> = {
   storage_full: { kind: "storage_full" },
   device_not_accepted: { kind: "device_not_accepted" },
+  device_paused: { kind: "device_paused" },
   device_clock: { kind: "clock" },
   post_deleted: { kind: "post_deleted" },
   account_deleted: { kind: "account_deleted" },
   account_suspended: { kind: "account_suspended" },
   account_closed: { kind: "account_closed" },
   account_not_served: { kind: "refused" },
+  bytes_altered: { kind: "bytes_altered" },
   delisted: { kind: "refused" },
 };
 

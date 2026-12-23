@@ -795,6 +795,16 @@ export class DraftStore {
     return stay({ kind: "unexpected" });
   }
 
+  /** Drops a refusal that said another device blocked this one, once that is over. */
+  afterBlock(): void {
+    const { publishing } = this.#draft;
+    if (publishing.kind !== "open" && publishing.kind !== "kept") return;
+    const { problem } = publishing;
+    if (problem?.at === "screen" && problem.problem.kind === "device_paused") {
+      this.#publishing({ ...publishing, problem: null });
+    }
+  }
+
   /** A sign-out that did not go through: the composer acts again. */
   signOutFailed(): void {
     this.#signingOut = false;

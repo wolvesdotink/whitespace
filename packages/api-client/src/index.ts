@@ -20,6 +20,7 @@ export {
   type CostProblemCode,
   commentProblemCodes,
   costProblemCodes,
+  DEVICE_PAUSED,
   knownCode,
   type MediaProblemCode,
   type MessagingProblemCode,

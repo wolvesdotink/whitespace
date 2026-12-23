@@ -5,6 +5,7 @@ import {
   ACCOUNT_CLOSED,
   ACCOUNT_SUSPENDED,
   type ApiError,
+  DEVICE_PAUSED,
   type OrganisationProblemCode,
   type ProjectProblemCode,
 } from "@whitespace/api-client";
@@ -186,6 +187,11 @@ export type Problem =
    */
   | { readonly kind: "device_not_accepted" }
   /**
+   * Another device of the account blocked this one (403 `device_paused`),
+   * until that signs it out or this one replaces the recovery words.
+   */
+  | { readonly kind: "device_paused" }
+  /**
    * The hub refused the creation of this account for good: 409 `revoked`,
    * `key_in_use` or `account_exists`, or 404 `unknown_account`. Sending it
    * again cannot help; only starting over can.
@@ -282,6 +288,8 @@ export type Problem =
   | { readonly kind: "device_too_new" }
   /** The account's storage at the hub is full (409 `storage_full`): a photo would pass its byte limit. */
   | { readonly kind: "storage_full" }
+  /** A photo reached the storage changed at every try, so something on the way changes it. */
+  | { readonly kind: "bytes_altered" }
   /**
    * A copy of a post this device sent may still reach the hub, so it cannot
    * be given up yet. `retryAt` is when no copy can arrive any more, in
@@ -449,6 +457,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       }
       if (CLOCK_CODES.has(code)) return { kind: "clock" };
       if (error.status === 410 && code === "account_deleted") return { kind: "account_deleted" };
+      if (code === DEVICE_PAUSED) return { kind: "device_paused" };
       if (code === ACCOUNT_CLOSED) return { kind: "account_closed" };
       if (code === ACCOUNT_SUSPENDED) {
         return { kind: "account_suspended", ...(data.until !== null && { until: data.until }) };
@@ -692,6 +701,8 @@ export function messageOf(problem: Problem): {
           };
     case "device_not_accepted":
       return { id: "problem.deviceNotAccepted" };
+    case "device_paused":
+      return { id: "problem.devicePaused" };
     case "creation_refused":
       return { id: "problem.creationRefused" };
     case "terms_changed":
@@ -749,6 +760,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.deviceTooNew" };
     case "storage_full":
       return { id: "problem.storageFull" };
+    case "bytes_altered":
+      return { id: "problem.bytesAltered" };
     case "post_settling":
       return {
         id: "problem.postSettling",

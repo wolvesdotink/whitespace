@@ -221,6 +221,23 @@ it("leads a closed and a suspended account to the decision, where trying again c
   expect(await screen.findByText("decisions screen")).toBeOnTheScreen();
 });
 
+it("leads a blocked device to the devices page, and keeps Try again where the screen has it", async () => {
+  const memory = memoryApi(world());
+  memory.queue("readFeed", refused({ kind: "device_paused" }));
+  const index = () => (
+    <>
+      <FeedScreen api={memory.api} />
+      <ProblemNotice problem={{ kind: "device_paused" }} />
+    </>
+  );
+  const page = () => <Text>devices screen</Text>;
+  await renderScreens(memory.api, { index, "signed-in-devices": page });
+  const feed = within(await screen.findByTestId("home-feed"));
+  expect(await feed.findByRole("button", { name: en["common.tryAgain"] })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: en["devices.title"] }));
+  expect(await screen.findByText("devices screen")).toBeOnTheScreen();
+});
+
 it("sends a device the hub no longer accepts to sign out", async () => {
   const memory = memoryApi(world());
   memory.queue("readFeed", refused({ kind: "device_not_accepted" }));
