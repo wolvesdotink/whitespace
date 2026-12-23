@@ -71,7 +71,8 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
 /// (see `ws_core::erase_account`), and for the review of comments the
 /// identity module's hub clock, the social module's block check, which the
 /// comments module's handler of a block asks too, and the posts module's
-/// published posts,
+/// published posts, and for the end of an organisation without an owner the
+/// identity module's accounts of organisations,
 /// and for the delisting of a removed post's media and the deletion of what
 /// a deleted post or story named the answers of the posts and the stories
 /// module which manifests they name, and for the removal of ended stories
@@ -87,6 +88,7 @@ pub fn handler_state(pool: PgPool) -> AppState {
     AppState::new(pool)
         .with_account_standing(ws_identity::IdentityDirectory::new())
         .with_key_directory(ws_identity::IdentityDirectory::new())
+        .with_organisation_accounts(ws_identity::IdentityDirectory::new())
         .with_block_check(ws_social::SocialBlockCheck::new())
         .with_published_posts(ws_posts::PostsRecords)
         .with_manifest_users(ws_stories::ChainedManifestUsers::new(

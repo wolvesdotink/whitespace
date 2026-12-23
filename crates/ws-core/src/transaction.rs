@@ -29,13 +29,24 @@ pub async fn begin_write_as<C: RefusalCode>(
     caller: &AccountId,
 ) -> Result<Transaction<'static, Postgres>, Failure<C>> {
     let mut tx = begin_write(pool).await?;
+    lock_caller(&mut tx, standing, caller).await?;
+    Ok(tx)
+}
+
+/// Locks the account of `caller` against deletion until the end of `tx`, for
+/// a transaction that has to take another lock first. Refuses a deleted one.
+pub async fn lock_caller<C: RefusalCode>(
+    tx: &mut Transaction<'static, Postgres>,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+) -> Result<(), Failure<C>> {
     let standings = standing
-        .lock_standing(&mut tx, std::slice::from_ref(caller))
+        .lock_standing(tx, std::slice::from_ref(caller))
         .await?;
     if standings.contains(&Standing::Deleted) {
         return Err(deleted());
     }
-    Ok(tx)
+    Ok(())
 }
 
 /// Begins a writing transaction for `caller` that acts on `other`, with

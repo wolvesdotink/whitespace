@@ -1,0 +1,147 @@
+//! Who acts for an organisation, and what its owners decide about its voice
+//! key: section 20.2 of `docs/protocol/identity.md`. The identity module holds
+//! the account and its keys, and this module says who the owners are.
+
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use ws_core::{
+    AccountStanding, ActingRole, ActsFor, Caller, LookupFuture, OrganisationAccounts, begin_write,
+    lock_caller,
+};
+use ws_protocol::{AccountId, KeyId, UnixTime};
+
+use crate::error::{Code, Failure};
+use crate::store::{
+    ROLE_ADMIN, ROLE_EDITOR, ROLE_OWNER, id, lock_for_member, membership, not_a_member,
+};
+
+/// Answers who acts for an organisation from the roles of its members.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Roles;
+
+impl ActsFor for Roles {
+    fn acts_for<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        person: &'a AccountId,
+        organisation: &'a AccountId,
+        role: ActingRole,
+    ) -> LookupFuture<'a, bool> {
+        let least = match role {
+            ActingRole::Editor => ROLE_EDITOR,
+            ActingRole::Admin => ROLE_ADMIN,
+            ActingRole::Owner => ROLE_OWNER,
+        };
+        Box::pin(async move {
+            sqlx::query("SELECT 1 FROM organisations.organisations WHERE id = $1 FOR SHARE")
+                .bind(id(organisation))
+                .execute(&mut *conn)
+                .await?;
+            // A statement of its own reads what a change left that the lock
+            // waited for.
+            Ok(sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM organisations.members
+                     WHERE organisation = $1 AND account = $2 AND role >= $3)",
+            )
+            .bind(id(organisation))
+            .bind(id(person))
+            .bind(least)
+            .fetch_one(conn)
+            .await?)
+        })
+    }
+}
+
+/// Begins a transaction in which an owner decides about the account of an
+/// organisation: it holds that account, the caller's and the organisation
+/// locked. `None` if the caller is not a member. Refuses a member below owner,
+/// and an owner's device that is new.
+///
+/// Only an owner's request reaches the locks of the account, so nobody else
+/// waits for them, and nobody has the account of a person locked as if it were
+/// an organisation's.
+pub(crate) async fn begin_as_owner(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    accounts: &dyn OrganisationAccounts,
+    caller: &Caller,
+    org: &[u8; 16],
+) -> Result<Option<Transaction<'static, Postgres>>, Failure> {
+    let person = caller.account();
+    // Again for someone who became an owner in between, who holds no lock of
+    // the account.
+    for _ in 0..2 {
+        let mut tx = begin_write(pool).await?;
+        let role = membership(&mut tx, org, &person)
+            .await?
+            .map(|(role, _)| role);
+        let owner = role == Some(ROLE_OWNER);
+        if owner {
+            accounts.refuse_new_device(&mut tx, caller.key_id()).await?;
+            let organisation = AccountId::from_bytes(*org);
+            accounts.lock_organisation(&mut tx, &organisation).await?;
+        }
+        lock_caller(&mut tx, standing, &person).await?;
+        let Some((_, role)) = lock_for_member(&mut tx, org, &person).await? else {
+            return Ok(None);
+        };
+        if role < ROLE_OWNER {
+            break;
+        }
+        if owner {
+            return Ok(Some(tx));
+        }
+    }
+    Err(Failure::refuse(
+        Code::Forbidden,
+        "Only an owner may do this.",
+    ))
+}
+
+/// What a voice key is approved as.
+pub(crate) enum Approval {
+    /// The first one, of an account with this encoded root key.
+    First(Vec<u8>),
+    /// The one that replaces this current one.
+    Replaces(KeyId),
+}
+
+/// Approves the voice key `key` of `org` for the caller. Returns until when it
+/// can enrol.
+pub(crate) async fn approve(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    accounts: &dyn OrganisationAccounts,
+    caller: &Caller,
+    org: &[u8; 16],
+    key: KeyId,
+    approval: &Approval,
+) -> Result<UnixTime, Failure> {
+    let tx = begin_as_owner(pool, standing, accounts, caller, org).await?;
+    let mut tx = tx.ok_or_else(not_a_member)?;
+    let org = AccountId::from_bytes(*org);
+    let ends = match approval {
+        Approval::First(root) => accounts.reserve(&mut tx, &org, root, key, caller),
+        Approval::Replaces(old) => accounts.approve(&mut tx, &org, key, *old, caller),
+    }
+    .await?;
+    tx.commit().await?;
+    Ok(ends)
+}
+
+/// Records the device revocation `envelope` of a voice key of `org`. Returns
+/// when the hub first recorded one for that key.
+pub(crate) async fn revoke(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    accounts: &dyn OrganisationAccounts,
+    caller: &Caller,
+    org: &[u8; 16],
+    envelope: &[u8],
+) -> Result<UnixTime, Failure> {
+    let tx = begin_as_owner(pool, standing, accounts, caller, org).await?;
+    let mut tx = tx.ok_or_else(not_a_member)?;
+    let org = AccountId::from_bytes(*org);
+    let recorded_at = accounts.revoke(&mut tx, &org, envelope).await?;
+    tx.commit().await?;
+    Ok(recorded_at)
+}

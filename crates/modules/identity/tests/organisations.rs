@@ -10,7 +10,7 @@ use axum::http::StatusCode;
 use common::*;
 use sqlx::{PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountCount, AccountStanding, AccountSuspension, ActingRole, ActsFor, KeyDirectory,
+    AccountCount, AccountStanding, AccountSuspension, ActingRole, ActsFor, Caller, KeyDirectory,
     KeyRecords, LookupFuture, OrganisationAccounts, Problem, Standing,
 };
 use ws_crypto::SigningKey;
@@ -76,6 +76,11 @@ impl Site {
         site
     }
 
+    /// The owner, on the device that created their account.
+    fn asking(&self) -> Caller {
+        Caller::new(self.owner.id, key_id(&self.owner.device))
+    }
+
     async fn begin(&self) -> Transaction<'static, Postgres> {
         ws_core::begin_write(&self.hub.pool).await.unwrap()
     }
@@ -83,10 +88,10 @@ impl Site {
     async fn reserve(&self) -> Result<UnixTime, Problem> {
         let mut tx = self.begin().await;
         let Account { root, device, .. } = &self.organisation;
-        let (root, key) = (root.verifying_key(), key_id(device));
+        let (root, key) = (root.verifying_key().as_bytes(), key_id(device));
         let accounts = &self.directory;
         let ends = accounts
-            .reserve(&mut tx, &ORGANISATION, root, key, &self.owner.id)
+            .reserve(&mut tx, &ORGANISATION, root, key, &self.asking())
             .await?;
         tx.commit().await.unwrap();
         Ok(ends)
@@ -97,7 +102,7 @@ impl Site {
         let (key, replaces) = (key_id(key), key_id(replaces));
         let accounts = &self.directory;
         accounts
-            .approve(&mut tx, &ORGANISATION, key, replaces, &self.owner.id)
+            .approve(&mut tx, &ORGANISATION, key, replaces, &self.asking())
             .await?;
         tx.commit().await.unwrap();
         Ok(())
@@ -208,6 +213,13 @@ async fn a_voice_key_enrols_only_while_the_approval_of_an_owner_holds(pool: PgPo
     };
     refused(voice_key, "unknown_account", StatusCode::NOT_FOUND).await;
 
+    let (mut tx, key) = (site.begin().await, key_id(voice_key));
+    let root = voice_key.verifying_key().as_bytes();
+    let (accounts, owner) = (&site.directory, site.asking());
+    let device_as_root = accounts.reserve(&mut tx, &ORGANISATION, root, key, &owner);
+    let problem = device_as_root.await.unwrap_err();
+    assert_eq!(problem.code(), Some("unsupported_algorithm"));
+    drop(tx);
     let ends = site.reserve().await.unwrap().as_secs();
     refused(&device_key(), "not_approved", StatusCode::FORBIDDEN).await;
     let owners = std::mem::take(&mut *site.owners.0.lock().unwrap());
@@ -287,4 +299,15 @@ async fn an_approval_goes_with_the_account_of_the_owner_who_gave_it(pool: PgPool
     deleted.assert_status(StatusCode::ACCEPTED);
     let enrolled = site.enrol(&site.organisation.device).await;
     enrolled.assert_refused(StatusCode::NOT_FOUND, "unknown_account");
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_approval_ends_with_the_device_that_gave_it(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.reserve().await.unwrap();
+    let device = sign_out(&site.owner.device, site.owner.id, site.hub.now());
+    let signed_out = site.hub.sign_out(&site.owner, &device).await;
+    signed_out.assert_status(StatusCode::CREATED);
+    let enrolled = site.enrol(&site.organisation.device).await;
+    enrolled.assert_refused(StatusCode::FORBIDDEN, "not_approved");
 }

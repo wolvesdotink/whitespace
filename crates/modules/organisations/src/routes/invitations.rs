@@ -13,7 +13,7 @@ use ws_protocol::AccountId;
 use super::bodies::{
     AcceptView, InvitationPage, InvitationView, InviteInput, OrgInvitationEntry, OrgInvitationPage,
 };
-use super::{block_check, malformed, org_id, role, standing};
+use super::{accounts, block_check, malformed, org_id, role, standing};
 use crate::error::{Code, Failure};
 use crate::{invitations, store};
 
@@ -47,7 +47,9 @@ fn view(inv: invitations::Invitation) -> InvitationView {
             body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`.",
+        (status = 403, description = "`forbidden`. `device_too_new`: the owner signed in on \
+            this device less than 14 days ago, and \
+            invites nobody as owner.",
             body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.",
             body = Problem, content_type = "application/problem+json"),
@@ -77,8 +79,9 @@ pub(super) async fn invite(
     let (invitation, new) = invitations::invite(
         state.pool(),
         standing(&state)?,
+        accounts(&state)?,
         block_check(&state)?,
-        &signed.caller().account(),
+        &signed.caller(),
         &org,
         &target,
         role,

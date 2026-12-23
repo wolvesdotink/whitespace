@@ -16,8 +16,9 @@ use time::OffsetDateTime;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AppState, BlockCheck, LimitClass, PathId, Problem, SignedRequest, created,
-    hex, limited, no_query, open_to_suspended, page_query, parse_hex, path_id,
+    AccountStanding, AppState, BlockCheck, LimitClass, OrganisationAccounts, PathId, Problem,
+    SignedRequest, created, hex, limited, no_query, open_to_suspended, page_query, parse_hex,
+    path_id,
 };
 
 pub use bodies::*;
@@ -88,6 +89,12 @@ fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
     state
         .account_standing()
         .ok_or(Failure::Internal("the app has no account standing"))
+}
+
+fn accounts(state: &AppState) -> Result<&dyn OrganisationAccounts, Failure> {
+    state.organisation_accounts().ok_or(Failure::Internal(
+        "the app holds no accounts of organisations",
+    ))
 }
 
 fn block_check(state: &AppState) -> Result<&dyn BlockCheck, Failure> {

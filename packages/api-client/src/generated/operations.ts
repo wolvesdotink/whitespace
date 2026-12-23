@@ -766,6 +766,22 @@ export const operationTable = {
       }
     }
   },
+  "/organisations/{id}/voice-key/approval": {
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/organisations/{id}/voice-key/revocations": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/organisations/{id}/website": {
     "put": {
       "signed": true,

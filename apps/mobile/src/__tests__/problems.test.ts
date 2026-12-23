@@ -275,3 +275,10 @@ describe("verifying an organisation", () => {
     expect(new Set(said).size).toBe(codes.length);
   });
 });
+
+it("says what a new device may not do to an organisation or a project, not to an account", async () => {
+  const organisation = await refusal(403, "device_too_new", "organisation");
+  expect(sentence(organisation)).toBe(MESSAGES.en["organisations.error.deviceTooNew"]);
+  const project = await refusal(403, "device_too_new", "project");
+  expect(sentence(project)).toBe(MESSAGES.en["projects.error.deviceTooNew"]);
+});

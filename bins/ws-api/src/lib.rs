@@ -419,6 +419,8 @@ pub fn state(
         .with_account_suspension(IdentityDirectory::new())
         .with_follow_graph(SocialGraph::new())
         .with_block_check(SocialBlockCheck::new())
+        .with_acts_for(ws_organisations::Roles)
+        .with_organisation_accounts(IdentityDirectory::new())
         .with_open_invitations(ws_organisations::InvitationRecords)
         .with_project_places(ws_projects::PlaceRecords)
         .with_account_exports(registry.account_exports())

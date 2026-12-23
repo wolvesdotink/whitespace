@@ -216,7 +216,9 @@ pub use moderation::{
 };
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
-pub use organisations::{ActingRole, ActsFor, OrganisationAccounts, OrganisationFuture};
+pub use organisations::{
+    ActingRole, ActsFor, OrganisationAccounts, OrganisationFuture, VoicesOpen,
+};
 pub use page::{
     DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, one_more, page_query, search_page_query,
 };
@@ -252,7 +254,7 @@ pub use staff::{
     StaffLogFuture, StaffRequest, StaffRequestVerifier, StaffResource, StaffVerifyFuture, require,
 };
 pub use task::{Task, TaskExit};
-pub use transaction::{begin_read_as, begin_write, begin_write_as, begin_write_on};
+pub use transaction::{begin_read_as, begin_write, begin_write_as, begin_write_on, lock_caller};
 pub use usage::{
     MAX_USAGE_ENTRIES, PlatformEntry, UsageEntry, UsageKind, UsageRecorded, day_of, day_start,
     format_day, parse_amount, parse_day,

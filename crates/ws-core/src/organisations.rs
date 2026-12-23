@@ -5,10 +5,9 @@ use std::any::Any;
 use std::pin::Pin;
 
 use sqlx::{PgConnection, Postgres, Transaction};
-use ws_crypto::VerifyingKey;
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
-use crate::{LookupFuture, Problem};
+use crate::{Caller, LookupFuture, Problem};
 
 /// The least role in an organisation that an act for it needs. Each includes
 /// the ones before it.
@@ -27,10 +26,10 @@ pub trait ActsFor: Any + Send + Sync + 'static {
     /// Whether `person` holds at least `role` in `organisation` now. False
     /// for an organisation or a person the hub does not know.
     ///
-    /// Locks the row of the organisation and then the membership, shared, so
-    /// neither ends before the caller commits. Call it at `READ COMMITTED`,
-    /// after the locks of accounts and device keys, and before any reading
-    /// of the hub clock.
+    /// Locks the row of the organisation, shared. Every change of a role and
+    /// every removal takes it exclusively, so the role does not end before
+    /// the caller commits. Call it at `READ COMMITTED`, after the locks of
+    /// accounts and device keys, and before any reading of the hub clock.
     fn acts_for<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -40,6 +39,13 @@ pub trait ActsFor: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, bool>;
 }
 
+/// In the [`AppState`](crate::AppState) of a hub whose organisations have a
+/// voice ([`with_extension`](crate::AppState::with_extension)). No hub
+/// installs it before step 18 of `docs/decisions/0007-organisation-voice.md`.
+/// Without it, no route lets an organisation get or change a voice key.
+#[derive(Debug, Clone, Copy)]
+pub struct VoicesOpen;
+
 /// A future returned by the methods of [`OrganisationAccounts`]. Its problem
 /// is the answer for the caller of the route, and the transaction must then
 /// not commit.
@@ -48,9 +54,9 @@ pub type OrganisationFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Probl
 /// The accounts of organisations, which the identity module holds.
 ///
 /// Every method runs in the caller's transaction, at `READ COMMITTED`. The
-/// caller has checked that the person who asks is an owner of the
+/// caller has checked that the person who asks, `owner`, is one of the
 /// organisation, under the lock of the organisation's row and of that
-/// person's account.
+/// person's account. An approval ends with the device that `owner` signed with.
 ///
 /// [`reserve`](Self::reserve), [`approve`](Self::approve),
 /// [`revoke`](Self::revoke) and [`end`](Self::end) read the hub clock, whose
@@ -59,6 +65,18 @@ pub type OrganisationFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Probl
 /// A deleted account is refused with `account_deleted`, apart from
 /// [`end`](Self::end).
 pub trait OrganisationAccounts: Any + Send + Sync + 'static {
+    /// Refuses with `device_too_new` the key `device` of an owner while it is
+    /// new (section 9.7 of the identity protocol). Takes no lock. Asked before
+    /// every act of an owner on the account, before the role of owner in an
+    /// organisation is given or taken away, and before a project is handed
+    /// over: otherwise a thief on a new device makes themself the owner, whose
+    /// own device is not new.
+    fn refuse_new_device<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        device: KeyId,
+    ) -> OrganisationFuture<'a, ()>;
+
     /// Locks the account of `organisation` with its keys, or its id while it
     /// has no account, until the transaction ends. Call it before every
     /// other lock of the transaction, and for several organisations in the
@@ -69,19 +87,20 @@ pub trait OrganisationAccounts: Any + Send + Sync + 'static {
         organisation: &'a AccountId,
     ) -> OrganisationFuture<'a, ()>;
 
-    /// Reserves an account for `organisation` with `root_key`, and approves
+    /// Reserves an account for `organisation` with the encoded `root_key`, and approves
     /// the voice key `key_id` as its first, for `owner`. The enrolment of
     /// that key creates the account. Takes the place of an earlier
     /// reservation. Returns when it ends.
     ///
-    /// Refuses with `account_exists` if there is an account.
+    /// Refuses with `account_exists` if there is an account, and with
+    /// `malformed` or `unsupported_algorithm` a key that is no ML-DSA-87 key.
     fn reserve<'a>(
         &'a self,
         tx: &'a mut Transaction<'static, Postgres>,
         organisation: &'a AccountId,
-        root_key: &'a VerifyingKey,
+        root_key: &'a [u8],
         key_id: KeyId,
-        owner: &'a AccountId,
+        owner: &'a Caller,
     ) -> OrganisationFuture<'a, UnixTime>;
 
     /// Approves the voice key `key_id` in place of `replaces`, for `owner`.
@@ -97,7 +116,7 @@ pub trait OrganisationAccounts: Any + Send + Sync + 'static {
         organisation: &'a AccountId,
         key_id: KeyId,
         replaces: KeyId,
-        owner: &'a AccountId,
+        owner: &'a Caller,
     ) -> OrganisationFuture<'a, UnixTime>;
 
     /// Records the device revocation `envelope`, signed by the root key of

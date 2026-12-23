@@ -84,7 +84,7 @@
 //! | [`lock_to_suspend`], and so [`suspend`], for another module | | `FOR KEY SHARE`, after the caller's locks | every one `FOR NO KEY UPDATE`, in key id order | the caller's, last | |
 //! | [`lock_recorded_root_key`], for the directory module | | `FOR SHARE`, before any lock of the caller but the configuration row | | the caller's, last | |
 //! | [`delete_account`] | | `FOR UPDATE` | `FOR UPDATE`, in key id order | yes | updates it, last |
-//! | [`organisations`], every one | first, an advisory lock on the organisation's id | `FOR UPDATE`, then the owner's `FOR SHARE` for an enrolment | every one `FOR NO KEY UPDATE`, in key id order | then its row of `voice_approvals` | inserts it for a reservation, an approval or an end, before the approval; an end also updates it, last |
+//! | [`organisations`], every one | first, an advisory lock on the organisation's id | `FOR UPDATE`, then the owner's `FOR SHARE` for an enrolment | every one `FOR NO KEY UPDATE`, in key id order, before the owner's rows; then the one that approved `FOR SHARE` | then its row of `voice_approvals` | inserts it for a reservation, an approval or an end, before the approval; an end also updates it, last |
 //! | [`lock_for_export`] | first, an advisory lock | `FOR KEY SHARE` | | | `FOR NO KEY UPDATE NOWAIT`, then the directory's configuration row shared, until the header is signed |
 //!
 //! Every transaction takes these locks in the order of the columns, so no
@@ -1622,7 +1622,8 @@ fn signer_too_new() -> Failure {
         Code::DeviceTooNew,
         Place::Content,
         "The device key that signed the request is new. A new device can neither replace the root \
-         key nor delete the account.",
+         key nor delete the account, nor decide about the voice keys, the owners or the end of \
+         an organisation, nor hand a project over.",
     )
 }
 
@@ -1643,18 +1644,17 @@ async fn is_new(conn: &mut PgConnection, signer: &KeyId, clock: UnixTime) -> Res
     })
 }
 
-/// Refuses with `device_too_new` a root key change or an account deletion
-/// that the new device key `signer` asks for, without a lock: whoever holds
+/// Refuses with `device_too_new` what the new device key `signer` may not
+/// ask for. Takes no lock for a root key change or a deletion: whoever holds
 /// the recovery phrase can send many, and [`record_root_key_change`] and
 /// [`delete_account`] lock every key of the account before they check the same.
 pub(crate) async fn refuse_new_signer(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     signer: &KeyId,
     env: &Env,
 ) -> Result<(), Failure> {
-    let mut conn = pool.acquire().await?;
-    let clock = peek_hub_clock(&mut conn, env).await?;
-    if is_new(&mut conn, signer, clock).await? {
+    let clock = peek_hub_clock(conn, env).await?;
+    if is_new(conn, signer, clock).await? {
         return Err(signer_too_new());
     }
     Ok(())

@@ -3,7 +3,9 @@
 
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
-use ws_core::{AccountStanding, Page, Position, begin_read_as, begin_write_as};
+use ws_core::{
+    AccountStanding, Caller, OrganisationAccounts, Page, Position, begin_read_as, begin_write_as,
+};
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
@@ -81,16 +83,18 @@ async fn require_other_owner(
 /// An admin or owner gives a member whose role is not above their own a
 /// role up to their own. Any member lowers their own role, an owner only
 /// when another owner remains. The role a member has already changes
-/// nothing.
+/// nothing. No new device gives or takes away the role of owner.
 pub(crate) async fn set_role(
     pool: &PgPool,
     standing: &dyn AccountStanding,
-    caller: &AccountId,
+    accounts: &dyn OrganisationAccounts,
+    signer: &Caller,
     org: &[u8; 16],
     target: &AccountId,
     role: i16,
 ) -> Result<OffsetDateTime, Failure> {
     let refuse = |code, detail| Err(Failure::refuse(code, detail));
+    let caller = &signer.account();
     let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
     let (_, caller_role) = lock_for_member(&mut tx, org, caller)
         .await?
@@ -124,6 +128,10 @@ pub(crate) async fn set_role(
     if role == current {
         return Ok(joined_at);
     }
+    if role.max(current) == ROLE_OWNER {
+        let device = signer.key_id();
+        accounts.refuse_new_device(&mut tx, device).await?;
+    }
     // Only an owner changes an owner's role, so when the target is another
     // account the caller remains.
     if caller == target && current == ROLE_OWNER {
@@ -144,14 +152,16 @@ pub(crate) async fn set_role(
 
 /// An admin or owner removes a member whose role is not above their own.
 /// Succeeds when there is nobody to remove, and for a caller who is not a
-/// member, whatever exists.
+/// member, whatever exists. No new device removes an owner.
 pub(crate) async fn remove(
     pool: &PgPool,
     standing: &dyn AccountStanding,
-    caller: &AccountId,
+    accounts: &dyn OrganisationAccounts,
+    signer: &Caller,
     org: &[u8; 16],
     target: &AccountId,
 ) -> Result<(), Failure> {
+    let caller = &signer.account();
     let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
     let Some((_, caller_role)) = lock_for_member(&mut tx, org, caller).await? else {
         return Ok(());
@@ -171,6 +181,10 @@ pub(crate) async fn remove(
             "Only an owner may remove an owner.",
         ));
     }
+    if role == ROLE_OWNER {
+        let device = signer.key_id();
+        accounts.refuse_new_device(&mut tx, device).await?;
+    }
     if caller == target && role == ROLE_OWNER {
         require_other_owner(&mut tx, standing, org, caller).await?;
     }
@@ -180,18 +194,23 @@ pub(crate) async fn remove(
 }
 
 /// The caller ends their own membership, the last owner excepted. Succeeds
-/// for a caller who is not a member, whatever exists.
+/// for a caller who is not a member, whatever exists. No owner leaves from a
+/// new device.
 pub(crate) async fn leave(
     pool: &PgPool,
     standing: &dyn AccountStanding,
-    caller: &AccountId,
+    accounts: &dyn OrganisationAccounts,
+    signer: &Caller,
     org: &[u8; 16],
 ) -> Result<(), Failure> {
+    let caller = &signer.account();
     let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
     let Some((_, role)) = lock_for_member(&mut tx, org, caller).await? else {
         return Ok(());
     };
     if role == ROLE_OWNER {
+        let device = signer.key_id();
+        accounts.refuse_new_device(&mut tx, device).await?;
         require_other_owner(&mut tx, standing, org, caller).await?;
     }
     delete(&mut tx, org, caller).await?;

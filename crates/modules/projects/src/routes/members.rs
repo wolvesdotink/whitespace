@@ -9,7 +9,7 @@ use ws_core::{
 use ws_protocol::AccountId;
 
 use super::bodies::{ProjectMemberEntry, ProjectMemberPage, ProjectSetRoleInput};
-use super::{malformed, project_id, standing};
+use super::{accounts, malformed, project_id, standing};
 use crate::error::{Code, Failure};
 use crate::{members, store};
 
@@ -85,7 +85,7 @@ pub(super) async fn list_project_members(
         (status = 200, description = "The membership after the change.", body = ProjectMemberEntry),
         (status = 400, description = "`malformed`: an id or the body does not parse, or the request has a query.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`: the caller's role does not allow this change.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: the caller's role does not allow this change. `device_too_new`: the owner signed in on this device less than 14 days ago, and cannot hand the project over.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: the project does not exist, or the caller or the account is not a member.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`last_owner`: the owner hands the project over before they step down. `project_archived`.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
@@ -108,7 +108,8 @@ pub(super) async fn set_project_member_role(
     let joined_at = members::set_role(
         state.pool(),
         standing(&state)?,
-        &signed.caller().account(),
+        accounts(&state)?,
+        &signed.caller(),
         &project,
         &AccountId::from_bytes(account),
         role,

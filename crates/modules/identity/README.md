@@ -166,9 +166,9 @@ Decisions:
 
 ## Accounts of organisations
 
-An organisation can have an account of its own, whose device key its members share: the voice key (section 20 of the identity protocol). Nobody can get one yet: `ws_core::OrganisationAccounts`, which this module implements, has no caller before step 3 of [decision 0007](../../../docs/decisions/0007-organisation-voice.md).
+An organisation can have an account of its own, whose device key its members share: the voice key (section 20 of the identity protocol). Nobody can get one yet: the [organisations module](../organisations/README.md#the-voice-key) refuses to ask for one until step 18 of [decision 0007](../../../docs/decisions/0007-organisation-voice.md).
 
-The organisations module checks the owner's request and calls the trait in its own transaction, to reserve the account, approve a later voice key, revoke an old one or end the account. The key then enrols at `POST /identity/accounts/{account}/certificates`. That route asks `ws_core::ActsFor` whether the approver is still an owner.
+The organisations module checks the owner's request and calls `ws_core::OrganisationAccounts`, which this module implements, in its own transaction, to reserve the account, approve a later voice key, revoke an old one or end the account. The key then enrols at `POST /identity/accounts/{account}/certificates`. That route asks `ws_core::ActsFor` whether the approver is still an owner, and checks that the device they approved it on still acts.
 
 Decisions:
 

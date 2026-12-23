@@ -15,7 +15,7 @@ use crate::export::{AccountExport, ExportHeaderSigner};
 use crate::message_tagger::MessageTagger;
 use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
-use crate::organisations::ActsFor;
+use crate::organisations::{ActsFor, OrganisationAccounts};
 use crate::push::{PushKind, PushProvider};
 use crate::reading::ReadingAccess;
 use crate::record_signer::{DerivationSigner, HubRecordSigner};
@@ -55,6 +55,7 @@ pub struct AppState {
     reading_access: Option<Arc<dyn ReadingAccess>>,
     account_suspension: Option<Arc<dyn AccountSuspension>>,
     acts_for: Option<Arc<dyn ActsFor>>,
+    organisation_accounts: Option<Arc<dyn OrganisationAccounts>>,
     account_exports: Arc<[Arc<dyn AccountExport>]>,
     export_signer: Option<Arc<dyn ExportHeaderSigner>>,
     record_signer: Option<Arc<dyn HubRecordSigner>>,
@@ -95,6 +96,7 @@ impl AppState {
             reading_access: None,
             account_suspension: None,
             acts_for: None,
+            organisation_accounts: None,
             account_exports: Arc::new([]),
             export_signer: None,
             record_signer: None,
@@ -194,6 +196,13 @@ impl AppState {
     /// gets a voice key.
     pub fn with_acts_for(mut self, acts_for: impl ActsFor) -> Self {
         self.acts_for = Some(Arc::new(acts_for));
+        self
+    }
+
+    /// Sets what holds the accounts of organisations. Without it, no
+    /// organisation closes.
+    pub fn with_organisation_accounts(mut self, accounts: impl OrganisationAccounts) -> Self {
+        self.organisation_accounts = Some(Arc::new(accounts));
         self
     }
 
@@ -393,6 +402,11 @@ impl AppState {
         self.acts_for.as_deref()
     }
 
+    /// What holds the accounts of organisations, if one is set.
+    pub fn organisation_accounts(&self) -> Option<&dyn OrganisationAccounts> {
+        self.organisation_accounts.as_deref()
+    }
+
     /// The sections of the account export, in bundle order.
     pub fn account_exports(&self) -> &[Arc<dyn AccountExport>] {
         &self.account_exports
@@ -508,6 +522,10 @@ impl fmt::Debug for AppState {
             .field("reading_access", &self.reading_access.is_some())
             .field("account_suspension", &self.account_suspension.is_some())
             .field("acts_for", &self.acts_for.is_some())
+            .field(
+                "organisation_accounts",
+                &self.organisation_accounts.is_some(),
+            )
             .field("account_exports", &self.account_exports.len())
             .field("manifest_records", &self.manifest_records.is_some())
             .field("manifest_users", &self.manifest_users.is_some())

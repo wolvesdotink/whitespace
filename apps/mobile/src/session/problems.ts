@@ -130,8 +130,10 @@ const PAGE_MESSAGES = {
     website_file_too_large: "organisations.error.fileTooLarge",
     website_file_wrong: "organisations.error.fileWrong",
     website_check_busy: "organisations.error.checkBusy",
+    // The identity module's, which this one passes on.
+    device_too_new: "organisations.error.deviceTooNew",
   } as const satisfies Partial<
-    Record<OrganisationProblemCode | keyof typeof MEMBER_MESSAGES, MessageId>
+    Record<OrganisationProblemCode | keyof typeof MEMBER_MESSAGES | "device_too_new", MessageId>
   >,
   project: {
     ...MEMBER_MESSAGES,
@@ -141,8 +143,10 @@ const PAGE_MESSAGES = {
     project_archived: "projects.error.archived",
     // The hub also answers it for a member who cannot become the owner.
     member_not_found: "projects.error.memberGone",
+    // The identity module's, which this one passes on.
+    device_too_new: "projects.error.deviceTooNew",
   } as const satisfies Partial<
-    Record<ProjectProblemCode | keyof typeof MEMBER_MESSAGES, MessageId>
+    Record<ProjectProblemCode | keyof typeof MEMBER_MESSAGES | "device_too_new", MessageId>
   >,
 };
 
