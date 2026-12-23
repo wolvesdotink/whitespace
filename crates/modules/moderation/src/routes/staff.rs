@@ -755,7 +755,7 @@ pub(super) async fn get_case_project(
 /// after, also when the author's account is deleted in between. A comment and a
 /// profile have no media, and `delist_media` on their cases is refused. A
 /// removal of a profile names in `fields` what is at fault. A removed display
-/// name or bio is shown to its owner alone, with the handle in place of the
+/// name, bio or goal is shown to its owner alone, with the handle in place of the
 /// name, and with a removed handle the whole profile is, until its owner saves
 /// another value. A removal of content its author or the account deletion
 /// removed before, of a story that ended, or of fields that say other words
@@ -774,7 +774,7 @@ pub(super) async fn get_case_project(
 /// `case_decide` to the staff log, one that delists the media of content it
 /// withheld also `media_delist`, one that suspends `account_suspend`, one that closes an account
 /// `account_close` or, as grave, `account_close_grave`, and one
-/// of a profile `handle_remove`, `display_name_remove` or `bio_remove` for each
+/// of a profile `handle_remove`, `display_name_remove`, `bio_remove` or `goal_remove` for each
 /// field it withheld. The same moderator sending the same decision again
 /// gets the first, unchanged; any other decision of a closed case is refused.
 #[utoipa::path(

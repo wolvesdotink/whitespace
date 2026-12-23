@@ -38,7 +38,7 @@ pub(super) async fn preserve(
         return Ok(());
     };
     let profile = match &content.author {
-        Some(author) => with.profiles.held_profile(conn, author).await?,
+        Some(author) => with.profiles.held_profile(conn, author, None).await?,
         None => None,
     };
     let copy = json!({
@@ -117,8 +117,12 @@ async fn copy(
                 None => true,
             };
             words.as_ref().filter(|_| !gone).map(|words| {
-                let bio = &words.bio;
-                json!({"words": {"handle": words.handle, "name": words.display_name, "bio": bio}})
+                json!({"words": {
+                    "handle": words.handle,
+                    "name": words.display_name,
+                    "bio": words.bio,
+                    "goal": words.goal,
+                }})
             })
         }
         Named::Page { of, id, words } => {

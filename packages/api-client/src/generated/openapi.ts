@@ -1724,7 +1724,7 @@ export interface paths {
          *     after, also when the author's account is deleted in between. A comment and a
          *     profile have no media, and `delist_media` on their cases is refused. A
          *     removal of a profile names in `fields` what is at fault. A removed display
-         *     name or bio is shown to its owner alone, with the handle in place of the
+         *     name, bio or goal is shown to its owner alone, with the handle in place of the
          *     name, and with a removed handle the whole profile is, until its owner saves
          *     another value. A removal of content its author or the account deletion
          *     removed before, of a story that ended, or of fields that say other words
@@ -1743,7 +1743,7 @@ export interface paths {
          *     `case_decide` to the staff log, one that delists the media of content it
          *     withheld also `media_delist`, one that suspends `account_suspend`, one that closes an account
          *     `account_close` or, as grave, `account_close_grave`, and one
-         *     of a profile `handle_remove`, `display_name_remove` or `bio_remove` for each
+         *     of a profile `handle_remove`, `display_name_remove`, `bio_remove` or `goal_remove` for each
          *     field it withheld. The same moderator sending the same decision again
          *     gets the first, unchanged; any other decision of a closed case is refused.
          */
@@ -4883,6 +4883,11 @@ export interface components {
             bio?: string | null;
             /** @description The display name. Isolate it as the profiles routes say. */
             display_name: string;
+            /**
+             * @description What the person collects money for. Absent if they hide it, unless
+             *     `now` still says what is reported.
+             */
+            goal?: string | null;
             /** @description The handle, in lowercase. */
             handle: string;
         };
@@ -5620,7 +5625,7 @@ export interface components {
             explanation: string;
             /**
              * @description For the removal of a profile only: the fields it names, in the order
-             *     `handle`, `display_name`, `bio`. Absent for every other decision.
+             *     `handle`, `display_name`, `bio`, `goal`. Absent for every other decision.
              */
             fields?: components["schemas"]["ProfileField"][];
             ground?: components["schemas"]["Ground"] | null;
@@ -6663,8 +6668,8 @@ export interface components {
             /**
              * @description For the removal of a profile only, and then required: the fields at
              *     fault. The hub withholds each that still says what the case is about,
-             *     and with the handle the whole profile. A profile without a bio has
-             *     none to name.
+             *     and with the handle the whole profile. A profile without a bio or a
+             *     goal has none to name.
              */
             fields?: components["schemas"]["ProfileField"][];
             ground?: components["schemas"]["Ground"] | null;
@@ -7352,9 +7357,10 @@ export interface components {
             next_handle_change_at?: number | null;
             /**
              * @description The fields whose value a moderation decision removed, in the order
-             *     `handle`, `display_name`, `bio`. Only this account reads such a value,
-             *     and with a removed handle the whole profile. Another value saved in
-             *     its place is shown at once.
+             *     `handle`, `display_name`, `bio`, `goal`. Only this account reads such
+             *     a value, and with a removed handle the whole profile. Another value
+             *     saved in its place is shown at once. The words of a goal are no member
+             *     here: the payments module answers and replaces them.
              */
             removed_fields: components["schemas"]["RemovedFieldView"][];
             /**
@@ -7804,7 +7810,7 @@ export interface components {
          *     takes away. The order is the one in which lists of fields name them.
          * @enum {string}
          */
-        ProfileField: "handle" | "display_name" | "bio";
+        ProfileField: "handle" | "display_name" | "bio" | "goal";
         /**
          * @description A profile, as the caller wants it to be.
          *
@@ -8636,7 +8642,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "transparency_publish";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "transparency_publish";
         /**
          * @description What started a case.
          * @enum {string}

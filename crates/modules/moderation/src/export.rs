@@ -152,12 +152,13 @@ async fn write(
         let page = store::export_removed_profiles(conn, account, &after)
             .await
             .map_err(export_error)?;
-        for (case_id, handle, display_name, bio, fields, decided_at) in &page {
+        for (case_id, handle, display_name, bio, goal, fields, decided_at) in &page {
             let data = json!({
                 "case_id": crate::hex(case_id),
                 "handle": handle,
                 "display_name": display_name,
                 "bio": bio,
+                "goal": goal,
                 "removed_fields": fields,
                 "decided_at": decided_at,
             });

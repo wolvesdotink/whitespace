@@ -1,6 +1,6 @@
 # ws-profiles
 
-The profiles module: the public face of an account. An account has at most one profile, with a unique handle, a display name and an optional bio. The module knows an account only by the `AccountId` that `ws_core::SignedRequest` hands it. It depends on no other module crate and reads no other module's tables.
+The profiles module: the public face of an account. An account has at most one profile, with a unique handle, a display name, an optional bio and, for a person who collects money for something, the words of that goal. The module knows an account only by the `AccountId` that `ws_core::SignedRequest` hands it. It depends on no other module crate and reads no other module's tables.
 
 The crate docs (`cargo doc -p ws-profiles --open`) hold the full rules. This file is the short version.
 
@@ -49,13 +49,14 @@ A profile matches when its handle starts with the query or every word of the que
 
 ### Removal by a moderator
 
-The moderation module withholds the handle, the display name or the bio of a profile, or several of them, through `ProfileRecords`, this module's `ws_core::PublishedProfiles`. It withholds a field only while the profile still says in it what the case says, and answers which fields it withheld.
+The moderation module withholds the handle, the display name, the bio or the goal of a profile, or several of them, through `ProfileRecords`, this module's `ws_core::PublishedProfiles`. It withholds a field only while the profile still says in it what the case says, and answers which fields it withheld.
 
 - **The handle.** Every public read, the search included, answers as if the account had no profile, until its owner saves another handle, which needs no wait of 14 days. The removed handle stays taken while the account exists: everybody else gets `handle_held`, as for a handle its owner gave up, because `handle_taken` for a handle that no read shows would tell a stranger of the decision. Somebody who asks for longer than the 30 days of a hold can still conclude it.
 - **The display name.** Every public read shows the handle in its place, and the search no longer finds the profile by the removed name.
 - **The bio.** Every public read shows none.
+- **The goal.** Nobody but its owner sees the goal, whose amount and bar belong to the [payments module](../payments/README.md).
 
-The public answers do not say that something was removed. The owner still reads the values at `GET /profiles/me`, where `removed_fields` names each with its case, and can save another at once. A `PUT` that names a removed value again answers 409 with the pointer of the field, `handle_removed` for a handle and `value_removed` for the other two, also after the owner replaced the value or deleted the profile. A member the `PUT` leaves out keeps its value, removed or not, so a removed bio does not stop its owner from saving a name.
+The public answers do not say that something was removed. The owner still reads the values at `GET /profiles/me`, where `removed_fields` names each with its case, and can save another at once. A removed goal is named there too, but its words are read and replaced through the payments module. A `PUT` that names a removed value again answers 409 with the pointer of the field, `handle_removed` for a handle and `value_removed` for the other two, also after the owner replaced the value or deleted the profile. A member the `PUT` leaves out keeps its value, removed or not, so a removed bio does not stop its owner from saving a name.
 
 When a moderator reverses the removal, each value shows again if the profile still has it and no other case removed it too. A removed handle the profile no longer has becomes a hold of its owner for 30 days.
 
@@ -68,6 +69,7 @@ A write for an account that was deleted answers 410 `account_deleted`. Every rea
 - **Handle.** ASCII only: `a` to `z`, digits, `_` and `.`. 3 to 30 characters, starts and ends with a letter or digit, no two full stops in a row. Case-insensitive, stored in lowercase. The database makes it unique. The reserved list is in `src/reserved.rs` and nowhere else.
 - **Display name.** The size is checked first, then the characters as sent, then plain spaces (U+0020) are trimmed at both ends and nothing else, then NFC. 1 to 60 grapheme clusters, with at least one letter (`L`), number (`N`) or emoji (a character with the `Emoji` property outside ASCII). A name of punctuation, symbols, marks or spaces alone answers `too_short`. A tab, line break or other separator at an edge is refused, not trimmed.
 - **Bio.** Optional. The size is checked first. CR LF and CR become LF. The characters are checked, then spaces and LF are trimmed at both ends, then NFC. Up to 300 grapheme clusters and 5 line breaks. Empty means no bio. A bio needs no letter.
+- **Goal.** The rules of a bio, and not empty. No route of this module takes it or shows it: the payments module reads and writes it, and whether others see it, through `ProfileRecords`, which is its `ws_core::GoalWordRecords`. It needs a profile. A save publishes no event, since nobody waits for one.
 - **Size.** Before any character is looked at, a display name of more than 960 code points (60 clusters of at most 16) or a bio of more than 4,800 is refused with `too_long`. The size counts the value as sent, spaces included, and a bio's CR LF as one. No valid value is longer. Every later check is one pass with a fixed amount of work per character and looks at most 7 characters ahead, so the cost is linear in a size that is bounded first.
 - **Characters** of a display name and a bio. They are text that people read. The rule has three goals and no others:
   1. Nothing sets the direction of text by hand: no bidirectional control characters, which could show a value as something else than it stores, or reorder text far around it.
@@ -94,7 +96,7 @@ A write for an account that was deleted answers 410 `account_deleted`. Every rea
 
   A refused character answers `invalid_characters`. `src/fields.rs` gives the sources of each context.
 - **Grapheme clusters** may hold at most 16 code points each, so one "character" cannot stack hundreds of marks. The longest emoji sequences have 10.
-- **Times.** `created_at` and `updated_at`. No avatar yet: it arrives with hosted storage as a new nullable column and a new member of the views, and becomes a fourth field that a removal can name.
+- **Times.** `created_at` and `updated_at`, which a change of any field moves, also of the goal or of whether others see it. No avatar yet: it arrives with hosted storage as a new nullable column and a new member of the views, and becomes a fourth field that a removal can name.
 - **No counts.** No table, type, event or response of this module has a follower, following, like or post count. `tests/no_counts.rs` checks every name, and the SQL in the source for count aggregates and count-like names, with or without `AS`. The scan reads tokens and skips SQL comments and string constants. It does not parse SQL, so a count under another name, such as `sum(1)` with a neutral alias, is for review to catch. A count whose result never leaves the module needs an `internal count:` comment with the reason, and an entry in the test's allowed list. It is empty today.
 
 ## Decisions
@@ -161,7 +163,7 @@ The module adds the section `profiles` to the account export of the identity mod
 | Kind | Data |
 |---|---|
 | `account` (at most one) | `handle_changed_at`: when the account last changed its handle, in seconds since the Unix epoch, or `null` |
-| `profile` (at most one) | `handle`, `display_name`, `bio` (or `null`), `created_at`, `updated_at` |
+| `profile` (at most one) | `handle`, `display_name`, `bio` and `goal` (or `null`), `goal_public`, `created_at`, `updated_at` |
 | `held_handle` (one per handle held for the account, in handle order, also holds that ended but whose row is still there) | `handle`, `held_until` |
 | `removed_value` (one per value and case, also of a value its owner replaced since) | `field`, `value`, `case_id` |
 

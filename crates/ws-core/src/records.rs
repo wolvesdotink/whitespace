@@ -1343,6 +1343,8 @@ pub enum ProfileField {
     DisplayName,
     /// The bio.
     Bio,
+    /// What the person collects money for.
+    Goal,
 }
 
 impl ProfileField {
@@ -1352,19 +1354,20 @@ impl ProfileField {
             Self::Handle => "handle",
             Self::DisplayName => "display_name",
             Self::Bio => "bio",
+            Self::Goal => "goal",
         }
     }
 
     /// The field with the name `name`, or `None`.
     pub fn parse(name: &str) -> Option<Self> {
-        [Self::Handle, Self::DisplayName, Self::Bio]
+        [Self::Handle, Self::DisplayName, Self::Bio, Self::Goal]
             .into_iter()
             .find(|field| field.as_str() == name)
     }
 }
 
-/// The words of a profile that a case can be about: everything a public
-/// read of the profile shows of what its owner wrote.
+/// The words of a profile that a case can be about: everything public reads
+/// show of what its owner wrote there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileWords {
     /// The handle, in lowercase.
@@ -1373,15 +1376,18 @@ pub struct ProfileWords {
     pub display_name: String,
     /// The bio, if there is one.
     pub bio: Option<String>,
+    /// What the person collects money for, if others may see it.
+    pub goal: Option<String>,
 }
 
 impl ProfileWords {
-    /// What `field` says, or `None` for a missing bio.
+    /// What `field` says, or `None` for a missing bio or goal.
     pub fn of(&self, field: ProfileField) -> Option<&str> {
         match field {
             ProfileField::Handle => Some(&self.handle),
             ProfileField::DisplayName => Some(&self.display_name),
             ProfileField::Bio => self.bio.as_deref(),
+            ProfileField::Goal => self.goal.as_deref(),
         }
     }
 }
@@ -1428,11 +1434,14 @@ pub trait PublishedProfiles: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, Option<ProfileWords>>;
 
     /// The profile of `account` as it is now, for a moderator who reads the
-    /// case about it, or `None` when it has none. Locks nothing.
+    /// case about it, or `None` when it has none. A goal its owner hides is
+    /// in it only if it says what `reported` says, the words of that case:
+    /// [`withhold`](Self::withhold) still finds it then. Locks nothing.
     fn held_profile<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         account: &'a AccountId,
+        reported: Option<&'a ProfileWords>,
     ) -> LookupFuture<'a, Option<HeldProfile>>;
 
     /// Withholds each of `fields` of the profile of `account` that still
@@ -1462,6 +1471,56 @@ pub trait PublishedProfiles: Any + Send + Sync + 'static {
         account: &'a AccountId,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, ()>;
+}
+
+/// What a person collects money for, as their profile holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoalWords {
+    /// The words, as their owner wrote them.
+    pub words: String,
+    /// Whether the owner lets others see them.
+    pub public: bool,
+    /// Whether a moderation decision removed them.
+    pub removed: bool,
+    /// Whether others see them: they are public, and no decision removed
+    /// them or withholds the whole profile. Says nothing about the account.
+    pub shown: bool,
+}
+
+/// Why the words of a goal were not saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoalWordsRefused {
+    /// There are none, there is no profile, or they break this rule.
+    Invalid(&'static str),
+    /// A moderation decision removed these words.
+    Removed,
+}
+
+/// The words of people's goals, for the payments module, which keeps the rest
+/// of a goal. They are a part of the profile, so a report of a profile is
+/// about them too, and they go with it.
+///
+/// The profiles module implements it. Both methods run on the caller's
+/// connection, inside the caller's transaction.
+pub trait GoalWordRecords: Send + Sync + 'static {
+    /// The words of the goal of `account`, or `None` without any. Locks nothing.
+    fn read<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+    ) -> LookupFuture<'a, Option<GoalWords>>;
+
+    /// Saves the words and whether others may see them. Without words, those
+    /// that are there stay. `None` takes them away. A failure leaves nothing
+    /// behind once the caller rolls back. Call it after
+    /// [`AccountStanding::lock_standing`] and after the locks of the caller's
+    /// own schema.
+    fn save<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        goal: Option<(Option<&'a str>, bool)>,
+    ) -> LookupFuture<'a, Result<(), GoalWordsRefused>>;
 }
 
 /// Which posts, comments and stories a moderation case still needs, for the

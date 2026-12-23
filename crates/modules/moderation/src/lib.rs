@@ -640,6 +640,11 @@ impl Module for Moderation {
                 "kept terrorist content",
                 include_str!("../migrations/0029_preserved.sql"),
             ),
+            Migration::new(
+                30,
+                "the words of a goal",
+                include_str!("../migrations/0030_goal_words.sql"),
+            ),
         ]
     }
 

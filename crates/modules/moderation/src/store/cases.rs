@@ -251,7 +251,7 @@ pub(crate) async fn read_case(
     if let Some(author) = case.content.author
         && standing.deleted(&mut tx, &[author]).await?.is_empty()
     {
-        let held = profiles.held_profile(&mut tx, &author).await?;
+        let held = profiles.held_profile(&mut tx, &author, None).await?;
         case.author_handle = held.map(|held| held.words.handle);
         let held = organisations.held_page(&mut tx, author.as_bytes());
         case.author_organisation = held.await?.map(|held| held.words.name);
@@ -539,7 +539,9 @@ pub(crate) async fn read_case_profile(
     };
     let (reported, now) = match content.author {
         Some(account) if standing.deleted(&mut tx, &[account]).await?.is_empty() => {
-            (words, profiles.held_profile(&mut tx, &account).await?)
+            let now = profiles.held_profile(&mut tx, &account, words.as_ref());
+            let now = now.await?;
+            (words, now)
         }
         Some(_) | None => (None, None),
     };

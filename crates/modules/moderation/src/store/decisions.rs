@@ -5,9 +5,9 @@ use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
     AccountStanding, AccountSuspended, AccountSuspension, BlockCheck, CommentRemoved,
     ManifestRecords, MediaDelisting, OrganisationRemoved, PostRemoved, ProfileField,
-    ProfileRemoved, ProjectRemoved, PublishedComments, PublishedPosts, PublishedProfiles,
-    PublishedStories, ReportDecided, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
-    StaffResource, Standing, StoryRemoved,
+    ProfileRemoved, ProfileWords, ProjectRemoved, PublishedComments, PublishedPosts,
+    PublishedProfiles, PublishedStories, ReportDecided, StaffAction, StaffCaller, StaffId,
+    StaffLog, StaffLogEntry, StaffResource, Standing, StoryRemoved,
 };
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
@@ -785,7 +785,8 @@ pub(super) fn refuse_delisting(
 }
 
 /// Refuses, at `pointer`, a removal of a profile that names no field or the
-/// bio of a profile without one, and any other decision that names a field.
+/// bio or goal of a profile without one, and any other decision that names a
+/// field.
 pub(super) fn refuse_fields(
     content: &Content,
     decision: &Decision,
@@ -793,11 +794,13 @@ pub(super) fn refuse_fields(
 ) -> Result<(), Failure> {
     let of_profile = matches!(content.named, Named::Profile(_))
         && matches!(decision.ruling, Ruling::Removed(..));
-    let no_bio = content.words().is_some_and(|words| words.bio.is_none());
+    let missing = |words: &ProfileWords| decision.fields.iter().any(|f| words.of(*f).is_none());
     let detail = match (of_profile, decision.fields.is_empty()) {
-        (true, true) => "A removal of a profile names the handle, the display name or the bio.",
-        (true, false) if no_bio && decision.fields.contains(&ProfileField::Bio) => {
-            "The profile this case is about has no bio."
+        (true, true) => {
+            "A removal of a profile names the handle, the display name, the bio or the goal."
+        }
+        (true, false) if content.words().is_some_and(missing) => {
+            "The profile this case is about does not have this field."
         }
         (false, false) => "Only a removal of a profile names fields.",
         (true, false) | (false, true) => return Ok(()),
@@ -1016,6 +1019,7 @@ pub(super) async fn log_decision(
             StaffAction::DisplayNameRemove,
         ),
         (withheld(ProfileField::Bio), StaffAction::BioRemove),
+        (withheld(ProfileField::Goal), StaffAction::GoalRemove),
     ];
     for (_, action) in actions.into_iter().filter(|(taken, _)| *taken) {
         let entry = StaffLogEntry {

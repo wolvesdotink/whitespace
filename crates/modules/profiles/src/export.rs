@@ -50,6 +50,8 @@ async fn write(
                 "handle": profile.handle,
                 "display_name": profile.display_name,
                 "bio": profile.bio,
+                "goal": profile.goal,
+                "goal_public": profile.goal_public,
                 "created_at": profile.created_at,
                 "updated_at": profile.updated_at,
             }),

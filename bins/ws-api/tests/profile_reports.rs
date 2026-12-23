@@ -9,6 +9,8 @@ use common::devices::Device;
 use common::reports::{Site, id, removal, reversed, terrorist, text};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use ws_core::{GoalWordRecords as _, GoalWordsRefused};
+use ws_profiles::ProfileRecords;
 
 impl Site {
     async fn save(&self, device: &Device, words: &Value) -> Reply {
@@ -367,6 +369,85 @@ async fn a_reversal_shows_the_removed_words_only_while_the_owner_saved_no_others
         .await;
     let back = words("fern.eater", Some("Eats ferns."));
     assert_eq!(site.shown(&other).await, vec![back; 4]);
+}
+
+/// The payments module shows what these records say, and takes new words
+/// through them.
+#[sqlx::test(migrations = false)]
+async fn the_words_of_a_goal_are_removed_and_come_back_like_a_bio(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let (owner, records) = (&site.owner, ProfileRecords::new());
+    let save = async |words, public| {
+        let mut conn = pool.acquire().await.unwrap_or_else(|err| panic!("{err}"));
+        let goal = Some((words, public));
+        let saved = records.save(&mut conn, &owner.account, goal).await;
+        saved.unwrap_or_else(|err| panic!("{err}"))
+    };
+    let read = async || {
+        let mut conn = pool.acquire().await.unwrap_or_else(|err| panic!("{err}"));
+        let goal = records.read(&mut conn, &owner.account).await;
+        let goal = goal.unwrap_or_else(|err| panic!("{err}"));
+        goal.map(|goal| (goal.words, goal.shown))
+    };
+    let bed = |shown| Some(("A moss bed.".to_owned(), shown));
+    let without_profile = save(Some("A moss bed."), true).await;
+    assert!(matches!(without_profile, Err(GoalWordsRefused::Invalid(_))));
+
+    // The owner saves their profile without a word about the goal. A hidden
+    // goal is not in a case.
+    site.owner_says(&words("moss.eater", None)).await;
+    let none = save(Some(" \n"), true).await;
+    assert!(matches!(none, Err(GoalWordsRefused::Invalid(_))));
+    assert_eq!(save(Some(" A moss bed."), false).await, Ok(()));
+    let bio = words("moss.eater", Some("Eats moss."));
+    site.owner_says(&bio).await;
+    assert_eq!(read().await, bed(false));
+    let hidden = site.case().await;
+    let same = (json!("shown"), bio.clone(), bio.clone());
+    assert_eq!(site.read(&hidden).await, same);
+    assert_eq!(save(None, true).await, Ok(()));
+    assert_eq!(read().await, bed(true));
+
+    let goal = removed(&["goal"]);
+    let case_id = site.case().await;
+    assert_ne!(case_id, hidden);
+    assert_eq!(site.read(&case_id).await.1["goal"], "A moss bed.");
+    let withheld = site.withholds(&case_id, goal.clone()).await;
+    assert_eq!(withheld, json!(["goal"]));
+    assert_eq!(read().await, bed(false));
+    let again = save(Some("A moss bed."), true).await;
+    assert_eq!(again, Err(GoalWordsRefused::Removed));
+    let statements = site.own(owner, "/moderation/statements").await;
+    let statement = &statements["profile_statements"][0];
+    assert_eq!(statement["profile"]["goal"], "A moss bed.");
+    site.reverse(owner, json!({"case_id": case_id}), None).await;
+    assert_eq!(read().await, bed(true));
+
+    // Staff read a hidden goal only while it says what was reported, and
+    // then a removal catches it too. Other words are shown again.
+    let case_id = site.case().await;
+    assert_eq!(save(None, false).await, Ok(()));
+    assert_eq!(site.read(&case_id).await.2["goal"], "A moss bed.");
+    assert_eq!(site.withholds(&case_id, goal).await, json!(["goal"]));
+    assert_eq!(save(Some("A fern bed."), false).await, Ok(()));
+    assert_eq!(site.read(&case_id).await.2["goal"], Value::Null);
+    assert_eq!(save(None, true).await, Ok(()));
+    assert_eq!(read().await, Some(("A fern bed.".to_owned(), true)));
+    let log = site.staff("GET", "/staff/log", None).await.to_string();
+    assert_eq!(log.matches("\"goal_remove\"").count(), 2, "{log}");
+
+    // The export holds each removed goal, and a deletion takes them all.
+    let bundle = site.export(owner).await;
+    assert!(bundle.contains(r#""goal":"A moss bed.""#), "{bundle}");
+    site.delete_account(owner).await;
+    site.run_outbox().await;
+    let kept = "SELECT (SELECT count(goal) FROM moderation.cases)
+                     + (SELECT count(goal) FROM profiles.profiles)";
+    let kept: i64 = sqlx::query_scalar(kept)
+        .fetch_one(&pool)
+        .await
+        .unwrap_or(-1);
+    assert_eq!(kept, 0);
 }
 
 #[sqlx::test(migrations = false)]
