@@ -17,7 +17,7 @@ export default defineConfig({
   forbidOnly: ci,
   retries: 0,
   workers: 1,
-  // One test walks the whole path: a hub, an export, and every step in two schemes.
+  // The longest test walks each of its steps in two schemes and took 72 s on a loaded machine.
   timeout: 240_000,
   expect: { timeout: 10_000 },
   reporter: [["list"], ["html", { open: "never", outputFolder: join(output, "report") }]],

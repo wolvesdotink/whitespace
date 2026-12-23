@@ -7540,54 +7540,36 @@ export interface operations {
         responses: {
             /** @description One page of the post's published comments, oldest first. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["CommentPage"];
                 };
             };
             /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the query has another parameter, or one twice. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `post_not_found`: the hub serves no post with this id: it never published one, deleted it, or deleted its account. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Internal error. */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -7619,61 +7601,40 @@ export interface operations {
         responses: {
             /** @description Comments are off for the post. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `post_not_found`: the hub serves no post with this id, or the post is not the caller's. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -7694,61 +7655,40 @@ export interface operations {
         responses: {
             /** @description Comments are on for the post. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `post_not_found`: the hub serves no post with this id, or the post is not the caller's. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -7774,72 +7714,48 @@ export interface operations {
         responses: {
             /** @description One page of the comments the caller hid under the post, oldest first. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["CommentPage"];
                 };
             };
             /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the query has another parameter, or one twice, or the request has a body. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `post_not_found`: the hub serves no post with this id, or the post is not the caller's. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Internal error. */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -7873,63 +7789,42 @@ export interface operations {
         responses: {
             /** @description One page of the caller's comments that are not published, newest first. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["MyComments"];
                 };
             };
             /** @description `malformed`: the query has another parameter, or one twice, or the request has a body. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Internal error. */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -7961,72 +7856,48 @@ export interface operations {
         responses: {
             /** @description The withheld comment and the case that withholds it. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["WithheldComment"];
                 };
             };
             /** @description `malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `comment_not_found`: the caller has no withheld comment with this id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Internal error. */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -8058,63 +7929,42 @@ export interface operations {
         responses: {
             /** @description The comment as its writer sees it. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["OwnComment"];
                 };
             };
             /** @description `malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `comment_not_found`: the caller has no comment with this id, or deleted it. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -8140,9 +7990,6 @@ export interface operations {
         responses: {
             /** @description The hub held the comment before. The answer has its state now. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["OwnComment"];
                 };
@@ -8160,90 +8007,60 @@ export interface operations {
             };
             /** @description `malformed`: the path, the query or the body does not parse, or the comment breaks the format. `comment_id_mismatch`: the path names another comment id than the envelope's. `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the envelope or comment. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `wrong_signer`: the hub has no record of the comment's signing key, the key is not a device key of the request's account, or its revocation is recorded at or before the receipt time. `bad_signature`: the signature does not verify. `wrong_account`: the comment names another account than the request. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `post_not_found`: the hub serves no post with the id the comment names. `comment_not_found`: the caller has no comment with the id in `replaces`. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `comment_deleted`: the writer deleted or replaced this comment, and the hub never accepts it again. `not_replaceable`: the comment in `replaces` is neither sent back nor unreviewable, or answers another post. `too_many_waiting`: the caller has 20 comments waiting for review; nothing is stored, and the caller can delete one or wait until one is reviewed. `comments_closed`: the post's author turned comments off for the post; nothing is stored and no review runs. `comment_not_allowed`: a block between the caller and the post's author prevents the comment; nothing is stored. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than the largest comment envelope in base64url. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: the text breaks the publish rule. `too_long`: the text has more than 2000 grapheme clusters or more than 10000 bytes. `unreviewed_extension`: the comment carries an extension, which the reviewer would not read. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `comment_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `hub_key_unusable`: the hub media key cannot sign at the receipt time, or this process's hub key configuration is not the active one. The hub stores nothing. Signed-request acceptance has already recorded the request's nonce, so a retry needs a fresh signed request. A database failure can also return 503. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -8264,61 +8081,40 @@ export interface operations {
         responses: {
             /** @description The comment is deleted. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `comment_not_found`: the caller has no comment with this id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `comment_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -8339,61 +8135,40 @@ export interface operations {
         responses: {
             /** @description The comment is hidden. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `comment_not_found`: no published or hidden comment with this id answers a post of the caller. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -8414,61 +8189,40 @@ export interface operations {
         responses: {
             /** @description The comment is published. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the comment id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `comment_not_found`: no published or hidden comment with this id answers a post of the caller. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `comment_hide`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -8490,72 +8244,48 @@ export interface operations {
         responses: {
             /** @description Every entry was in the ledger already. Nothing changed, and no log entry was written. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["EntriesResult"];
                 };
             };
             /** @description The ledger took in entries now. */
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["EntriesResult"];
                 };
             };
             /** @description `malformed`: the body is not JSON of this shape, or holds no entry or more than 120. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `enter_costs` or was revoked before the log entry. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`: the signer does not hold `enter_costs`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `entry_conflict`: the ledger holds an entry with this id and other values; `pointer` names the entry. An entry cannot change: write a correction. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `invalid_entry`: a member of one entry breaks a rule; `pointer` names the entry and the member. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -8578,27 +8308,18 @@ export interface operations {
         responses: {
             /** @description The platform's costs per finished month, newest first. `Cache-Control: public, max-age=3600`. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["CostMonths"];
                 };
             };
             /** @description `malformed`: the query does not parse, has another parameter or one twice. `invalid_month`: `before` is not a month. `invalid_limit`: `limit` is not a whole number from 1 to 120. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `cost_read`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -8621,54 +8342,36 @@ export interface operations {
         responses: {
             /** @description The caller's usage on finished UTC days, newest first. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["UsagePage"];
                 };
             };
             /** @description `malformed`: the query has another parameter or one twice. `invalid_day`: `before` is not a day. `invalid_limit`: `limit` is not a whole number from 1 to 366. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. This route takes none. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -8689,45 +8392,30 @@ export interface operations {
         responses: {
             /** @description The answers. `Cache-Control: public, max-age=N`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the oldest answer, or `no-store` for an empty list or if that is 0. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["KeyStandingsView"];
                 };
             };
             /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `unknown_account`: the account does not exist. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Internal error. The hub also answers 500 when a recorded device certificate, revocation, sign-out or root key change of a key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure. */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -8759,36 +8447,24 @@ export interface operations {
         responses: {
             /** @description The statement. `Cache-Control: public, max-age=N, s-maxage=300`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer. Without `s-maxage` if N is at most 300, and `no-store` if it is 0. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["RootKeyView"];
                 };
             };
             /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `unknown_account`: the account does not exist. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -8817,27 +8493,18 @@ export interface operations {
         responses: {
             /** @description Every hub key certificate. `Cache-Control: public, max-age=3600`. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["HubKeysView"];
                 };
             };
             /** @description `malformed`: the request has a query. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -8866,27 +8533,18 @@ export interface operations {
         responses: {
             /** @description The hub root key. `Cache-Control: public, max-age=3600`. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["HubRootKeyView"];
                 };
             };
             /** @description `malformed`: the request has a query. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -8918,45 +8576,30 @@ export interface operations {
         responses: {
             /** @description The answer. `Cache-Control: public, max-age=N`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer, or `no-store` if that is 0. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["KeyStandingView"];
                 };
             };
             /** @description `malformed`: the key id is not 64 lowercase hex digits, or the request has a query. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `unknown_key`: the hub has no record of the key, or a root key change of its account left it out. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Internal error. The hub also answers 500 when a recorded device certificate, revocation, sign-out or root key change of a key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure. */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -8988,36 +8631,24 @@ export interface operations {
         responses: {
             /** @description The entry. `Cache-Control: public, max-age=N`: N is the smaller of the rest of the directory signing window and 43200 minus the age of the answer, or `no-store` if that is 0. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ProviderView"];
                 };
             };
             /** @description `malformed`: the provider id is not 64 lowercase hex digits, or the request has a query. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `unknown_provider`: the hub answers for no provider with this id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -9046,18 +8677,12 @@ export interface operations {
         responses: {
             /** @description The process is up. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["Health"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `health`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -9079,36 +8704,24 @@ export interface operations {
         responses: {
             /** @description The account whose root key it is, or was. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["FoundAccount"];
                 };
             };
             /** @description `malformed`: the body or key does not parse. `unsupported_algorithm`: the key is not ML-DSA-87. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `unknown_account`: no account has this root key. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -9130,81 +8743,54 @@ export interface operations {
         responses: {
             /** @description The account was created before with this certificate. This request was accepted as a retry. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["AccountCreated"];
                 };
             };
             /** @description The account was created. */
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["AccountCreated"];
                 };
             };
             /** @description The body, the certificate or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request signature was refused: `missing_signature`, `wrong_signer` (not signed by the certified device key), `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or `replayed`. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The certificate is not signed by the reserved root key (`wrong_signer`, `bad_signature`) or names another account (`wrong_account`). `invitation_over`: the invitation was used up since the reservation, which is closed. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `unknown_account`: no open reservation and no account has this id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. `account_exists`: the account was created with another certificate, or the root key has another account or had one. `terms_not_current`: the request accepts no text of the terms that the hub serves now, and the reservation is closed. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_yet_valid`: the certificate is dated more than 300 seconds ahead. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_creation`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -9229,90 +8815,60 @@ export interface operations {
         responses: {
             /** @description The device key already acts for this account. This request was accepted as a retry. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["DeviceView"];
                 };
             };
             /** @description The device key was recorded. */
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["DeviceView"];
                 };
             };
             /** @description The account id, the body, the certificate or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request signature was refused: `missing_signature`, `wrong_signer` (not signed by the certified device key), `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or `replayed`. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The certificate is not signed by the account's root key (`wrong_signer`, `bad_signature`) or names another account (`wrong_account`). */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `unknown_account`: no account has this id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `key_in_use`: the device key is certified for another account. `revoked`: the device key was revoked. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_yet_valid`: the certificate is dated more than 300 seconds ahead. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `device_keys`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -9333,36 +8889,24 @@ export interface operations {
         responses: {
             /** @description The hub deleted the account. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["DeletionView"];
                 };
             };
             /** @description `malformed`: the account id does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_deleted`: the hub has not deleted an account with this id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_deletion`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -9387,72 +8931,48 @@ export interface operations {
         responses: {
             /** @description The deletion was recorded. Modules now remove the account's data. */
             202: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["DeletionView"];
                 };
             };
             /** @description The account id, the body, the deletion or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request signature was refused: `missing_signature`, `wrong_signer` (also for a device key that was revoked and for every key of a deleted account), `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or `replayed`. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The deletion is not signed by the account's root key (`wrong_signer`, `bad_signature`), names another account (`wrong_account`, also if the request acts for another account), or names another hub (`wrong_audience`). `device_too_new`: the device key that signed the request is new. `device_paused`: a revocation of it waits. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_busy` means the deletion could not acquire a required lock within the lock timeout; retry with a newly signed deletion if the original has expired. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: another deletion came first. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_yet_valid`: the deletion is dated more than 300 seconds ahead. `expired`: it is dated more than 300 seconds back. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -9477,72 +8997,48 @@ export interface operations {
         responses: {
             /** @description The sealed export, streamed. It is ciphertext: verify and decrypt it as section 10.9 of docs/protocol/identity.md says before using any of it. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/vnd.whitespace.sealed-export": components["schemas"]["SealedExportBytes"];
                 };
             };
             /** @description `malformed`: the account id, the body or the signature header does not parse. `unsupported_algorithm`: the recipient key is not ML-KEM-1024. Also `over_limit` and `unknown_version` for the signature header. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request signature was refused: `missing_signature`, `wrong_signer`, `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or `replayed`. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `wrong_account`: the request is signed for another account. An account exports only itself. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `export_in_progress`: an export of this account is running. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `export_busy`: the hub runs as many exports as it allows, or the export could not be prepared before its deadline or before a shorter timeout of the database server ended it. A lock timeout on the account row also gives 429 `export_busy`. Retry later, with a newly signed request. Or `rate_limited`: the client sent too many requests of the rate limit class `account_export`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `export_unavailable`: the hub directory key is not active and certified at the hub clock reading of the export, or the app has no signer of export headers. `hub_key_unusable`: this process's hub key configuration is not the active one, so it signs nothing with its hub keys. Without a code: the database failed or did not answer, or the hub waited five seconds for a pool connection and got none. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -9566,45 +9062,30 @@ export interface operations {
         responses: {
             /** @description One page of the account's device keys. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["AccountKeysView"];
                 };
             };
             /** @description `malformed`: the account id or the signature header does not parse, or the cursor is no device key of the account. Also `over_limit`, `unknown_version` and `unsupported_algorithm` for the signature header. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request signature was refused: `missing_signature`, `wrong_signer`, `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or `replayed`. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `wrong_account`: the request is signed for another account. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -9629,81 +9110,54 @@ export interface operations {
         responses: {
             /** @description The key was revoked before. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["RevocationReceipt"];
                 };
             };
             /** @description The revocation was recorded. */
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["RevocationReceipt"];
                 };
             };
             /** @description The revocation waits, or one waited for this key before, and the key is paused. */
             202: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["WaitingRevocation"];
                 };
             };
             /** @description The account id, the body, the revocation or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request signature was refused: `missing_signature`, `wrong_signer`, `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or `replayed`. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `wrong_signer`: the revocation is not signed by the account's root key, or revokes the device key that signed the request, which signs out instead. `bad_signature`: it does not verify. `wrong_account`: the request acts for another account, or the revocation names another account or a key id that is not a device key of this one. `device_too_new`: the device that asks is new, and the other one is new too and signed in before it. `device_paused`: a revocation of the device that asks waits. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_yet_valid`: the revocation is dated more than 300 seconds ahead. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -9728,81 +9182,54 @@ export interface operations {
         responses: {
             /** @description The hub recorded this change before. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["RootKeyChangeReceipt"];
                 };
             };
             /** @description The change was recorded. */
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["RootKeyChangeReceipt"];
                 };
             };
             /** @description The account id, the body, the change or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. `over_limit` also if the account has 32 changes. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request signature was refused: `missing_signature`, `wrong_signer` (also for a device key that was revoked), `wrong_account`, `bad_signature`, `not_yet_valid`, `expired` or `replayed`. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `wrong_signer`: the change is not signed by the account's root key, or does not keep the device key that signed the request. `bad_signature`: a signature of the change does not verify. `wrong_account`: the request acts for another account, or the change names another account or a key id that is not a device key of this one. `wrong_audience`: the change names another hub. `device_too_new`: the device key that signed the request is new. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `broken_chain`: the change does not name the account's last change. `root_key_in_use`: the new root key is the root key of another account or one that a change replaced. `revoked`: a device key that the change keeps was revoked. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_yet_valid`: the change is dated more than 300 seconds ahead. `expired`: it was signed more than a day and 300 seconds ago. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -9827,72 +9254,48 @@ export interface operations {
         responses: {
             /** @description The key was revoked before. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["RevocationReceipt"];
                 };
             };
             /** @description The sign-out was recorded. */
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["RevocationReceipt"];
                 };
             };
             /** @description The account id, the body or the sign-out does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signer is not a device key of this account (`wrong_signer`), the signature does not verify (`bad_signature`), or the sign-out names another account (`wrong_account`). */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `unknown_account`: no account has this id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_yet_valid`: the sign-out is dated more than 300 seconds ahead. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `device_keys`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -9910,36 +9313,24 @@ export interface operations {
         responses: {
             /** @description The setting. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ReadersSetting"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -9961,45 +9352,30 @@ export interface operations {
         responses: {
             /** @description The setting as the hub now holds it. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ReadersSetting"];
                 };
             };
             /** @description `malformed`: the body is not JSON with exactly the members of ReadersSetting. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `block`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10017,27 +9393,18 @@ export interface operations {
         responses: {
             /** @description The pass of this hour. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ReadingPass"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10059,36 +9426,24 @@ export interface operations {
         responses: {
             /** @description The account id is reserved. */
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["Reservation"];
                 };
             };
             /** @description `malformed`: the body or key does not parse. `unsupported_algorithm`: the key is not ML-DSA-87. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `sign_up_closed`: the hub creates no accounts now. `invitation_unknown`: a new account needs an invitation, and the request has no code or one the hub does not know. `invitation_over`: the invitation is used up or has ended. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_creation`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10106,18 +9461,12 @@ export interface operations {
         responses: {
             /** @description Who can create an account now. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["SignUpView"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `legal_read`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10140,27 +9489,18 @@ export interface operations {
         responses: {
             /** @description The text. `Cache-Control: public, max-age=300`, and `no-cache` for the terms. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["LegalText"];
                 };
             };
             /** @description `no_legal_texts`: the operator of this hub publishes none. Without a code: there is no such document or language. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `legal_read`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10183,63 +9523,42 @@ export interface operations {
         responses: {
             /** @description The grant. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["GrantView"];
                 };
             };
             /** @description `malformed`: the body does not parse, or names media type 0, role 0 or size 0, or the request has a query. `unknown_media_type`: a media type section 7.1 does not list. `over_limit`: a size above what the role allows. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `delisted`: the hub delisted this content id and issues no grant for it. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `storage_full`: the object would take the account above the bytes it may store at the hosted provider. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10282,63 +9601,42 @@ export interface operations {
         responses: {
             /** @description The manifest, its receipt and its objects. The JSON receipt is for creator workflow. A viewer must obtain a hub-signed or directory-signed receipt before checking the signer's standing. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ManifestView"];
                 };
             };
             /** @description `malformed`: the manifest id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `manifest_not_found`: the hub serves no manifest of the caller with this id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `hosted_storage_off`: the hub runs without hosted storage. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10364,9 +9662,6 @@ export interface operations {
         responses: {
             /** @description The hub had accepted the manifest before. The answer has the first receipt. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ReceiptView"];
                 };
@@ -10384,27 +9679,18 @@ export interface operations {
             };
             /** @description `malformed`: the path, the query or the body does not parse, or the manifest breaks the format. `manifest_id_mismatch`: the path names another manifest id than the envelope's. `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the envelope or manifest. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `wrong_signer`: the hub has no record of the manifest's signing key, the key acts for another account than the manifest names, or its revocation is recorded at or before the receipt time. `bad_signature`: the signature does not verify. `wrong_account`: the manifest names another account than the request. `delisted`: the hub delisted a video or a file of sound in it. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10422,36 +9708,24 @@ export interface operations {
             };
             /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than the largest envelope in base64url. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: a story whose expiry time has passed, or whose created at lies 300 seconds or more before the hub clock. `unsupported_location`: the entries in `objects` list another provider. `size_mismatch`, `hash_mismatch`: the hosted provider serves other bytes for the objects in `objects`. `media_type_not_supported`: the entries in `objects` have a type the hub does not scan yet; it scans JPEG, PNG and WebP, and MP4 and audio MP4 originals. `video_too_long`, `video_too_large`, `video_quality_too_high`, `video_unsupported_format`, `video_type_mismatch`, `video_malformed`, `video_not_clean_copy`: the scan of a video or a file of sound. The scan refused the objects in `objects`: `image_type_mismatch`, they are not images of their declared type; `image_over_limit`, above a limit of the scanner or animated; `image_truncated`; `image_trailing_data`; `image_malformed`, such as a progressive JPEG; `image_unsupported_orientation`, a PNG or WebP with an EXIF orientation; `image_location_metadata`; `image_personal_metadata`. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10483,79 +9757,52 @@ export interface operations {
         responses: {
             /** @description The manifest is deleted. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the manifest id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `manifest_not_found`: no manifest of the caller has this id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `manifest_in_use`: a post the hub published and the account has not deleted names this manifest. Delete the post first. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `hosted_storage_off`: the hub runs without hosted storage. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10573,45 +9820,30 @@ export interface operations {
         responses: {
             /** @description The node, or null. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["OwnNodeView"];
                 };
             };
             /** @description `malformed`: the request has a query or a body. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10634,72 +9866,48 @@ export interface operations {
         responses: {
             /** @description The node is connected. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["NodeView"];
                 };
             };
             /** @description `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the body or the code does not parse, as after an incomplete paste. Or the request has a query, or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `wrong_account`: the code is for another account. `wrong_audience`: it is for another hub. `wrong_signer`, `bad_signature`: the node's signature does not verify. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `node_conflict`: another node is connected, or the account's node changed while this one was checked. Disconnect it first. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `expired`: the code is older than an hour, or the hub took it or a newer one of this node before. `not_yet_valid`: the node's clock is more than 300 seconds ahead. `address_not_allowed`: the address is not HTTPS with a public DNS name on port 443. `node_unreachable`: nothing the hub can use answers there; the answer does not say why. `node_mismatch`: what answers is not the node that signed. `node_refused`: the node does not serve this account for this hub. `node_check_failed`: the test upload, lease or read failed. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10739,43 +9947,28 @@ export interface operations {
         responses: {
             /** @description No node is connected any more. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the request has a query or a body. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10798,72 +9991,48 @@ export interface operations {
         responses: {
             /** @description Where the scan stands. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ScanView"];
                 };
             };
             /** @description `malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `scan_not_found`: the account holds no such object, or nobody reported it, or what stopped the scan was another account's. Report it. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `media_type_not_supported`: another media type than 16 and 20. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10886,81 +10055,54 @@ export interface operations {
         responses: {
             /** @description Where the scan stands. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ScanView"];
                 };
             };
             /** @description `malformed`: the path does not parse, or the request has a query or a body. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `objects_missing`: the account holds no such object at the hosted provider. Upload it first. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `media_type_not_supported`: another media type than 16 and 20. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -10982,81 +10124,54 @@ export interface operations {
         responses: {
             /** @description Created. */
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["GroupEpoch"];
                 };
             };
             /** @description `malformed` or `over_limit`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_reachable`, naming an account, or `not_a_member` for a revoked device. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `epoch_conflict`: the hub knows the group id. `future_epoch`: the commit is not of epoch 0. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description A leaf, a certificate or a proposal is refused; the code says why. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `group_create`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -11081,81 +10196,54 @@ export interface operations {
         responses: {
             /** @description Accepted. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["GroupEpoch"];
                 };
             };
             /** @description `malformed` or `over_limit`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_a_member`, also when there is no such group, or `not_reachable`, naming an account. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `epoch_conflict`, `future_epoch`, `group_full` or `direct_chat_full`. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description A leaf, a certificate or a proposal is refused; the code says why. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `group_commit`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -11180,79 +10268,52 @@ export interface operations {
         responses: {
             /** @description The account left. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`, also for fewer or more proposals than the account has leaves, or `over_limit`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_a_member`, also when the account left before or there is no such group. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `epoch_conflict` or `future_epoch`. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `forbidden_proposal` or `bad_signature`. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `group_commit`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -11277,70 +10338,46 @@ export interface operations {
         responses: {
             /** @description The hub took the message. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`, also for a commitment that is not 32 bytes, or `over_limit`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_a_member`, also when the account left or there is no such group. In a direct chat `not_reachable`, when one of the two blocks the other. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `stale_epoch` or `future_epoch`, or `fell_behind`, when the device missed entries of the group and has to be added again. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `message_send`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -11358,54 +10395,36 @@ export interface operations {
         responses: {
             /** @description Counts per device. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["CountResponse"];
                 };
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -11427,72 +10446,48 @@ export interface operations {
         responses: {
             /** @description Published. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["PublishResponse"];
                 };
             };
             /** @description `malformed` or `batch_too_large`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `device_package_limit_reached` or `too_many_devices`. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `invalid_key_package` naming which entry and why. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_package_publish`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -11514,52 +10509,34 @@ export interface operations {
         responses: {
             /** @description Deleted. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_package_publish`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -11580,54 +10557,36 @@ export interface operations {
         responses: {
             /** @description Key packages, possibly empty. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["FetchResponse"];
                 };
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_package_fetch`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -11645,54 +10604,36 @@ export interface operations {
         responses: {
             /** @description The oldest entries, possibly none. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["QueuePage"];
                 };
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `message_queue`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -11713,52 +10654,34 @@ export interface operations {
         responses: {
             /** @description Deleted. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `message_queue`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -11779,63 +10702,42 @@ export interface operations {
         responses: {
             /** @description The tree. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["WelcomeTree"];
                 };
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `welcome_not_found`: the device acknowledged the welcome, a later commit overtook it, or the entry is none. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `message_queue`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -11857,63 +10759,42 @@ export interface operations {
         responses: {
             /** @description The caller appealed this comment before: the first case, unchanged. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["AppealReceived"];
                 };
             };
             /** @description The hub took the appeal now. */
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["AppealReceived"];
                 };
             };
             /** @description `malformed`: the body is not JSON of this shape, or the comment id does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `comment_not_found`: no comment of this account in held or rephrase state has this id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `report`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -11934,45 +10815,30 @@ export interface operations {
         responses: {
             /** @description A page of open cases. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["CaseList"];
                 };
             };
             /** @description `malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`: the signer does not hold `moderate`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -11993,54 +10859,36 @@ export interface operations {
         responses: {
             /** @description The case. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["CaseView"];
                 };
             };
             /** @description `malformed`: the case id does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`: the signer does not hold `moderate`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `case_not_found`: no case has this id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -12061,63 +10909,42 @@ export interface operations {
         responses: {
             /** @description The comment. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["CaseComment"];
                 };
             };
             /** @description `malformed`: the case id does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`: the signer does not hold `moderate`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `case_not_found`: no case has this id. `comment_not_found`: the case names no comment. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -12142,81 +10969,54 @@ export interface operations {
         responses: {
             /** @description The caller sent this decision of this case before: the first, unchanged. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["DecisionView"];
                 };
             };
             /** @description The hub recorded the decision now. */
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["DecisionView"];
                 };
             };
             /** @description `malformed`: the case id does not parse, or the body is not JSON of this shape or names an unknown outcome, ground or rule. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the decision's log entry. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`: the signer does not hold `moderate`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `case_not_found`: no case has this id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `case_closed`: a moderator decided this case before, other than this. `cannot_publish`: an `appeal_upheld` decision on a comment that can no longer be published (the post or an account is gone, the comment was deleted or replaced, its writer can no longer comment there, or comments are closed for the post); the case stays open. `no_prior_warning`: `suspend_until` with the ground `illegal` for an author without an earlier removal of illegal content that stands and without two earlier removals that count, decided at or before the opening of this case and before the author sent this content, see `AuthorRecord`; the case stays open. `no_repeated_breaches`: `suspend_until` with the ground `guideline` for an author without two earlier removals that count, decided the same way; the case stays open. `no_prior_suspension`: `close_account` as `after_suspension` for an author without an earlier suspension that stands, decided the same way; the case stays open. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -12237,54 +11037,36 @@ export interface operations {
         responses: {
             /** @description The organisation. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["CaseOrganisation"];
                 };
             };
             /** @description `malformed`: the case id does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`: the signer does not hold `moderate`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `case_not_found`: no case has this id. `organisation_not_found`: the case names no organisation. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -12305,63 +11087,42 @@ export interface operations {
         responses: {
             /** @description The post. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["CasePost"];
                 };
             };
             /** @description `malformed`: the case id does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`: the signer does not hold `moderate`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `case_not_found`: no case has this id. `post_not_found`: the case is about no post, also when it is about a comment under one. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -12382,54 +11143,36 @@ export interface operations {
         responses: {
             /** @description The profile. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["CaseProfile"];
                 };
             };
             /** @description `malformed`: the case id does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`: the signer does not hold `moderate`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `case_not_found`: no case has this id. `profile_not_found`: the case names no profile. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -12450,63 +11193,42 @@ export interface operations {
         responses: {
             /** @description The story. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["CaseStory"];
                 };
             };
             /** @description `malformed`: the case id does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`: the signer does not hold `moderate`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `case_not_found`: no case has this id. `story_not_found`: the case names no story. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `hub_key_unusable`: the directory cannot answer with its keys now. `busy`: the directory reached its work limit; ask again. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -12527,45 +11249,30 @@ export interface operations {
         responses: {
             /** @description A page of open complaints. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ComplaintList"];
                 };
             };
             /** @description `malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`: the signer does not hold `moderate`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -12587,72 +11294,48 @@ export interface operations {
         responses: {
             /** @description The caller complained about this decision before: the first complaint, unchanged. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ComplaintReceived"];
                 };
             };
             /** @description The hub took the complaint now. */
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ComplaintReceived"];
                 };
             };
             /** @description `malformed`: the body is not JSON of this shape, names both or neither of `case_id` and `report_id`, or the id does not parse. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `decision_not_found`: no decision with this id is the caller's to contest. The same for an id that does not exist, an undecided case, and a decision of someone else. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `invalid_complaint`: the explanation is empty, too long or holds control characters; `pointer` is `/explanation`. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `report`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -12677,90 +11360,60 @@ export interface operations {
         responses: {
             /** @description The caller sent this decision of this complaint before: the first, unchanged. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ComplaintDecisionView"];
                 };
             };
             /** @description The hub recorded the decision now. */
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ComplaintDecisionView"];
                 };
             };
             /** @description `malformed`: the complaint id does not parse, or the body is not JSON of this shape or names an unknown outcome. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the decision's log entry. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`: the signer does not hold `moderate`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `complaint_not_found`: no complaint has this id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `complaint_decided`: a moderator decided this complaint before, other than this. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The reasons are empty, too long or hold control characters (`/reasons`); a member of the removal breaks a rule of a case's removal (`/removal/...`); the removal is missing on the first reversal of a reporter's complaint against no action, or sent with anything else (`/removal`); the removal of a comment, a profile or an organisation delists media (`/removal/delist_media`). `reversal_not_built`: this version cannot make the reversal: a reporter's complaint against a removal; a reporter's complaint against no action while another case's removal of the post or the comment stands, or once the removal an earlier complaint made on the same decision was reversed; nothing changes. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `busy`: the open case of the post or the comment changed on every attempt; ask again after `Retry-After`. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -12782,63 +11435,42 @@ export interface operations {
         responses: {
             /** @description The hub took a report with this `request_id` before: that report, unchanged, with its code. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ReportReceived"];
                 };
             };
             /** @description The hub took the report now. */
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ReportReceived"];
                 };
             };
             /** @description `malformed`: as for `POST /moderation/reports`, or `request_id` is missing or does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `post_not_found`, `comment_not_found`, `story_not_found`, `profile_not_found` or `organisation_not_found`, as for `POST /moderation/reports`. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any valid report. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `invalid_report`, as for `POST /moderation/reports`. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `open_report`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -12860,45 +11492,30 @@ export interface operations {
         responses: {
             /** @description The report, alone in the list of its kind. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["OwnReportList"];
                 };
             };
             /** @description `malformed`: the body is not JSON of this shape, or the code does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `report_not_found`: no report has this code. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any with a code. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -12919,36 +11536,24 @@ export interface operations {
         responses: {
             /** @description A page of the caller's reports, newest first. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["OwnReportList"];
                 };
             };
             /** @description `malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -12970,72 +11575,48 @@ export interface operations {
         responses: {
             /** @description The caller reported this content in its open case before: the first report, unchanged. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ReportReceived"];
                 };
             };
             /** @description The hub took the report now. */
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ReportReceived"];
                 };
             };
             /** @description `malformed`: the body is not JSON of this shape, names an unknown category or ground, names no content or two, or an id does not parse. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one, one whose page a moderator removed, one that closed and one that never was. Content of an account a moderator's decision closed answers as content that is not there. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `invalid_report`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; good faith is missing or false on an illegal report, or given on another; a name and email address are missing or malformed on an illegal report outside child sexual abuse, or given on another. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `report`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -13056,36 +11637,24 @@ export interface operations {
         responses: {
             /** @description A page of the caller's statements, newest first. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["StatementList"];
                 };
             };
             /** @description `malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -13108,36 +11677,24 @@ export interface operations {
         responses: {
             /** @description A page of the caller's notifications, newest first. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["NotificationList"];
                 };
             };
             /** @description `malformed`: more than one `cursor` or `newer_than`. `invalid_cursor`: either is not an id. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -13155,36 +11712,24 @@ export interface operations {
         responses: {
             /** @description What the hub takes and what this device has. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["PushSettings"];
                 };
             };
             /** @description `malformed`: the request has a query. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -13206,52 +11751,34 @@ export interface operations {
         responses: {
             /** @description The hub wakes this device there. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the body is not a push target, or the request has a query. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `revoked`: the device was signed out meanwhile. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `push_kind_unavailable`: the hub sends no push of this kind. `push_address_refused`: the address is not one of a push service the hub sends to. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `push_target`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -13269,34 +11796,22 @@ export interface operations {
         responses: {
             /** @description This device has no target. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the request has a query. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `push_target`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -13319,54 +11834,36 @@ export interface operations {
         responses: {
             /** @description One page. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["OrganisationPage"];
                 };
             };
             /** @description `invalid_cursor`, `invalid_limit` or `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -13388,9 +11885,6 @@ export interface operations {
         responses: {
             /** @description The creation key was used before. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["OrganisationView"];
                 };
@@ -13408,63 +11902,42 @@ export interface operations {
             };
             /** @description `malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `organisation_limit_reached`. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -13487,54 +11960,36 @@ export interface operations {
         responses: {
             /** @description One page. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["InvitationPage"];
                 };
             };
             /** @description `invalid_cursor`, `invalid_limit` or `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -13559,36 +12014,24 @@ export interface operations {
         responses: {
             /** @description One page of the matches. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["FoundPage"];
                 };
             };
             /** @description `query_too_short`, `invalid_cursor`, `invalid_limit` or `malformed`: the query or a parameter breaks another rule. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `sign_in_required`: the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `profile_search`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -13609,63 +12052,42 @@ export interface operations {
         responses: {
             /** @description The organisation. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["OrganisationView"];
                 };
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -13690,81 +12112,54 @@ export interface operations {
         responses: {
             /** @description The organisation after the change. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["OrganisationView"];
                 };
             };
             /** @description `malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `forbidden`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `words_changed`. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -13785,61 +12180,40 @@ export interface operations {
         responses: {
             /** @description The organisation is gone, or the caller is not a member. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `forbidden`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -13865,72 +12239,48 @@ export interface operations {
         responses: {
             /** @description One page. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["OrgInvitationPage"];
                 };
             };
             /** @description `invalid_cursor`, `invalid_limit` or `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `forbidden`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -13955,9 +12305,6 @@ export interface operations {
         responses: {
             /** @description An open invitation already exists. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["InvitationView"];
                 };
@@ -13975,81 +12322,54 @@ export interface operations {
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `forbidden`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `already_a_member` or `invitation_limit_reached`. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `cannot_invite_account` or `invalid_role`. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -14072,61 +12392,40 @@ export interface operations {
         responses: {
             /** @description The invitation was removed. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `forbidden`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -14149,63 +12448,42 @@ export interface operations {
         responses: {
             /** @description The caller is now a member. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["AcceptView"];
                 };
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `invitation_not_found`. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -14226,61 +12504,40 @@ export interface operations {
         responses: {
             /** @description The caller left the organisation. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `last_owner`. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -14305,72 +12562,48 @@ export interface operations {
         responses: {
             /** @description The organisation after the change. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["OrganisationView"];
                 };
             };
             /** @description `malformed`, `invalid_legal_entity`, `invalid_legal_address`, `invalid_legal_contact`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `forbidden`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -14396,63 +12629,42 @@ export interface operations {
         responses: {
             /** @description One page. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["MemberPage"];
                 };
             };
             /** @description `invalid_cursor`, `invalid_limit` or `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -14479,90 +12691,60 @@ export interface operations {
         responses: {
             /** @description The membership after the change. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["MemberEntry"];
                 };
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `forbidden`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `last_owner`. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `invalid_role`. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -14585,70 +12767,46 @@ export interface operations {
         responses: {
             /** @description The member was removed. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `forbidden`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `last_owner`. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -14673,72 +12831,48 @@ export interface operations {
         responses: {
             /** @description The code and where to put it. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["WebsiteCode"];
                 };
             };
             /** @description `malformed`, `invalid_website`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `forbidden`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -14759,99 +12893,66 @@ export interface operations {
         responses: {
             /** @description The organisation is verified. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["OrganisationView"];
                 };
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `forbidden`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `legal_notice_missing`, `website_missing`, or `website_changed`: it changed during the check. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description What the owner has to correct: `website_unreachable`, `website_redirects`, `website_file_missing`, `website_file_too_large`, `website_file_wrong`. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the last check of this organisation started less than a minute ago. Or `rate_limited`: the client sent too many requests of the rate limit class `website_check`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `website_check_busy`: the hub checks too many websites. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -14869,63 +12970,42 @@ export interface operations {
         responses: {
             /** @description The state. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["OnboardingView"];
                 };
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `payments_off`: the hub has no payment provider. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -14947,72 +13027,48 @@ export interface operations {
         responses: {
             /** @description The statement is stored. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["OnboardingLink"];
                 };
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `words_outdated`: the hub asks for other words. `country_fixed`: the account is for another country. Nothing was stored. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `country_not_supported`. Nothing was stored. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `payment_setup`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -15022,9 +13078,6 @@ export interface operations {
              *     it answered no link. A statement is stored: ask for a link later.
              */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -15042,63 +13095,42 @@ export interface operations {
         responses: {
             /** @description The link. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["OnboardingLink"];
                 };
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_started`: the caller has made no statement. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `payment_setup`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -15108,9 +13140,6 @@ export interface operations {
              *     it answered no link. A statement is stored: ask for a link later.
              */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -15132,81 +13161,54 @@ export interface operations {
         responses: {
             /** @description The page to pay on. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["SupportCheckout"];
                 };
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `words_outdated`: the hub asks for other words. `payment_id_taken`: the id stands for another payment. `support_closed`: nobody can pay this payment any more, read its state. `support_limit_reached`: it is more than the caller can give in a day, with their open pages. `cannot_receive`: this account cannot be given this now. The hub does not say why. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `amount_too_small`. Nothing was stored. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `support_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `payments_off`: the hub has no payment provider. `provider_unavailable`: it answered no page. Repeat the request with the same id. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -15227,72 +13229,48 @@ export interface operations {
         responses: {
             /** @description The payment. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["SupportView"];
                 };
             };
             /** @description `malformed`. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `payment_not_found`: the caller gave no such payment. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `payments_off`: the hub has no payment provider. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -15315,43 +13293,28 @@ export interface operations {
         responses: {
             /** @description The hub's records hold what the event is about, or the hub needs nothing of it. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `bad_webhook_signature`: the signature does not verify. Nothing was stored. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than 256 KiB. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `payment_webhook`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `send_again`: the hub cannot act on the event yet, or the provider or the database did not answer. `payments_off`: the hub has no payment provider. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -15377,45 +13340,30 @@ export interface operations {
         responses: {
             /** @description One page of the account's posts, newest first. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["PostPage"];
                 };
             };
             /** @description `malformed`: the account id is not 32 lowercase hex digits, or the query has another parameter, or one twice. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Internal error. The hub also answers 500 when a recorded device certificate, revocation or sign-out of a signing key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure. */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -15449,45 +13397,30 @@ export interface operations {
         responses: {
             /** @description One page of the explore sample. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["PostPage"];
                 };
             };
             /** @description `malformed`: the query has another parameter, or one twice. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `reading_pass_refused`: the reading pass ended or is not one of this hub. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Internal error. */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -15523,63 +13456,42 @@ export interface operations {
         responses: {
             /** @description One page of the feed, newest first. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["FeedPage"];
                 };
             };
             /** @description `malformed`: the query has another parameter, or one twice, or the request has a body. `invalid_cursor`: the cursor or the mark is malformed or of another kind. `invalid_limit`: the limit is not a whole number from 1 to 50. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `feed`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Internal error. The hub also answers 500 when a recorded device certificate, revocation or sign-out of a signing key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure. */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -15611,63 +13523,42 @@ export interface operations {
         responses: {
             /** @description The post, its record, the directory answers that verify them and the case id. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["WithheldPostAnswer"];
                 };
             };
             /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `post_not_found`: no post of the caller with this id is withheld by a moderation decision. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Internal error, as for `GET /posts/{post_id}`. */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -15699,54 +13590,36 @@ export interface operations {
         responses: {
             /** @description The post, its record and the directory answers that verify them. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["PostAnswer"];
                 };
             };
             /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `post_not_found`: the hub serves no post with this id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Internal error. The hub also answers 500 when a recorded device certificate, revocation or sign-out of a signing key does not verify at the time the hub recorded it: it signs no key standing for that key and logs the evidence failure. */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -15783,9 +13656,6 @@ export interface operations {
         responses: {
             /** @description The hub had published the post before. The answer has the first record. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["PublishedView"];
                 };
@@ -15803,72 +13673,48 @@ export interface operations {
             };
             /** @description `malformed`: the path, the query or the body does not parse, or the post breaks the format, with the block's index from 0 in `block` when one block does. `post_id_mismatch`: the path names another post id than the envelope's. `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the envelope or post. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `wrong_signer`: the hub has no record of the post's signing key, the key is not a device key of the request's account, its revocation is recorded at or before the receipt time, or a hub key certificate the hub retained names the key; the same for the manifest's signing key, against the time the hub received the manifest. `bad_signature`: the post's or the manifest's signature does not verify. `wrong_account`: the post names another account than the request, or the manifest another account than the post. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `post_deleted`: the post id was deleted and is never published again. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub accepted the manifest before it kept pixel sizes; registering the manifest again scans its objects. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than the largest post envelope in base64url. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: the manifest's expiry has passed. `expiring_manifest`: the manifest is a story's, with an expiry. `unknown_source`: an image block names no original of the manifest. `media_mismatch`: an image block names an original that is not an image. `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: a text block breaks the publish rule, with the block's index from 0 in `block`. `too_long`: the text blocks together have more than 5000 grapheme clusters, or an alt text more than 1500. `unused_media`: no image block names an original of the manifest. `aspect_mismatch`: an image's pixel size does not match its block's aspect ratio, with the block's index in `block`. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `hub_key_unusable`: the hub media key cannot sign at the publication time. The hub stores the clock reading and creates no publication. A retry of a post published before gets it if the stored record's media signer is revoked or no longer usable, until a verifiable record is available. A configuration mismatch returns 503 `hub_key_unusable` before the publication transaction changes any post or publication record. Signed-request acceptance has already recorded the request's nonce, so a retry needs a fresh signed request. A database failure can also return 503. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -15889,61 +13735,40 @@ export interface operations {
         responses: {
             /** @description The post is deleted. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the post id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `post_not_found`: no post of the caller has this id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -15990,9 +13815,6 @@ export interface operations {
             };
             /** @description `sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -16012,9 +13834,6 @@ export interface operations {
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -16032,45 +13851,30 @@ export interface operations {
         responses: {
             /** @description The caller's profile. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["OwnProfileView"];
                 };
             };
             /** @description The signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `profile_not_found`: the caller's account has no profile. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -16092,9 +13896,6 @@ export interface operations {
         responses: {
             /** @description The profile was changed. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["OwnProfileView"];
                 };
@@ -16112,18 +13913,12 @@ export interface operations {
             };
             /** @description `malformed`: the body is not JSON with the members of ProfileInput alone, or a first profile lacks its handle or display name. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -16141,36 +13936,24 @@ export interface operations {
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than 96 KiB. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description A field breaks a rule. `code` says which rule: `too_short`, `too_long`, `invalid_characters`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long` or `handle_reserved`. `pointer` names the field: `/handle`, `/display_name` or `/bio`. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -16188,52 +13971,34 @@ export interface operations {
         responses: {
             /** @description The profile was deleted. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description The signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `profile_not_found`: the caller's account has no profile. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -16286,18 +14051,12 @@ export interface operations {
             };
             /** @description `reading_pass_refused`: the reading pass ended or is not one of this hub. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `profile_search`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -16331,9 +14090,6 @@ export interface operations {
             };
             /** @description `sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -16353,9 +14109,6 @@ export interface operations {
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `handle_lookup`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -16378,54 +14131,36 @@ export interface operations {
         responses: {
             /** @description One page of the caller's projects, newest membership first. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ProjectPage"];
                 };
             };
             /** @description `invalid_cursor`: the cursor is malformed. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted this account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -16447,9 +14182,6 @@ export interface operations {
         responses: {
             /** @description The creation key was used before. The existing project. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ProjectViewResponse"];
                 };
@@ -16467,63 +14199,42 @@ export interface operations {
             };
             /** @description `malformed`: the body does not parse, the creation key is not 32 lowercase hex digits, or the request has a query. `name_too_short`, `name_too_long`, `name_bad_characters`: the name is invalid. `description_too_long`, `description_bad_characters`, `too_many_line_breaks`: the description is invalid. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`: the creation key was used before, and the caller is no longer a member of that project. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `project_limit_reached`: the caller already owns 25 or more projects. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted this account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `project_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -16546,54 +14257,36 @@ export interface operations {
         responses: {
             /** @description One page of the caller's open invitations. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ProjectInvitationPage"];
                 };
             };
             /** @description `invalid_cursor`, `invalid_limit`, or `malformed`: the query has another parameter, or one twice. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted this account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -16614,63 +14307,42 @@ export interface operations {
         responses: {
             /** @description The project, as the caller's membership sees it. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ProjectViewResponse"];
                 };
             };
             /** @description `malformed`: the id is not 32 lowercase hex digits, or the request has a query. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`: the project does not exist, or the caller is not a member. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted this account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -16691,70 +14363,46 @@ export interface operations {
         responses: {
             /** @description The project is archived. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the id does not parse, or the request has a query. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `forbidden`: the caller is not the owner. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`: the project does not exist, or the caller is not a member. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted this account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `project_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -16780,72 +14428,48 @@ export interface operations {
         responses: {
             /** @description One page of the project's open invitations. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ProjectInvitationPage"];
                 };
             };
             /** @description `invalid_cursor`, `invalid_limit`, or `malformed`: an id or another parameter is wrong. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `forbidden`: the caller is a contributor. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`: the project does not exist, or the caller is not a member. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted this account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -16870,9 +14494,6 @@ export interface operations {
         responses: {
             /** @description The invitation that is already open. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ProjectInvitation"];
                 };
@@ -16890,81 +14511,54 @@ export interface operations {
             };
             /** @description `malformed`: the id or the body does not parse, or the request has a query. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `forbidden`: the caller is a contributor. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`: the project does not exist, or the caller is not a member. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `already_a_member`, `invitation_limit_reached`: the project has 100 open invitations, or `project_archived`. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted this account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `invalid_role`: the role is not `contributor` or `admin`. `cannot_invite_account`: this account cannot be invited. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -16987,61 +14581,40 @@ export interface operations {
         responses: {
             /** @description The caller has no such invitation to answer or withdraw any more. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: an id does not parse, or the request has a query. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `forbidden`: the caller is a contributor. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted this account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -17064,63 +14637,42 @@ export interface operations {
         responses: {
             /** @description The caller is a member. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ProjectAcceptView"];
                 };
             };
             /** @description `malformed`: an id does not parse, or the request has a query. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `invitation_not_found`: no open invitation with this id for the caller. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted this account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -17141,61 +14693,40 @@ export interface operations {
         responses: {
             /** @description The caller is not a member any more. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the id does not parse, or the request has a query. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `last_owner`: the caller is the owner of a project that is not archived. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted this account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -17221,63 +14752,42 @@ export interface operations {
         responses: {
             /** @description One page of the project's members. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ProjectMemberPage"];
                 };
             };
             /** @description `invalid_cursor`, `invalid_limit`, or `malformed`: an id or another parameter is wrong. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`: the project does not exist, or the caller is not a member. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted this account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -17304,90 +14814,60 @@ export interface operations {
         responses: {
             /** @description The membership after the change. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ProjectMemberEntry"];
                 };
             };
             /** @description `malformed`: an id or the body does not parse, or the request has a query. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `forbidden`: the caller's role does not allow this change. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`: the project does not exist, or the caller or the account is not a member. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `last_owner`: the owner hands the project over before they step down. `project_archived`. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted this account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is too large. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `invalid_role`: the role does not exist, or only the owner may give it. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -17410,70 +14890,46 @@ export interface operations {
         responses: {
             /** @description The account is not a member any more. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: an id does not parse, or the request has a query. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The signature is missing or was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `forbidden`: the caller is a contributor, or the account is the owner. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `last_owner`: the owner tries to remove themselves. `project_archived`. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted this account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -17491,27 +14947,18 @@ export interface operations {
         responses: {
             /** @description The database answered the last check, which ended at most one second ago. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["Health"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `health`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The database did not answer the last check, which ended at most one second ago. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -17534,54 +14981,36 @@ export interface operations {
         responses: {
             /** @description One page of the accounts the caller blocks, newest block first. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["AccountPage"];
                 };
             };
             /** @description `invalid_cursor`: the cursor is malformed, or it is a cursor of another list. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. No route of this module takes one. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -17602,54 +15031,36 @@ export interface operations {
         responses: {
             /** @description Whether the caller blocks the account. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["BlockView"];
                 };
             };
             /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. No route of this module takes one. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -17670,9 +15081,6 @@ export interface operations {
         responses: {
             /** @description The caller already blocked the account. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["BlockView"];
                 };
@@ -17690,63 +15098,42 @@ export interface operations {
             };
             /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `block_limit_reached`: the caller already has 5,000 blocks. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account or the account in the path. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. No route of this module takes one. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `cannot_block_self`: the account is the caller's own. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `block`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -17767,52 +15154,34 @@ export interface operations {
         responses: {
             /** @description The caller does not block the account. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. No route of this module takes one. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `block`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -17835,54 +15204,36 @@ export interface operations {
         responses: {
             /** @description One page of the accounts that follow the caller, newest follow first. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["AccountPage"];
                 };
             };
             /** @description `invalid_cursor`: the cursor is malformed, or it is a cursor of the other list. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. No route of this module takes one. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -17903,52 +15254,34 @@ export interface operations {
         responses: {
             /** @description The account does not follow the caller. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. No route of this module takes one. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `follow`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -17971,54 +15304,36 @@ export interface operations {
         responses: {
             /** @description One page of the accounts the caller follows, newest follow first. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["AccountPage"];
                 };
             };
             /** @description `invalid_cursor`: the cursor is malformed, or it is a cursor of the other list. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the query has another parameter, or one twice. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. No route of this module takes one. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -18039,54 +15354,36 @@ export interface operations {
         responses: {
             /** @description Whether the caller follows the account. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["FollowView"];
                 };
             };
             /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. No route of this module takes one. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -18107,9 +15404,6 @@ export interface operations {
         responses: {
             /** @description The caller already followed the account. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["FollowView"];
                 };
@@ -18127,63 +15421,42 @@ export interface operations {
             };
             /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `following_limit_reached`: the caller already follows 5,000 accounts. `follow_not_allowed`: a block between the two accounts prevents the follow. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account or the account in the path. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. No route of this module takes one. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `cannot_follow_self`: the account is the caller's own. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `follow`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -18204,52 +15477,34 @@ export interface operations {
         responses: {
             /** @description The caller does not follow the account. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. No route of this module takes one. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `follow`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -18267,54 +15522,36 @@ export interface operations {
         responses: {
             /** @description The caller's counts. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["CountsView"];
                 };
             };
             /** @description `malformed`: the request has a query. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. No route of this module takes one. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -18335,54 +15572,36 @@ export interface operations {
         responses: {
             /** @description Whether the caller likes each post, in the order of the request. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["LikesView"];
                 };
             };
             /** @description `malformed`: `post_ids` is missing, holds no post id, more than 50, or one that is not 66 lowercase hex digits, or the query has another parameter, or one twice. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. No route of this module takes one. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -18403,72 +15622,48 @@ export interface operations {
         responses: {
             /** @description The caller likes the post. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["LikeView"];
                 };
             };
             /** @description `malformed`: the post id is not 66 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `post_not_found`: the hub never published the post, deleted it, or deleted or closed its account. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `like_not_allowed`: a block between the caller and the post's account prevents the like. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. No route of this module takes one. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `like`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -18489,52 +15684,34 @@ export interface operations {
         responses: {
             /** @description The caller does not like the post. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the post id is not 66 lowercase hex digits, or the request has a query. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. No route of this module takes one. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `like`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -18560,63 +15737,42 @@ export interface operations {
         responses: {
             /** @description The total and one page of the accounts that like the post, newest like first. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["LikersPage"];
                 };
             };
             /** @description `invalid_cursor`: the cursor is malformed, or it is a cursor of another list. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the post id is not 66 lowercase hex digits, or the query has another parameter, or one twice. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `post_not_found`: the hub never published the post, deleted it, or published it for another account than the caller. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request has a body. No route of this module takes one. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -18637,61 +15793,40 @@ export interface operations {
         responses: {
             /** @description The key is revoked. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the key id does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`: no staff key has this key id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `last_owner`: no current owner would remain. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -18712,45 +15847,30 @@ export interface operations {
         responses: {
             /** @description Up to 100 entries, newest first. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["LogPage"];
                 };
             };
             /** @description `malformed`: the query does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -18768,27 +15888,18 @@ export interface operations {
         responses: {
             /** @description The signer's staff id, roles and permissions. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["Me"];
                 };
             };
             /** @description `not_staff`: the request is not signed by a current staff key, one answer whatever the reason. `not_yet_valid`, `expired`: the signature's time is outside the clock skew. `replayed`: the hub accepted this request already. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -18806,36 +15917,24 @@ export interface operations {
         responses: {
             /** @description Every staff member. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["MemberList"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -18857,54 +15956,36 @@ export interface operations {
         responses: {
             /** @description The member's staff id. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["Enrolled"];
                 };
             };
             /** @description `malformed`: the body or its key does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `key_unavailable`: the key was revoked. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -18925,61 +16006,40 @@ export interface operations {
         responses: {
             /** @description The member is revoked. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the staff id does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`: no member has this staff id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `last_owner`: no current owner would remain. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -19004,63 +16064,42 @@ export interface operations {
         responses: {
             /** @description The key id of the key. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["KeyAdded"];
                 };
             };
             /** @description `malformed`: the staff id, the body or its key does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`: no member has this staff id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `member_revoked`: the member is revoked. `key_unavailable`: the key belongs to another member or was revoked. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -19085,61 +16124,40 @@ export interface operations {
         responses: {
             /** @description The member holds exactly these roles. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the staff id or the body does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `not_found`: no member has this staff id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `member_revoked`: the member is revoked. `last_owner`: no current owner would remain. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -19157,36 +16175,24 @@ export interface operations {
         responses: {
             /** @description The pass of this hour. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["ReadingPass"];
                 };
             };
             /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: as for `GET /staff/me`. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `missing_permission`. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -19207,45 +16213,30 @@ export interface operations {
         responses: {
             /** @description The account's live stories, newest first. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["StoryPage"];
                 };
             };
             /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Internal error, also when a recorded device certificate, revocation or sign-out of a signing key does not verify at the time the hub recorded it. */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -19274,72 +16265,48 @@ export interface operations {
         responses: {
             /** @description The followed accounts with a live story, newest story first. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["FollowedStories"];
                 };
             };
             /** @description `malformed`: the request has a query or a body. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `feed`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Internal error. */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description A database failure. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -19365,90 +16332,60 @@ export interface operations {
         responses: {
             /** @description The hub had published the story before, and it is live. The answer has the first record. */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["StoryPublished"];
                 };
             };
             /** @description The hub published the story now. */
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/json": components["schemas"]["StoryPublished"];
                 };
             };
             /** @description `malformed`: the path, the query or the body does not parse, or the story breaks the format. `story_id_mismatch`: the path names another story id than the envelope's. `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the envelope or the story. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `wrong_signer`: the hub has no record of the story's signing key, the key is not a device key of the request's account, its revocation is recorded at or before the receipt time, or a hub key certificate names it; for an image story, the same for the manifest's signing key. `bad_signature`: the signature does not verify. `wrong_account`: the story names another account than the request, or the manifest names another account than the story. */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `manifest_mismatch`: an image story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `media_not_scanned`: the hub holds no pixel size for the image. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than the largest story envelope in base64url. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `unsupported_block`: the story's block is one this version cannot show. `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: created at is 300 seconds or more before the hub clock, the manifest is too old, or the story of a retry has ended. `unknown_source`: the image block names no original of the manifest. `media_mismatch`: the original has a known type that is not an image. `lasting_manifest`: the manifest has no expiry time. `aspect_mismatch`: the original's pixel size does not match 9:16. `unused_media`: the manifest lists an original the story does not show. `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: the text or alt text breaks the publish rule. `too_long`: the text or alt text exceeds its limit. */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `hub_key_unusable`: the hub media key cannot sign now, a verifier cannot use the key that signed the record of a retry, or this process's hub key configuration is not the active one. A database failure can also return 503. */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -19469,61 +16406,40 @@ export interface operations {
         responses: {
             /** @description The story is deleted. */
             204: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content?: never;
             };
             /** @description `malformed`: the story id is not 66 lowercase hex digits with a known hash algorithm, or the request has a query or a body. Or the signature header does not parse. */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request is not signed, or the signature was refused. */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `story_not_found`: the hub holds no story of the caller with this id. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `account_deleted`: the hub deleted the caller's account. */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The body is larger than any body this module reads. */
             413: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

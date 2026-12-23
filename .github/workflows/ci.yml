@@ -366,7 +366,7 @@ jobs:
         env:
           # Expo CLI sends anonymous usage data unless this is set.
           EXPO_NO_TELEMETRY: "1"
-      # The admin app's one path, through the same harness. Its screenshots
+      # The admin app's tests, through the same harness. Their screenshots
       # land with the suite's, under apps/mobile/e2e/output/screens/setup.
       - name: Run the admin app's browser test
         if: ${{ matrix.part == 2 }}
