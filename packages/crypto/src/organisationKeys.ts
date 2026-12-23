@@ -26,6 +26,8 @@ export interface HeldKeys {
   readonly damaged: readonly KeyKind[];
   /** Whether this device made keys and does not know whether the hub took them: `setUp` goes on. */
   readonly unfinished: boolean;
+  /** Whether a new voice key is on its way into the place of the old one: `replace` goes on. */
+  readonly replacing: boolean;
 }
 
 /** A device to which a key can go. */
@@ -86,6 +88,8 @@ interface Kept {
   readonly rootKey: string | null;
   readonly damaged: readonly KeyKind[];
   readonly unfinished: boolean;
+  /** The next voice key, and the key id of the one whose place it takes. */
+  readonly replacing?: { readonly next: KeptKey; readonly old: string };
   readonly confirmed: Readonly<Record<string, Confirmed>>;
 }
 
@@ -169,7 +173,7 @@ export class OrganisationKeys {
    * gone, and what this device got from others stays.
    */
   async setUp(organisation: string): Promise<"done" | "other_owner"> {
-    const { crypto, session } = this.#options;
+    const { crypto } = this.#options;
     const id = fromHex(organisation);
     const { keys, unfinished } = await this.#change(organisation, (kept) => {
       if (kept.rootKey !== null) return kept;
@@ -178,39 +182,113 @@ export class OrganisationKeys {
       return { ...kept, keys: { root, voice }, rootKey: root.key, unfinished: true };
     });
     if (!unfinished) return keys.root === undefined ? "other_owner" : "done";
+    let settled: "done" | "other_owner" | null = null;
+    try {
+      await this.#enrol(organisation, keys.root, keys.voice, null);
+    } catch (error: unknown) {
+      if (error instanceof ApiProblem) settled = await this.#settle(organisation);
+      if (settled === null) throw error;
+    }
+    return settled ?? (await this.#settle(organisation)) ?? "done";
+  }
+
+  /**
+   * Has the hub approve and take `voiceKept`, certified by the root key: as the
+   * first voice key, or in the place of the one with the key id `replaces`.
+   */
+  async #enrol(
+    organisation: string,
+    rootKept: KeptKey | undefined,
+    voiceKept: KeptKey | undefined,
+    replaces: string | null,
+  ): Promise<void> {
+    const { session, clientOf } = this.#options;
+    const id = fromHex(organisation);
     const handles: { dispose(): void }[] = [];
     const held = <T extends { dispose(): void }>(handle: T): T => {
       handles.push(handle);
       return handle;
     };
-    let settled: "done" | "other_owner" | null = null;
     try {
-      const root = held(this.#open(organisation, keys.root));
-      const voice = held(this.#open(organisation, keys.voice));
+      const root = held(this.#open(organisation, rootKept));
+      const voice = held(this.#open(organisation, voiceKept));
       const rootKey = held(root.rootKey());
       const speaker = held(voice.session(session));
       const now = this.#clock();
+      const place = replaces === null ? { root_key: toBase64Url(root.verifyingKey) } : { replaces };
       need(
         await this.#client.put("/organisations/{id}/voice-key/approval", {
           path: { id: organisation },
-          body: { key_id: toHex(voice.keyId), root_key: toBase64Url(root.verifyingKey) },
+          body: { key_id: toHex(voice.keyId), ...place },
         }),
       );
       const certificate = rootKey.certifyDevice(id, voice.verifyingKey, now);
       const body = speaker.addDeviceBody(certificate, root.verifyingKey, now);
+      const path = { account: organisation };
       need(
-        await this.#options.clientOf(speaker).post("/identity/accounts/{account}/certificates", {
-          path: { account: organisation },
-          body,
-        }),
+        await clientOf(speaker).post("/identity/accounts/{account}/certificates", { path, body }),
       );
-    } catch (error: unknown) {
-      if (error instanceof ApiProblem) settled = await this.#settle(organisation);
-      if (settled === null) throw error;
     } finally {
       for (const handle of handles.reverse()) handle.dispose();
     }
-    return settled ?? (await this.#settle(organisation)) ?? "done";
+  }
+
+  /**
+   * Since which day the voice key should be replaced, as the hub knows it, in
+   * seconds since the Unix epoch, or `null`. Only an owner may ask.
+   */
+  async dueSince(organisation: string): Promise<number | null> {
+    return (await this.#currentVoiceKey(organisation)).replace_since ?? null;
+  }
+
+  async #currentVoiceKey(organisation: string) {
+    const query = { organisation };
+    return need(await this.#client.get("/identity/voice-key", { query }));
+  }
+
+  /**
+   * Puts a new voice key in the place of the current one, for an owner whose
+   * device holds the root key, and shares it with this device and with those of
+   * everybody whom the person confirmed here. The old key ends last, so one
+   * always works. A call that breaks off goes on with the same key when it is
+   * repeated. `other_owner` says that another owner replaced the key meanwhile.
+   */
+  async replace(organisation: string): Promise<"done" | "other_owner"> {
+    const { crypto } = this.#options;
+    const id = fromHex(organisation);
+    const { key_id: current } = await this.#currentVoiceKey(organisation);
+    const { keys, replacing } = await this.#change(organisation, (kept) => {
+      if (kept.keys.root === undefined || kept.replacing !== undefined) return kept;
+      const next = this.#sealed(crypto.generateVoiceKey(id));
+      return { ...kept, replacing: { next, old: current } };
+    });
+    if (replacing === undefined) throw new CryptoError("invalid_input");
+    const { next, old } = replacing;
+    const finish = () => this.#change(organisation, ({ replacing: _, ...kept }) => kept);
+    if (current !== this.#idOf(next.key)) {
+      if (current !== old) {
+        await finish();
+        return "other_owner";
+      }
+      await this.#enrol(organisation, keys.root, next, old);
+    }
+    // Before the device takes the key: an answer without its share would end it.
+    const own = { path: { device: this.#device }, body: { share: next.share } };
+    need(await this.#client.put("/identity/key-shares/{device}", own));
+    await this.#change(organisation, (kept) => ({ ...kept, keys: { ...kept.keys, voice: next } }));
+    const others = (await this.members(organisation))
+      .filter(({ confirmed }) => confirmed === "voice" || confirmed === "root")
+      .flatMap(({ devices }) => devices)
+      .filter((device) => device.id !== this.#device);
+    await this.share(organisation, "voice", others);
+    const root = this.#open(organisation, keys.root);
+    const rootKey = root.rootKey();
+    const { body } = rootKey.revokeDevice(id, fromHex(old), this.#clock());
+    for (const handle of [rootKey, root]) handle.dispose();
+    const revocations = "/organisations/{id}/voice-key/revocations";
+    need(await this.#client.post(revocations, { path: { id: organisation }, body }));
+    await finish();
+    return "done";
   }
 
   /**
@@ -507,7 +585,12 @@ export class OrganisationKeys {
   }
 }
 
-function heldOf({ keys, damaged, unfinished }: Kept): HeldKeys {
+function heldOf({ keys, damaged, unfinished, replacing }: Kept): HeldKeys {
   const held = (["voice", "root"] as const).filter((kind) => keys[kind] !== undefined);
-  return { held: unfinished ? [] : held, damaged, unfinished };
+  return {
+    held: unfinished ? [] : held,
+    damaged,
+    unfinished,
+    replacing: replacing !== undefined,
+  };
 }

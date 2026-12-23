@@ -109,9 +109,11 @@ const NO_VOICE: VoiceApi = {
   receiveAll: async () => {},
   read: async () => ({
     ok: true,
-    value: { held: [], damaged: [], unfinished: false, exists: false },
+    value: { held: [], damaged: [], unfinished: false, replacing: false, exists: false },
   }),
   setUp: async () => refused(CLOSED),
+  readDueSince: async () => refused(CLOSED),
+  replace: async () => refused(CLOSED),
   readMembers: async () => refused(CLOSED),
   confirm: async () => refused(CLOSED),
   share: async () => refused(CLOSED),

@@ -13,27 +13,41 @@ import type { Change } from "../members/useChange";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { Organisation } from "../organisations/api";
+import { organisationDevicesHref } from "../organisations/routes";
 import { nameOf } from "../people/PeopleList";
 import type { AccountApi, Outcome } from "../session/controller";
 import { type Byline, bylinesOf, storesFor } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
 import type { Voice } from "./api";
+import { Renew } from "./Renew";
 
 type Shown = Voice & {
   /** Empty for whoever lets nobody in. */
   readonly members: readonly KeyMember[];
   readonly bylines: ReadonlyMap<string, Byline>;
+  /** For an owner: since when somebody who could post is gone or lost a device. */
+  readonly dueSince: number | null;
 };
 
-async function readShown(api: AccountApi, id: string, manages: boolean): Promise<Outcome<Shown>> {
+async function readShown(
+  api: AccountApi,
+  { id, role }: Pick<Organisation, "id" | "role">,
+): Promise<Outcome<Shown>> {
   const voice = await api.voice.read(id);
   if (!voice.ok) return voice;
+  const manages = role === "admin" || role === "owner";
   const lets = manages && voice.value.held.length > 0;
   const members = lets ? await api.voice.readMembers(id) : { ok: true as const, value: [] };
   if (!members.ok) return members;
+  const due =
+    role === "owner" && voice.value.exists
+      ? await api.voice.readDueSince(id)
+      : { ok: true as const, value: null };
+  if (!due.ok) return due;
   const accounts = members.value.map(({ account }) => account);
   const bylines = await bylinesOf(api, accounts);
-  return { ok: true, value: { ...voice.value, members: members.value, bylines } };
+  const dueSince = due.value;
+  return { ok: true, value: { ...voice.value, members: members.value, bylines, dueSince } };
 }
 
 /** The devices of `member` for which the hub keeps no share of the key `kind`. */
@@ -69,10 +83,10 @@ export function VoicePart({
   const [overtaken, setOvertaken] = useState(false);
   const start = useRef<FocusTarget>(null);
   const read = useCallback(async () => {
-    const answer = await readShown(api, id, manages);
+    const answer = await readShown(api, { id, role });
     setShown(answer);
     return answer;
-  }, [api, id, manages]);
+  }, [api, id, role]);
   /** Reads all of it, and lets in what is missing of the members the person knows. */
   const look = useCallback(async () => {
     const answer = await read();
@@ -171,6 +185,18 @@ export function VoicePart({
         {!can && <PillButton label={say("voice.seeCode")} {...linkTo(DEVICES_PATH)} />}
         {decides && deciding.length <= 1 && <Text>{say("voice.stillAlone")}</Text>}
         {!decides && damaged.includes("root") && <Text>{say("voice.damagedDecides")}</Text>}
+        {role === "owner" && (
+          <Renew
+            api={api}
+            id={id}
+            from={from}
+            since={value.dueSince}
+            begun={value.replacing}
+            can={decides}
+            change={change}
+            onDone={look}
+          />
+        )}
         {further.map((device) => (
           <Text key={device.id} testID="voice-further">
             {intl.formatMessage(
@@ -192,6 +218,9 @@ export function VoicePart({
           />
         ))}
         {can && manages && <Text tone="muted">{say("voice.missing")}</Text>}
+        {manages && (
+          <PillButton label={say("voice.seeDevices")} {...linkTo(organisationDevicesHref(id))} />
+        )}
       </>
     );
   };

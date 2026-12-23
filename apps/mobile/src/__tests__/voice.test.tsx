@@ -4,6 +4,7 @@
 import type { KeyDevice, KeyKind, KeyMember } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import type { ComponentType } from "react";
 import { AppState } from "react-native";
 import AccountScreen from "../app/account";
 import { AccountNotices } from "../devices/AccountNotices";
@@ -14,6 +15,7 @@ import { inSentence } from "../testing/fixtures";
 import { deferred, memoryApi, OWN, profileOf } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 import type { Voice, VoiceApi } from "../voice/api";
+import { VoiceDevicesScreen } from "../voice/VoiceDevicesScreen";
 
 jest.mock("../members/offered", () => ({ VOICES_OFFERED: true }));
 
@@ -57,9 +59,15 @@ const holding = (held: readonly KeyKind[], more: Partial<Voice> = {}): Voice => 
   held,
   damaged: [],
   unfinished: false,
+  replacing: false,
   exists: true,
   ...more,
 });
+
+interface Opened {
+  readonly Screen?: ComponentType<{ api: AccountApi; id: string }>;
+  readonly dueSince?: number | null;
+}
 
 /** Opens the page of an organisation in which the own account has `role`. */
 async function open(
@@ -67,6 +75,7 @@ async function open(
   voice: Voice,
   members: readonly KeyMember[] | Promise<readonly KeyMember[]> = [],
   share: VoiceApi["share"] = async () => ({ ok: true, value: null }),
+  { Screen = OrganisationScreen, dueSince = null }: Opened = {},
 ) {
   const memory = memoryApi({
     profiles: new Map([
@@ -88,19 +97,21 @@ async function open(
       ],
     ]),
   });
-  const world = { voice, members };
+  const world = { voice, members, dueSince };
   const calls = {
     ...memory.api.voice,
     read: async () => ({ ok: true, value: world.voice }) as const,
     readMembers: async () => ({ ok: true, value: await world.members }) as const,
+    readDueSince: async () => ({ ok: true, value: world.dueSince }) as const,
     setUp: jest.fn<ReturnType<VoiceApi["setUp"]>, [string]>(),
+    replace: jest.fn<ReturnType<VoiceApi["replace"]>, [string]>(),
     confirm: jest.fn<ReturnType<VoiceApi["confirm"]>, Parameters<VoiceApi["confirm"]>>(
       async () => ({ ok: true, value: undefined }) as const,
     ),
     share: jest.fn(share),
   };
   const api = { ...memory.api, voice: calls };
-  await renderScreens(api, { index: () => <OrganisationScreen api={api} id={ID} /> });
+  await renderScreens(api, { index: () => <Screen api={api} id={ID} /> });
   return { world, calls };
 }
 
@@ -290,4 +301,69 @@ it("fetches what others passed on when the app starts and when it comes to the f
     for (const [, changed] of jest.mocked(AppState.addEventListener).mock.calls) changed("active");
   });
   expect(receiveAll).toHaveBeenCalledTimes(2);
+});
+
+// The start of the day in UTC, which is still the 13th in New York.
+const DUE = Date.UTC(2027, 0, 14) / 1000;
+const DECIDES = holding(["voice", "root"]);
+const dated = (id: keyof typeof en) => words(id).replaceAll("{date}", "January 14, 2027");
+
+it("asks an owner to renew the right to post, and goes on where that broke off", async () => {
+  const { world, calls } = await open("owner", DECIDES, [], undefined, { dueSince: DUE });
+  expect(await screen.findByText(dated("voice.due"))).toBeOnTheScreen();
+  await press(en["voice.renew"]);
+  expect(await screen.findByText(words("voice.renewConfirm"))).toBeOnTheScreen();
+  expect(calls.replace).not.toHaveBeenCalled();
+  calls.replace.mockImplementationOnce(async () => {
+    world.voice = { ...DECIDES, replacing: true };
+    return LOST;
+  });
+  await answer(en["voice.renew"]);
+  expect(await screen.findByText(en["voice.renewBroke"])).toBeOnTheScreen();
+  calls.replace.mockImplementationOnce(async () => {
+    [world.voice, world.dueSince] = [DECIDES, null];
+    return { ok: true, value: "done" };
+  });
+  const question = within(screen.getByTestId("confirm"));
+  expect(question.getByRole("button", { name: en["voice.renewGoOn"] })).toBeOnTheScreen();
+  await press(en["common.tryAgain"]);
+  await waitFor(() => expect(screen.queryByText(dated("voice.due"))).toBeNull());
+  expect(screen.queryByRole("button", { name: en["voice.renew"] })).toBeNull();
+});
+
+it("says that another owner renewed the right to post first", async () => {
+  const { world, calls } = await open("owner", DECIDES, [], undefined, { dueSince: DUE });
+  calls.replace.mockImplementationOnce(async () => {
+    world.dueSince = null;
+    return { ok: true, value: "other_owner" };
+  });
+  await press(en["voice.renew"]);
+  await answer(en["voice.renew"]);
+  expect(await screen.findByText(en["voice.renewOther"])).toBeOnTheScreen();
+});
+
+it("tells an owner whose device cannot renew it who can", async () => {
+  await open("owner", holding(VOICE), [], undefined, { dueSince: DUE });
+  expect(await screen.findByText(dated("voice.due"))).toBeOnTheScreen();
+  expect(await screen.findByText(words("voice.renewElsewhere"))).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: en["voice.renew"] })).toBeNull();
+});
+
+it("lists the devices that can post, with their days, and says what to do about a strange one", async () => {
+  const members = [
+    mira({ owner: true, devices: [device(MIRA, "d", ["voice", "root"]), device(MIRA, "e", [])] }),
+    mira({ account: OWN, devices: [device(OWN, "f", VOICE)] }),
+  ];
+  const waiting = deferred<readonly KeyMember[]>();
+  const Screen = VoiceDevicesScreen;
+  await open("owner", DECIDES, waiting.promise, undefined, { Screen });
+  expect(screen.getByText(en["voiceDevices.loading"])).toBeOnTheScreen();
+  await act(async () => waiting.resolve(members));
+  const [theirs, own, ...more] = await screen.findAllByTestId("voice-device");
+  expect(more).toEqual([]);
+  expect(theirs).toHaveTextContent(/Mira.*Signed in on January 15, 2027.*shut devices out/);
+  expect(own).toHaveTextContent(/A device of yours.*Signed in on January 15, 2027/);
+  const stranger = within(screen.getByTestId("voice-stranger"));
+  expect(stranger.getByRole("link", { name: en["devices.title"] })).toBeOnTheScreen();
+  expect(stranger.getByRole("button", { name: en["voice.renew"] })).toBeOnTheScreen();
 });

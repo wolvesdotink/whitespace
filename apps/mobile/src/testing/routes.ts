@@ -29,6 +29,7 @@ import NewProjectScreen from "../app/new-project";
 import NewRecoveryWordsScreen from "../app/new-recovery-words";
 import NewStoryScreen from "../app/new-story";
 import OrganisationScreen from "../app/organisation/[organisation]";
+import OrganisationDevicesScreen from "../app/organisation-devices/[organisation]";
 import OrganisationPageScreen from "../app/organisation-page/[organisation]";
 import OwnComputersScreen from "../app/own-computers";
 import PhotoComputerRoute from "../app/photo-computer";
@@ -91,6 +92,7 @@ export const ROUTES = {
   "organisation-page/[organisation]": OrganisationPageScreen,
   "your-messages": MessagesScreen,
   "conversation/[account]": ConversationScreen,
+  "organisation-devices/[organisation]": OrganisationDevicesScreen,
   "your-projects": ProjectsScreen,
   "working-together": RequestsScreen,
   "request-terms/[request]": TermsScreen,
