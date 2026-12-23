@@ -1,0 +1,47 @@
+# One fetch, for one connection to ws-fetch.socket.
+[Unit]
+Description=Whitespace fetch
+# Each has a name of its own, so failed ones would pile up. ws-api logs the
+# error `no_process` for each.
+CollectMode=inactive-or-failed
+
+[Service]
+User=ws-fetch
+ExecStart=/opt/whitespace/current/bin/ws-fetch
+# The process ends itself. This ends one that somebody took over: above the
+# longest deadline of a fetch, 21 seconds, and the 2 the hub waits beyond it.
+RuntimeMaxSec=30
+StandardInput=socket
+StandardOutput=null
+StandardError=journal
+# systemd would log a start and an end for each.
+LogLevelMax=notice
+MemoryMax=256M
+TasksMax=16
+LimitCORE=0
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+InaccessiblePaths=-/etc/whitespace -/srv
+ProtectHome=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+PrivateDevices=yes
+PrivateTmp=yes
+PrivateIPC=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# Every fetch runs as the same user, and none may reach into another.
+SystemCallFilter=~process_vm_readv process_vm_writev kill tkill tgkill pidfd_send_signal rt_sigqueueinfo rt_tgsigqueueinfo

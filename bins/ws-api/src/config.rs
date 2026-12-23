@@ -12,6 +12,7 @@
 //! | `WS_HUB_FRANKING_KEY` | required | The secret key that tags encrypted messages, 64 lowercase hex digits. See [`Config::franking_keys`] |
 //! | `WS_HUB_RETIRED_FRANKING_KEYS` | unset | The franking keys before it, separated by commas. Secret. See [`Config::franking_keys`] |
 //! | `WS_DIRECTORY_PROVIDERS_FILE` | unset: no provider | The storage providers the directory answers for. See [`Config::providers`] |
+//! | `WS_FETCH_SOCKET` | unset: the hub fetches itself | The Unix socket of the fetch process. See [`Config::egress`] |
 //! | `WS_API_LEGAL_TEXTS_DIR` | required | The folder with the operator's legal texts, or `none`. See [`Config::legal_texts`] |
 //! | `WS_API_SIGN_UP` | `invited` | Who can create an account: `everybody`, `invited` or `nobody`. See [`Config::sign_up`] |
 //! | `WS_API_AUDIENCE` | the key id of the hub root key | If set, it must equal the key id of the hub root key, 64 lowercase hex digits |
@@ -61,6 +62,7 @@ use ws_app::config::{CommonConfig, ConfigError, PushSenders, Vars};
 use ws_core::LimitClass;
 use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, SymmetricKey, VerifyingKey};
 use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
+use ws_fetch::Egress;
 use ws_identity::SignUp;
 use ws_media::GrantKey;
 use ws_protocol::identity::Audience;
@@ -522,6 +524,10 @@ pub struct Config {
     /// answers for, from a JSON file, see [`ws_directory::parse_providers`].
     /// Unset: the directory answers for no provider.
     pub providers: Vec<ProviderSetting>,
+    /// `WS_FETCH_SOCKET`: the socket of the process that fetches from the
+    /// addresses strangers name, see [`ws_fetch`]. Unset: this process does,
+    /// and nothing but its own check keeps it off the private network.
+    pub egress: Egress,
     /// `WS_API_LEGAL_TEXTS_DIR`: the operator's legal texts, see
     /// [`crate::legal`]. `none`: this hub publishes none. An operator writes
     /// that word, so nobody opens a hub to people by forgetting the texts.
@@ -667,6 +673,9 @@ impl Config {
             media_key,
             grant_key: grant_key.map(|key| key.verifying_key().clone()),
             providers: providers(vars)?,
+            egress: vars
+                .get("WS_FETCH_SOCKET")
+                .map_or(Egress::Own, |path| Egress::Process(path.into())),
             legal_texts: legal_texts(vars)?,
             sign_up: sign_up(vars)?,
             root_key,

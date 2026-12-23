@@ -1,0 +1,23 @@
+# What the user ws-fetch may open: port 443 of public addresses, and the
+# system's resolver. ws-fetch.socket loads this, and not /etc/nftables.conf:
+# one unknown user there and the server starts without any of its rules.
+# `ws-fetch` refuses more ranges itself; here stand those that lead
+# somewhere from a server: the server itself, except its public port 443, its
+# private network, the provider's metadata.
+table inet ws_fetch
+delete table inet ws_fetch
+table inet ws_fetch {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    # Not `!=` and accept: a packet without a socket has no user, matches
+    # neither, and would go on to the refusals.
+    meta skuid "ws-fetch" jump fetch
+  }
+  chain fetch {
+    ip daddr 127.0.0.0/8 meta l4proto { tcp, udp } th dport 53 accept
+    ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } reject with icmpx admin-prohibited
+    ip6 daddr != 2000::/3 reject with icmpx admin-prohibited
+    tcp dport 443 accept
+    reject with icmpx admin-prohibited
+  }
+}

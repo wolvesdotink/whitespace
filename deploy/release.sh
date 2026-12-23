@@ -23,8 +23,8 @@ mkdir -p "$to/bin"
 # A panic names the source path of a dependency. The remap keeps the
 # builder's home folder out of the binaries.
 export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
-${CARGO:-} cargo build --release --locked ${CARGO_JOBS:+-j "$CARGO_JOBS"} -p ws-api -p ws-worker -p ws-ops -p ws-rootkey
-for bin in ws-api ws-worker ws-ops ws-rootkey; do
+${CARGO:-} cargo build --release --locked ${CARGO_JOBS:+-j "$CARGO_JOBS"} -p ws-api -p ws-worker -p ws-ops -p ws-rootkey -p ws-fetch
+for bin in ws-api ws-worker ws-ops ws-rootkey ws-fetch; do
   install -m 755 "${CARGO_TARGET_DIR:-target}/release/$bin" "$to/bin/$bin"
 done
 

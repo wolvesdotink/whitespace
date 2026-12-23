@@ -31,7 +31,7 @@ const CLIENT = {
   "aarch64-apple-ios": "ws-native",
   "aarch64-linux-android": "ws-native",
 };
-const HUB = ["ws-api", "ws-worker", "ws-ops", "ws-rootkey"];
+const HUB = ["ws-api", "ws-worker", "ws-ops", "ws-rootkey", "ws-fetch"];
 const HUB_TARGET = "x86_64-unknown-linux-gnu";
 
 /**

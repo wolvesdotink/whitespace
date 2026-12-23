@@ -2,6 +2,7 @@
 
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,6 +15,7 @@ use hyper::http::request::Builder;
 use hyper::{Method, Request, Response};
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
+use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::time::{Instant, timeout_at};
@@ -21,6 +23,7 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
 use crate::address::CheckedAddress;
+use crate::process::{self, Egress};
 use crate::ranges::is_global;
 use crate::slots::Slots;
 
@@ -58,10 +61,10 @@ const ALLOWED_HEADERS: [&str; 2] = ["content-type", "whitespace-grant"];
 
 /// The largest request body: a lease batch is the largest thing the hub
 /// sends a node.
-const MAX_REQUEST_BODY: usize = ws_protocol::limits::MAX_LEASE_BATCH_LEN;
+pub(crate) const MAX_REQUEST_BODY: usize = ws_protocol::limits::MAX_LEASE_BATCH_LEN;
 
 /// Why the fetcher refused or failed a request.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 pub enum FetchError {
     /// The caller's request is not allowed (bad method, header or path).
     #[error("the request is not allowed")]
@@ -112,6 +115,9 @@ pub enum FetchError {
     /// The base given to [`HubClient`](crate::HubClient) is not allowed.
     #[error("the hub's address is neither https nor http to a loopback address")]
     HubAddress,
+    /// The process of [`Egress::Process`] does not answer.
+    #[error("the fetch process does not answer")]
+    NoProcess,
 }
 
 impl FetchError {
@@ -134,6 +140,7 @@ impl FetchError {
             Self::Unavailable => "unavailable",
             Self::TooManyAddresses => "too_many_addresses",
             Self::HubAddress => "hub_address",
+            Self::NoProcess => "no_process",
         }
     }
 }
@@ -323,9 +330,13 @@ impl Network for System {
 
 /// The guarded fetcher.
 pub struct Fetcher {
-    tls: TlsConnector,
-    network: Box<dyn Network>,
+    way: Way,
     slots: Slots,
+}
+
+enum Way {
+    Direct(Direct),
+    Process(PathBuf),
 }
 
 impl Fetcher {
@@ -333,22 +344,21 @@ impl Fetcher {
     ///
     /// # Errors
     ///
-    /// [`FetchError::NoRoots`] if the system holds no certificate root.
-    /// [`FetchError::TlsSetup`] if TLS 1.3 cannot be set up.
-    pub fn new(slots: Slots) -> Result<Self, FetchError> {
-        Self::on(Box::new(System), slots)
+    /// With [`Egress::Own`], [`FetchError::NoRoots`] if the system holds no
+    /// certificate root and [`FetchError::TlsSetup`] if TLS 1.3 cannot be
+    /// set up. With [`Egress::Process`] each fetch says so.
+    pub fn new(slots: Slots, egress: &Egress) -> Result<Self, FetchError> {
+        let way = match egress {
+            Egress::Own => Way::Direct(Direct::new()?),
+            Egress::Process(socket) => Way::Process(socket.clone()),
+        };
+        Ok(Self { way, slots })
     }
 
-    fn on(network: Box<dyn Network>, slots: Slots) -> Result<Self, FetchError> {
-        Ok(Self::with_tls(network, slots, build_tls_connector()?))
-    }
-
-    pub(crate) fn with_tls(network: Box<dyn Network>, slots: Slots, tls: TlsConnector) -> Self {
-        Self {
-            tls,
-            network,
-            slots,
-        }
+    #[cfg(test)]
+    pub(crate) fn with_direct(direct: Direct, slots: Slots) -> Self {
+        let way = Way::Direct(direct);
+        Self { way, slots }
     }
 
     /// Sends `req` to the node on a connection of its own and reads the
@@ -392,6 +402,37 @@ impl Fetcher {
         deadline: Instant,
     ) -> Result<Answer, FetchError> {
         let _slot = self.slots.acquire(address.name(), deadline).await?;
+        match &self.way {
+            Way::Direct(direct) => direct.send(address, request, max_body, deadline).await,
+            Way::Process(socket) => {
+                process::ask(socket, address, request, max_body, deadline).await
+            }
+        }
+    }
+}
+
+/// Fetches from this process, without the slots.
+pub(crate) struct Direct {
+    tls: TlsConnector,
+    network: Box<dyn Network>,
+}
+
+impl Direct {
+    pub(crate) fn new() -> Result<Self, FetchError> {
+        Ok(Self::on(Box::new(System), build_tls_connector()?))
+    }
+
+    pub(crate) fn on(network: Box<dyn Network>, tls: TlsConnector) -> Self {
+        Self { tls, network }
+    }
+
+    pub(crate) async fn send(
+        &self,
+        address: &CheckedAddress,
+        request: Request<Full<Bytes>>,
+        max_body: usize,
+        deadline: Instant,
+    ) -> Result<Answer, FetchError> {
         let stream = self.connect(address.name(), deadline).await?;
         send_over(stream, request, max_body, deadline).await
     }

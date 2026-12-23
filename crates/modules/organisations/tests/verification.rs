@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
 use ws_core::{PublishedOrganisations, parse_hex};
-use ws_fetch::{Answer, CheckedAddress, FetchError};
+use ws_fetch::{Answer, CheckedAddress, Egress, FetchError};
 use ws_organisations::{OrganisationRecords, Organisations, ReadFuture, WebsiteReader};
 
 /// The status and the body of a website, or how the fetch fails.
@@ -29,7 +29,7 @@ struct Web {
 }
 
 impl WebsiteReader for Web {
-    fn read<'a>(&'a self, website: &'a CheckedAddress) -> ReadFuture<'a> {
+    fn read<'a>(&'a self, website: &'a CheckedAddress, _: &'a Egress) -> ReadFuture<'a> {
         Box::pin(async move {
             self.started.add_permits(1);
             self.finish.acquire().await.unwrap().forget();
@@ -211,6 +211,30 @@ async fn a_failed_check_says_what_to_correct_and_nothing_of_the_network(pool: Pg
         assert_eq!(check(&site, 1, &org).await.body, inside.body, "{error:?}");
     }
     assert_eq!(get(&site, 1, &org).await.body["verified"], false);
+}
+
+/// The process hangs up, which is the hub's fault and not the website's.
+#[sqlx::test]
+async fn the_process_that_the_hub_names_fetches(pool: PgPool) {
+    let socket = std::env::temp_dir().join(format!("ws-organisations-{}", std::process::id()));
+    let process = tokio::net::UnixListener::bind(&socket).unwrap();
+    let site = Site::with_state(pool, Organisations::new(), |state| {
+        state.with_extension(Egress::Process(socket.clone()))
+    })
+    .await;
+    let org = site.org_of(1).await;
+    site.set_notice(1, &org).await;
+    code(&site, 1, &org, "https://nowhere.invalid").await;
+    let hang_up = async {
+        while let Ok(asked) = process.accept().await {
+            drop(asked);
+        }
+    };
+    tokio::select! {
+        reply = check(&site, 1, &org) => reply.assert_status(StatusCode::INTERNAL_SERVER_ERROR),
+        () = hang_up => unreachable!(),
+    };
+    std::fs::remove_file(socket).unwrap();
 }
 
 /// Two organisations name one website. Each code counts for its own, and

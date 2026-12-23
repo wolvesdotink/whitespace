@@ -8,7 +8,7 @@ The hub fetches from an address a stranger chose; this crate makes one request u
 
 ## Use
 
-`check_address` turns a base URL into a `CheckedAddress`. A `Fetcher`, built once with its `Slots`, takes a `FetchRequest` for it. `deadline_for_size` gives the total deadline for an expected size.
+`check_address` turns a base URL into a `CheckedAddress`. A `Fetcher`, built once with its `Slots`, takes a `FetchRequest` for it. `deadline_for_size` gives the total deadline for an expected size. Its `Egress` says which process connects: the caller's own, or the fetch process below.
 
 `check_node` runs the hub's checks 3 and 4 of the decision through a `Fetcher`, for the account of a `Trial`: the description, an upload, a lease of one hour and a read back, all within `NODE_CHECK_TIME`. The object is random bytes, never the caller's. A failure is a `NodeCheckError`: show a person the message of its variant, never the `FetchError` inside, which tells whether a name leads into the hub's network. The caller counts attempts, and holds no transaction and no lock meanwhile. `confirm_provider` runs check 3 alone, for the daily check of a connected node.
 
@@ -17,6 +17,14 @@ The hub fetches from an address a stranger chose; this crate makes one request u
 `HubClient` is for the other direction. A node's operator names the hub, so none of the address rules below apply: it takes `https` with any host and port, and plain `http` only to a loopback address. `post` serves a host that the hub's own code names, such as Google's. Each request has a connection of its own, and it shares the fetcher's TLS, answer and time rules (3, 5 and 6). Its base must never come from a request.
 
 `Http2Client` sends `POST` requests over HTTP/2 to one service. It takes a base as `HubClient` does, opens one connection at the first request, keeps it and opens another after a failure. The answer and time rules (5 and 6) hold for it, but it offers TLS 1.2 beside 1.3. Its base must never come from a request either.
+
+## The fetch process
+
+`Fetcher` with `Egress::Process(socket)` makes no connection itself. It checks the request, holds the slot and hands the request over the Unix socket to the program `ws-fetch` (`src/main.rs`), which resolves, checks, connects, speaks TLS and HTTP, and returns the answer or the `FetchError`. One connection to the socket is one fetch and one process. It ends after its answer or when the hub hangs up, and systemd ends one that does not, after `RuntimeMaxSec` of the unit, which must stay above the longest deadline. The hub waits 2 seconds past the deadline: a process that has said nothing by then is `FetchError::NoProcess`, the hub's fault and never the node's. No attempt to connect a node counts for it. The owner of a website still waits the minute between two checks.
+
+The process is worth something only with what confines it, which `deploy/` sets up on the hub's server: the user `ws-fetch`, the units `ws-fetch.socket` and `ws-fetch@.service`, and the rule of `deploy/files/ws-fetch.nft`. So a fault in this crate, in its checks as in its TLS and HTTP, reaches neither the database nor the files nor the metadata address nor another fetch, and holds no secret but what the one request carries.
+
+`ws-api` uses it if `WS_FETCH_SOCKET` names the socket, for nodes and for organisations' websites. The push crates connect from `ws-worker` itself: their code names the hosts.
 
 ## Rules
 
@@ -35,6 +43,10 @@ The hub fetches from an address a stranger chose; this crate makes one request u
 | Chosen | Rejected, and why |
 |---|---|
 | `Fetcher::push` beside `fetch`, for the endpoints of push services | A query and an empty path segment in `FetchRequest`, which no request to a node needs |
+| The whole fetch in the process | A process that only opens the connection and hands it to the hub: smaller, and needs no resolver, but the TLS and HTTP of strangers stay beside the database's password |
+| A process per fetch, started by systemd | One that runs all the time: a node that takes it over reads every other fetch |
+| A user of its own and a rule for it | A rule for the hub's user that leaves only the database open: no process, but the database is what must stay out of reach |
+| `Egress` as an argument | A socket looked for at a fixed path: a hub that does not find it would connect itself, and nobody would know |
 | One connection per request | A pool: it adds state whose timing a stranger can observe |
 | The address and path syntax of `ws-protocol` | A second copy here: two copies of a security rule drift |
 | `HubClient` as a type of its own, which takes no `CheckedAddress` | A switch on `Fetcher` that turns the address rules off: one wrong caller would send the hub to a stranger's address unchecked. An HTTPS client in `ws-storage-http`: a second copy of the TLS and answer rules |
@@ -46,4 +58,4 @@ The hub fetches from an address a stranger chose; this crate makes one request u
 
 ## Not verified
 
-No test runs TLS to a global address: neither CI nor a development machine has such a node. The fetcher's tests run the composition over a fake network and the request over an in-memory stream; those of `check_node` run both over TLS in memory, to a node that is not `ws-node`. `HubClient`, which shares the handshake, is tested over TLS on loopback.
+No test runs TLS to a global address: neither CI nor a development machine has such a node. The fetcher's tests run the composition over a fake network and the request over an in-memory stream; those of `check_node` run both over TLS in memory, to a node that is not `ws-node`. `HubClient`, which shares the handshake, is tested over TLS on loopback. `deploy/prove/run.sh` shows the fetch process under its real units and firewall, up to a server that speaks no TLS.

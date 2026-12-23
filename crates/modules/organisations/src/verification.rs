@@ -18,7 +18,7 @@ use sqlx::{PgConnection, PgPool};
 use tokio::time::Instant;
 use ws_core::{AccountStanding, LegalNotice, RateLimited, begin_write_as, hex};
 use ws_fetch::{
-    Answer, CheckedAddress, FetchError, FetchRequest, Fetcher, Slots, check_address,
+    Answer, CheckedAddress, Egress, FetchError, FetchRequest, Fetcher, Slots, check_address,
     deadline_for_size,
 };
 use ws_protocol::AccountId;
@@ -54,8 +54,9 @@ pub type ReadFuture<'a> = Pin<Box<dyn Future<Output = Result<Answer, FetchError>
 /// Fetches the file with the code from a website. The hub uses
 /// [`ws_fetch::Fetcher`]; tests, which contact no website, bring their own.
 pub trait WebsiteReader: Send + Sync + 'static {
-    /// What `website` answers to a `GET` of the file.
-    fn read<'a>(&'a self, website: &'a CheckedAddress) -> ReadFuture<'a>;
+    /// What `website` answers to a `GET` of the file, asked for over
+    /// `egress`, which is the same for each.
+    fn read<'a>(&'a self, website: &'a CheckedAddress, egress: &'a Egress) -> ReadFuture<'a>;
 }
 
 /// The guarded fetcher, made at the first check: the worker and the
@@ -64,11 +65,11 @@ pub trait WebsiteReader: Send + Sync + 'static {
 pub(crate) struct HubReader(OnceLock<Result<Fetcher, FetchError>>);
 
 impl WebsiteReader for HubReader {
-    fn read<'a>(&'a self, website: &'a CheckedAddress) -> ReadFuture<'a> {
+    fn read<'a>(&'a self, website: &'a CheckedAddress, egress: &'a Egress) -> ReadFuture<'a> {
         Box::pin(async move {
             let fetcher = self
                 .0
-                .get_or_init(|| Fetcher::new(Slots::new(TOTAL_SLOTS, SITE_SLOTS)))
+                .get_or_init(|| Fetcher::new(Slots::new(TOTAL_SLOTS, SITE_SLOTS), egress))
                 .as_ref()
                 .map_err(Clone::clone)?;
             let total_deadline = deadline_for_size(u64::from(MAX_FILE))
@@ -130,7 +131,8 @@ fn proves(answer: Result<Answer, FetchError>, code: &str) -> Result<(), Failure>
             own @ (FetchError::InvalidRequest
             | FetchError::NoRoots
             | FetchError::TlsSetup
-            | FetchError::HubAddress),
+            | FetchError::HubAddress
+            | FetchError::NoProcess),
         ) => {
             return Err(Failure::Internal(own.code()));
         }
@@ -335,6 +337,7 @@ pub(crate) async fn check(
     pool: &PgPool,
     standing: &dyn AccountStanding,
     reader: &dyn WebsiteReader,
+    egress: &Egress,
     caller: &AccountId,
     org: &[u8; 16],
 ) -> Result<Checked, Failure> {
@@ -342,7 +345,7 @@ pub(crate) async fn check(
         Start::Done(checked) => return Ok(checked),
         Start::Fetch(address, code) => (address, code),
     };
-    proves(reader.read(&address).await, &code)?;
+    proves(reader.read(&address, egress).await, &code)?;
 
     let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
     lock_for_owner(&mut tx, org, caller).await?;

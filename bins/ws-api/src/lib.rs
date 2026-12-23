@@ -180,6 +180,7 @@ use ws_directory::{
     CertificateFile, DirectoryKey, KeyCheck, KeyError, ProviderSetting, SignedDirectory,
     StartError, StartSettings,
 };
+use ws_fetch::Egress;
 use ws_identity::{IdentityDirectory, IdentityVerifier};
 use ws_media::{Delister, HostedMedia, MediaRecords};
 use ws_protocol::directory::HubKeyRole;
@@ -629,11 +630,20 @@ pub fn with_hosted_media(state: AppState, media: HostedMedia) -> AppState {
     state.with_extension(media)
 }
 
-/// `state` with the way to people's storage nodes. A system that cannot set
-/// up HTTPS keeps the hub running: it logs the error, and nobody can
+/// `state` with `egress`, over which the modules fetch from addresses that
+/// strangers name, and the way to people's storage nodes over it. A system
+/// that cannot set up HTTPS keeps the hub running: it logs the error, and nobody can
 /// connect a node.
-fn with_nodes(state: AppState, hub_root: &VerifyingKey) -> AppState {
-    match ws_media::Nodes::new(hub_root) {
+fn with_nodes(state: AppState, hub_root: &VerifyingKey, egress: Egress) -> AppState {
+    if egress == Egress::Own {
+        warn!(
+            "this process itself fetches from the addresses strangers name: set WS_FETCH_SOCKET \
+             to have one without its network and secrets do it"
+        );
+    }
+    let nodes = ws_media::Nodes::new(hub_root, &egress);
+    let state = state.with_extension(egress);
+    match nodes {
         Ok(nodes) => state.with_extension(nodes),
         Err(error) => {
             error!(%error, "the hub cannot reach storage nodes");
@@ -1073,7 +1083,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     if let Some(hosted) = &hosted {
         state = with_hosted_media(state, hosted.media.clone());
     }
-    state = with_nodes(state, &config.root_key);
+    state = with_nodes(state, &config.root_key, config.egress);
     state = config.push.install(state).with_extension(config.sign_up);
     match config.legal_texts {
         Some(texts) => state = texts.publish(state),

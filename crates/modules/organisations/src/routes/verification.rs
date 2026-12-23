@@ -6,6 +6,7 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use ws_core::{AppState, LegalNotice, PathId, Problem, SignedRequest, no_query};
+use ws_fetch::Egress;
 
 use super::bodies::{OrganisationView, WebsiteCode, WebsiteInput};
 use super::{malformed, org_id, standing, view};
@@ -154,8 +155,11 @@ pub(super) async fn check_website(
     let org = org_id(path)?;
     no_query::<Code>(&signed)?;
     let caller = signed.caller().account();
+    // The hub sets one in every case. Another binary has nothing to confine.
+    let egress = state.extension::<Egress>().cloned().unwrap_or_default();
+    let standing = standing(&state)?;
     let checked =
-        verification::check(state.pool(), standing(&state)?, &*reader, &caller, &org).await?;
+        verification::check(state.pool(), standing, &*reader, &egress, &caller, &org).await?;
     Ok(match checked {
         Checked::Verified(org) => Json(view(*org)).into_response(),
         Checked::TooSoon(refusal) => refusal.into_response(),

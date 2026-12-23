@@ -16,8 +16,9 @@ use ws_protocol::http::{LeaseBatch, LeaseBatchAnswer, ProblemCode};
 use ws_protocol::{AccountId, LeaseAcknowledgement, ProviderId, SignedLease, UnixTime};
 
 use super::*;
-use crate::request::{Connection, IoFuture, Network};
-use crate::{Slots, check_address};
+use crate::process::serve_with;
+use crate::request::{Connection, Direct, IoFuture, Network};
+use crate::{Egress, Slots, check_address};
 
 const NAME: &str = "node.example.com";
 const NOW: UnixTime = UnixTime::from_secs(1_700_000_000);
@@ -133,6 +134,16 @@ async fn check(
     fault: Option<Fault>,
     pause: Duration,
 ) -> (Result<(), NodeCheckError>, Vec<String>) {
+    check_from(addr, fault, pause, false).await
+}
+
+/// The same, `confined` to a fetch process on a socket of its own.
+async fn check_from(
+    addr: &str,
+    fault: Option<Fault>,
+    pause: Duration,
+    confined: bool,
+) -> (Result<(), NodeCheckError>, Vec<String>) {
     let issued = rcgen::generate_simple_self_signed([NAME.to_owned()]).unwrap();
     let key = rustls::pki_types::PrivateKeyDer::try_from(issued.signing_key.serialize_der());
     let crypto = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
@@ -161,7 +172,20 @@ async fn check(
     });
     let slots = Slots::new(NonZeroU32::MIN, NonZeroU32::MIN);
     let tls = TlsConnector::from(Arc::new(client));
-    let fetcher = Fetcher::with_tls(Box::new(Arc::clone(&node)), slots, tls);
+    let at = Arc::clone(&node);
+    let direct = move || Direct::on(Box::new(Arc::clone(&at)), tls.clone());
+    let socket = std::env::temp_dir().join(format!("ws-fetch-{}.sock", std::process::id()));
+    let fetcher = if confined {
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        tokio::spawn(async move {
+            while let Ok((hub, _)) = listener.accept().await {
+                let _ = serve_with(hub, || Ok(direct())).await;
+            }
+        });
+        Fetcher::new(slots, &Egress::Process(socket.clone())).unwrap()
+    } else {
+        Fetcher::with_direct(direct(), slots)
+    };
     let trial = Trial {
         grant_key: &grant_key,
         provider: PROVIDER,
@@ -170,6 +194,9 @@ async fn check(
     };
     let address = check_address(&format!("https://{NAME}")).unwrap();
     let checked = check_node(&fetcher, &address, &trial).await;
+    if confined {
+        std::fs::remove_file(socket).unwrap();
+    }
     let asked = node.asked.lock().unwrap().clone();
     (checked, asked)
 }
@@ -221,6 +248,18 @@ async fn an_address_in_the_hubs_network_is_not_told() {
     );
     assert_eq!(error.to_string(), "the address is not reachable");
     assert!(asked.is_empty());
+}
+
+/// On the real clock: a paused one runs ahead of a socket. The process
+/// takes requests with a grant and a body, returns the bytes of an object,
+/// and tells its refusals as the fetcher of the hub does.
+#[tokio::test]
+async fn a_node_is_checked_through_the_fetch_process() {
+    let (checked, asked) = check_from(GLOBAL, None, Duration::ZERO, true).await;
+    assert_eq!((checked, asked.len()), (Ok(()), 4));
+    let (checked, asked) = check_from("10.0.0.1", None, Duration::ZERO, true).await;
+    let refused = NodeCheckError::Unreachable(FetchError::AddressNotGlobal);
+    assert_eq!((checked, asked.len()), (Err(refused), 0));
 }
 
 /// Each answer comes within its own time, and the third would end after
