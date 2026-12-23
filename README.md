@@ -811,7 +811,7 @@ The messaging module in `crates/modules/messaging` keeps MLS key packages, the e
 | `GET /messaging/queue/{number}/tree` | yes | The ratchet tree with which the calling device joins the group of a welcome in its queue |
 | `DELETE /messaging/queue/{number}` | yes | The calling device acknowledges its entries up to this number, and the hub deletes them |
 
-A fetch answers the same when either side blocks the other and when the account is deleted, does not exist or has no key packages. The hub does not store who fetched whose. `crates/modules/messaging/README.md` lists the limits, the codes and the decisions.
+A fetch answers the same when either side blocks the other and when the account is deleted, does not exist or has no key packages. For the limit of two packages a day the hub keeps a count under a hash of the fetching account, the device and the day, until the day is over. Whoever reads the database can work out both. `crates/modules/messaging/README.md` lists the limits, the codes and the decisions.
 
 ## Key directory
 

@@ -399,14 +399,16 @@ pub async fn end(
     Ok(())
 }
 
-/// Removes every entry that waited 30 days by the hub clock. Its device
-/// falls behind in the group of the entry, unless a later welcome waits that
-/// brings it back. One transaction per device, so a crash loses nothing.
+/// Removes the counts of fetches of past days, and every entry that waited 30
+/// days by the hub clock. The device of such an entry falls behind in its
+/// group, unless a later welcome waits that brings it back. One transaction
+/// per device, so a crash loses nothing.
 pub async fn expire(state: &AppState) -> Result<(), Failure> {
     let mut tx: Tx = ws_core::begin_write(state.pool()).await?;
     let now = store::directory(state)?.hub_clock(&mut tx).await?;
     tx.commit().await?;
     let now = i64::try_from(now.as_secs()).unwrap_or(i64::MAX);
+    store::forget_fetches(state.pool(), now).await?;
     loop {
         let due: Vec<(Vec<u8>, i64)> = sqlx::query_as(
             "SELECT e.device_key_id, max(e.number) \

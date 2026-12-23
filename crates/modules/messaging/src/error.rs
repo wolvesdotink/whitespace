@@ -2,7 +2,7 @@
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use ws_core::{Problem, Suspended};
+use ws_core::{Problem, RateLimited, Suspended};
 use ws_mls::HubError;
 use ws_protocol::Error as Invalid;
 
@@ -73,6 +73,8 @@ pub enum Failure {
     Refuse(Code, String),
     /// The caller's account is suspended.
     Suspended(Suspended),
+    /// The caller fetched too many key packages of the account today.
+    Limited(RateLimited),
     /// A refusal of `ws-mls`, or a stored group that it cannot use.
     Group(HubError),
     /// The key package at this index of the batch was refused, and why.
@@ -94,9 +96,11 @@ impl Failure {
         match self {
             Self::Database(err) => ws_core::loggable_database_error(err).to_string(),
             Self::Internal(what) => (*what).to_owned(),
-            Self::Refuse(..) | Self::Suspended(_) | Self::Entry(..) | Self::Group(_) => {
-                "a refusal".to_owned()
-            }
+            Self::Refuse(..)
+            | Self::Suspended(_)
+            | Self::Limited(_)
+            | Self::Entry(..)
+            | Self::Group(_) => "a refusal".to_owned(),
         }
     }
 }
@@ -177,6 +181,7 @@ impl IntoResponse for Failure {
                 .with_detail(detail)
                 .into_response(),
             Self::Suspended(suspended) => Problem::from(suspended).into_response(),
+            Self::Limited(limited) => limited.into_response(),
             Self::Entry(index, why) => Problem::new(Code::InvalidKeyPackage.status())
                 .with_code(Code::InvalidKeyPackage.as_str())
                 .with_detail(format!("Key package {index} was refused: {why}."))

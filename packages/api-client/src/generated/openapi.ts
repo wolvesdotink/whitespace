@@ -1362,9 +1362,11 @@ export interface paths {
          * Fetch key packages.
          * @description Returns one key package per device of the target account that is not
          *     revoked. A regular package is handed out once; the last-resort package
-         *     only when no regular one is left. A block in either direction, a
-         *     missing, deleted or closed account, and an account with no packages all answer
-         *     the same empty list with 200.
+         *     only when no regular one is left. An account gets at most two packages of
+         *     each device of another account per day. A device above that is left out, and
+         *     if that leaves none, the answer is 429 `rate_limited`. A block in either
+         *     direction, a missing, deleted or closed account, and an account with no
+         *     packages all answer the same empty list with 200.
          */
         get: operations["fetch_key_packages"];
         put?: never;
