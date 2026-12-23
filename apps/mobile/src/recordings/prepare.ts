@@ -5,8 +5,11 @@ import type { CopyFacts, CopyRefusal } from "@whitespace/crypto/clean-copy";
 import { matches } from "../photos/plan";
 import type { EncodedPhoto } from "../photos/prepare";
 
-/** The longest video of a post, in seconds: the hub's limit (`POST_MAX_DURATION_SECS` of `ws-video`). A sound has none. */
-export const MAX_SECONDS = 600;
+/** What a recording is published as. A story is one video that fills its frame. */
+export type RecordingUse = "post" | "story";
+
+/** The longest video of each, in seconds: the hub's limits (`POST_MAX_DURATION_SECS` and `STORY_MAX_DURATION_SECS` of `ws-video`). A sound has none. */
+export const MAX_SECONDS: Readonly<Record<RecordingUse, number>> = { post: 600, story: 60 };
 
 /** The most grapheme clusters the title of a sound may hold (posts protocol section 9.5). */
 export const TITLE_MAX = 200;
@@ -48,11 +51,14 @@ export type RecordingRefusal =
   | "too_slow";
 
 export type RecordingKit = {
+  /** Whether the build offers a video as a story too. */
+  readonly stories: boolean;
   /** Lets the person pick one file, or `null`. */
-  readonly pick: () => Promise<PickedRecording | null>;
-  /** Writes the clean copy, and tells the share of the work that is done. `null` once `signal` aborted. */
+  readonly pick: (use: RecordingUse) => Promise<PickedRecording | null>;
+  /** Writes the clean copy, refuses a file that `use` cannot have, and tells the share of the work that is done. `null` once `signal` aborted. */
   readonly copy: (
     source: Blob,
+    use: RecordingUse,
     signal: AbortSignal,
     onShare: (share: number) => void,
   ) => Promise<RecordingCopy | RecordingRefusal | null>;
@@ -92,8 +98,13 @@ export function refusalOfCopy(code: CopyRefusal): RecordingRefusal {
   return COPY_REFUSALS[code];
 }
 
-/** Whether the hub publishes a video of this size: from 9:16 to 16:9 (posts protocol section 12.1). */
-export function shapeFits(width: number, height: number): boolean {
+/**
+ * Whether the hub publishes a video of this size: from 9:16 to 16:9 in a
+ * post (posts protocol section 12.1), 9:16 alone as a story (stories
+ * protocol section 7.4).
+ */
+export function shapeFits(width: number, height: number, use: RecordingUse): boolean {
+  if (use === "story") return matches(width, height, 4);
   const between = width * 16 >= height * 9 && width * 9 <= height * 16;
   return between || matches(width, height, 4) || matches(width, height, 6);
 }

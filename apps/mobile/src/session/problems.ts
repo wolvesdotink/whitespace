@@ -397,6 +397,8 @@ export type Problem =
   | { readonly kind: "story_over" }
   /** The hub or the provider did not take a story's photo, or has no room for it. */
   | { readonly kind: "story_photo"; readonly fault: PhotoFault | "no_room" }
+  /** The same for a story's video. `too_slow`: the time of its upload passed before it was there. */
+  | { readonly kind: "story_video"; readonly fault: "refused" | "too_slow" | "no_room" | "not_yet" }
   /** The post's author turned comments off (409 `comments_closed`). Nothing was stored. */
   | { readonly kind: "comments_closed" }
   /**
@@ -873,6 +875,8 @@ export function messageOf(problem: Problem): {
       return { id: "storyWriter.error.over" };
     case "story_photo":
       return { id: `storyWriter.photo.${problem.fault}` };
+    case "story_video":
+      return { id: `storyWriter.video.${problem.fault}` };
     case "complaint_text":
       return { id: "complaint.error.text" };
     case "decision_gone":

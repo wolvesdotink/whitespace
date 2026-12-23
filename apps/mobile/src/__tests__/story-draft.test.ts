@@ -35,6 +35,7 @@ function setup(change: (kit: PhotoKit) => PhotoKit = (kit) => kit) {
     time,
     store,
     published,
+    heard: announcer.getSnapshot,
     said: () => announcer.getSnapshot()?.message,
     publish: () => store.publish("en", published),
     /** The signed story each run was given back, or null for none. */
@@ -127,6 +128,23 @@ it("stops trying by itself after five runs, and a press starts the count again",
   expect(time.pending()).toEqual([5_000]);
 });
 
+it("asks until the hub has checked a video, says so once, and counts no ask as a failure", async () => {
+  const { store, memory, time, publish, heard } = setup();
+  await store.addPhoto(hill);
+  const checks: ImageStoryStep = { kind: "retry", reason: "scan_pending", after: 5, signed: false };
+  memory.imageStorySteps(...Array.from({ length: 7 }, () => checks));
+  const took = publish();
+  await flush();
+  const first = heard();
+  expect(first?.message).toBe("compose.wait.scan");
+  for (let ask = 0; ask < 7; ask += 1) {
+    expect(store.getSnapshot().status).toEqual({ kind: "sending", checking: true });
+    expect(heard()).toBe(first);
+    await time.advance(5_000);
+  }
+  expect(await took).toBe(true);
+});
+
 it.each<[string, Problem, boolean, string | null, boolean]>([
   ["a failure the hub may have published under", { kind: "unexpected" }, true, "story-1", true],
   ["a clock the hub refuses", { kind: "clock" }, true, "story-1", false],
@@ -153,7 +171,7 @@ it.each<[string, (store: StoryDraftStore) => void, string]>([
   ["description", (store) => store.setAltText("Another hill."), "photo"],
   ["language", (store) => store.setLanguage("de"), "photo"],
   ["label", (store) => store.setPaidPartnership(true), "photo"],
-  ["photo", (store) => store.removePhoto(), "text"],
+  ["photo", (store) => store.removeMedia(), "text"],
 ])(
   "a change of the %s after signing ends the wait, and warns until another story is signed",
   async (_, change, kind) => {

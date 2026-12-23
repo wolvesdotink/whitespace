@@ -1,12 +1,13 @@
-// The story being written: a text or a photo. It lives in memory for as long
+// The story being written: a text, a photo or a video. It lives in memory for as long
 // as the account is signed in on this tab, so leaving the writer keeps it; a
 // reload loses it (see the app README, "Decisions"). This store is the one
-// owner of the text, the photo's copy and its address, the description, the
+// owner of the text, the copy of the photo or the video and its address, the description, the
 // language, the advertising label, what a retry needs, and the requests that publish the story.
 
 import type { MediaStoryResumable, SignedStory } from "@whitespace/crypto";
 import type { PhotoPrep, PickedPhoto, PreparedPhoto } from "../photos/prepare";
-import type { AccountApi } from "../session/controller";
+import type { PickedRecording } from "../recordings/prepare";
+import type { AccountApi, MediaStoryOutcome } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import type { Announcer } from "./announcer";
 import {
@@ -17,16 +18,20 @@ import {
   platformClock,
 } from "./draft";
 import { KeptWords } from "./keptWords";
+import { type DraftRecording, RecordingFiles, recordingReady } from "./recording";
 
 /** Nothing runs. `problem` is why the last send ended without the hub's yes, until the story changes. */
 type Open = { readonly kind: "open"; readonly problem: Problem | null };
-/** A request runs; nothing changes until it ends. */
-type Sending = { readonly kind: "sending" };
+/**
+ * A request runs; nothing changes until it ends. `checking`: all is uploaded,
+ * and the store asks until the hub has checked the video.
+ */
+type Sending = { readonly kind: "sending"; readonly checking: boolean };
 /** A run stopped and can go on unchanged, as in the composer. */
 type Waiting = Extract<Publishing, { kind: "waiting" }>;
 
 type Shared = {
-  /** What the person typed. A photo story does not send it: it shows again once the photo goes. */
+  /** What the person typed. A story with a photo or a video does not send it: it shows again once that goes. */
   readonly text: string;
   /**
    * The language tag the story carries, `null` for none. `undefined` until
@@ -68,10 +73,21 @@ export type PhotoStory = Shared & {
   readonly resumable: MediaStoryResumable | null;
 };
 
-export type StoryDraft = TextStory | PhotoStory;
+export type VideoStory = Shared & {
+  readonly kind: "video";
+  readonly status: Open | Sending | Waiting;
+  /** The video, its description and its picture. Its files go when the video does. */
+  readonly recording: DraftRecording;
+  /** As of a photo story. */
+  readonly resumable: MediaStoryResumable | null;
+};
+
+type MediaStory = PhotoStory | VideoStory;
+
+export type StoryDraft = TextStory | MediaStory;
 
 const OPEN: Open = { kind: "open", problem: null };
-const SENDING: Sending = { kind: "sending" };
+const SENDING: Sending = { kind: "sending", checking: false };
 
 const EMPTY: TextStory = {
   kind: "text",
@@ -93,15 +109,21 @@ export function holdsSigned(draft: StoryDraft): boolean {
 }
 
 /**
- * Whether the draft holds a photo or text. The writer shows the preview
+ * Whether the draft holds a photo, a video or text. The writer shows the preview
  * while it does, and the tab's unload guard asks before a reload drops it.
  */
 export function unfinishedStory(draft: StoryDraft): boolean {
-  return draft.kind === "photo" || draft.text.trim() !== "";
+  return draft.kind !== "text" || draft.text.trim() !== "";
 }
 
-/** The draft with its photo gone: the text as the person left it. */
-function withoutPhoto({ text, language, paidPartnership, unanswered }: PhotoStory): TextStory {
+/** Whether a copy or a picture is being made, which publishing waits for. */
+export function makingOf(draft: StoryDraft): boolean {
+  if (draft.kind === "video") return !recordingReady(draft.recording);
+  return draft.kind === "text" && draft.pick === "making";
+}
+
+/** The draft with its photo or its video gone: the text as the person left it. */
+function withoutMedia({ text, language, paidPartnership, unanswered }: MediaStory): TextStory {
   return { ...EMPTY, text, language, paidPartnership, unanswered };
 }
 
@@ -155,10 +177,10 @@ function lostAnswer(reason: Waiting["reason"]): boolean {
  * person changed it stays unanswered until this one is signed.
  */
 function afterRun(
-  draft: PhotoStory,
+  draft: MediaStory,
   resumable: MediaStoryResumable | null,
   lost: boolean,
-): PhotoStory {
+): MediaStory {
   const next = { ...draft, resumable };
   const sameStory = holdsSigned(draft) === holdsSigned(next);
   const open = draft.unanswered && sameStory;
@@ -174,8 +196,9 @@ export class StoryDraftStore {
   readonly #stop = new AbortController();
   readonly #clock: DraftClock;
   readonly #kept: KeptWords;
-  /** Ends the wait for a photo story's next run, which then does not start. */
+  /** Ends the wait for the next run of a story with media, which then does not start. */
   #endWait: () => void = () => {};
+  readonly #recording: RecordingFiles;
 
   constructor(
     api: AccountApi,
@@ -189,6 +212,23 @@ export class StoryDraftStore {
     this.#kept = kept;
     const { text, language, paidPartnership } = kept.read("story");
     this.#draft = { ...EMPTY, text, language, paidPartnership };
+    const show = (recording: DraftRecording) => {
+      const draft = this.#draft;
+      if (draft.kind === "video") this.#set({ ...draft, recording });
+      else if (draft.kind === "text") {
+        const { kept: _, pick: __, ...shared } = draft;
+        this.#edit({ ...shared, kind: "video", recording, resumable: null });
+      }
+    };
+    this.#recording = new RecordingFiles({
+      kit: api.recordings,
+      get: () => (this.#open() && this.#draft.kind === "video" ? this.#draft.recording : null),
+      show,
+      edit: (recording) => {
+        if (this.#draft.kind === "video") this.#edit({ ...this.#draft, recording });
+      },
+      say: (id) => announcer.say(id),
+    });
   }
 
   getSnapshot = (): StoryDraft => this.#draft;
@@ -239,8 +279,14 @@ export class StoryDraftStore {
     if (this.#open()) this.#edit({ ...this.#draft, paidPartnership });
   }
 
+  /** The description of the photo or of the video. */
   setAltText(altText: string): void {
-    if (this.#open() && this.#draft.kind === "photo") this.#edit({ ...this.#draft, altText });
+    const draft = this.#draft;
+    if (!this.#open()) return;
+    if (draft.kind === "photo") this.#edit({ ...draft, altText });
+    if (draft.kind === "video") {
+      this.#edit({ ...draft, recording: { ...draft.recording, words: altText } });
+    }
   }
 
   /**
@@ -275,27 +321,56 @@ export class StoryDraftStore {
     }
   }
 
-  removePhoto(): void {
+  /**
+   * Makes the clean copy of a picked video and its picture, in the text's
+   * place at once. A file a story cannot have brings the text back, with the
+   * reason in `pick`. Nothing is sent.
+   */
+  async addVideo(picked: PickedRecording): Promise<void> {
     const draft = this.#draft;
-    if (!this.#open() || draft.kind !== "photo") return;
-    draft.photo.release();
-    this.#edit(withoutPhoto(draft));
+    if (!this.#open() || draft.kind !== "text" || draft.pick === "making") return;
+    const refused = await this.#recording.make(picked, "story");
+    const now = this.#draft;
+    if (refused === null || now.kind !== "video") return;
+    const refusal = { kind: "recording" as const, why: refused.why };
+    // A signed story stays the draft's, unless the person changed it meanwhile.
+    const same = now.language === draft.language && now.paidPartnership === draft.paidPartnership;
+    const text = same ? draft : withoutMedia(now);
+    this.#set({ ...text, pick: { name: picked.name, refusal } });
+  }
+
+  /** Takes the picture of the video at `seconds` in place of the one it has. */
+  choosePicture(seconds: number): Promise<void> {
+    return this.#recording.choosePicture(seconds);
+  }
+
+  /** Takes the photo or the video out, and brings the text back. */
+  removeMedia(): void {
+    const draft = this.#draft;
+    if (!this.#open() || draft.kind === "text") return;
+    this.#release(draft);
+    this.#edit(withoutMedia(draft));
+  }
+
+  #release(draft: MediaStory): void {
+    if (draft.kind === "photo") draft.photo.release();
+    else this.#recording.drop();
   }
 
   /**
    * Publishes the story, or sends the signed one again. The requests go on
    * when the writer is left, so the store learns the answer. Resolves to
-   * whether the hub took the story, for a photo after the runs the store
-   * starts by itself too; `published` is then set. Nothing starts while a
-   * photo's copy is made.
+   * whether the hub took the story, for a photo or a video after the runs the
+   * store starts by itself too; `published` is then set. Nothing starts while
+   * a copy or a picture is made.
    */
   async publish(language: string | null, published: { set(): void }): Promise<boolean> {
     const draft = this.#draft;
-    if (!this.#open() || (draft.kind === "text" && draft.pick === "making")) return false;
+    if (!this.#open() || makingOf(draft)) return false;
     const took =
       draft.kind === "text"
         ? await this.#publishText(draft, language)
-        : await this.#publishPhoto(language);
+        : await this.#publishMedia(language);
     if (!took) return false;
     published.set();
     this.#announcer.say("storyWriter.published");
@@ -328,26 +403,26 @@ export class StoryDraftStore {
   }
 
   /**
-   * Runs `publishImageStory` until it ends or waits for the person, on the
-   * composer's schedule (`autoWait`). Each run gets what the one before
-   * returned: one without it could publish a second story.
+   * Runs `publishImageStory` or `publishVideoStory` until it ends or waits
+   * for the person, on the composer's schedule (`autoWait`). Each run gets
+   * what the one before returned: one without it could publish a second
+   * story. The hub's check of a video is no failure: it takes minutes.
    */
-  async #publishPhoto(language: string | null): Promise<boolean> {
+  async #publishMedia(language: string | null): Promise<boolean> {
     this.#endWait();
-    for (let streak = 1; ; streak += 1) {
+    let streak = 0;
+    let checking = false;
+    for (;;) {
       const draft = this.#draft;
-      if (draft.kind !== "photo") return false;
-      this.#set({ ...draft, status: SENDING });
-      const { photo, altText, paidPartnership, resumable } = draft;
-      const signal = this.#stop.signal;
-      const run = { photo, altText, language, paidPartnership, resumable, signal };
-      const answer = await this.#api.publishImageStory(run);
+      if (draft.kind === "text") return false;
+      this.#set({ ...draft, status: { kind: "sending", checking } });
+      const answer = await this.#run(draft, language);
       if (this.#stop.signal.aborted || answer.kind === "aborted") return false;
       switch (answer.kind) {
         case "published":
-          photo.release();
-          // The text was not published, so it stays. The label was the photo's.
-          this.#set({ ...withoutPhoto(draft), paidPartnership: false, unanswered: false });
+          this.#release(draft);
+          // The text was not published, so it stays. The label was the photo's or the video's.
+          this.#set({ ...withoutMedia(draft), paidPartnership: false, unanswered: false });
           return true;
         case "refused": {
           const { problem } = answer;
@@ -357,6 +432,16 @@ export class StoryDraftStore {
           return this.#fail(afterRun(draft, next, unanswered(problem)), problem);
         }
         case "retry": {
+          if (answer.reason === "scan_pending") {
+            if (!checking) this.#announcer.say("compose.wait.scan");
+            checking = true;
+            const next = afterRun(draft, answer.resumable, false);
+            this.#set({ ...next, status: { kind: "sending", checking } });
+            if (!(await this.#waited((answer.after ?? 5) * 1000))) return false;
+            break;
+          }
+          checking = false;
+          streak += 1;
           const wait = autoWait(streak, answer.after);
           const dueAt = wait === null ? null : this.#clock.now() + wait;
           this.#set({
@@ -369,6 +454,24 @@ export class StoryDraftStore {
         }
       }
     }
+  }
+
+  /** One run of the story, with what the one before returned. */
+  #run(draft: MediaStory, language: string | null): Promise<MediaStoryOutcome> {
+    const { paidPartnership, resumable } = draft;
+    const run = { language, paidPartnership, resumable, signal: this.#stop.signal };
+    if (draft.kind === "photo") {
+      const { photo, altText } = draft;
+      return this.#api.publishImageStory({ ...run, photo, altText });
+    }
+    const recording = this.#recording.composed(draft.recording.words);
+    if (recording === null) return Promise.resolve({ kind: "aborted" });
+    const bytes = async (contentId: string) => {
+      const file = this.#recording.bytesOf(contentId);
+      if (file === undefined) throw new Error("no copy holds these bytes");
+      return file;
+    };
+    return this.#api.publishVideoStory({ ...run, recording, bytes });
   }
 
   /** Waits `ms` milliseconds. Resolves to false if `#endWait` ended the wait before. */
@@ -397,12 +500,12 @@ export class StoryDraftStore {
 
   /**
    * Ends the store with the session that made it: the request stops, no run
-   * follows, and the story goes, with the address of its photo's copy.
+   * follows, and the story goes, with the copy of its photo or its video.
    */
   end(): void {
     this.#stop.abort();
     this.#endWait();
-    if (this.#draft.kind === "photo") this.#draft.photo.release();
+    if (this.#draft.kind !== "text") this.#release(this.#draft);
     this.#set(EMPTY);
   }
 }

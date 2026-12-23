@@ -1,7 +1,8 @@
 // A video story in the viewer: it plays by itself without sound, pauses and
 // moves on when it ends, waits for a press where the system asks for
-// stillness, and loses its next piece once its author deleted it. The author
-// publishes in the test's process.
+// stillness, and loses its next piece once its author deleted it. That author
+// publishes in the test's process. And the way from a picked file through the
+// writer to the viewer of the author and of somebody else.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,17 +10,24 @@ import type { Page } from "@playwright/test";
 import { deleteStory, loadCrypto, publishStory, systemClock } from "@whitespace/crypto";
 import { filmStory, imageAuthor } from "@whitespace/crypto/test-author";
 import { expect, test } from "../fixtures";
-import { newProfile, openAccountPage, signedInAccount } from "../support/app";
+import { appDir } from "../harness/paths";
+import {
+  newProfile,
+  openAccountPage,
+  openProfile,
+  secondAccount,
+  signedInAccount,
+} from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { tabTo, walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 
 // The storage that gives out the pieces needs the hub at an origin of its own,
 // and the worker's part of a deletion the handlers.
-test.use({ hubOrigin: "other", hubHandlers: true });
+test.use({ hubOrigin: "other", hubHandlers: true, recordings: true });
 
-const fixture = (name: string) =>
-  new Uint8Array(readFileSync(join(__dirname, "../../../../crates/ws-video/tests/fixtures", name)));
+const path = (name: string) => join(appDir, "../../crates/ws-video/tests/fixtures", name);
+const fixture = (name: string) => new Uint8Array(readFileSync(path(name)));
 const FILM = {
   file: fixture("portrait.mp4"),
   poster: fixture("portrait.jpg"),
@@ -139,4 +147,57 @@ test("a video story plays without sound, stops for a person, goes on to the next
   expect(new Set(consoleErrors)).toEqual(
     new Set(["Failed to load resource: the server responded with a status of 404 (Not Found)"]),
   );
+});
+
+test("a person publishes a video as a story, and somebody else sees it", async ({
+  page,
+  newContext,
+  shoot,
+}) => {
+  const reader = await secondAccount(newContext, newProfile("Rita Reader"));
+  const profile = await signedInAccount(page, newProfile("Ada Author"));
+  for (const one of [page, reader.page]) await one.emulateMedia({ reducedMotion: "reduce" });
+  await openProfile(page);
+  await page.getByRole("button", { name: text("ownProfile.newStory") }).click();
+  const pick = async (name: string) => {
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByTestId("story-add-video").press("Enter");
+    await (await chooser).setFiles(path(name));
+  };
+  const uploads: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/v1/uploads")) {
+      uploads.push(request.url());
+    }
+  });
+
+  // What a story cannot have goes back to the text at once.
+  for (const [name, id] of [
+    ["good.mp4", "storyWriter.video.shape"],
+    ["sound.m4a", "storyWriter.video.format"],
+  ] as const) {
+    await pick(name);
+    await expect(page.getByTestId("story-refused")).toHaveText(text(id, { name }));
+    await expect(page.getByTestId("story-add-video")).toBeFocused();
+  }
+  await pick("portrait.mp4");
+  await expect(page.getByTestId("compose-recording")).toBeFocused();
+  await page.getByTestId("compose-recording-words").fill(FILM.altText);
+  await expectNoHorizontalOverflow(page, "story writer with a video");
+  await shoot(page, "story writer with a video");
+  await walkScreen(page, "story writer with a video");
+  await expectAccessible(page, "story writer with a video");
+  expect(uploads).toEqual([]);
+
+  await page.getByRole("button", { name: text("storyWriter.publish") }).click();
+  const shown = (on: Page) => on.getByTestId("story").getByRole("img", { name: FILM.altText });
+  // The hub checks the video first, and the app asks again by itself.
+  await expect(shown(page)).toBeVisible({ timeout: 60_000 });
+  expect(uploads).toHaveLength(2);
+
+  await openAccountPage(reader.page, profile.handle);
+  await reader.page.getByRole("link", { name: text("stories.open") }).click();
+  await expect(shown(reader.page)).toBeVisible();
+  await reader.page.getByRole("button", { name: text("stories.play") }).click();
+  await expect(reader.page.getByTestId("story").locator("video")).toBeVisible();
 });

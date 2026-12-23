@@ -1,4 +1,4 @@
-// The video or the sound of the post being written: its copy, played as the
+// The video or the sound of the post or the story being written: its copy, played as the
 // post will play it, and right after it the words that belong to it.
 
 import type { MessageId } from "@whitespace/i18n";
@@ -11,11 +11,10 @@ import { formatBytes } from "../footprint/format";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { RecordingPlayer } from "../player/RecordingPlayer";
 import type { PostRecording } from "../player/read";
-import { MAX_SECONDS, type RecordingRefusal } from "../recordings/prepare";
-import { postTextMessage } from "../session/problems";
-import type { DraftRecording } from "../state/draft";
+import { MAX_SECONDS, type RecordingRefusal, type RecordingUse } from "../recordings/prepare";
+
 import type { ImageStore } from "../state/images";
-import type { ComposeProblem } from "./refusals";
+import type { DraftRecording } from "../state/recording";
 import { altRoomOf, titleRoomOf } from "./rules";
 
 const REFUSALS: Record<RecordingRefusal, MessageId> = {
@@ -34,13 +33,23 @@ const REFUSALS: Record<RecordingRefusal, MessageId> = {
   too_slow: "compose.recording.refused.tooSlow",
 };
 
-/** Why the file `name` is not published, and what to do instead. */
+/** Where a story takes less than a post. */
+const STORY_REFUSALS: Partial<Record<RecordingRefusal, MessageId>> = {
+  format: "storyWriter.video.format",
+  too_long: "storyWriter.video.tooLong",
+  shape: "storyWriter.video.shape",
+};
+
+/** Why the file `name` is not published as `use`, and what to do instead. */
 export function recordingRefusalText(
   intl: IntlShape,
   name: string,
   refusal: RecordingRefusal,
+  use: RecordingUse = "post",
 ): string {
-  return intl.formatMessage({ id: REFUSALS[refusal] }, { name, minutes: MAX_SECONDS / 60 });
+  const id = (use === "story" && STORY_REFUSALS[refusal]) || REFUSALS[refusal];
+  const limits = { minutes: MAX_SECONDS.post / 60, seconds: MAX_SECONDS.story };
+  return intl.formatMessage({ id }, { name, ...limits });
 }
 
 /** Why the words of a recording keep its post back, or `null`. A sound needs a title. */
@@ -56,8 +65,8 @@ export type RecordingDraftProps = {
   /** Whether the person may change it: nothing runs, waits or is kept. */
   editable: boolean;
   store: ImageStore;
-  /** The refusal that names its words, if any. */
-  problem: ComposeProblem | null;
+  /** Why the hub refused its words, if it did, as the person reads it. */
+  refused: string | null;
   onWords: (words: string) => void;
   /** Takes the picture at this position, in seconds, as the video's. */
   onMoment: (seconds: number) => void;
@@ -70,7 +79,7 @@ export function RecordingDraft({
   recording,
   editable,
   store,
-  problem,
+  refused,
   onWords,
   onMoment,
   onRemove,
@@ -98,14 +107,13 @@ export function RecordingDraft({
   );
   const room = poster === null ? titleRoomOf(words) : altRoomOf(words);
   const error =
-    problem?.at === "alt"
-      ? intl.formatMessage(postTextMessage(problem.code))
-      : room.kind === "over"
-        ? intl.formatMessage(
-            { id: poster === null ? "compose.recording.titleOver" : "compose.alt.over" },
-            { over: room.over },
-          )
-        : undefined;
+    refused ??
+    (room.kind === "over"
+      ? intl.formatMessage(
+          { id: poster === null ? "compose.recording.titleOver" : "compose.alt.over" },
+          { over: room.over },
+        )
+      : undefined);
   const field: Pick<ComponentProps<typeof TextField>, "label" | "hint" | "multiline"> = poster ===
   null
     ? {

@@ -5,7 +5,7 @@
 import { createApiClient, organisationProblemCodes } from "@whitespace/api-client";
 import type { MediaStoryRefusalCode } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
-import { problemOfImageStory } from "../compose/refusals";
+import { problemOfMediaStory } from "../compose/refusals";
 import {
   messageOf,
   POST_TEXT_CODES,
@@ -204,15 +204,25 @@ describe("publishing a photo story", () => {
     ["bytes_altered", { kind: "bytes_altered" }],
     ["unknown_source", { kind: "unexpected" }],
   ])("reads the refusal %s to a sentence about a story", (code, expected) => {
-    const found = problemOfImageStory(code, false);
+    const found = problemOfMediaStory(code, false, "photo");
     expect(found).toEqual(expected);
     // The composer's sentences speak of a post, its frame and its other photos.
     expect(sentence(found)).not.toMatch(/this post|the rest|choose the frame/i);
     expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
   });
 
+  it.each<[MediaStoryRefusalCode, string]>([
+    ["video_too_long", "refused"],
+    ["image_malformed", "refused"],
+    ["upload_too_slow", "too_slow"],
+    ["storage_full", "no_room"],
+    ["unsupported_block", "not_yet"],
+  ])("reads the refusal %s of a video story as %s", (code, fault) => {
+    expect(problemOfMediaStory(code, false, "video")).toEqual({ kind: "story_video", fault });
+  });
+
   it("reads expired of a story the core still holds as one that is over", () => {
-    expect(problemOfImageStory("expired", true)).toEqual({ kind: "story_over" });
+    expect(problemOfMediaStory("expired", true, "photo")).toEqual({ kind: "story_over" });
   });
 });
 

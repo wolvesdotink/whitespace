@@ -36,7 +36,7 @@ export interface BuildOptions {
   readonly ownComputer: boolean;
   /** Where to write it, in place of a folder named after the others. */
   readonly dir?: string;
-  /** Whether the composer offers videos and sound (`EXPO_PUBLIC_RECORDINGS`). */
+  /** Whether the build offers videos and sound, in a story too (`EXPO_PUBLIC_RECORDINGS`, `EXPO_PUBLIC_VIDEO_STORIES`). */
   readonly recordings?: boolean;
   /** Whether the app offers messages (`EXPO_PUBLIC_MESSAGES`). */
   readonly messages?: boolean;
@@ -52,6 +52,7 @@ export async function buildExport(options: BuildOptions): Promise<WebBuild> {
   const offers = {
     EXPO_PUBLIC_OWN_COMPUTER: ownComputer ? "open" : "",
     EXPO_PUBLIC_RECORDINGS: recordings ? "on" : "",
+    EXPO_PUBLIC_VIDEO_STORIES: recordings ? "on" : "",
     EXPO_PUBLIC_MESSAGES: messages ? "on" : "",
   };
   const id = createHash("sha256")

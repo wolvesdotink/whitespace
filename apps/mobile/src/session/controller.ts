@@ -26,6 +26,7 @@ import type {
   DraftBlock,
   DraftImage,
   ExportRequest,
+  ImageStoryOptions,
   MediaStoryResult,
   MediaStoryResumable,
   MemoryPendingStore,
@@ -53,7 +54,7 @@ import {
   recordingRead,
 } from "@whitespace/crypto/feed";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
-import { problemOfImageStory } from "../compose/refusals";
+import { problemOfMediaStory } from "../compose/refusals";
 import { type Device, type DeviceList, deviceOf, type Replacements } from "../devices/devices";
 import { answerOf, type ReplacementApi } from "../devices/replacement";
 import { type PostImage, readImage } from "../images/read";
@@ -464,12 +465,8 @@ export type PublishRun = Pick<
 /** What `abandonPost` needs beyond what the session holds. */
 export type AbandonRun = Pick<AbandonOptions, "pending" | "save" | "signal">;
 
-/** What a run of `publishImageStory` needs beyond what the session holds. */
-export type ImageStoryRun = {
-  /** The copy to publish, in the 9:16 frame. */
-  readonly photo: PreparedPhoto;
-  /** As the person typed it, as in `ComposedPhoto`. */
-  readonly altText: string;
+/** What a run of a story needs beyond its photo or video and what the session holds. */
+type MediaStoryRun = {
   readonly language: string | null;
   readonly paidPartnership: boolean;
   /** What the run before of the same story returned, or null for a new story. */
@@ -477,11 +474,27 @@ export type ImageStoryRun = {
   readonly signal: AbortSignal;
 };
 
+/** What a run of `publishImageStory` needs. */
+export type ImageStoryRun = MediaStoryRun & {
+  /** The copy to publish, in the 9:16 frame. */
+  readonly photo: PreparedPhoto;
+  /** As the person typed it, as in `ComposedPhoto`. */
+  readonly altText: string;
+};
+
+/** What a run of `publishVideoStory` needs. */
+export type VideoStoryRun = MediaStoryRun & {
+  /** The video, in the 9:16 frame, with its description and its picture. */
+  readonly recording: ComposedRecording;
+  /** The bytes of the video or of its picture, by content id. */
+  readonly bytes: PublishOptions["bytes"];
+};
+
 /**
- * How a run of `publishImageStory` ended: as the client core says, with a
+ * How a run of a story with media ended: as the client core says, with a
  * refusal as the problem it means, or `aborted` as the session ended.
  */
-export type ImageStoryOutcome =
+export type MediaStoryOutcome =
   | Extract<MediaStoryResult, { kind: "published" | "retry" }>
   | {
       readonly kind: "refused";
@@ -739,7 +752,9 @@ export interface AccountApi {
    * `@whitespace/crypto`): upload, registration, publication. It never
    * waits. The description goes through the text construction first.
    */
-  publishImageStory(run: ImageStoryRun): Promise<ImageStoryOutcome>;
+  publishImageStory(run: ImageStoryRun): Promise<MediaStoryOutcome>;
+  /** Advances a video story as `publishImageStory` does a photo story (`publishVideoStory`). */
+  publishVideoStory(run: VideoStoryRun): Promise<MediaStoryOutcome>;
   /** Deletes one of the account's stories, by id. Deleting it twice is safe. */
   deleteStory(storyId: string): Promise<Outcome<null>>;
   /**
@@ -2310,6 +2325,40 @@ export class SessionController {
         }
       }
     };
+    /** Runs `send`, or refuses words over the byte limit, for which it is `null`. */
+    const publishMediaStory = async (
+      { language, paidPartnership, resumable, signal }: MediaStoryRun,
+      medium: "photo" | "video",
+      send:
+        | ((options: Omit<ImageStoryOptions, "image" | "bytes">) => Promise<MediaStoryResult>)
+        | null,
+    ): Promise<MediaStoryOutcome> => {
+      const session = this.#session;
+      if (!live() || session === undefined || session.accountText !== account) {
+        return { kind: "aborted" };
+      }
+      if (send === null) {
+        return { kind: "refused", problem: { kind: "story_text", code: "too_long" }, resumable };
+      }
+      try {
+        const result = await send({
+          crypto,
+          session,
+          client: hub,
+          fetch: env.fetch,
+          clock: this.#clock(env),
+          ...(language !== null && { language }),
+          paidPartnership,
+          ...(resumable !== null && { resumable }),
+          signal,
+        });
+        if (result.kind !== "refused") return result;
+        const held = result.resumable.story !== null;
+        return { ...result, problem: problemOfMediaStory(result.refusal.code, held, medium) };
+      } catch {
+        return { kind: "refused", problem: { kind: "unexpected" }, resumable };
+      }
+    };
     const api: AccountApi = {
       organisations: organisationsApi(hub),
       projects: projectsApi(hub),
@@ -2744,42 +2793,25 @@ export class SessionController {
           ? { ok: true, value: null }
           : { ok: false, problem: problemOf(answer.error, "story") };
       },
-      publishImageStory: async ({
-        photo,
-        altText,
-        language,
-        paidPartnership,
-        resumable,
-        signal,
-      }) => {
-        const session = this.#session;
-        if (!live() || session === undefined || session.accountText !== account) {
-          return { kind: "aborted" };
-        }
+      publishImageStory: (run) => {
+        const { photo, altText } = run;
         const image = draftImage(env.core, { ...photo, altText });
-        if (image === null) {
-          return { kind: "refused", problem: { kind: "story_text", code: "too_long" }, resumable };
-        }
-        try {
-          const result = await env.core.publishImageStory({
-            crypto,
-            session,
-            client: hub,
-            fetch: env.fetch,
-            clock: this.#clock(env),
-            image,
-            bytes: async () => photo.blob,
-            ...(language !== null && { language }),
-            paidPartnership,
-            ...(resumable !== null && { resumable }),
-            signal,
-          });
-          if (result.kind !== "refused") return result;
-          const held = result.resumable.story !== null;
-          return { ...result, problem: problemOfImageStory(result.refusal.code, held) };
-        } catch {
-          return { kind: "refused", problem: { kind: "unexpected" }, resumable };
-        }
+        const bytes = async () => photo.blob;
+        return publishMediaStory(
+          run,
+          "photo",
+          image && ((options) => env.core.publishImageStory({ ...options, image, bytes })),
+        );
+      },
+      publishVideoStory: (run) => {
+        const { recording, bytes } = run;
+        const block = draftRecording(env.core, recording);
+        const video = block?.kind === "video" ? block.video : null;
+        return publishMediaStory(
+          run,
+          "video",
+          video && ((options) => env.core.publishVideoStory({ ...options, video, bytes })),
+        );
       },
       deleteStory: async (storyId) => {
         const answer = await env.core.deleteStory({ client: hub, storyId });
