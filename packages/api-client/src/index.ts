@@ -23,6 +23,7 @@ export {
   commentProblemCodes,
   costProblemCodes,
   DEVICE_PAUSED,
+  isApiError,
   knownCode,
   type MediaProblemCode,
   type MessagingProblemCode,

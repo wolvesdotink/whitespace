@@ -361,6 +361,65 @@ describe("two tabs on one channel", () => {
     expect(device.opened.of(state.account).read().size).toBe(0);
   });
 
+  /** Something that one side gives and the other waits for. */
+  function signal() {
+    let give = () => {};
+    const given = new Promise<void>((resolve) => {
+      give = resolve;
+    });
+    return { give, given };
+  }
+
+  it("erases what the device held for organisations with the sign-out", async () => {
+    const device = newDevice();
+    const { store } = device;
+    const erased = signal();
+    const heard: typeof store = {
+      get: (name) => store.get(name),
+      set: (name, value) => store.set(name, value),
+      delete: async (name) => {
+        await store.delete(name);
+        if (name === "organisation-keys") erased.give();
+      },
+      replace: (name, expected, next) => store.replace(name, expected, next),
+    };
+    const a = await tab({ ...device, store: heard }, fakeHub(crypto));
+    await a.create();
+    await store.set("organisation-keys", new Uint8Array([1]));
+    await a.signOut();
+    // The sign-out does not wait for it.
+    await erased.given;
+    expect(await store.get("organisation-keys")).toBeNull();
+  });
+
+  it("erases what a call for an organisation writes after the sign-out", async () => {
+    const device = newDevice();
+    const [asked, ended] = [signal(), signal()];
+    const { store } = device;
+    const slow: typeof store = {
+      get: (name) => store.get(name),
+      set: (name, value) => store.set(name, value),
+      delete: (name) => store.delete(name),
+      replace: async (name, expected, next) => {
+        if (name === "organisation-keys") {
+          asked.give();
+          await ended.given;
+        }
+        return store.replace(name, expected, next);
+      },
+    };
+    const a = await tab({ ...device, store: slow }, fakeHub(crypto));
+    await a.create();
+    const state = a.getState();
+    if (state.status !== "signed_in") throw new Error(`expected a session, got ${state.status}`);
+    const confirming = state.api.voice.confirm("a".repeat(32), "b".repeat(32), "1", "voice");
+    await asked.given;
+    await a.signOut();
+    ended.give();
+    expect(await confirming).toMatchObject({ ok: false });
+    expect(await store.get("organisation-keys")).toBeNull();
+  });
+
   it("leaves the conversations of a new account alone in a tab that hears late of the sign-out", async () => {
     const device = newDevice();
     const hub = fakeHub(crypto);

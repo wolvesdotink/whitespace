@@ -40,7 +40,7 @@ export interface BuildOptions {
   readonly recordings?: boolean;
   /** Whether the app offers messages (`EXPO_PUBLIC_MESSAGES`). */
   readonly messages?: boolean;
-  /** Whether projects can be made public and organisations followed (`src/members/offered.ts`). */
+  /** Whether projects can be made public and organisations followed and post (`src/members/offered.ts`). */
   readonly pages?: boolean;
 }
 

@@ -2,6 +2,7 @@ import { Panel, PillButton, Text } from "@whitespace/ui";
 import { useEffect, useState } from "react";
 import { useIntl } from "react-intl";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { VOICES_OFFERED } from "../members/offered";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { PhraseField } from "../onboarding/PhraseField";
@@ -10,6 +11,7 @@ import { messageOf, type Problem } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { DecisionsPage, type DecisionsWords } from "../statements/DecisionsPage";
 import { dateOf } from "../statements/sentences";
+import { OwnCode } from "../voice/OwnCode";
 import { blockableFrom, blockedId, type Device } from "./devices";
 import { REPLACE_PATH } from "./replacement";
 
@@ -38,7 +40,13 @@ export function DevicesScreen({ api, block }: { api: AccountApi; block?: string 
       words={WORDS}
       testID="devices"
       action={
-        <PillButton label={intl.formatMessage({ id: "replace.title" })} {...linkTo(REPLACE_PATH)} />
+        <>
+          <PillButton
+            label={intl.formatMessage({ id: "replace.title" })}
+            {...linkTo(REPLACE_PATH)}
+          />
+          {VOICES_OFFERED && <OwnCode api={api} />}
+        </>
       }
     >
       {(device) => (

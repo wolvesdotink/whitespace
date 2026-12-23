@@ -1,6 +1,8 @@
 import { MemberScreen } from "../members/MemberScreen";
+import { VOICES_OFFERED } from "../members/offered";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
+import { VoicePart } from "../voice/VoicePart";
 import { isPublic, type Organisation, type OrganisationEntry, type Role } from "./api";
 import { PublicPart } from "./PublicPart";
 import { invites, offers, ROLE_WORDS } from "./roles";
@@ -35,7 +37,12 @@ export function OrganisationScreen({ api, id }: { api: AccountApi; id: string })
             : "organisation.wordsShowMembers"
       }
       part={(page, change, edit) => (
-        <PublicPart api={api} page={page} change={change} edit={edit} />
+        <>
+          <PublicPart api={api} page={page} change={change} edit={edit} />
+          {VOICES_OFFERED && page.role !== "member" && (
+            <VoicePart api={api} page={page} change={change} />
+          )}
+        </>
       )}
       actions={({ role }, { leave, end }) => [
         { label: "organisation.leave", question: "organisation.leaveConfirm", act: leave },

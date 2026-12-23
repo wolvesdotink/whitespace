@@ -50,7 +50,7 @@ export interface StackOptions {
   readonly recordings?: boolean;
   /** Whether the app offers messages. */
   readonly messages?: boolean;
-  /** Whether projects can be made public and organisations followed. */
+  /** Whether projects can be made public and organisations followed and post. */
   readonly pages?: boolean;
 }
 

@@ -1,0 +1,293 @@
+// Who may post as an organisation: what the page passes on, to whom, and
+// after which question.
+
+import type { KeyDevice, KeyKind, KeyMember } from "@whitespace/crypto";
+import { MESSAGES } from "@whitespace/i18n";
+import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import { AppState } from "react-native";
+import AccountScreen from "../app/account";
+import { AccountNotices } from "../devices/AccountNotices";
+import type { Role } from "../organisations/api";
+import { OrganisationScreen } from "../organisations/OrganisationScreen";
+import type { AccountApi, SessionState } from "../session/controller";
+import { inSentence } from "../testing/fixtures";
+import { deferred, memoryApi, OWN, profileOf } from "../testing/memoryApi";
+import { renderScreens } from "../testing/screens";
+import type { Voice, VoiceApi } from "../voice/api";
+
+jest.mock("../members/offered", () => ({ VOICES_OFFERED: true }));
+
+let mockApi: AccountApi | null = null;
+function mockState(): SessionState {
+  if (mockApi === null) return { status: "loading" };
+  const idle = { storageKept: null, busy: null, problem: null };
+  const rest = { step: "done", phraseDue: false, ...idle } as const;
+  return { status: "signed_in", record: "", account: OWN, api: mockApi, ...rest };
+}
+jest.mock("../session/SessionProvider", () => ({
+  ...jest.requireActual<object>("../session/SessionProvider"),
+  useAccountApi: () => mockApi,
+  useSession: () => ({ state: mockState(), actions: {} }),
+}));
+
+const en = MESSAGES.en;
+const ID = "1".repeat(32);
+const MIRA = "b".repeat(32);
+const CODE = "01234 56789 01234 56789 01234 56789";
+const NORTH = inSentence("Studio North");
+const VOICE: readonly KeyKind[] = ["voice"];
+const LOST = { ok: false, problem: { kind: "unreachable" } } as const;
+
+const device = (account: string, id: string, holds: readonly KeyKind[]): KeyDevice => ({
+  account,
+  id: id.repeat(64),
+  addedAt: 1_800_000_000,
+  holds,
+  receivingKey: "",
+});
+const mira = (more: Partial<KeyMember>): KeyMember => ({
+  account: MIRA,
+  owner: false,
+  code: CODE,
+  confirmed: "no",
+  devices: [device(MIRA, "d", [])],
+  ...more,
+});
+const holding = (held: readonly KeyKind[], more: Partial<Voice> = {}): Voice => ({
+  held,
+  damaged: [],
+  unfinished: false,
+  exists: true,
+  ...more,
+});
+
+/** Opens the page of an organisation in which the own account has `role`. */
+async function open(
+  role: Role,
+  voice: Voice,
+  members: readonly KeyMember[] | Promise<readonly KeyMember[]> = [],
+  share: VoiceApi["share"] = async () => ({ ok: true, value: null }),
+) {
+  const memory = memoryApi({
+    profiles: new Map([
+      [OWN, profileOf(OWN, "quill", "Quill")],
+      [MIRA, profileOf(MIRA, "mira", "Mira")],
+    ]),
+    organisations: new Map([
+      [
+        ID,
+        {
+          name: "Studio North",
+          description: "",
+          members: [
+            { account: MIRA, role: "editor" },
+            { account: OWN, role },
+          ],
+          invitations: [],
+        },
+      ],
+    ]),
+  });
+  const world = { voice, members };
+  const calls = {
+    ...memory.api.voice,
+    read: async () => ({ ok: true, value: world.voice }) as const,
+    readMembers: async () => ({ ok: true, value: await world.members }) as const,
+    setUp: jest.fn<ReturnType<VoiceApi["setUp"]>, [string]>(),
+    confirm: jest.fn<ReturnType<VoiceApi["confirm"]>, Parameters<VoiceApi["confirm"]>>(
+      async () => ({ ok: true, value: undefined }) as const,
+    ),
+    share: jest.fn(share),
+  };
+  const api = { ...memory.api, voice: calls };
+  await renderScreens(api, { index: () => <OrganisationScreen api={api} id={ID} /> });
+  return { world, calls };
+}
+
+/** The sentence `id` about Mira and the organisation. */
+function words(id: keyof typeof en, name = NORTH): string {
+  return en[id].replaceAll("{name}", name).replaceAll("{from}", NORTH).replaceAll("{code}", CODE);
+}
+const MIRA_SAID = inSentence("Mira");
+const press = async (name: string) => fireEvent.press(await screen.findByRole("button", { name }));
+const answer = async (label: string) =>
+  fireEvent.press(
+    within(await screen.findByTestId("confirm")).getByRole("button", { name: label }),
+  );
+
+it("sets an organisation up, and goes on with a set-up that broke off", async () => {
+  const { world, calls } = await open("owner", holding([], { exists: false }));
+  expect(await screen.findByText(words("voice.alone"))).toBeOnTheScreen();
+  calls.setUp.mockImplementationOnce(async () => {
+    world.voice = holding([], { exists: false, unfinished: true });
+    return LOST;
+  });
+  await press(en["voice.setUp"]);
+  expect(await screen.findByText(en["problem.unreachable"])).toBeOnTheScreen();
+  expect(await screen.findByText(words("voice.unfinished"))).toBeOnTheScreen();
+  calls.setUp.mockImplementationOnce(async () => {
+    world.voice = holding(["voice", "root"]);
+    return { ok: true, value: "done" };
+  });
+  await press(en["voice.goOn"]);
+  expect(await screen.findByText(words("voice.can"))).toBeOnTheScreen();
+});
+
+it.each([
+  ["done", holding(["voice", "root"]), "voice.can"],
+  ["other_owner", holding([]), "voice.otherOwner"],
+] as const)(
+  "shows what a set-up led to that was sent again and answered %s",
+  async (made, voice, said) => {
+    const { world, calls } = await open("owner", holding([], { exists: false }));
+    calls.setUp.mockImplementationOnce(async () => {
+      world.voice = holding([], { exists: false, unfinished: true });
+      return LOST;
+    });
+    await press(en["voice.setUp"]);
+    expect(await screen.findByText(words("voice.unfinished"))).toBeOnTheScreen();
+    calls.setUp.mockImplementationOnce(async () => {
+      world.voice = voice;
+      return { ok: true, value: made };
+    });
+    // The one of the notice.
+    await press(en["common.tryAgain"]);
+    expect(await screen.findByText(words(said))).toBeOnTheScreen();
+    expect(screen.queryByText(words("voice.unfinished"))).toBeNull();
+  },
+);
+
+it("warns while no other device can shut devices out", async () => {
+  const own = mira({ account: OWN, owner: true, confirmed: "root" });
+  const both = ["voice", "root"] as const;
+  const alone = { ...own, devices: [device(OWN, "f", both), device(OWN, "e", VOICE)] };
+  const { world, calls } = await open("owner", holding(both), [alone]);
+  expect(await screen.findByText(words("voice.stillAlone"))).toBeOnTheScreen();
+  world.members = [{ ...own, devices: [device(OWN, "f", both), device(OWN, "e", both)] }];
+  await press(words("voice.decideMyself"));
+  await answer(words("voice.decideMyself"));
+  await waitFor(() => expect(screen.queryByText(words("voice.stillAlone"))).toBeNull());
+  expect(calls.share).toHaveBeenCalledWith(ID, "root", [alone.devices[1]]);
+});
+
+it("goes on with a member whom the hub refused at first", async () => {
+  const { world, calls } = await open("admin", holding(VOICE), [mira({})]);
+  calls.share.mockImplementationOnce(async () => {
+    world.members = [mira({ confirmed: "voice" })];
+    return { ok: false, problem: { kind: "organisation", code: "not_a_recipient" } };
+  });
+  await press(words("voice.letIn", MIRA_SAID));
+  await answer(en["voice.sameCode"]);
+  expect(await screen.findByTestId("voice-further")).toHaveTextContent(/Mira/);
+  expect(calls.share).toHaveBeenCalledTimes(2);
+});
+
+it("lets a member in only after the person compared the code", async () => {
+  const member = mira({});
+  const { world, calls } = await open("admin", holding(VOICE), [member]);
+  await press(words("voice.letIn", MIRA_SAID));
+  expect(await screen.findByText(words("voice.letInConfirm", MIRA_SAID))).toBeOnTheScreen();
+  await answer(en["common.cancel"]);
+  expect(calls.confirm).not.toHaveBeenCalled();
+  expect(calls.share).not.toHaveBeenCalled();
+
+  // The hub shows another root key than the one behind the code on the screen.
+  calls.share.mockResolvedValueOnce({
+    ok: false,
+    problem: { kind: "organisation", code: "other_code" },
+  });
+  const changed = "9".repeat(5);
+  world.members = [mira({ confirmed: "other_code", code: changed })];
+  await press(words("voice.letIn", MIRA_SAID));
+  await answer(en["voice.sameCode"]);
+  expect(await screen.findByText(en["organisations.error.voiceCode"])).toBeOnTheScreen();
+  expect(await screen.findByText(words("voice.otherCode", MIRA_SAID))).toBeOnTheScreen();
+
+  world.members = [mira({ confirmed: "voice", devices: [device(MIRA, "d", VOICE)] })];
+  await press(words("voice.letIn", MIRA_SAID));
+  await answer(en["voice.sameCode"]);
+  await waitFor(() => expect(screen.queryByTestId("confirm")).toBeNull());
+  expect(calls.confirm.mock.calls).toEqual([
+    [ID, MIRA, CODE, "voice"],
+    [ID, MIRA, changed, "voice"],
+  ]);
+  expect(calls.share).toHaveBeenLastCalledWith(ID, "voice", member.devices);
+  expect(screen.queryByRole("button", { name: words("voice.letIn", MIRA_SAID) })).toBeNull();
+});
+
+it("names a further device of a member it knows before it lets that one in", async () => {
+  const added = device(MIRA, "e", []);
+  const known = mira({ confirmed: "voice", devices: [device(MIRA, "d", VOICE), added] });
+  const named: boolean[] = [];
+  const listed = deferred<readonly KeyMember[]>();
+  const { calls } = await open("admin", holding(VOICE), listed.promise, async () => {
+    named.push(screen.queryByText(new RegExp(`A device of ${MIRA_SAID}.* now gets`)) !== null);
+    return { ok: true, value: null };
+  });
+  await act(async () => listed.resolve([known]));
+  await waitFor(() => expect(calls.share).toHaveBeenCalledTimes(1));
+  expect(calls.share).toHaveBeenCalledWith(ID, "voice", [added]);
+  expect(named).toEqual([true]);
+});
+
+it("has the person confirm the role and the code before another owner can shut devices out", async () => {
+  const owner = mira({ owner: true, confirmed: "voice", devices: [device(MIRA, "d", VOICE)] });
+  const { calls } = await open("owner", holding(["voice", "root"]), [owner]);
+  await press(words("voice.letDecide", MIRA_SAID));
+  expect(await screen.findByText(words("voice.letDecideConfirm", MIRA_SAID))).toBeOnTheScreen();
+  expect(calls.share).not.toHaveBeenCalled();
+  await answer(en["voice.ownerSameCode"]);
+  await waitFor(() => expect(calls.share).toHaveBeenCalledWith(ID, "root", owner.devices));
+  expect(calls.confirm).toHaveBeenCalledWith(ID, MIRA, CODE, "root");
+});
+
+it("asks nothing about a member whom another owner let in", async () => {
+  await open("admin", holding(VOICE), [mira({ devices: [device(MIRA, "d", VOICE)] })]);
+  expect(await screen.findByText(words("voice.missing"))).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: words("voice.letIn", MIRA_SAID) })).toBeNull();
+});
+
+it("lets nobody in under a name for which the hub shows no valid code", async () => {
+  await open("admin", holding(VOICE), [mira({ code: null })]);
+  expect(await screen.findByText(words("voice.noCode", MIRA_SAID))).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: words("voice.letIn", MIRA_SAID) })).toBeNull();
+});
+
+it.each([
+  ["waits for an owner or admin", holding([]), "voice.waits"],
+  ["got something that does not work", holding([], { damaged: VOICE }), "voice.damaged"],
+  ["got a right that does not work", holding(VOICE, { damaged: ["root"] }), "voice.damagedDecides"],
+  ["is in", holding(VOICE), "voice.can"],
+] as const)("tells an editor whose device %s, and shows no other", async (_, voice, said) => {
+  await open("editor", voice, [mira({})]);
+  expect(await screen.findByText(words(said))).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: words("voice.letIn", MIRA_SAID) })).toBeNull();
+});
+
+it.each([true, false])(
+  "asks before a sign-out whether others can still be shut out, if this device can: %p",
+  async (decides) => {
+    const { api } = memoryApi();
+    const readDecides = async () => ({ ok: true, value: decides }) as const;
+    mockApi = { ...api, voice: { ...api.voice, readDecides } };
+    await renderScreens(mockApi, { index: AccountScreen });
+    await press(en["account.signOut"]);
+    const warning = screen.queryByText(new RegExp(en["account.confirmDecides"].slice(0, 60)));
+    expect(warning !== null).toBe(decides);
+  },
+);
+
+it("fetches what others passed on when the app starts and when it comes to the front", async () => {
+  const memory = memoryApi();
+  const receiveAll = jest.fn(async () => {});
+  const api = { ...memory.api, voice: { ...memory.api.voice, receiveAll } };
+  await renderScreens(api, {
+    index: () => <AccountNotices api={api} onShown={() => {}} onStopped={() => {}} />,
+  });
+  expect(receiveAll).toHaveBeenCalledTimes(1);
+  // The Jest preset records who listens for the front.
+  await act(async () => {
+    for (const [, changed] of jest.mocked(AppState.addEventListener).mock.calls) changed("active");
+  });
+  expect(receiveAll).toHaveBeenCalledTimes(2);
+});

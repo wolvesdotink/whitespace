@@ -5,6 +5,7 @@ import { useIntl } from "react-intl";
 import { AppState, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { legalHref } from "../legal/routes";
+import { VOICES_OFFERED } from "../members/offered";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { PushControl, usePushWords } from "../push/PushControl";
 import type { AccountApi } from "../session/controller";
@@ -22,10 +23,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * Above every screen: what happened to the account's keys, until the person
  * dismisses it, that the terms changed, until the person dismisses that
- * version, what the end of the app cut off, and otherwise the offer of a push. It sends a waiting replacement
- * of the words again, reads the devices and the replacements, and checks the
- * push, when the app starts, when it comes to the front, once a day and when
- * the worker says so.
+ * version, what the end of the app cut off, and otherwise the offer of a push.
+ * It sends a waiting replacement of the words again, reads the devices and the
+ * replacements, fetches what the device needs to post as an organisation, and
+ * checks the push, when the app starts, when it comes to the front, once a day
+ * and when the worker says so.
  * `onStopped` hears whether the hub still takes this device's requests.
  */
 export function AccountNotices({
@@ -82,6 +84,7 @@ export function AccountNotices({
     const look = () => {
       void devices.refresh();
       void replacement.look();
+      if (VOICES_OFFERED) void api.voice.receiveAll();
     };
     const check = () => void push.check({ title, body });
     look();

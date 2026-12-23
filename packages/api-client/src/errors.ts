@@ -926,6 +926,10 @@ export type ApiError =
   | ApiSignatureError
   | ApiRequestError;
 
+export function isApiError(error: unknown): error is ApiError {
+  return error instanceof ApiErrorBase;
+}
+
 function stringOrNull(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
