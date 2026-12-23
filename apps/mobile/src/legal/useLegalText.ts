@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useIntl } from "react-intl";
 import { type Problem, problemOf, problemOfThrown } from "../session/problems";
 import { publicHubUrl } from "../session/publicHub";
-import { pastCache, timedFetch } from "../session/transport";
+import { timedFetch } from "../session/transport";
 import type { LegalDocument } from "./routes";
 
 export type LegalText = components["schemas"]["LegalText"];
@@ -25,7 +25,7 @@ export async function readLegalText(
   if (baseUrl === null) return { kind: "error", problem: { kind: "unexpected" } };
   const send = timedFetch();
   // Whoever accepts the terms accepts the ones of now, so no old copy will do.
-  const now: typeof send = (input, init) => send(input, pastCache(init));
+  const now: typeof send = (input, init) => send(input, { ...init, cache: "no-cache" });
   const hub = createApiClient({ baseUrl, fetch: document === "terms" ? now : send });
   const answer = await hub.get("/legal/{document}/{language}", { path: { document, language } });
   if (answer.ok) return { kind: "ready", text: answer.data };

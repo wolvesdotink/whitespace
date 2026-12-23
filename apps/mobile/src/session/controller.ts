@@ -95,7 +95,7 @@ import {
   searchProblemOf,
 } from "./problems";
 import type { Ended, GoneReason, OnboardingStep } from "./progress";
-import { uncached } from "./transport";
+import { platformFetch, uncached } from "./transport";
 
 export type OwnProfile = components["schemas"]["OwnProfileView"];
 export type ProfileInput = components["schemas"]["ProfileInput"];
@@ -3220,6 +3220,7 @@ export class SessionController {
                 addresses: shown.addresses,
                 signal: stop,
                 gate,
+                fetch: platformFetch,
               }),
             decode: env.decodeImage,
             types: crypto.hubImageTypes(),

@@ -62,18 +62,34 @@ export function timeoutOf(input: string, init: RequestInit): number {
 }
 
 /**
+ * The platform's `fetch`, for every request of the app: with it a `cache`
+ * option holds on the phones too. A browser follows the option by itself,
+ * and the header would cost it a preflight. The fetch of the phones ignores
+ * it (Expo's) or turns it into a `_=<time>` query parameter that the hub
+ * refuses (React Native's), so there the header that their HTTP caches
+ * follow takes its place.
+ *
+ * The global `fetch` is looked up at each call, as the API client does, so a
+ * test can replace it.
+ */
+export const platformFetch: FetchFunction = (input, { cache, ...init }) => {
+  if (cache === undefined) return globalThis.fetch(input, init);
+  if (Platform.OS === "web") return globalThis.fetch(input, { ...init, cache });
+  const headers = new Headers(init.headers);
+  headers.set("Cache-Control", cache === "no-store" ? "no-store" : "no-cache");
+  return globalThis.fetch(input, { ...init, headers });
+};
+
+/**
  * Wraps `fetch` so that every request ends after its time limit: `limit`,
  * or what `limit` answers for the request, with a `TimeoutError`. The API
  * client then reports a network error that was not aborted, which the screens
  * show as "Whitespace did not answer". A signal the caller passes still works
  * and ends the request with its `AbortError`.
- *
- * The global `fetch` is looked up at each call, as the API client does, so a
- * test can replace it.
  */
 export function timedFetch(
   limit: number | ((input: string, init: RequestInit) => number) = timeoutOf,
-  base?: FetchFunction,
+  base: FetchFunction = platformFetch,
 ): FetchFunction {
   return async (input, init) => {
     const controller = new AbortController();
@@ -88,8 +104,7 @@ export function timedFetch(
     if (outer?.aborted) controller.abort();
     outer?.addEventListener("abort", forward);
     try {
-      const send = base ?? ((i, n) => globalThis.fetch(i, n));
-      return await send(input, { ...init, signal: controller.signal });
+      return await base(input, { ...init, signal: controller.signal });
     } catch (error) {
       // A request that ran out of time rejects as a `TimeoutError`, not an
       // `AbortError`: the API client then reports it as not aborted, and
@@ -106,27 +121,9 @@ export function timedFetch(
 }
 
 /**
- * Wraps `fetch` so that a browser keeps no copy of an answer: its cache
- * would tell the next person on the computer whose page somebody read. Not
- * on iOS and Android, where `fetch` turns the option into a `_=<time>` query
- * parameter, which the hub refuses, and the device is one person's.
+ * Wraps `fetch` so that no copy of an answer stays: a cache would tell the
+ * next person at the device whose page somebody read.
  */
 export function uncached(base: FetchFunction): FetchFunction {
-  if (Platform.OS !== "web") return base;
   return (input, init) => base(input, { ...init, cache: "no-store" });
-}
-
-/**
- * A request that the cache on the way to the hub must not answer from its
- * copy. A browser revalidates with `cache: "no-cache"` and sends
- * `Cache-Control: max-age=0` by itself, which needs no preflight. React
- * Native's fetch turns that option into a `_=<time>` query parameter, which
- * the hub refuses, so iOS and Android send `Cache-Control: no-cache`, which
- * their HTTP caches honour, and no `cache` option.
- */
-export function pastCache(init: RequestInit): RequestInit {
-  if (Platform.OS === "web") return { ...init, cache: "no-cache" };
-  const headers = new Headers(init.headers);
-  headers.set("Cache-Control", "no-cache");
-  return { ...init, headers };
 }

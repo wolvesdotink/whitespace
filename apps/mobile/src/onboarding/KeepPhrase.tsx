@@ -6,6 +6,7 @@ import { Keyboard, Platform, type TextInput, View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { useSystemBack } from "../components/systemBack";
 import type { Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { Confirm, useConfirmation } from "./Confirm";
@@ -50,7 +51,8 @@ const REPLACING = {
  * the person typed all of it back from their note. A mistake in a word
  * nobody checked would lose the account, so the check asks for every word.
  * The words leave this component's memory when it closes. With `replaces`
- * they are new ones, and this device keeps no copy.
+ * they are new ones, and this device keeps no copy. The phone's own way back
+ * goes from the check to the words, and from the words does what "Not now" does.
  */
 export function KeepPhrase({
   replaces = false,
@@ -131,6 +133,14 @@ export function KeepPhrase({
     running.current = false;
   };
 
+  const later = askLater ? ask : onLater;
+  const leave = useSystemBack(() => {
+    if (busy) return;
+    if (confirming) cancel();
+    else if (checking) go(false);
+    else later();
+  }, checking || askLater);
+
   return (
     <ActionScreen
       testID="recovery"
@@ -140,7 +150,7 @@ export function KeepPhrase({
             question={say(text.confirmLater)}
             confirmLabel={say(text.confirmGoOn)}
             cancelLabel={say("common.cancel")}
-            onConfirm={onLater}
+            onConfirm={() => leave(onLater)}
             onCancel={cancel}
           />
         ) : checking ? (
@@ -155,11 +165,7 @@ export function KeepPhrase({
           </>
         ) : (
           <>
-            <PillButton
-              ref={trigger}
-              label={say("recovery.later")}
-              onPress={askLater ? ask : onLater}
-            />
+            <PillButton ref={trigger} label={say("recovery.later")} onPress={later} />
             {words === null && (
               <Text variant="caption" tone="muted" nativeID={showFirst}>
                 {intl.formatMessage({ id: "recovery.showFirst" }, { button: say("recovery.show") })}

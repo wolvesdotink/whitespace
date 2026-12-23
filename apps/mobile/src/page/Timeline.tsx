@@ -35,6 +35,7 @@ import { FlatList, Platform, Pressable, RefreshControl, View, type ViewProps } f
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { EntryBoundary, FailedEntry } from "../components/DrawingError";
 import type { FocusTarget } from "../components/focus";
+import { FieldScroll } from "../components/keyboard";
 import type { PostImage } from "../images/read";
 import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
@@ -443,9 +444,8 @@ export function Timeline({
         testID={testID}
         aria-label={label}
         style={{ flex: 1, backgroundColor: theme.colors.frame }}
-        contentInsetAdjustmentBehavior="never"
-        // By default the first tap on a button only closes the keyboard.
-        keyboardShouldPersistTaps="handled"
+        // The header can hold a field, such as the one for a comment.
+        renderScrollComponent={(props) => <FieldScroll {...props} />}
         data={items}
         keyExtractor={(item) => item.id}
         extraData={open}

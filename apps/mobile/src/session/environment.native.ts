@@ -4,6 +4,9 @@
 
 import { deviceStore, type Vault } from "@whitespace/crypto/device-store";
 import { requireNativeModule } from "expo";
+import { Directory, File, Paths } from "expo-file-system";
+import { Image } from "expo-image";
+import { Platform } from "react-native";
 import { storedDismissed } from "../devices/devices";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
@@ -27,6 +30,26 @@ type SaveFile = { save(name: string, mediaType: string, bytes: Uint8Array): Prom
 const saveFile = ({ name, mediaType, bytes }: ExportFile) =>
   requireNativeModule<SaveFile>("WhitespaceSaveFile").save(name, mediaType, bytes);
 
+function emptyCaches(): void {
+  void Image.clearMemoryCache();
+  void Image.clearDiskCache();
+  if (Platform.OS === "ios") {
+    requireNativeModule<{ emptyNetworkCache(): void }>("WhitespaceVault").emptyNetworkCache();
+    return;
+  }
+  // React Native's OkHttp cache, which takes a missing file for a missing answer. The journal is
+  // open, and names each address by a hash alone.
+  const kept = new Directory(Paths.cache, "http-cache");
+  for (const file of kept.exists ? kept.list() : []) {
+    if (!(file instanceof File) || file.name.startsWith("journal")) continue;
+    try {
+      file.delete();
+    } catch {
+      // OkHttp deleted it first.
+    }
+  }
+}
+
 export function defaultEnvironment(): SessionEnvironment {
   const hub = readHubConfig(buildHubSettings());
   if (!hub.ok) return { kind: "unavailable", reason: "no_hub" };
@@ -49,5 +72,6 @@ export function defaultEnvironment(): SessionEnvironment {
     pickPhotos: nativePickPhotos,
     encodePhoto: nativePhotoEncoder,
     push: nativePush(),
+    emptyCaches,
   };
 }

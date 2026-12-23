@@ -73,7 +73,7 @@ test("a person writes a text story, publishes it from the own profile, and delet
   await page.getByRole("button", { name: text("ownProfile.newStory") }).click();
 
   // The writer, before this device published a story: the sentences about
-  // expiry stand with the control that publishes.
+  // expiry stand above the field.
   const writer = page.getByTestId("story-writer");
   await expect(writer.getByRole("heading", { name: text("storyWriter.title") })).toBeVisible();
   await expect(page).toHaveTitle(text("storyWriter.title"));

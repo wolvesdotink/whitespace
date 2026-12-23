@@ -32,23 +32,28 @@ export const SessionEnvironmentContext = createContext<(() => SessionEnvironment
  */
 export function SessionProvider({ children }: { children: ReactNode }) {
   const makeEnvironment = useContext(SessionEnvironmentContext) ?? defaultEnvironment;
-  const [controller] = useState(() => new SessionController(makeEnvironment()));
+  const [environment] = useState(makeEnvironment);
+  const [controller] = useState(() => new SessionController(environment));
   useEffect(() => {
     void controller.start();
   }, [controller]);
   // The account API of a session that ended, by a sign-out, a deletion or
-  // another account, takes its stores' images with it.
+  // another account, takes its stores' images with it,
+  // and what the platform kept of its reading.
   useEffect(() => {
     let last: AccountApi | null = null;
     const check = () => {
       const state = controller.getState();
       const api = state.status === "signed_in" ? state.api : null;
-      if (last !== null && last !== api) endStores(last);
+      if (last !== null && last !== api) {
+        endStores(last);
+        if (environment.kind === "available") environment.emptyCaches?.();
+      }
       last = api;
     };
     check();
     return controller.subscribe(check);
-  }, [controller]);
+  }, [controller, environment]);
   return <ControllerContext value={controller}>{children}</ControllerContext>;
 }
 

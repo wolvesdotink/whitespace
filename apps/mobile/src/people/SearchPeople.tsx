@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import { useIntl } from "react-intl";
-import { View } from "react-native";
+import { Keyboard, View } from "react-native";
 import type { FocusTarget } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -123,7 +123,11 @@ export function SearchPeople({
     const wrong =
       length < 2 ? "search.error.tooShort" : length > 100 ? "search.error.malformed" : null;
     setFieldError(wrong);
-    if (wrong === null) run(query, (search?.asked ?? 0) + 1, sort, false);
+    if (wrong === null) {
+      // The results stand where the keyboard is, and it would come back with this tab.
+      Keyboard.dismiss();
+      run(query, (search?.asked ?? 0) + 1, sort, false);
+    }
     // Nothing is sent, and a search that was being read stops with it.
     else if (first.kind === "loading") stop();
   };

@@ -29,6 +29,9 @@ public class VaultModule: Module {
       try self.delete("root")
       try self.unlock()
     }
+
+    // The answers of the hub that `fetch` kept on disk. No JavaScript reaches them.
+    Function("emptyNetworkCache") { URLCache.shared.removeAllCachedResponses() }
   }
 
   private func unlock() throws {

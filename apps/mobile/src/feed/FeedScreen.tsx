@@ -2,7 +2,7 @@ import { IconButton, StoryRow, Text, useTheme } from "@whitespace/ui";
 import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef } from "react";
 import { useIntl } from "react-intl";
-import { View } from "react-native";
+import { AppState, View } from "react-native";
 import { type FocusTarget, focus } from "../components/focus";
 import { isolate } from "../i18n/isolate";
 import { useLatest } from "../page/LikeControl";
@@ -42,15 +42,22 @@ export function FeedScreen({ api }: { api: AccountApi }) {
   );
 
   // The first page loads when the screen mounts. Coming back to the tab
-  // reads again only when a follow made the list stale: `load` reads
-  // nothing otherwise. The focus event alone is not enough, because a tab
-  // that appears with the signed-in layout can be focused before it mounts.
+  // or to the app reads again only when a follow made the list stale or the
+  // last read failed: `load` reads nothing otherwise. The focus event alone
+  // is not enough, because a tab that appears with the signed-in layout can
+  // be focused before it mounts.
   useEffect(() => {
     void feed.load();
   }, [feed]);
   useFocusEffect(
     useCallback(() => {
-      void feed.load();
+      const back = () =>
+        void (feed.getSnapshot().first.kind === "error" ? feed.refresh() : feed.load());
+      back();
+      const front = AppState.addEventListener("change", (state) => {
+        if (state === "active") back();
+      });
+      return () => front.remove();
     }, [feed]),
   );
 
