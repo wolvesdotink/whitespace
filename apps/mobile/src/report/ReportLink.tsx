@@ -14,11 +14,13 @@ export function ReportMenu({ postId, author }: { postId: string; author: string 
   const { label, name } = NAMED_LABELS.report;
   return (
     <PostMenu
-      link={{
-        href: reportHref(postId),
-        label: intl.formatMessage({ id: label }),
-        name: intl.formatMessage({ id: name }, { name: isolate(author) }),
-      }}
+      links={[
+        {
+          href: reportHref(postId),
+          label: intl.formatMessage({ id: label }),
+          name: intl.formatMessage({ id: name }, { name: isolate(author) }),
+        },
+      ]}
     />
   );
 }

@@ -637,6 +637,18 @@ describe("the author's list of who liked", () => {
     expect(ownPosts.getSnapshot().items).toEqual([]);
   });
 
+  it("keeps an own post on the profile that not everyone can read", async () => {
+    const memory = memoryApi(likedWorld([C]));
+    const { ownPosts } = storesFor(memory.api);
+    const places = { organisation: null, project: "b1".repeat(16), onTimeline: true };
+    memory.world.posts.set(OWN, [{ ...textPost(O1, OWN, "Dusk", 1), places }]);
+    await ownPosts.load();
+    memory.queue("readLikers", { ok: true, value: null });
+    await renderLikers(memory);
+    expect(await screen.findByText(en["likers.gone"])).toBeOnTheScreen();
+    expect(ownPosts.getSnapshot().items).toHaveLength(1);
+  });
+
   it("says the same of another account's post that is still there, and shows no number", async () => {
     const theirs = `01${"0".repeat(63)}2`;
     const memory = memoryApi(
@@ -646,9 +658,7 @@ describe("the author's list of who liked", () => {
       }),
     );
     await renderLikers(memory, {}, theirs);
-    expect(
-      await screen.findByText("This post is not one of yours, or it is no longer on Whitespace."),
-    ).toBeOnTheScreen();
+    expect(await screen.findByText(en["likers.gone"])).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
     expect(screen.queryByTestId("likers-total")).toBeNull();
     expect(memory.requests).toEqual([`GET /social/post-likes/${theirs}/likers`]);

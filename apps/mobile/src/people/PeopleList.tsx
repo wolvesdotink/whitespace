@@ -77,7 +77,10 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
         if (answer.value === null) {
           // Not a post of this account: another account's, or one that is
           // gone. If it was one of the own posts, it leaves the profile too.
-          ownPosts.filter((item) => item.id !== post);
+          // One that names its places may only be hidden, and stays there.
+          ownPosts.filter(
+            (item) => item.id !== post || (item.kind === "text" && item.places !== undefined),
+          );
           return { ok: false, problem: { kind: "post_gone" } };
         }
         setTotal(answer.value.total);

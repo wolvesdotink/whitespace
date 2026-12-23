@@ -1321,6 +1321,19 @@ export function memoryApi(
     push: NO_PUSH,
     ...(options.photos !== undefined && { photos: options.photos }),
     ...(options.recordings !== undefined && { recordings: options.recordings }),
+    placePost: async (postId, places) => {
+      requests.push(`PUT /posts/${postId}/pages ${JSON.stringify(places)}`);
+      const answer = queued<null>("placePost");
+      if (answer !== undefined) return answer;
+      const posts = state.posts.get(OWN) ?? [];
+      state.posts.set(
+        OWN,
+        posts.map((post) =>
+          post.id === postId && post.kind === "text" ? { ...post, places } : post,
+        ),
+      );
+      return { ok: true, value: null };
+    },
     deletePost: async (postId) => {
       requests.push(`DELETE /posts/${postId}`);
       const answer = queued<null>("deletePost");

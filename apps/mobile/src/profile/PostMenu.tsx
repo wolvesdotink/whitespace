@@ -23,8 +23,8 @@ export type PostMenuProps = {
    * lists once the hub did.
    */
   onDelete?: () => Promise<{ ok: true } | { ok: false; problem: Problem }>;
-  /** Where the menu leads: to who likes the own post, or to the report of another account's. */
-  link?: { readonly href: Href; readonly label: string; readonly name?: string };
+  /** Where the menu leads, such as to who likes the own post, or to the report of another account's. */
+  links?: readonly { readonly href: Href; readonly label: string; readonly name?: string }[];
   /** What the menu belongs to, which its words name: a post, or one of the account's comments. */
   subject?: "post" | "comment";
 };
@@ -39,20 +39,20 @@ const WORDS = {
 } as const;
 
 /**
- * The menu of a post, or of one of the account's own comments. Its first item
- * is the link, if there is one. The last deletes the account's own post,
+ * The menu of a post, or of one of the account's own comments. Its first items
+ * are the links, if there are any. The last deletes the account's own post,
  * after a question in place of the button, as `Confirm` asks: a deleted
- * post cannot come back, and its id is never published again. The link
- * stands apart above it, so a tap meant for the one does not land on the
- * other, and leaves while the deletion is asked, runs or failed.
+ * post cannot come back, and its id is never published again. The links
+ * stand apart above it, so a tap meant for the one does not land on the
+ * other, and leave while the deletion is asked, runs or failed.
  *
  * On the web, Escape closes the menu and puts focus on its button, except
  * while the deletion runs: then focus stays on the question, and Escape
- * does nothing. A failed deletion puts focus on "Try again". Following the
+ * does nothing. A failed deletion puts focus on "Try again". Following a
  * link closes the menu too, and coming back to the screen puts focus on the
  * button again.
  */
-export function PostMenu({ onDelete, link: target, subject = "post" }: PostMenuProps) {
+export function PostMenu({ onDelete, links = [], subject = "post" }: PostMenuProps) {
   const intl = useIntl();
   const words = WORDS[subject];
   const linkTo = useLinkTo();
@@ -78,11 +78,6 @@ export function PostMenu({ onDelete, link: target, subject = "post" }: PostMenuP
     if (event.nativeEvent.key !== "Escape" || !open || state.kind === "deleting") return;
     close();
     focus(button.current);
-  };
-  const link = target && {
-    ...linkTo(target.href),
-    label: target.label,
-    ...(target.name !== undefined && { name: target.name }),
   };
   // A failed deletion takes the question away, and with it the focus: it
   // goes to "Try again", inside the menu, so Escape still closes it.
@@ -150,16 +145,23 @@ export function PostMenu({ onDelete, link: target, subject = "post" }: PostMenuP
       />
       {open && (
         <View style={{ width: "100%", gap: theme.space.lg }} testID="post-menu">
-          {link !== undefined && !confirming && state.kind !== "deleting" && (
-            <View style={{ flexDirection: "row" }}>
-              <PillButton
-                {...link}
-                onPress={() => {
-                  close();
-                  followed.current = true;
-                  link.onPress();
-                }}
-              />
+          {links.length > 0 && !confirming && state.kind !== "deleting" && (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+              {links.map(({ href, ...words }) => {
+                const link = linkTo(href);
+                return (
+                  <PillButton
+                    key={words.label}
+                    {...link}
+                    {...words}
+                    onPress={() => {
+                      close();
+                      followed.current = true;
+                      link.onPress();
+                    }}
+                  />
+                );
+              })}
             </View>
           )}
           {content !== null && <View style={{ gap: theme.space.sm }}>{content}</View>}

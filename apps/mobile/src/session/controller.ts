@@ -62,6 +62,7 @@ import { type PostImage, readImage } from "../images/read";
 import { MINIMUM_AGE } from "../legal/routes";
 import type { LegalText } from "../legal/useLegalText";
 import { isPageId } from "../members/api";
+import { PLACES_OFFERED } from "../members/offered";
 import { type MoneyApi, moneyApi } from "../money/api";
 import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
@@ -124,6 +125,13 @@ export type PostPart =
   /** One block, or several in a row, that this version cannot show (posts protocol section 8.2). */
   | { readonly kind: "unsupported" };
 
+/** Where a post shows, by the ids of the pages: the hub's word, which its author set. */
+export type PostPlaces = {
+  readonly organisation: string | null;
+  readonly project: string | null;
+  readonly onTimeline: boolean;
+};
+
 /** A post, after the client core verified it. `author` is the account id that signed it. */
 export type Post =
   | {
@@ -137,6 +145,8 @@ export type Post =
       readonly paidPartnership: boolean;
       /** When the hub published it, in seconds since the Unix epoch. */
       readonly publishedAt: number;
+      /** Only of an own post, from the hub's list of those, which says it also of a page nobody reads now. */
+      readonly places?: PostPlaces;
     }
   /** A post that did not verify. The app shows that, and none of its content. */
   | { readonly id: string; readonly kind: "unverified" };
@@ -845,6 +855,8 @@ export interface AccountApi {
   readonly photos?: PhotoKit;
   /** Picking a video or a sound and writing its copy, where the platform can and the build offers it. */
   readonly recordings?: RecordingKit;
+  /** Says where one of the account's posts shows from now on, and nowhere else. Doing it twice is safe. */
+  placePost(postId: string, places: PostPlaces): Promise<Outcome<null>>;
   /** Deletes one of the account's posts. Deleting it twice is safe. */
   deletePost(postId: string): Promise<Outcome<null>>;
   /**
@@ -2421,11 +2433,15 @@ export class SessionController {
           : { ok: false, problem: problemOf(answer.error, "signed") };
       },
       readPosts: async (cursor) => {
-        const answer = await hub.get("/posts/by-account/{account}", {
-          path: { account },
-          query: cursor === null ? {} : { cursor },
-        });
-        if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
+        const query = cursor === null ? {} : { cursor };
+        // The own list also holds the posts nobody else reads. A hub that
+        // puts no posts on pages has none and answers with no list.
+        const own = PLACES_OFFERED ? await hub.get("/posts/own", { query }) : null;
+        const answer =
+          own === null || (!own.ok && problemOf(own.error).kind === "page_gone")
+            ? await hub.get("/posts/by-account/{account}", { path: { account }, query })
+            : own;
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
         const posts = await verifyOwn(answer.data);
         return posts.ok
           ? { ok: true, value: { posts: posts.value, nextCursor: answer.data.next_cursor ?? null } }
@@ -3244,6 +3260,15 @@ export class SessionController {
       pushChoice: () => whileLive(env.pushChoice.of(account)),
       keptWords: () => (env.kept === undefined ? null : whileLive(env.kept.of(account))),
       push: env.push ?? NO_PUSH,
+      placePost: async (postId, { organisation, project, onTimeline }) => {
+        const answer = await hub.put("/posts/{post_id}/pages", {
+          path: { post_id: postId },
+          body: { organisation, project, on_timeline: onTimeline },
+        });
+        return answer.ok
+          ? { ok: true, value: null }
+          : { ok: false, problem: problemOf(answer.error, "place") };
+      },
       deletePost: async (postId) => {
         const answer = await hub.delete("/posts/{post_id}", { path: { post_id: postId } });
         if (answer.ok) return { ok: true, value: null };
@@ -3974,6 +3999,13 @@ function verifyPage(
         language: post.language,
         paidPartnership: post.paidPartnership,
         publishedAt: post.publishedAt,
+        ...(typeof view.on_timeline === "boolean" && {
+          places: {
+            organisation: view.organisation ?? null,
+            project: view.project ?? null,
+            onTimeline: view.on_timeline,
+          },
+        }),
       };
     } catch (error: unknown) {
       const author = account ?? claimedAuthorOf(core, view.post);

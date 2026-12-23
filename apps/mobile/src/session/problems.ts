@@ -319,6 +319,12 @@ export type Problem =
   | { readonly kind: "profile_gone" }
   /** What the request named to follow is no person and no public page (404 `page_not_found`). */
   | { readonly kind: "page_gone" }
+  /**
+   * The hub puts no post of this account on the page: the account is no
+   * member there or the project is archived (404 `page_not_found`), or the
+   * page of the organisation is not public (409 `page_not_public`).
+   */
+  | { readonly kind: "not_placed"; readonly why: "no_member" | "not_public" }
   /** The organisation a report named has no public page (404 `organisation_not_found`). */
   | { readonly kind: "organisation_gone" }
   /**
@@ -491,6 +497,7 @@ const FINAL_CREATION_REFUSALS: readonly { status: number; code: string }[] = [
  * - `sign_in`: the enrolment of this device with the recovery phrase,
  *   `POST /identity/accounts/{account}/certificates`.
  * - `post`: the publication of a post, `PUT /posts/{post_id}`, signed.
+ * - `place`: where an own post shows, `PUT /posts/{post_id}/pages`, signed.
  * - `comment`: the sending of a comment, `PUT /comments/{comment_id}`, signed.
  * - `story`: the publication of a story, `PUT /stories/{story_id}`, signed.
  * - `complaint`: a complaint, `POST /moderation/complaints`, signed.
@@ -503,6 +510,7 @@ export type ProblemContext =
   | "creation"
   | "sign_in"
   | "post"
+  | "place"
   | "comment"
   | "story"
   | "complaint"
@@ -582,6 +590,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       }
       if (
         (context === "signed" ||
+          context === "place" ||
           context === "complaint" ||
           context === "report" ||
           context === "organisation" ||
@@ -650,6 +659,12 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       }
       if (code === "sign_in_required") return { kind: "sign_in_required" };
       if (error.status === 404 && code === "unknown_account") return { kind: "unknown_account" };
+      if (context === "place" && code === "page_not_found") {
+        return { kind: "not_placed", why: "no_member" };
+      }
+      if (context === "place" && code === "page_not_public") {
+        return { kind: "not_placed", why: "not_public" };
+      }
       if (error.status === 404 && code === "page_not_found") return { kind: "page_gone" };
       if (error.status === 404 && code === "post_not_found") return { kind: "post_gone" };
       if (context === "report" && error.status === 404 && code === "comment_not_found") {
@@ -846,6 +861,8 @@ export function messageOf(problem: Problem): {
       return { id: "report.profileGone" };
     case "page_gone":
       return { id: "follow.pageGone" };
+    case "not_placed":
+      return { id: problem.why === "no_member" ? "places.error.member" : "places.error.public" };
     case "organisation_gone":
       return { id: "report.organisationGone" };
     case "appeal_gone":

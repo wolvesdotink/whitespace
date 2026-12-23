@@ -33,8 +33,11 @@ import {
   TEXT,
 } from "../testing/signedPosts";
 
+jest.mock("../members/offered", () => ({ PLACES_OFFERED: true }));
+
 const B = "b".repeat(32);
 const C = "c".repeat(32);
+const EMPTY = { key_standings: [], hub_key_certificates: [] };
 
 let crypto: WhitespaceCrypto;
 
@@ -315,6 +318,32 @@ describe("posts of other accounts", () => {
       });
     },
   );
+});
+
+describe("where an own post shows", () => {
+  it("comes from the list of the own posts, and a hub without one is asked for the public one", async () => {
+    const { hub, api } = await signedIn();
+    const own = "GET /posts/own";
+    hub.queue(own, { status: 200, body: { posts: [], directory: EMPTY, next_cursor: "c" } });
+    expect(await api.readPosts(null)).toEqual({ ok: true, value: { posts: [], nextCursor: "c" } });
+    hub.queue(own, { status: 404, body: { code: "page_not_found" } });
+    expect(await api.readPosts(null)).toEqual({ ok: true, value: { posts: [], nextCursor: null } });
+    hub.queue(own, { status: 503, body: { code: "busy" } });
+    expect(await api.readPosts(null)).toMatchObject({ ok: false });
+  });
+
+  it("stands beside the verified post as the hub sent it", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    const page = signedPage();
+    const posts = page.posts.map((post) => ({ ...post, organisation: B, on_timeline: false }));
+    hub.pages.set("feed", { ...page, posts });
+    expect(await api.readFeed(null)).toMatchObject({
+      value: {
+        posts: [{ kind: "text", places: { organisation: B, project: null, onTimeline: false } }],
+      },
+    });
+  });
 });
 
 describe("posts that claim the own account", () => {

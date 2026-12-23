@@ -1,0 +1,92 @@
+import { isPublic } from "../organisations/api";
+import type { AccountApi, Outcome, PostPlaces } from "../session/controller";
+import { type PageKind, pageRefusal } from "../session/problems";
+
+/** An organisation or project, as the choice of where a post shows needs it. */
+export type PlacePage = {
+  readonly id: string;
+  /** Null once the account is no member and there is no public page to read. */
+  readonly name: string | null;
+  /**
+   * Who sees a post there. One that only the members of a project see shows
+   * nowhere else, whatever its author chose besides.
+   */
+  readonly readers: "everyone" | "members" | "nobody";
+  /** When a project that only members see goes public, in seconds since the Unix epoch, if its owner announced it. */
+  readonly publicAt: number | null;
+  /** Whether the account can put a post there: once it left, or the project is archived, one that stands there only stays. */
+  readonly takesPosts: boolean;
+};
+
+/** The pages a post shows on, at most one of each kind. */
+export type ChosenPages = Readonly<Record<PageKind, PlacePage | null>>;
+
+/**
+ * Whether a post in `project` may show nowhere else while it is there. Of a
+ * project the account left and cannot see, the app does not know it.
+ */
+export const hidesElsewhere = (project: PlacePage | null) =>
+  project !== null && (project.readers === "members" || project.name === null);
+
+/** Who sees a post at these places; "unknown" when that hangs on a project the app cannot see. */
+export function readersOf(
+  { organisation, project }: ChosenPages,
+  onTimeline: boolean,
+): "everyone" | "members" | "unknown" | "author" {
+  if (hidesElsewhere(project)) return project?.name === null ? "unknown" : "members";
+  const everyone =
+    onTimeline || project?.readers === "everyone" || organisation?.readers === "everyone";
+  return everyone ? "everyone" : "author";
+}
+
+/** Whether a post is on no page and not on the profile, so that the hub serves it to nobody. */
+export const showsNowhere = ({ organisation, project, onTimeline }: PostPlaces) =>
+  organisation === null && project === null && !onTimeline;
+
+/** What the hub is asked to keep for `pages`. */
+export const placesOf = (
+  { organisation, project }: ChosenPages,
+  onTimeline: boolean,
+): PostPlaces => ({
+  organisation: organisation?.id ?? null,
+  project: project?.id ?? null,
+  onTimeline,
+});
+
+/** Reads one page as its member, or as everyone does once the account left it. */
+export async function readPlacePage(
+  api: AccountApi,
+  kind: PageKind,
+  id: string,
+): Promise<Outcome<PlacePage>> {
+  const found = (
+    name: string | null,
+    readers: PlacePage["readers"],
+    takesPosts: boolean,
+    publicAt: number | null = null,
+  ) => ({ ok: true, value: { id, name, readers, publicAt, takesPosts } }) as const;
+  let problem: Parameters<typeof pageRefusal>[0];
+  if (kind === "project") {
+    const answer = await api.projects.read(id);
+    if (answer.ok) {
+      const { name, archived, isPrivate, publicAt, pageRemoved } = answer.value;
+      if (pageRemoved) return found(name, "nobody", !archived);
+      return found(
+        name,
+        isPrivate ? "members" : "everyone",
+        !archived,
+        isPrivate ? publicAt : null,
+      );
+    }
+    problem = answer.problem;
+  } else {
+    const answer = await api.organisations.read(id);
+    if (answer.ok)
+      return found(answer.value.name, isPublic(answer.value) ? "everyone" : "nobody", true);
+    problem = answer.problem;
+  }
+  if (pageRefusal(problem) !== "not_found") return { ok: false, problem };
+  const page = await api[`${kind}s`].readPublicPage(id);
+  if (page.ok) return found(page.value.name, "everyone", false);
+  return pageRefusal(page.problem) === "not_found" ? found(null, "nobody", false) : page;
+}

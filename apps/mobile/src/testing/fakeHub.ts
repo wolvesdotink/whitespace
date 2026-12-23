@@ -347,6 +347,8 @@ export function fakeHub(
         return answer(200, { accounts: [], next_cursor: null });
       case "GET /posts/feed":
         return answer(200, pages.get("feed") ?? EMPTY_PAGE);
+      case "GET /posts/own":
+        return answer(200, pages.get(signer?.account ?? "") ?? EMPTY_PAGE);
       // Nobody likes anything here, and no post has likers.
       case "GET /social/post-likes":
         return answer(200, {

@@ -63,6 +63,10 @@ const concerns = (failed: Failed | null, codes: readonly OrganisationRefusal[]) 
   return codes.some((known) => known === code);
 };
 
+/** Whether the hub refused the change itself, and not only the request, such as for too many of them. */
+const refusesChange = (problem: Problem) =>
+  pageRefusal(problem) !== null || problem.kind === "not_placed";
+
 export type Change = ReturnType<typeof useChange>;
 
 /**
@@ -97,7 +101,7 @@ export function useChange(read: () => void) {
         return true;
       }
       const { problem } = answer;
-      const lost = mayHaveArrived(problem) || (unsure && pageRefusal(problem) === null);
+      const lost = mayHaveArrived(problem) || (unsure && !refusesChange(problem));
       setFailed({ problem, again: lost ? () => void run(send, done, true) : null });
       read();
       return false;
