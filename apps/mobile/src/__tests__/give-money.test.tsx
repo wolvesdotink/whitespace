@@ -91,22 +91,42 @@ it("takes an amount within the limits, says who keeps what, and leaves for the p
   expect(await screen.findByText(/not confirmed/)).toBeOnTheScreen();
   expect(opened.mock.calls).toEqual([[PAGE]]);
   expect(posts(memory)).toEqual([
-    expect.stringMatching(`^POST /payments/support [0-9a-f]{32} ${MIRA} 1050 unnamed .*2027-01-01`),
+    expect.stringMatching(
+      `^POST /payments/support [0-9a-f]{32} ${MIRA} 1050 unnamed once .*2027-01-01`,
+    ),
   ]);
 });
 
-it("repeats a lost request as the same payment, and another amount as a new one", async () => {
-  const [memory, lost] = [hub(), refused({ kind: "unreachable" })];
-  memory.queue("pay", lost, lost, lost);
+it("gives every month only once chosen, after it said what, when again, and how to stop", async () => {
+  // The day the next month does not have.
+  const now = jest.spyOn(Date, "now").mockReturnValue(new Date(2027, 0, 31, 12).getTime());
+  const memory = hub();
   await open(memory);
-  for (const text of ["10", "10", "20"]) {
+  await type("10");
+  expect(screen.getByRole("button", { name: en["money.give.once"] })).toBeSelected();
+  expect(screen.queryByText(/every month until you stop/)).toBeNull();
+  await press(en["money.give.monthly"]);
+  const means = screen.getByText(/€10\.00 again every month until you stop/);
+  expect(means).toHaveTextContent(/on about February 28, 2027\. .*stop at any time under/);
+  await press(en["money.toProvider"]);
+  await screen.findByTestId("money-problem");
+  expect(posts(memory)).toEqual([expect.stringContaining(" 1000 recipient monthly ")]);
+  now.mockRestore();
+});
+
+it("repeats a lost request as the same payment, and another amount or rhythm as a new one", async () => {
+  const [memory, lost] = [hub(), refused({ kind: "unreachable" })];
+  memory.queue("pay", lost, lost, lost, lost);
+  await open(memory);
+  for (const text of ["10", "10", "20", "20"]) {
+    if (posts(memory).length === 3) await press(en["money.give.monthly"]);
     await type(text);
     await press(en["money.toProvider"]);
     await screen.findByTestId("money-problem");
   }
-  const [first, second, third] = posts(memory).map((request) => request.split(" ")[2]);
+  const [first, second, ...others] = posts(memory).map((request) => request.split(" ")[2]);
   expect(second).toBe(first);
-  expect(third).not.toBe(first);
+  expect(new Set([first, ...others]).size).toBe(3);
 });
 
 it("asks again under the new terms once the hub says that they changed", async () => {
@@ -175,14 +195,16 @@ it("leaves for no page once the person left the form", async () => {
   expect(opened).not.toHaveBeenCalled();
 });
 
-it("says once that nobody can pay any more, and leads on no further", async () => {
+it("goes on with a payment as it began, and says once that nobody can pay any more", async () => {
   const memory = hub(ID);
-  memory.queue("readPayment", view("open"), view("open"));
+  const month = answer({ ...view("open").value, monthly: ID });
+  memory.queue("readPayment", month, month);
   memory.queue("pay", refused({ kind: "payment", code: "support_closed" }));
   await renderScreens(memory.api, { index: () => <PaymentScreen api={memory.api} /> });
   await press(en["money.payment.goOn"]);
   expect(await screen.findAllByText(en["money.payment.over"])).toHaveLength(1);
   expect(screen.queryByText(en["money.payment.goOn"])).toBeNull();
+  expect(posts(memory)).toEqual([expect.stringContaining(" monthly ")]);
 });
 
 it.each([
@@ -205,7 +227,7 @@ it("keeps the id of a payment only from before its request until its end is know
   const money = (...answers: Parameters<typeof clientAnswering>) =>
     moneyApi(clientAnswering(...answers), id, device);
   const pay = (payment: string, ...answers: Parameters<typeof clientAnswering>) =>
-    money(...answers).pay({ ...GIVEN, id: payment });
+    money(...answers).pay({ ...GIVEN, id: payment, monthly: false });
   const read = (body: object) => money({ status: 200, body }).readPayment(ID);
   await pay(ID, problem(409, "cannot_receive"));
   expect(id.read()).toBeNull();

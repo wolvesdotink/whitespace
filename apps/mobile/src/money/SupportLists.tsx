@@ -1,5 +1,5 @@
 import type { MessageId } from "@whitespace/i18n";
-import { Panel, Text } from "@whitespace/ui";
+import { Panel, PillButton, Text } from "@whitespace/ui";
 import { type ReactNode, useState } from "react";
 import { useIntl } from "react-intl";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -14,6 +14,7 @@ import { dateOf } from "../statements/sentences";
 import { euros } from "./amount";
 import type { GivenPayment, ReceivedPayment } from "./api";
 import { Receipt } from "./Receipt";
+import { MONTHLY_PATH } from "./routes";
 import { givenState, receivedState } from "./state";
 
 const wordsOf = (side: "received" | "given") =>
@@ -27,7 +28,7 @@ const wordsOf = (side: "received" | "given") =>
   }) as const;
 
 /** The account on the other side of a payment, or `null` if the hub names none. */
-type Other = { readonly account: string; readonly byline: Byline } | null;
+export type Other = { readonly account: string; readonly byline: Byline } | null;
 
 type Entry<T> = {
   readonly id: string;
@@ -37,8 +38,8 @@ type Entry<T> = {
   readonly asOf: number;
 };
 
-/** A list of payments, each with the account that `otherOf` finds on its other side. */
-function useList<T extends { readonly id: string }>(
+/** A list of payments or monthly supports, each with the account that `otherOf` finds on its other side. */
+export function useList<T extends { readonly id: string }>(
   api: AccountApi,
   read: PageReader<T>,
   otherOf: (payment: T) => string | null | undefined,
@@ -96,9 +97,16 @@ export function ReceivedScreen({ api }: { api: AccountApi }) {
 /** What this account gave, and a receipt for each payment that arrived. */
 export function GivenScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
+  const linkTo = useLinkTo();
   const list = useList(api, api.money.readGiven, (payment: GivenPayment) => payment.recipient);
+  const monthly = (
+    <PillButton
+      label={intl.formatMessage({ id: "money.monthly.title" })}
+      {...linkTo(MONTHLY_PATH)}
+    />
+  );
   return (
-    <DecisionsPage list={list} words={wordsOf("given")} testID="given">
+    <DecisionsPage list={list} words={wordsOf("given")} testID="given" action={monthly}>
       {({ id, payment, other, asOf }) => (
         <PaymentPanel
           key={id}
@@ -117,14 +125,30 @@ export function GivenScreen({ api }: { api: AccountApi }) {
 
 function PaymentPanel({
   payment,
-  other,
   at,
-  nobody,
-  children,
+  ...panel
 }: {
   payment: GivenPayment | ReceivedPayment;
-  other: Other;
   at: number | null | undefined;
+} & Omit<Parameters<typeof SidePanel>[0], "title" | "testID">) {
+  const intl = useIntl();
+  const price = euros(intl, payment.amount);
+  const values = { price, date: dateOf(at ?? 0) };
+  const title = intl.formatMessage({ id: "money.list.heading" }, values);
+  return <SidePanel testID="payment" title={title} {...panel} />;
+}
+
+/** What went to or came from the account on the other side, under `title`. */
+export function SidePanel({
+  title,
+  other,
+  nobody,
+  testID,
+  children,
+}: {
+  title: string;
+  other: Other;
+  testID: string;
   /** What stands in place of a name the hub does not give. */
   nobody: MessageId;
   children: ReactNode;
@@ -132,12 +156,9 @@ function PaymentPanel({
   const intl = useIntl();
   const linkTo = useLinkTo();
   return (
-    <Panel gap="md" testID="payment">
+    <Panel gap="md" testID={testID}>
       <Text variant="title" level={2}>
-        {intl.formatMessage(
-          { id: "money.list.heading" },
-          { price: euros(intl, payment.amount), date: dateOf(at ?? 0) },
-        )}
+        {title}
       </Text>
       {other === null ? (
         <Text>{intl.formatMessage({ id: nobody })}</Text>

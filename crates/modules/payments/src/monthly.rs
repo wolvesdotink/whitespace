@@ -13,6 +13,8 @@
 
 use axum::Json;
 use axum::extract::State;
+use axum::http::HeaderName;
+use axum::http::header::CONTENT_TYPE;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json as Jsonb;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
@@ -53,7 +55,10 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(limited(LimitClass::AccountRead, routes!(list_monthly)))
         .routes(limited(LimitClass::AccountRead, routes!(stop_monthly)))
-        .routes(limited(LimitClass::AccountRead, routes!(agree_monthly)))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(agree_monthly, agreed_terms),
+        ))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -91,7 +96,8 @@ pub(crate) struct MonthlyView {
     /// `PUT /payments/monthly/{id}/terms`, the support ends before its next
     /// charge.
     terms_changed_at: Option<i64>,
-    /// The newest payment that was charged, and when the hub entered it.
+    /// The newest payment that was charged and does not go back, and when the
+    /// hub entered it.
     last_payment: Option<String>,
     last_paid_at: Option<i64>,
     /// Since when nothing is charged any more, in Unix seconds. A payment
@@ -252,6 +258,47 @@ async fn agree_monthly(
     Ok(Json(now.into_iter().next().ok_or(unknown)?))
 }
 
+/// Read the terms the giver of a monthly support agreed to.
+///
+/// The answer to `GET /legal/support/{language}` as the hub gave it then, byte
+/// for byte, so its SHA-256 is the version in `terms`.
+#[utoipa::path(
+    get, path = "/monthly/{id}/terms", tag = "payments",
+    params(("id" = String, Path, description = "Its first payment, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The text.", body = ref("#/components/schemas/LegalText")),
+        (status = 404, description = "`payment_not_found`: the caller gives nothing like this.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`payments_off`: the hub has no payment provider.",
+            body = Problem, content_type = "application/problem+json"),
+        Refusals,
+    ),
+)]
+async fn agreed_terms(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<([(HeaderName, &'static str); 1], String), Failure> {
+    service(&state)?;
+    no_query::<Code>(&signed)?;
+    let id = path_id(path, "A payment id is 32 lowercase hex digits.")?;
+    let (caller, standing) = (signed.caller().account(), standing(&state)?);
+    let mut tx = begin_read_as::<Code>(state.pool(), standing, &caller).await?;
+    let text = "SELECT t.body FROM payments.monthly m \
+                JOIN payments.support s ON s.payment = m.id \
+                JOIN payments.payees g ON g.payee = s.giver \
+                JOIN payments.terms_texts t ON t.version = m.terms \
+                WHERE m.id = $1 AND g.account = $2";
+    let text = sqlx::query_scalar(text).bind(Uuid::from_bytes(id));
+    let text = text.bind(&caller.as_bytes()[..]).fetch_optional(&mut *tx);
+    let unknown = Failure::refuse(Code::PaymentNotFound, "The caller gives nothing like this.");
+    Ok((
+        [(CONTENT_TYPE, "application/json")],
+        text.await?.ok_or(unknown)?,
+    ))
+}
+
 /// At most `limit` of what `account` gives each month, those after `after`, or
 /// `only` one. One whose first month nobody paid is in no list.
 pub(crate) async fn list(
@@ -280,7 +327,7 @@ pub(crate) async fn list(
              SELECT c.id, e.entered_at AS at FROM payments.support o \
              JOIN payments.payments c ON c.id = o.payment \
              JOIN payments.entries e ON e.payment_id = c.id AND e.kind = 'charge' \
-             WHERE o.monthly = m.id ORDER BY e.id DESC LIMIT 1) last ON true \
+             WHERE o.monthly = m.id AND c.back_reason IS NULL ORDER BY e.id DESC LIMIT 1) last ON true \
          WHERE me.account = $1 AND ($4 IS NULL AND m.subscription_id IS NOT NULL OR m.id = $4) \
              AND ($2 IS NULL OR (p.opened_at, m.id) < ($2, $3)) \
          ORDER BY p.opened_at DESC, m.id DESC LIMIT $5",

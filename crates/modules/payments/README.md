@@ -17,6 +17,7 @@ No live provider exists yet, so no hub takes payments. A hub that has one puts a
 | `GET /payments/recipients/{account}` | Whether the caller can support an account, and on which terms | 200, 400, 401, 410, 413, 429, 503 |
 | `GET /payments/monthly` | What the caller gives each month, in pages of up to 100, the newest first | 200, 400, 401, 410, 413, 429, 503 |
 | `DELETE /payments/monthly/{id}` | Stops one | 200, 400, 401, 404, 410, 413, 429, 503 |
+| `GET /payments/monthly/{id}/terms` | The text its giver agreed to, as the hub served it then | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `PUT /payments/monthly/{id}/terms` | Agrees to the current terms for the months to come | 200, 400, 401, 404, 409, 410, 413, 429, 503 |
 | `GET /payments/projects/{id}/split` | The split of a project's money, for its members | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `PUT /payments/projects/{id}/split` | Declares it, for the owner | 200, 400, 401, 403, 404, 409, 410, 413, 429, 503 |
@@ -120,7 +121,7 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 
 **One month at a time.** From three days before the charge the worker looks each hour, and a last time five minutes before it. If nothing ends the support, it asks the provider for that month, under an id for the payment it will be. The charge carries that id, and once the provider says that the month is paid, the worker stores the payment as a copy of the first one and enters the charge through `apply`. From then on no code asks whether a payment is a month. A worker that is away for those three days ends every support that falls due meanwhile.
 
-**Stopping** stores `ended_at` and then asks the provider in the same request. If it does not answer, the state is `ending`, and the worker asks until it does. A month charged before `ended_at` stays given and is `last_payment`. Its fee can come later, so it can appear after the answer, before the state is `ended`. One charged after `ended_at` goes back, and its recipient reads the reason `operator`, not that the giver stopped. Both times are whole seconds, one by the provider's clock and one by the hub's, so a charge within about a second after a stop can stay.
+**Stopping** stores `ended_at` and then asks the provider in the same request. If it does not answer, the state is `ending`, and the worker asks until it does. A month charged before `ended_at` stays given and is `last_payment`. Its fee can come later, so it can appear after the answer, before the state is `ended`. One charged after `ended_at` goes back and is never `last_payment`, and its recipient reads the reason `operator`, not that the giver stopped. Both times are whole seconds, one by the provider's clock and one by the hub's, so a charge within about a second after a stop can stay.
 
 | Why it ended | Its giver reads | What becomes of the month that is paid |
 |---|---|---|
@@ -133,7 +134,7 @@ Other words need a new version in `WORDS` of `support.rs`. The ones for receivin
 
 A block made in the last five minutes before a charge comes too late for that month. While a failed month is tried again, the provider picks the time and the worker looks once an hour, so a block, changed terms or another commission can come up to an hour late, and changed terms are told and end the support in the same step.
 
-**What changed terms do.** The worker looks at each support at least once a day. If the hub no longer serves the version its giver agreed to, `terms_changed_at` is set, the giver is told, and the hub asks for no more months. `PUT /payments/monthly/{id}/terms` with a current version clears it, and the months from then on carry that version. Without it the support ends at the last look before the charge. A month the hub had already asked for is charged under the old terms if no worker runs until then.
+**What changed terms do.** The worker looks at each support at least once a day. If the hub no longer serves the version its giver agreed to, `terms_changed_at` is set, the giver is told, and the hub asks for no more months. `PUT /payments/monthly/{id}/terms` with a current version clears it, and the months from then on carry that version. `GET` answers the text they agreed to, so that the app can show it beside the new one. The hub does not say what differs: the operator would answer for what such a comparison leaves out. Without that yes the support ends at the last look before the charge. A month the hub had already asked for is charged under the old terms if no worker runs until then.
 
 **What the giver is told.** `payments.monthly_support_changed`, which the notifications module hears, tells them once of each month that failed, of the end unless they stopped it themselves, of changed terms, and of another commission. It names the support and no reason: `GET /payments/monthly` does. The amount stays the same, so another commission needs no agreement. A month carries the rate of the day of its charge, so a rate that changes in the last five minutes is told after it.
 

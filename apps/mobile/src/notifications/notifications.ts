@@ -4,7 +4,7 @@
 
 import type { MessageId } from "@whitespace/i18n";
 import type { Href } from "expo-router";
-import { GIVEN_PATH, RECEIVE_PATH, RECEIVED_PATH } from "../money/routes";
+import { MONTHLY_PATH, RECEIVE_PATH, RECEIVED_PATH } from "../money/routes";
 import { ORGANISATIONS_PATH } from "../organisations/routes";
 import { commentsHref } from "../people/routes";
 import { PROJECTS_PATH, projectHref } from "../projects/routes";
@@ -282,7 +282,7 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
     {
       members: new Set(["kind", "support"]),
       sentence: "notifications.monthlyChargeFailed",
-      links: [{ label: "money.given.title", href: GIVEN_PATH }],
+      links: [{ label: "money.monthly.title", href: MONTHLY_PATH }],
     },
   ],
   [
@@ -290,7 +290,7 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
     {
       members: new Set(["kind", "support"]),
       sentence: "notifications.monthlyEnded",
-      links: [{ label: "money.given.title", href: GIVEN_PATH }],
+      links: [{ label: "money.monthly.title", href: MONTHLY_PATH }],
     },
   ],
   [
@@ -298,7 +298,7 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
     {
       members: new Set(["kind", "support"]),
       sentence: "notifications.monthlyTermsChanged",
-      links: [{ label: "money.given.title", href: GIVEN_PATH }],
+      links: [{ label: "money.monthly.title", href: MONTHLY_PATH }],
     },
   ],
   [
@@ -306,7 +306,7 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
     {
       members: new Set(["kind", "support"]),
       sentence: "notifications.monthlyCommissionChanged",
-      links: [{ label: "money.given.title", href: GIVEN_PATH }],
+      links: [{ label: "money.monthly.title", href: MONTHLY_PATH }],
     },
   ],
   [

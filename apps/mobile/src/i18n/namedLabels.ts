@@ -45,5 +45,7 @@ export const NAMED_LABELS = {
   withdrawInvitation: { label: "organisation.withdraw", name: "organisation.withdrawName" },
   /** The button that takes back a yes to a person's own computer, with their name in its name. */
   askAboutNode: { label: "node.askAgain", name: "node.askAgainName" },
+  /** The button that stops a monthly support, with its amount and whom it is for in its name. */
+  stopMonthly: { label: "money.monthly.stop", name: "money.monthly.stopName" },
   appealComment: { label: "comments.appeal", name: "comments.appealName" },
 } as const satisfies Record<string, { label: MessageId; name: MessageId }>;

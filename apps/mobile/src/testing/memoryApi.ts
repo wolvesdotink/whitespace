@@ -25,9 +25,11 @@ import {
   storedDismissed,
 } from "../devices/devices";
 import type { ImageRead, PostImage } from "../images/read";
+import type { LegalText } from "../legal/useLegalText";
 import {
   type GivenPayment,
   type MoneyApi,
+  type MonthlySupport,
   type Payouts,
   type ReceivedPayment,
   type Receiving,
@@ -491,8 +493,11 @@ export function memoryApi(
         requests.push(`GET /payments/recipients/${account}`);
         return (await queued<Terms | null>("readTerms")) ?? { ok: true, value: null };
       },
-      pay: async ({ id, recipient, amount, visibility, terms }) => {
-        requests.push(`POST /payments/support ${id} ${recipient} ${amount} ${visibility} ${terms}`);
+      pay: async ({ id, recipient, amount, visibility, terms, monthly }) => {
+        const rhythm = monthly ? "monthly" : "once";
+        requests.push(
+          `POST /payments/support ${id} ${recipient} ${amount} ${visibility} ${rhythm} ${terms}`,
+        );
         payment.of(OWN).write(id);
         return (await queued<string>("pay")) ?? { ok: false, problem: OFF };
       },
@@ -502,6 +507,20 @@ export function memoryApi(
       },
       readGiven: async () =>
         (await queued<Page<GivenPayment>>("readGiven")) ?? { ok: true, value: page([], null) },
+      readMonthly: async () =>
+        (await queued<Page<MonthlySupport>>("readMonthly")) ?? { ok: true, value: page([], null) },
+      stopMonthly: async (id) => {
+        requests.push(`DELETE /payments/monthly/${id}`);
+        return (await queued<MonthlySupport>("stopMonthly")) ?? { ok: false, problem: OFF };
+      },
+      readAgreed: async (id) => {
+        requests.push(`GET /payments/monthly/${id}/terms`);
+        return (await queued<LegalText>("readAgreed")) ?? { ok: false, problem: OFF };
+      },
+      agreeMonthly: async (id, terms) => {
+        requests.push(`PUT /payments/monthly/${id}/terms ${terms}`);
+        return (await queued<MonthlySupport>("agreeMonthly")) ?? { ok: false, problem: OFF };
+      },
       readReceived: async () =>
         (await queued<Page<ReceivedPayment>>("readReceived")) ?? {
           ok: true,

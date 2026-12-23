@@ -15,7 +15,7 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi, PublicProfile } from "../session/controller";
 import type { Problem } from "../session/problems";
-import { centsOf, euros, shares } from "./amount";
+import { centsOf, euros, inAMonth, shares } from "./amount";
 import { isClosed, type Payment, type Terms } from "./api";
 import { leaveFor } from "./leaveFor";
 import { PaymentPart } from "./PaymentPart";
@@ -23,6 +23,7 @@ import { useRead } from "./useRead";
 
 /** What the form offers. The hub also takes `public`, for a list that no screen shows yet. */
 const VISIBILITIES = ["recipient", "unnamed"] as const;
+const RHYTHMS = ["once", "monthly"] as const;
 
 /** The way from an account's page to the form, for whom the hub says that this account can support. */
 export function SupportLink({ api, profile }: { api: AccountApi; profile: PublicProfile }) {
@@ -181,6 +182,7 @@ function GiveForm({
   const linkTo = useLinkTo();
   const [text, setText] = useState("");
   const [visibility, setVisibility] = useState<(typeof VISIBILITIES)[number]>("recipient");
+  const [monthly, setMonthly] = useState(false);
   const [adult, setAdult] = useState(false);
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -203,9 +205,11 @@ function GiveForm({
     const now = api.money.underWay();
     // Another tab began one meanwhile.
     if (now !== null && now !== earlier && now !== last?.id) return onLeft(now);
-    const same = last?.amount === cents && last.visibility === visibility;
+    const chosen = { recipient, amount: cents, visibility, monthly };
+    const same =
+      last?.amount === cents && last.visibility === visibility && last.monthly === monthly;
     const fresh = { id: newCreationKey(), terms: api.money.versionOf(legal) };
-    const payment = same ? last : { ...fresh, recipient, amount: cents, visibility };
+    const payment = same ? last : { ...fresh, ...chosen };
     attempt.current = payment;
     setAsking(true);
     setProblem(null);
@@ -289,6 +293,26 @@ function GiveForm({
                 left: euros(intl, left),
                 rate: formatRate(intl, commission),
               },
+            )}
+          </Text>
+        )}
+        <Choices testID="rhythm" question={intl.formatMessage({ id: "money.give.often" })}>
+          {RHYTHMS.map((choice) => (
+            <PillButton
+              key={choice}
+              label={intl.formatMessage({ id: `money.give.${choice}` })}
+              variant={monthly === (choice === "monthly") ? "primary" : "outline"}
+              active={monthly === (choice === "monthly")}
+              disabled={asking}
+              onPress={() => setMonthly(choice === "monthly")}
+            />
+          ))}
+        </Choices>
+        {monthly && amount !== null && (
+          <Text testID="monthly-means">
+            {intl.formatMessage(
+              { id: "money.give.monthlyMeans" },
+              { amount: euros(intl, amount), next: inAMonth() },
             )}
           </Text>
         )}
