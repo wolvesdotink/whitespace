@@ -1,11 +1,14 @@
 import { Panel, PillButton, Text } from "@whitespace/ui";
 import { useIntl } from "react-intl";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { BylineView } from "../page/Timeline";
+import { bylineOf } from "../people/PeopleList";
+import { pageHref } from "../people/routes";
 import type { AccountApi } from "../session/controller";
-import { storesFor } from "../state/accountStores";
+import { storesFor, useLeaveOut } from "../state/accountStores";
 import { DecisionsPage, type DecisionsWords } from "../statements/DecisionsPage";
 import { dateOf } from "../statements/sentences";
-import { type NotificationEntry, notificationSentence } from "./notifications";
+import { followerOf, type NotificationEntry, notificationSentence } from "./notifications";
 
 const WORDS: DecisionsWords = {
   title: "notifications.title",
@@ -18,19 +21,21 @@ const WORDS: DecisionsWords = {
 
 /** The account's notifications, newest first, each with the links to where the person reads it. */
 export function NotificationsScreen({ api }: { api: AccountApi }) {
+  const { notifications, blockStore } = storesFor(api);
+  useLeaveOut(blockStore, notifications, followerOf);
   return (
-    <DecisionsPage list={storesFor(api).notifications} words={WORDS} testID="notifications">
-      {(entry) => <NotificationPanel key={entry.id} entry={entry} />}
+    <DecisionsPage list={notifications} words={WORDS} testID="notifications">
+      {(entry) => <NotificationPanel key={entry.id} entry={entry} account={api.account} />}
     </DecisionsPage>
   );
 }
 
 /** One notification, with the links its kind names. */
-function NotificationPanel({ entry }: { entry: NotificationEntry }) {
+function NotificationPanel({ entry, account }: { entry: NotificationEntry; account: string }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
-  const { notification } = entry;
-  const { sentence, links } = notificationSentence(notification);
+  const { notification, follower } = entry;
+  const { sentence, links } = notificationSentence(notification, account);
   return (
     <Panel gap="md" testID="notification">
       <Text variant="title" level={2}>
@@ -40,12 +45,15 @@ function NotificationPanel({ entry }: { entry: NotificationEntry }) {
         )}
       </Text>
       <Text>{intl.formatMessage({ id: sentence })}</Text>
-      {links.map((l) => (
-        <PillButton
-          key={String(l.href)}
-          label={intl.formatMessage({ id: l.label })}
-          {...linkTo(l.href)}
+      {follower !== undefined && (
+        <BylineView
+          byline={bylineOf(follower.byline, intl, (handle) =>
+            linkTo(pageHref(handle, follower.account)),
+          )}
         />
+      )}
+      {links.map((l) => (
+        <PillButton key={l.label} label={intl.formatMessage({ id: l.label })} {...linkTo(l.href)} />
       ))}
     </Panel>
   );

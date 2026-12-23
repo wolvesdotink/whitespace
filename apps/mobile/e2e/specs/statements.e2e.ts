@@ -311,10 +311,16 @@ test("the account page marks a notification of a removal until the author opened
     await Promise.all(asked);
   };
   await openWholeProfile();
+  // The tab bar asked as it opened: the tab and the gear carry the mark.
+  await expect(
+    page.getByRole("tab", { name: new RegExp(`^${text("tabs.profileNew")}`) }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: text("ownProfile.accountNew") })).toBeVisible();
+  await expectAccessible(page, "own profile with the mark");
   const onAccount = recordHubRequests(page);
   await openAccount(page);
   await expect(link("notifications.linkNew")).toBeVisible();
-  expect(onAccount).toEqual([mine]);
+  expect(onAccount).toEqual([]);
 
   const onPage = recordHubRequests(page);
   await link("notifications.linkNew").click();
@@ -327,12 +333,11 @@ test("the account page marks a notification of a removal until the author opened
   await expect(page.getByTestId("statement")).toBeVisible();
 
   // The page moved the remembered id: the hub holds nothing newer.
+  const answered = page.waitForResponse((r) => new URL(r.url()).pathname === mine.path);
   await openWholeProfile();
-  const afterwards = recordHubRequests(page);
-  // The link shows before the hub answers: `openAccount` waits for the answer.
+  expect(new URL((await answered).url()).search).toBe("?newer_than=1");
   await openAccount(page);
   await expect(link("notifications.link")).toBeVisible();
-  expect(afterwards).toEqual([{ ...mine, path: "/notifications/mine?newer_than=1" }]);
 });
 
 test("the writer of a removed comment reads the statement with the comment and complains, and the reporter reads the removal @desktop", async ({

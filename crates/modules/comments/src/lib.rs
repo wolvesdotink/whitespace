@@ -38,7 +38,7 @@ mod text;
 
 use std::sync::Arc;
 
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Postgres, Transaction};
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AppState, CommentOf, HeldComment, KeyDirectory, LookupError, LookupFuture,
@@ -143,6 +143,19 @@ impl PublishedComments for CommentRecords {
         })
     }
 
+    fn recent_writers<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        author: &'a AccountId,
+        post_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<CommentOf>> {
+        Box::pin(async move {
+            store::recent_writers(conn, author, post_ids)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
     fn held_comment<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -192,13 +205,13 @@ impl PublishedComments for CommentRecords {
 
     fn publish_on_appeal<'a>(
         &'a self,
-        conn: &'a mut PgConnection,
+        tx: &'a mut Transaction<'static, Postgres>,
         comment_id: &'a ContentId,
         post_id: &'a ContentId,
         directory: &'a dyn KeyDirectory,
     ) -> LookupFuture<'a, bool> {
         Box::pin(async move {
-            store::publish_appealed(conn, directory, comment_id, post_id)
+            store::publish_appealed(tx, directory, comment_id, post_id)
                 .await
                 .map_err(lookup_error)
         })
